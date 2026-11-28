@@ -26,7 +26,7 @@ Paths above are relative to the skill folder (`skill/featherbi/` in a checkout, 
 
 ## Brainstorming mode
 
-When the user names data but not what to show, or asks for ideas, read `references/brainstorm.md` and: (1) profile, (2) guess the domain from `references/domains.md` and say why, (3) ask at most five questions with defaults, (4) propose 3 ideas with 4–8 tiles each, (5) build the picked one. A specific request skips the mode. Never invent data.
+When the user names data but not what to show, or asks for ideas, read `references/brainstorm.md` and: (1) profile, (2) guess the domain from `references/domains.md` and say why, (3) ask at most five questions with defaults, one of them the `design`, (4) propose 3 ideas with 4–8 tiles each, (5) build the picked one. A specific request skips the mode. Never invent data.
 
 ## Rules
 

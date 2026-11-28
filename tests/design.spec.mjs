@@ -111,6 +111,20 @@ test.describe("narrow 390×844", () => {
       expect(at.y, `${title} is below the tile before it`).toBeGreaterThanOrEqual(bottom);
       bottom = at.y + at.height;
     }
+    // Reading order is the document's order, not only the painted one: a screen reader meets the tiles in config order.
+    const reading = () => page.evaluate(() => [...document.querySelectorAll("main [role=group]")].map(group => document.getElementById(group.getAttribute("aria-labelledby")).textContent));
+    const inOrder = async titles => {
+      const read = await reading();
+      expect(read).toHaveLength(titles.length);
+      for (const [i, title] of titles.entries()) expect(read[i]).toMatch(new RegExp(`^${title}( ·|$)`));
+    };
+    await inOrder(TITLES);
+    // Wider, the KPIs read first, as their row is shown; narrow again, config order is back, with the same tiles.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await inOrder(["Revenue", "Orders", ...TITLES.filter(title => !["Revenue", "Orders"].includes(title))]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await inOrder(TITLES);
+    await revenueIs(page, "$2,260.50");
     const region = page.getByRole("combobox", { name: "region" });
     const disclosure = page.getByRole("button", { name: /^Filters/ });
     await expect(disclosure).toHaveAttribute("aria-expanded", "false");

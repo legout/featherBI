@@ -28,9 +28,10 @@ const moon = () => svg("svg", { ...ICON, "stroke-linejoin": "round", "aria-hidde
 const chevron = () => svg("svg", { ...ICON, "stroke-linejoin": "round", "aria-hidden": "true" }, svg("path", { d: "M6 9l6 6 6-6" }));
 // Tile size → columns of the canvas's 12-column grid, by the canvas's own width (it is narrower than the window by the
 // rail and the panel; at least 34rem while they are docked). `large` is `wide` with a taller chart or grid.
-// Below `lg` the two grids of a group dissolve into its column, where each tile's `order` is its place in the config;
-// from `lg` the KPIs have their own row above the other tiles.
-const GRID = "max-lg:contents lg:grid lg:grid-cols-12 lg:gap-4";
+// From `lg` (WIDE) a group's KPIs have their own row above its other tiles, one grid each. Below it the tiles lie in
+// the group's column in config order and the grids are hidden: the document's order is the reading order at both widths.
+const GRID = "grid grid-cols-12 gap-4";
+const WIDE = "(min-width: 64rem)"; // Tailwind's `lg`
 const STACK = "flex flex-col gap-4";
 const SPAN = { small: "col-span-12 @md:col-span-6 @4xl:col-span-3", medium: "col-span-12 @lg:col-span-6", large: "col-span-12", wide: "col-span-12" };
 const RAIL = "flex flex-wrap gap-1 px-4 pt-4 sm:px-6 lg:sticky lg:top-0 lg:w-44 lg:shrink-0 lg:flex-col lg:flex-nowrap lg:self-start lg:py-6 lg:pr-0";
@@ -96,7 +97,7 @@ export function mount(root, page, actions) {
     [kpis.id, tiles.id] = ["kpis", "tiles"];
     kpis.setAttribute("aria-label", "Key figures");
     tiles.setAttribute("aria-label", "Charts and notes");
-    slots.push({ kpis, tiles });
+    slots.push({ kpis, tiles, boxes: [] });
   } else {
     // The section rail: the tab list (tabs), or buttons that jump to a section (stack).
     const rail = el(tabbed ? "div" : "nav", RAIL);
@@ -141,7 +142,7 @@ export function mount(root, page, actions) {
       }
       // A section's KPIs sit in their own row at its top, as on a page without sections.
       const has = kpi => group.tiles.some(tile => (tile.type === "kpi") === kpi);
-      slots.push({ kpis: has(true) ? panel.appendChild(el("div", GRID)) : null, tiles: has(false) ? panel.appendChild(el("div", GRID)) : null });
+      slots.push({ kpis: has(true) ? panel.appendChild(el("div", GRID)) : null, tiles: has(false) ? panel.appendChild(el("div", GRID)) : null, boxes: [] });
       main.append(panel);
       panels.push(panel);
     }
@@ -155,7 +156,6 @@ export function mount(root, page, actions) {
       const i = index++;
       const kpi = tile.type === "kpi";
       const box = el("div", `${kpi ? "stat rounded-box" : "card"} bg-base-100 shadow-sm ${SPAN[tile.size] ?? SPAN.medium}`);
-      box.style.order = i + 1; // after the group's title and the page's alerts
       const height = tile.size === "large" ? "h-80 @3xl:h-[28rem]" : "h-80";
       const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : "card-title text-sm font-medium text-base-content/80", tile.title);
       title.id = `tile-${i}-title`;
@@ -178,7 +178,7 @@ export function mount(root, page, actions) {
         if (tile.note != null) box.append(el("div", "text-xs text-base-content/80", tile.note));
         const line = svg("polyline", { fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" });
         if (tile.hasSpark) box.append(svg("svg", { class: "mt-1 h-8 w-full text-primary", viewBox: "0 0 100 24", preserveAspectRatio: "none", "aria-hidden": "true" }, line));
-        slots[s].kpis.append(box);
+        slots[s].boxes.push(box);
         handles.push({
           host: null,
           update(patch) {
@@ -210,7 +210,7 @@ export function mount(root, page, actions) {
       if (empty) empty.hidden = true;
       inner.append(title, body);
       box.append(inner);
-      slots[s].tiles.append(box);
+      slots[s].boxes.push(box);
       handles.push({
         host,
         update(patch) {
@@ -227,6 +227,19 @@ export function mount(root, page, actions) {
       });
     }
   }
+
+  // The same tile nodes are moved, never rebuilt: the renderer's hosts and the handles stay.
+  const wide = matchMedia(WIDE);
+  const place = () => {
+    for (const { kpis, tiles, boxes } of slots) {
+      const grids = [kpis, tiles].filter(Boolean);
+      for (const grid of grids) grid.hidden = !wide.matches;
+      if (wide.matches) for (const box of boxes) (box.classList.contains("stat") ? kpis : tiles).append(box);
+      else grids[0].before(...boxes);
+    }
+  };
+  wide.addEventListener("change", place);
+  place();
 
   // Explore: the launcher in the header, a modal dialog with the renderer's viewer host.
   let dialog = null;

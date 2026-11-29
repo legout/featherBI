@@ -116,6 +116,9 @@ const DESIGNS = {
     // than a medium one, as it cannot be wider.
     tall: "h-80 lg:@max-3xl:h-[28rem] @3xl:h-[30rem]",
     wide: "h-64 lg:@max-2xl:h-[26rem]",
+    // The same on the tile itself, so a pivot, a note or a KPI is larger too.
+    // shortcut: a floor, so a medium tile whose content is taller than it is as large; upgrade if one column must rank such tiles.
+    floor: { wide: " lg:@max-2xl:min-h-96", large: " lg:@max-2xl:min-h-[28rem]" },
   },
   // A timetable: one top bar of header and filters over a section rail and the board; the KPIs are its rows, label left,
   // figure right. The accent marks the title and nothing else.
@@ -311,7 +314,7 @@ export function mount(root, page, actions) {
     for (const tile of group.tiles) {
       const i = index++;
       const kpi = tile.type === "kpi";
-      const box = el("div", `${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
+      const box = el("div", `${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}${D.floor?.[tile.size] ?? ""}`);
       const height = tile.size === "large" ? D.tall : (tile.size === "wide" && D.wide) || D[tile.type === "table" ? "table" : "chart"];
       const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : D.cardTitle, tile.title);
       title.id = `tile-${i}-title`;

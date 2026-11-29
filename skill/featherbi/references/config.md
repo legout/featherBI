@@ -54,7 +54,7 @@ tiles:
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
 | `text` | `markdown` | none |
 
-Every tile may set `size`: `small`, `medium`, `large` or `wide`. Without it a KPI is `small` and every other tile `medium`. Size says how important a tile is; the design maps it to its grid, and `large` and `wide` take more room than `medium` on a desktop screen (in every built-in design: `small` a quarter or half of the row, `medium` half, `wide` the full row, `large` the full row and a taller chart or table). On a narrow screen tiles stack in config order. Another value stops the build and names the tile.
+Every tile may set `size`: `small`, `medium`, `large` or `wide`. Without it a KPI is `small` and every other tile `medium`. Size says how important a tile is; the design maps it to its grid, and `large` and `wide` take more room than `medium` on a desktop screen (in every built-in design: `small` a quarter or half of the row, `medium` half, `wide` the full row, `large` the full row and a taller chart or table; where `market-desk` has room for one column only, between its two rails, a `wide` or `large` tile of any type is taller than a `medium` one). On a narrow screen tiles stack in config order. Another value stops the build and names the tile.
 
 `format` (on `kpi`, `echarts`, `pivot`) is `number` (default, at most 2 fraction digits), `currency` (US dollars), `percent` (the value is a ratio: 0.25 → 25 %), or a mapping with any of these keys:
 

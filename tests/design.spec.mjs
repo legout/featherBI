@@ -37,6 +37,9 @@ test.beforeAll(() => {
     fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${large}`);
     fs.writeFileSync(path.join(tmp, `${design}-tabs.yaml`), `design: ${design}\n${sections}`);
   }
+  // examples/acme-theme: a theme with round corners (`radius: 0.5rem`), over each design.
+  for (const file of ["theme.yaml", "Inter-Regular.woff2", "logo.svg"]) fs.copyFileSync(`${root}examples/acme-theme/${file}`, path.join(tmp, file));
+  for (const design of OTHER_DESIGNS) fs.writeFileSync(path.join(tmp, `${design}-acme.yaml`), `design: ${design}\ntheme: ./theme.yaml\n${large}`);
   fs.writeFileSync(path.join(tmp, "corporate.yaml"), `design: timetable-board\ntheme: corporate\n${large}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -165,9 +168,26 @@ test.describe("desktop 1440×900", () => {
         const context = page.getByRole("complementary", { name: "Context" });
         await expect(context.getByText("region: EU")).toBeVisible();
         expect((await box(context)).x).toBeGreaterThanOrEqual(large.x + large.width);
+        // A date range alone is a filter too: the rail names it and does not say "None" (README: March is 770.50).
+        await page.getByRole("button", { name: "Reset", exact: true }).click();
+        await expect(context.getByText("Dates 2025-01-05 – 2025-03-25")).toBeVisible(); // README: the whole period
+        await page.getByLabel("From").fill("2025-03-01");
+        await revenueIs(page, "$770.50");
+        await expect(context.getByText("2025-03-01 – 2025-03-25")).toBeVisible();
+        await expect(context.getByText("None", { exact: true })).toBeHidden();
       }
       await page.getByRole("button", { name: "Reset", exact: true }).click();
       await revenueIs(page, "$2,260.50");
+      // 1024×768, the narrowest docked width: large and wide still take more room than medium.
+      await page.setViewportSize({ width: 1024, height: 768 });
+      const area = async title => (at => at.width * at.height)(await box(tile(page, title)));
+      for (const bigger of ["Revenue vs target by region", "Sales rows"]) await expect.poll(async () => (await area(bigger)) / (await area("Revenue by channel")), bigger).toBeGreaterThan(1.2);
+      // The design's own corners are square; a theme's `radius` reaches the tiles (spec 0006 §2).
+      const corner = title => tile(page, title).evaluate(node => getComputedStyle(node).borderTopLeftRadius);
+      for (const title of ["Revenue", "Revenue vs target by region"]) expect(await corner(title), title).toBe("0px");
+      await page.goto(built(`${design}-acme.yaml`));
+      await revenueIs(page, "$2,260.50");
+      for (const title of ["Revenue", "Revenue vs target by region"]) expect(await corner(title), title).toBe("8px"); // 0.5rem
       expect(errors).toEqual([]);
     });
 

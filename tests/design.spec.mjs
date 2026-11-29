@@ -40,6 +40,12 @@ test.beforeAll(() => {
   // examples/acme-theme: a theme with round corners (`radius: 0.5rem`), over each design.
   for (const file of ["theme.yaml", "Inter-Regular.woff2", "logo.svg"]) fs.copyFileSync(`${root}examples/acme-theme/${file}`, path.join(tmp, file));
   for (const design of OTHER_DESIGNS) fs.writeFileSync(path.join(tmp, `${design}-acme.yaml`), `design: ${design}\ntheme: ./theme.yaml\n${large}`);
+  // The same pivot and the same note at each size: size is the tile's own, whatever its type (spec 0006 §3).
+  const head = yaml.slice(0, yaml.indexOf("  - type: echarts\n"));
+  const pivot = yaml.slice(yaml.indexOf("  - type: pivot\n"), yaml.indexOf("  - type: table\n"));
+  expect(pivot).toContain("    title: Region × month\n");
+  const sized = ["medium", "wide", "large"].map(size => pivot.replace("    title: Region × month\n", `    title: Pivot ${size}\n    size: ${size}\n`)).join("") + ["medium", "wide", "large"].map(size => `  - type: text\n    title: Note ${size}\n    size: ${size}\n    markdown: "Twelve **rows** of sales."\n`).join("");
+  for (const design of OTHER_DESIGNS) fs.writeFileSync(path.join(tmp, `${design}-sized.yaml`), `design: ${design}\n${head}${sized}`);
   fs.writeFileSync(path.join(tmp, "corporate.yaml"), `design: timetable-board\ntheme: corporate\n${large}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -188,6 +194,13 @@ test.describe("desktop 1440×900", () => {
       await page.goto(built(`${design}-acme.yaml`));
       await revenueIs(page, "$2,260.50");
       for (const title of ["Revenue", "Revenue vs target by region"]) expect(await corner(title), title).toBe("8px"); // 0.5rem
+      // Still 1024×768: a pivot and a note, each with the same content at every size, are larger at wide and large.
+      await page.goto(built(`${design}-sized.yaml`));
+      await revenueIs(page, "$2,260.50");
+      for (const kind of ["Pivot", "Note"]) {
+        await expect(tile(page, `${kind} large`)).not.toHaveAttribute("aria-busy", "true");
+        for (const size of ["wide", "large"]) expect((await area(`${kind} ${size}`)) / (await area(`${kind} medium`)), `${kind} ${size}`).toBeGreaterThan(1.2);
+      }
       expect(errors).toEqual([]);
     });
 

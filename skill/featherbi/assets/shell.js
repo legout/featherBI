@@ -89,9 +89,13 @@ const DESIGNS = {
     ...CLASSIC,
     header: "flex flex-wrap items-center gap-x-2 border-b-2 border-base-content px-4 py-3 sm:px-6",
     title: "flex-1 text-2xl font-bold tracking-tight",
-    side: "border-base-300 max-lg:order-first max-lg:border-b lg:order-first lg:w-56 lg:shrink-0 lg:border-r",
+    // From `lg` to `xl` two rails would leave the tiles one column: the context lies under the header there, across the
+    // filter rail and the tiles (a grid: context in row 1, rail and tiles in row 2), so the tiles keep two columns.
+    frame: "flex flex-1 flex-col lg:max-xl:grid lg:max-xl:grid-cols-[14rem_minmax(0,1fr)] lg:max-xl:grid-rows-[auto_1fr] xl:flex-row",
+    main: `${CLASSIC.main} lg:max-xl:col-start-2 lg:max-xl:row-start-2`,
+    side: "border-base-300 max-lg:order-first max-lg:border-b lg:order-first lg:w-56 lg:shrink-0 lg:border-r lg:max-xl:col-start-1 lg:max-xl:row-start-2",
     sideTitle: "text-sm font-bold max-lg:hidden",
-    context: "border-base-300 max-lg:order-first max-lg:hidden max-lg:border-b lg:w-56 lg:shrink-0 lg:border-l", // narrow: opens with the filters
+    context: "border-base-300 max-xl:border-b max-lg:order-first max-lg:hidden lg:max-xl:col-span-2 lg:max-xl:row-start-1 xl:w-56 xl:shrink-0 xl:border-l", // narrow: opens with the filters
     reset: "btn btn-sm btn-outline col-span-full", // the panel has the page's colour: a filled button would not show
     on: " border-4 border-double border-base-content",
     chip: "badge h-auto gap-1 border-4 border-double border-base-content bg-transparent py-0.5",
@@ -112,13 +116,7 @@ const DESIGNS = {
     cardTitle: "card-title text-base font-bold",
     chart: "h-72",
     table: "h-64", // compact: a ranked table is read from its top
-    // Docked between two rails the canvas can be one column (1024 px: 33rem): there a large or wide tile is taller
-    // than a medium one, as it cannot be wider.
-    tall: "h-80 lg:@max-3xl:h-[28rem] @3xl:h-[30rem]",
-    wide: "h-64 lg:@max-2xl:h-[26rem]",
-    // The same on the tile itself, so a pivot, a note or a KPI is larger too.
-    // shortcut: a floor, so a medium tile whose content is taller than it is as large; upgrade if one column must rank such tiles.
-    floor: { wide: " lg:@max-2xl:min-h-96", large: " lg:@max-2xl:min-h-[28rem]" },
+    tall: "h-80 @3xl:h-[30rem]",
   },
   // A timetable: one top bar of header and filters over a section rail and the board; the KPIs are its rows, label left,
   // figure right. The accent marks the title and nothing else.
@@ -226,10 +224,11 @@ export function mount(root, page, actions) {
     context = frame.appendChild(el("aside", D.context));
     context.id = "context";
     context.setAttribute("aria-label", "Context");
-    const body = context.appendChild(el("div", "flex flex-col gap-4 px-4 py-2 text-xs sm:px-6 lg:sticky lg:top-0 lg:px-4 lg:py-6"));
-    body.append(el("h2", D.sideTitle, "Context"));
+    // A column in the rail; from `lg` to `xl` one row under the header.
+    const body = context.appendChild(el("div", "flex flex-col gap-4 px-4 py-2 text-xs sm:px-6 lg:max-xl:flex-row lg:max-xl:flex-wrap lg:max-xl:gap-x-10 lg:max-xl:gap-y-1 lg:max-xl:py-3 xl:sticky xl:top-0 xl:px-4 xl:py-6"));
+    body.append(el("h2", `${D.sideTitle} lg:max-xl:sr-only`, "Context"));
     const block = (title, ...nodes) => {
-      const section = body.appendChild(el("section", "flex flex-col items-start gap-1"));
+      const section = body.appendChild(el("section", "flex flex-col items-start gap-1 lg:max-xl:flex-row lg:max-xl:flex-wrap lg:max-xl:items-center lg:max-xl:gap-x-3"));
       section.append(el("h3", "font-bold", title), ...nodes);
     };
     activeFilters = el("div", "contents");
@@ -314,8 +313,8 @@ export function mount(root, page, actions) {
     for (const tile of group.tiles) {
       const i = index++;
       const kpi = tile.type === "kpi";
-      const box = el("div", `${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}${D.floor?.[tile.size] ?? ""}`);
-      const height = tile.size === "large" ? D.tall : (tile.size === "wide" && D.wide) || D[tile.type === "table" ? "table" : "chart"];
+      const box = el("div", `${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
+      const height = tile.size === "large" ? D.tall : D[tile.type === "table" ? "table" : "chart"];
       const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : D.cardTitle, tile.title);
       title.id = `tile-${i}-title`;
       box.setAttribute("role", "group");

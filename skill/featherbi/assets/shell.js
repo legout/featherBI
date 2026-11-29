@@ -143,7 +143,7 @@ const DESIGNS = {
     ...CLASSIC,
     root: "flex min-h-screen flex-col gap-px",
     header: `flex flex-wrap items-center gap-x-2 pr-4 ${CELL}`,
-    title: "flex items-end self-stretch bg-primary px-4 py-5 text-2xl font-bold tracking-tight text-primary-content max-lg:w-full sm:px-6 lg:w-64 lg:shrink-0",
+    title: "flex items-end self-stretch bg-primary px-4 py-5 text-2xl font-bold tracking-tight text-primary-content max-lg:-mr-4 max-lg:w-[calc(100%+1rem)] sm:px-6 lg:w-64 lg:shrink-0", // narrow: over the header's right padding, edge to edge
     meta: "min-w-0 flex-1 px-4 py-2 max-lg:px-0 max-lg:pl-4 sm:max-lg:pl-6",
     frame: "flex flex-1 flex-col gap-px lg:flex-row",
     main: `${TILES} flex flex-col gap-px`,

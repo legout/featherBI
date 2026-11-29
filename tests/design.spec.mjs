@@ -40,11 +40,11 @@ test.beforeAll(() => {
   // examples/acme-theme: a theme with round corners (`radius: 0.5rem`), over each design.
   for (const file of ["theme.yaml", "Inter-Regular.woff2", "logo.svg"]) fs.copyFileSync(`${root}examples/acme-theme/${file}`, path.join(tmp, file));
   for (const design of OTHER_DESIGNS) fs.writeFileSync(path.join(tmp, `${design}-acme.yaml`), `design: ${design}\ntheme: ./theme.yaml\n${large}`);
-  // The same pivot and the same note at each size: size is the tile's own, whatever its type (spec 0006 §3).
+  // The same pivot and the same note at each size: size is the tile's own, whatever its type (spec 0006 §3). The pivot
+  // is revenue by day and region: nine days and a total row (README), so it is tall by its own content.
   const head = yaml.slice(0, yaml.indexOf("  - type: echarts\n"));
-  const pivot = yaml.slice(yaml.indexOf("  - type: pivot\n"), yaml.indexOf("  - type: table\n"));
-  expect(pivot).toContain("    title: Region × month\n");
-  const sized = ["medium", "wide", "large"].map(size => pivot.replace("    title: Region × month\n", `    title: Pivot ${size}\n    size: ${size}\n`)).join("") + ["medium", "wide", "large"].map(size => `  - type: text\n    title: Note ${size}\n    size: ${size}\n    markdown: "Twelve **rows** of sales."\n`).join("");
+  const daily = size => `  - type: pivot\n    title: Pivot ${size}\n    size: ${size}\n    format: currency\n    sql: >-\n      SELECT COALESCE(strftime(order_date, '%Y-%m-%d'), 'Total') AS r, COALESCE(region, 'Total') AS c, SUM(revenue) AS v,\n      GROUPING(order_date) = 1 AS r_total, GROUPING(region) = 1 AS c_total\n      FROM sales WHERE {{filters:sales}}\n      GROUP BY GROUPING SETS ((order_date, region), (order_date), (region), ())\n      ORDER BY r_total, r, c_total, c\n`;
+  const sized = ["medium", "wide", "large"].map(daily).join("") + ["medium", "wide", "large"].map(size => `  - type: text\n    title: Note ${size}\n    size: ${size}\n    markdown: "Twelve **rows** of sales."\n`).join("");
   for (const design of OTHER_DESIGNS) fs.writeFileSync(path.join(tmp, `${design}-sized.yaml`), `design: ${design}\n${head}${sized}`);
   fs.writeFileSync(path.join(tmp, "corporate.yaml"), `design: timetable-board\ntheme: corporate\n${large}`);
 });
@@ -188,6 +188,16 @@ test.describe("desktop 1440×900", () => {
       await page.setViewportSize({ width: 1024, height: 768 });
       const area = async title => (at => at.width * at.height)(await box(tile(page, title)));
       for (const bigger of ["Revenue vs target by region", "Sales rows"]) await expect.poll(async () => (await area(bigger)) / (await area("Revenue by channel")), bigger).toBeGreaterThan(1.2);
+      if (design === "market-desk") {
+        // No room for two rails and two columns of tiles: the context lies under the header, over the filters and the
+        // tiles, and still names the active filters and the data status; two medium tiles stand side by side.
+        const context = page.getByRole("complementary", { name: "Context" });
+        await expect.poll(async () => (await box(context)).y + (await box(context)).height).toBeLessThanOrEqual((await box(tile(page, "Revenue"))).y);
+        expect((await box(context)).y + (await box(context)).height).toBeLessThanOrEqual((await box(page.getByRole("combobox", { name: "region" }))).y);
+        for (const text of ["Active filters", "Dates 2025-01-05 – 2025-03-25", "Data as of 03/25/2025"]) await expect(context.getByText(text)).toBeVisible();
+        expect((await box(tile(page, "Region × month"))).y).toBe((await box(tile(page, "Revenue by channel"))).y);
+        for (const control of controls(page)) expect((await box(control)).x + (await box(control)).width).toBeLessThanOrEqual((await box(tile(page, "Revenue"))).x);
+      }
       // The design's own corners are square; a theme's `radius` reaches the tiles (spec 0006 §2).
       const corner = title => tile(page, title).evaluate(node => getComputedStyle(node).borderTopLeftRadius);
       for (const title of ["Revenue", "Revenue vs target by region"]) expect(await corner(title), title).toBe("0px");
@@ -199,6 +209,7 @@ test.describe("desktop 1440×900", () => {
       await revenueIs(page, "$2,260.50");
       for (const kind of ["Pivot", "Note"]) {
         await expect(tile(page, `${kind} large`)).not.toHaveAttribute("aria-busy", "true");
+        if (kind === "Pivot") expect((await box(tile(page, "Pivot medium"))).height, "the pivot's own height: no minimum height makes a larger tile larger").toBeGreaterThan(448); // 28rem
         for (const size of ["wide", "large"]) expect((await area(`${kind} ${size}`)) / (await area(`${kind} medium`)), `${kind} ${size}`).toBeGreaterThan(1.2);
       }
       expect(errors).toEqual([]);

@@ -117,6 +117,7 @@ const DESIGNS = {
     chart: "h-72",
     table: "h-64", // compact: a ranked table is read from its top
     tall: "h-80 @3xl:h-[30rem]",
+    wideChart: "h-64 lg:max-xl:h-72", // compact as the tables; in the fold a wide chart has the height of a medium one and twice its width
   },
   // A timetable: one top bar of header and filters over a section rail and the board; the KPIs are its rows, label left,
   // figure right. The accent marks the title and nothing else.
@@ -314,7 +315,7 @@ export function mount(root, page, actions) {
       const i = index++;
       const kpi = tile.type === "kpi";
       const box = el("div", `${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
-      const height = tile.size === "large" ? D.tall : D[tile.type === "table" ? "table" : "chart"];
+      const height = tile.size === "large" ? D.tall : tile.type === "table" ? D.table : (tile.size === "wide" && D.wideChart) || D.chart;
       const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : D.cardTitle, tile.title);
       title.id = `tile-${i}-title`;
       box.setAttribute("role", "group");

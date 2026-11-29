@@ -45,7 +45,11 @@ test.beforeAll(() => {
   const head = yaml.slice(0, yaml.indexOf("  - type: echarts\n"));
   const daily = size => `  - type: pivot\n    title: Pivot ${size}\n    size: ${size}\n    format: currency\n    sql: >-\n      SELECT COALESCE(strftime(order_date, '%Y-%m-%d'), 'Total') AS r, COALESCE(region, 'Total') AS c, SUM(revenue) AS v,\n      GROUPING(order_date) = 1 AS r_total, GROUPING(region) = 1 AS c_total\n      FROM sales WHERE {{filters:sales}}\n      GROUP BY GROUPING SETS ((order_date, region), (order_date), (region), ())\n      ORDER BY r_total, r, c_total, c\n`;
   const sized = ["medium", "wide", "large"].map(daily).join("") + ["medium", "wide", "large"].map(size => `  - type: text\n    title: Note ${size}\n    size: ${size}\n    markdown: "Twelve **rows** of sales."\n`).join("");
-  for (const design of OTHER_DESIGNS) fs.writeFileSync(path.join(tmp, `${design}-sized.yaml`), `design: ${design}\n${head}${sized}`);
+  // And one wide chart: the hand fixture's Revenue by channel.
+  const chart = yaml.slice(yaml.indexOf("  - type: echarts\n    preset: bar\n    title: Revenue by channel\n"), yaml.indexOf("  - type: pivot\n"));
+  expect(chart).toContain("    title: Revenue by channel\n");
+  const wideChart = chart.replace("    title: Revenue by channel\n", "    title: Chart wide\n    size: wide\n");
+  for (const design of OTHER_DESIGNS) fs.writeFileSync(path.join(tmp, `${design}-sized.yaml`), `design: ${design}\n${head}${sized}${wideChart}`);
   fs.writeFileSync(path.join(tmp, "corporate.yaml"), `design: timetable-board\ntheme: corporate\n${large}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -211,6 +215,14 @@ test.describe("desktop 1440×900", () => {
         await expect(tile(page, `${kind} large`)).not.toHaveAttribute("aria-busy", "true");
         if (kind === "Pivot") expect((await box(tile(page, "Pivot medium"))).height, "the pivot's own height: no minimum height makes a larger tile larger").toBeGreaterThan(448); // 28rem
         for (const size of ["wide", "large"]) expect((await area(`${kind} ${size}`)) / (await area(`${kind} medium`)), `${kind} ${size}`).toBeGreaterThan(1.2);
+      }
+      if (design === "market-desk") {
+        // Outside the fold a wide chart keeps the design's compact height (16rem): on a desktop and on a phone.
+        const chart = tile(page, "Chart wide").getByRole("img");
+        for (const [width, height] of [[1440, 900], [390, 844]]) {
+          await page.setViewportSize({ width, height });
+          await expect.poll(async () => (await box(chart)).height, `at ${width}`).toBe(256);
+        }
       }
       expect(errors).toEqual([]);
     });

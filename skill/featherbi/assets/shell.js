@@ -79,8 +79,8 @@ const CLASSIC = {
 };
 const STRIP = "flex flex-wrap gap-x-5 gap-y-1 border-b border-base-300 px-4 sm:px-6";
 const STRIP_ITEM = "-mb-px cursor-pointer border-b-2 py-2 text-sm";
-const RULED = "rounded-none border-x-0 border-b-0 border-t-2 border-base-content aria-busy:border-dashed"; // also drops the stat's own divider
-const CELL = "rounded-none bg-base-100 ring-1 ring-base-300";
+const RULED = "rounded-box border-x-0 border-b-0 border-t-2 border-base-content aria-busy:border-dashed"; // also drops the stat's own divider
+const CELL = "bg-base-100 ring-1 ring-base-300";
 const DESIGNS = {
   "classic-bi": CLASSIC,
   // A market page: filters left, context right, ink-ruled blocks on paper. A rule says the state as well as the colour
@@ -112,7 +112,10 @@ const DESIGNS = {
     cardTitle: "card-title text-base font-bold",
     chart: "h-72",
     table: "h-64", // compact: a ranked table is read from its top
-    tall: "h-80 @3xl:h-[30rem]",
+    // Docked between two rails the canvas can be one column (1024 px: 33rem): there a large or wide tile is taller
+    // than a medium one, as it cannot be wider.
+    tall: "h-80 lg:@max-3xl:h-[28rem] @3xl:h-[30rem]",
+    wide: "h-64 lg:@max-2xl:h-[26rem]",
   },
   // A timetable: one top bar of header and filters over a section rail and the board; the KPIs are its rows, label left,
   // figure right. The accent marks the title and nothing else.
@@ -132,9 +135,9 @@ const DESIGNS = {
     heading: "text-lg font-bold tracking-tight",
     kpis: "grid grid-cols-12 gap-x-8 border-t-2 border-base-content bg-base-100 px-4",
     span: { ...SPAN, small: "col-span-12 @3xl:col-span-6" },
-    kpi: "stat grid-cols-[1fr_auto] items-center rounded-none border-x-0 border-t-0 border-b border-solid border-base-300 bg-base-100 px-0 py-2 max-lg:px-4",
+    kpi: "stat grid-cols-[1fr_auto] items-center rounded-box border-x-0 border-t-0 border-b border-solid border-base-300 bg-base-100 px-0 py-2 max-lg:px-4",
     kpiValue: "stat-value col-start-2 row-span-3 row-start-1 text-right text-4xl tabular-nums",
-    card: "card rounded-none border border-base-300 bg-base-100",
+    card: "card border border-base-300 bg-base-100",
     cardTitle: "card-title border-b border-base-300 pb-2 text-sm font-bold",
   },
   // The layout grid drawn: every part is a cell with a hairline around it, flush with its neighbours; the title cell is
@@ -142,7 +145,7 @@ const DESIGNS = {
   "visible-grid": {
     ...CLASSIC,
     root: "flex min-h-screen flex-col gap-px",
-    header: `flex flex-wrap items-center gap-x-2 pr-4 ${CELL}`,
+    header: `flex flex-wrap items-center gap-x-2 pr-4 [&>.fb-logo]:ml-4 max-lg:[&>.fb-logo]:my-2 ${CELL}`, // a theme logo keeps off the cell's edges
     title: "flex items-end self-stretch bg-primary px-4 py-5 text-2xl font-bold tracking-tight text-primary-content max-lg:-mr-4 max-lg:w-[calc(100%+1rem)] sm:px-6 lg:w-64 lg:shrink-0", // narrow: over the header's right padding, edge to edge
     meta: "min-w-0 flex-1 px-4 py-2 max-lg:px-0 max-lg:pl-4 sm:max-lg:pl-6",
     frame: "flex flex-1 flex-col gap-px lg:flex-row",
@@ -160,7 +163,7 @@ const DESIGNS = {
     kpis: "fb-columns grid grid-cols-12 gap-px",
     grid: "fb-columns grid grid-cols-12 gap-px",
     span: { ...SPAN, small: "col-span-12 @md:col-span-6 @5xl:col-span-3" },
-    kpi: `stat min-h-40 content-between border-0 p-4 ${CELL}`,
+    kpi: `stat min-h-40 content-between rounded-box border-0 p-4 ${CELL}`,
     kpiValue: "stat-value text-4xl tabular-nums tracking-tight",
     card: `card ${CELL}`,
     cardTitle: "card-title text-sm font-bold",
@@ -309,7 +312,7 @@ export function mount(root, page, actions) {
       const i = index++;
       const kpi = tile.type === "kpi";
       const box = el("div", `${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
-      const height = tile.size === "large" ? D.tall : D[tile.type === "table" ? "table" : "chart"];
+      const height = tile.size === "large" ? D.tall : (tile.size === "wide" && D.wide) || D[tile.type === "table" ? "table" : "chart"];
       const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : D.cardTitle, tile.title);
       title.id = `tile-${i}-title`;
       box.setAttribute("role", "group");
@@ -458,7 +461,9 @@ export function mount(root, page, actions) {
       }
       const reset = el("button", D.reset, "Reset");
       reset.onclick = () => actions.reset();
-      if (activeFilters) activeFilters.replaceChildren(active ? chips : el("p", "text-base-content/80", "None"));
+      // The date range is a filter too: the rail never says "None" over a narrowed period.
+      const dates = from ?? to ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null;
+      if (activeFilters) activeFilters.replaceChildren(...(active || dates ? [chips, dates].filter(Boolean) : [el("p", "text-base-content/80", "None")]));
       else bar.append(chips);
       bar.append(reset);
     },

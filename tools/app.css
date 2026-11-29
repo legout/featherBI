@@ -24,3 +24,123 @@
   default: true;
   --color-primary-content: oklch(100% 0 0);
 }
+
+/* The built-in designs' own colours, corners and font (spec 0006 §2); the shell sets data-design. In a layer after
+   DaisyUI's themes, so they replace the default theme; a `theme` is an unlayered <style> and replaces them in turn.
+   Fonts are system stacks: the page stays one file without an embedded font. */
+@layer design {
+  [data-design="market-desk"] {
+    --color-base-100: #fbf3ec;
+    --color-base-200: #f4e7dc;
+    --color-base-300: #d8c3b2;
+    --color-base-content: #1f2933;
+    --color-primary: #0b6b6f;
+    --color-primary-content: #ffffff;
+    --color-secondary: #5b4a3f;
+    --color-secondary-content: #fbf3ec;
+    --color-accent: #c2412d;
+    --color-accent-content: #ffffff;
+    --color-neutral: #1f2933;
+    --color-neutral-content: #f4e7dc;
+    --radius-box: 0;
+    --radius-field: 0;
+    --radius-selector: 0;
+    --depth: 0;
+    font-family: Charter, "Bitstream Charter", "Sitka Text", Cambria, serif;
+    font-variant-numeric: lining-nums;
+  }
+  [data-design="market-desk"][data-theme="night"] {
+    --color-base-100: #231e1a;
+    --color-base-200: #1b1714;
+    --color-base-300: #4a3f36;
+    --color-base-content: #efe3d8;
+    --color-primary: #5cc2c5;
+    --color-primary-content: #062b2c;
+    --color-secondary: #c9b5a5;
+    --color-secondary-content: #1b1714;
+    --color-accent: #f08a72;
+    --color-accent-content: #2b0d06;
+    --color-neutral: #efe3d8;
+    --color-neutral-content: #1b1714;
+  }
+  [data-design="timetable-board"] {
+    --color-base-100: #ffffff;
+    --color-base-200: #f7f7f2;
+    --color-base-300: #d8dbd6;
+    --color-base-content: #18191b;
+    --color-primary: #176b87;
+    --color-primary-content: #ffffff;
+    --color-secondary: #4a4d52;
+    --color-secondary-content: #ffffff;
+    --color-accent: #d52b1e;
+    --color-accent-content: #ffffff;
+    --color-neutral: #18191b;
+    --color-neutral-content: #f7f7f2;
+    --radius-box: 0;
+    --radius-field: 0.125rem;
+    --radius-selector: 0.125rem;
+    --depth: 0;
+    font-family: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif;
+  }
+  [data-design="timetable-board"][data-theme="night"] {
+    --color-base-100: #1b1c1e;
+    --color-base-200: #121314;
+    --color-base-300: #3a3d41;
+    --color-base-content: #f1f1ec;
+    --color-primary: #6fc3de;
+    --color-primary-content: #06222c;
+    --color-secondary: #b9bcc1;
+    --color-secondary-content: #121314;
+    --color-accent: #ff6b5e;
+    --color-accent-content: #2d0703;
+    --color-neutral: #f1f1ec;
+    --color-neutral-content: #121314;
+  }
+  [data-design="visible-grid"] {
+    --color-base-100: #ffffff;
+    --color-base-200: #e8edf5;
+    --color-base-300: #b4bfd0;
+    --color-base-content: #111111;
+    --color-primary: #1f5eff;
+    --color-primary-content: #ffffff;
+    --color-secondary: #3d4656;
+    --color-secondary-content: #ffffff;
+    --color-accent: #0a8f6c;
+    --color-accent-content: #ffffff;
+    --color-neutral: #111111;
+    --color-neutral-content: #ffffff;
+    --radius-box: 0;
+    --radius-field: 0;
+    --radius-selector: 0;
+    --depth: 0;
+    font-family: Bahnschrift, "DIN Alternate", "Avenir Next Condensed", "Roboto Condensed", "Nimbus Sans Narrow", "Liberation Sans Narrow", sans-serif;
+  }
+  /* The 12 columns of the tile grid, drawn where no tile covers them: one line in each 1px gap. */
+  [data-design="visible-grid"] .fb-columns {
+    background: linear-gradient(to right, transparent calc(100% - 1px), var(--color-base-300) 0) 0 0 / calc((100% + 1px) / 12) 100%;
+  }
+  [data-design="visible-grid"][data-theme="night"] {
+    --color-base-100: #14171c;
+    --color-base-200: #0b0d10;
+    --color-base-300: #3b4350;
+    --color-base-content: #f2f4f8;
+    --color-primary: #8fb0ff;
+    --color-primary-content: #0a1230;
+    --color-secondary: #b7c0cf;
+    --color-secondary-content: #0b0d10;
+    --color-accent: #4fd3ad;
+    --color-accent-content: #04261c;
+    --color-neutral: #f2f4f8;
+    --color-neutral-content: #0b0d10;
+  }
+}
+
+/* The grids of AG Grid stand on the design's surface with the design's corners. Unlayered: the grid's own stylesheet is. */
+[data-design] :is(.ag-theme-quartz, .ag-theme-quartz-dark) {
+  --ag-background-color: var(--color-base-100);
+  --ag-header-background-color: var(--color-base-100);
+  --ag-foreground-color: var(--color-base-content);
+  --ag-border-color: var(--color-base-300);
+  --ag-wrapper-border-radius: var(--radius-box);
+  --ag-font-family: inherit;
+}

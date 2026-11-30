@@ -64,6 +64,11 @@ export function validate(config, snapshots) {
   check(config, JSON.parse(fs.readFileSync(asset("schema/dashboard.schema.json"), "utf8")), "config", errors);
   if (Object.hasOwn(config.dims ?? {}, "date")) errors.push("dims: `date` is reserved for the date range in the URL hash; name the dimension differently");
   if (Object.hasOwn(config.dims ?? {}, "tab")) errors.push("dims: `tab` is reserved for the open tab in the URL hash; name the dimension differently");
+  // Spec 0008 §1: a range filter shares the URL hash's names with the dimensions, the date range and the open tab.
+  for (const name of Object.keys(config.ranges ?? {})) {
+    if (Object.hasOwn(config.dims ?? {}, name)) errors.push(`ranges: \`${name}\` is also a dimension; name the range filter differently`);
+    if (name === "date" || name === "tab") errors.push(`ranges: \`${name}\` is reserved for the ${name === "date" ? "date range" : "open tab"} in the URL hash; name the range filter differently`);
+  }
   // Spec 0005 §5: the tiles are one list or grouped in sections; `layout` says how the sections are shown.
   if ((config.tiles === undefined) === (config.sections === undefined)) errors.push(config.tiles === undefined ? "give `tiles` or `sections`" : "give either `tiles` or `sections`, not both");
   if (config.layout !== undefined && config.sections === undefined) errors.push("`layout` is only allowed with `sections`");
@@ -121,10 +126,19 @@ export function validate(config, snapshots) {
     const columns = {};
     for (const { table_name: t, column_name: c } of must(q("SELECT table_name, column_name FROM information_schema.columns ORDER BY ordinal_position", { sandbox: false }))) (columns[t] ??= []).push(c);
 
+    // Spec 0008 §1: a range filter's column is in at least one source, and numeric wherever it is.
+    const types = {};
+    for (const { table_name: t, column_name: c, data_type: type } of must(q("SELECT table_name, column_name, data_type FROM information_schema.columns", { sandbox: false }))) (types[t] ??= {})[c] = type;
+    for (const [name, spec] of Object.entries(config.ranges ?? {})) {
+      const found = Object.keys(columns).map(t => [t, spec.cols?.[t] ?? spec.col]).filter(([t, c]) => columns[t].includes(c));
+      if (!found.length) throw new Error(`ranges: \`${name}\`: column ${[...new Set([spec.col, ...Object.values(spec.cols ?? {})].filter(c => c !== undefined))].map(c => `"${c}"`).join(", ")} is not in any source`);
+      for (const [t, c] of found) if (!/^(U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL)\b/.test(types[t][c])) throw new Error(`ranges: \`${name}\`: column "${c}" of source "${t}" is ${types[t][c]}, not numeric; a range filter needs a number column`);
+    }
+
     // Select options and the default date range, computed once; the first option of each dimension is the sample value.
     const model = buildModel(config, columns, sql => must(q(sql)));
     const noop = { dims: {}, from: null, to: null };
-    const sample = { dims: Object.fromEntries(Object.entries(model.options).filter(([, v]) => v.length).map(([k, v]) => [k, [v[0]]])), ...model.range };
+    const sample = { dims: Object.fromEntries(Object.entries(model.options).filter(([, v]) => v.length).map(([k, v]) => [k, [v[0]]])), ...model.range, ranges: model.limits };
 
     tiles.forEach(([tile, name]) => {
       const fail = msg => { throw new Error(`${name}: ${msg}`); };
@@ -159,7 +173,7 @@ export function validate(config, snapshots) {
         for (const mode of ["noop", "sample"]) {
           let x;
           try {
-            x = expand(sql, mode === "noop" ? noop : sample, model.dims, model.date, columns, tile.exclude);
+            x = expand(sql, mode === "noop" ? noop : sample, model.dims, model.date, columns, tile.exclude, model.ranges);
           } catch (e) {
             fail(e.message);
           }

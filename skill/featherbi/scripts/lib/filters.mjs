@@ -13,10 +13,18 @@ export const inOptionOrder = (values, options = []) => {
 // A dimension's set in a `dims` state object: its own entry only, as a dimension may be named `constructor`.
 export const selected = (dims, name) => (dims && Object.hasOwn(dims, name) ? dims[name] : []);
 
-// Pure: (sql, state, dims, date, tableColumns, exclude) -> {sql, params}. state = {dims: {name: [value, …]}, from, to}:
+// A range filter's endpoints (spec 0008 §1): each null (open) or a finite number, the minimum not above the maximum.
+const endpoint = v => v === null || (typeof v === "number" && Number.isFinite(v));
+export const isRange = (min, max) => endpoint(min) && endpoint(max) && (min === null || max === null || min <= max);
+// A range's {min, max} in a `ranges` state object: its own entry only; no entry is open at both ends.
+export const rangeOf = (ranges, name) => (ranges && Object.hasOwn(ranges, name) ? ranges[name] : { min: null, max: null });
+
+// Pure: (sql, state, dims, date, tableColumns, exclude, ranges) -> {sql, params}. state = {dims: {name: [value, …]}, from, to}:
 // a dimension holds a set of values, and an empty or missing set is All (spec 0007 §1).
 // Every value is a numbered parameter ($1, $2, ...) in text order: one value is `col = $n`, several are `col IN ($n, $m, …)`.
-export function expand(sql, state, dims, date, tableColumns, exclude = []) {
+// state.ranges = {name: {min, max}} (spec 0008 §1): both endpoints are `col BETWEEN $n AND $m`, a minimum alone is
+// `col >= $n`, a maximum alone `col <= $n`; `exclude` drops a range by its name, as it drops a dimension.
+export function expand(sql, state, dims, date, tableColumns, exclude = [], ranges = {}) {
   const params = [];
   const bind = v => `$${params.push(v)}`;
   const out = sql.replace(PLACEHOLDER, (_, table, alias) => {
@@ -35,6 +43,12 @@ export function expand(sql, state, dims, date, tableColumns, exclude = []) {
     }
     if (date && state.from && state.to && has(colOf(date, table))) {
       preds.push(`CAST(${q}${ident(colOf(date, table))} AS DATE) BETWEEN CAST(${bind(state.from)} AS DATE) AND CAST(${bind(state.to)} AS DATE)`);
+    }
+    for (const [name, spec] of Object.entries(ranges ?? {})) {
+      const { min, max } = rangeOf(state.ranges, name);
+      if ((min == null && max == null) || exclude.includes(name) || !has(colOf(spec, table))) continue;
+      const col = `${q}${ident(colOf(spec, table))}`;
+      preds.push(min != null && max != null ? `${col} BETWEEN ${bind(min)} AND ${bind(max)}` : min != null ? `${col} >= ${bind(min)}` : `${col} <= ${bind(max)}`);
     }
     return preds.length ? preds.join(" AND ") : "TRUE";
   });
@@ -72,7 +86,16 @@ export function buildModel(config, tableColumns, query) {
     const [row] = query(`SELECT min(${d})::VARCHAR AS min, max(${d})::VARCHAR AS max, (min(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS first, (max(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS last FROM ${ident(t)}`);
     if (row.min) bounds.push(row);
   }
-  const model = { dims: config.dims ?? {}, date: config.date ?? null, tableColumns, options, range: defaultRange(config.date, bounds), ...(config.layout === "tabs" && { tabs: config.sections.length }) };
+  // Each range filter's smallest and largest finite value over its tables, for its inputs' bounds (spec 0008 §1); null
+  // without a value. shortcut: read as doubles, so a bound beyond 2^53 is rounded; upgrade when a range needs exact BIGINT.
+  const limits = {};
+  for (const [name, spec] of Object.entries(config.ranges ?? {})) {
+    const parts = Object.keys(tableColumns).filter(t => tableColumns[t].includes(colOf(spec, t))).map(t => `SELECT CAST(${ident(colOf(spec, t))} AS DOUBLE) AS v FROM ${ident(t)}`);
+    const [row] = parts.length ? query(`SELECT min(v) AS min, max(v) AS max FROM (${parts.join(" UNION ALL ")}) WHERE isfinite(v)`) : [];
+    limits[name] = { min: row?.min ?? null, max: row?.max ?? null };
+  }
+  // `ranges` and `limits` only with range filters: a config without them embeds the model it always did.
+  const model = { dims: config.dims ?? {}, date: config.date ?? null, tableColumns, options, range: defaultRange(config.date, bounds), ...(config.layout === "tabs" && { tabs: config.sections.length }), ...(config.ranges && { ranges: config.ranges, limits }) };
   // The first and last real date of all dated tables, for the header line (spec 0005 §4). Not enumerable: the model is
   // embedded in the page as written, and the header line gets its dates from the template.
   const real = bounds.filter(b => b.first);
@@ -81,9 +104,14 @@ export function buildModel(config, tableColumns, query) {
 
 // URL hash (spec 0001 §Filters, spec 0007 §6): `#<dim>=<value>&…&date=<from>..<to>`, dims in config order, one part per selected
 // value in option order, date only when it differs from the default.
+// A range filter follows the dimensions as `<range>=<min>..<max>`, an open endpoint empty: `temperature=10..` (spec 0008 §5).
 // A page with tabs (`model.tabs`, their number) adds the open tab as `tab=<n>`, 1-based, when it is not the first (spec 0005 §5).
 export function serializeHash(state, model) {
   const parts = Object.keys(model.dims).flatMap(n => inOptionOrder(selected(state.dims, n), model.options[n]).map(v => `${encodeURIComponent(n)}=${encodeURIComponent(v)}`));
+  for (const name of Object.keys(model.ranges ?? {})) {
+    const { min, max } = rangeOf(state.ranges, name);
+    if (min != null || max != null) parts.push(`${encodeURIComponent(name)}=${min ?? ""}..${max ?? ""}`);
+  }
   if (model.date && (state.from !== model.range.from || state.to !== model.range.to)) parts.push(`date=${state.from}..${state.to}`);
   if (model.tabs && state.tab > 1) parts.push(`tab=${state.tab}`);
   return parts.length ? `#${parts.join("&")}` : "";
@@ -95,12 +123,17 @@ const isoDate = s => {
   return Number.isFinite(time) && new Date(time).toISOString().startsWith(s);
 };
 
+// A range endpoint in the hash: empty (open), or a plain decimal number as the state writes it (`10`, `-2.5`, `1e+21`).
+const NUMBER = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
+const endpointOf = text => (text === "" ? null : NUMBER.test(text) ? Number(text) : NaN);
+
 // The hash is untrusted: a dimension must be declared and its value one of the embedded options; date needs two valid ISO dates, from <= to;
-// tab needs the plain digits of one of the page's tab numbers.
+// tab needs the plain digits of one of the page's tab numbers; a range must be declared and have at least one endpoint, every
+// endpoint a finite number, min <= max.
 // Every part is checked on its own and ignored when it fails; a dimension's parts add up to its set, a repeated value counts once.
 // Returns the full state (defaults where the hash says nothing).
 export function parseHash(hash, model) {
-  const out = { dims: {}, ...model.range };
+  const out = { dims: {}, ...model.range, ...(model.ranges && { ranges: {} }) };
   // Per dimension named in the hash: its options by their text (the first of two that print alike) and the ones chosen.
   // One lookup per part and one pass over the options at the end, so a link with every option selected stays linear.
   const seen = new Map();
@@ -122,6 +155,9 @@ export function parseHash(hash, model) {
         }
         const { byText, chosen } = seen.get(name);
         if (byText.has(value)) chosen.push(byText.get(value));
+      } else if (model.ranges && Object.hasOwn(model.ranges, name)) {
+        const [min, max, ...rest] = value.split("..").map(endpointOf);
+        if (max !== undefined && !rest.length && (min !== null || max !== null) && isRange(min, max)) out.ranges[name] = { min, max };
       }
     } catch {} // malformed %-encoding: this part is ignored
   }

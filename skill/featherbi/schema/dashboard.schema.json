@@ -21,6 +21,15 @@
         "properties": { "col": { "type": "string" }, "cols": { "type": "object", "additionalProperties": { "type": "string" } } }
       }
     },
+    "ranges": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": { "col": { "type": "string" }, "cols": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" } } }
+      }
+    },
     "date": {
       "type": "object",
       "required": ["col"],

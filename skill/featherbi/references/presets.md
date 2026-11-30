@@ -42,7 +42,7 @@ All tile SQL runs in the browser over the snapshot tables. Put `{{filters:<table
 
 Rows are drawn in the order the SQL returns them, so add an `ORDER BY`.
 
-**Dates on a category axis.** The click key column of a preset (`x`, `name`, ...) is its category. A `DATE` there is shown as `2025-01-05` and a `TIMESTAMP` as `2025-01-05 14:30:00` (UTC), one category per distinct value, so `SELECT order_date AS x, SUM(revenue) AS y ... GROUP BY 1 ORDER BY 1` works as written, and a click sets a dimension on that column to the same value as its select. Use `strftime` only to change the grain or the label: `strftime(order_date, '%Y-%m') AS x` for one point per month, `strftime(ts, '%Y-%m-%d %H:00') AS x` per hour. Raw timestamps give one category per distinct instant, so aggregate them first. The axis has no gaps for missing days: it shows the categories the SQL returns.
+**Dates on a category axis.** The click key column of a preset (`x`, `name`, ...) is its category. A `DATE` there is shown as `2025-01-05` and a `TIMESTAMP` as `2025-01-05 14:30:00` (UTC; a fraction of the second is kept, as in `14:30:00.25`), one category per distinct value, so `SELECT order_date AS x, SUM(revenue) AS y ... GROUP BY 1 ORDER BY 1` works as written, and a click sets a dimension on that column to the same value as its select. Use `strftime` only to change the grain or the label: `strftime(order_date, '%Y-%m') AS x` for one point per month, `strftime(ts, '%Y-%m-%d %H:00') AS x` per hour. Raw timestamps give one category per distinct instant, so aggregate them first. The axis has no gaps for missing days: it shows the categories the SQL returns.
 
 ### The 21 presets
 

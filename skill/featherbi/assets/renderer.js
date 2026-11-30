@@ -263,9 +263,17 @@ const restyle = (base, over, skip = DATA_KEYS) => {
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
 function chartOption(tile, preset, rows) {
   // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
-  // would read as an index, so it becomes text: `2025-01-05` or `2025-01-05 14:30:00` (UTC), the form of the filter options.
-  const text = Object.fromEntries([...rows.dates.map(c => [c, 10]), ...rows.stamps.map(c => [c, 19])].filter(([c]) => preset.click.includes(c)));
-  if (Object.keys(text).length) rows = rows.map(r => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, n]) => [c, new Date(r[c]).toISOString().slice(0, n).replace("T", " ")])) }));
+  // would read as an index, so it becomes text in the form of the filter options (DuckDB's VARCHAR cast): `2025-01-05`, or
+  // `2025-01-05 14:30:00` (UTC) with the fraction of the second it has, down to microseconds, so every instant stays its own category.
+  // shortcut: a TIMESTAMP_NS loses its last three digits and a TIMESTAMP WITH TIME ZONE has no `+00` suffix, so a click on
+  // one may not match its select option; upgrade when a dashboard clicks on such a column.
+  const day = ms => new Date(ms).toISOString().slice(0, 10);
+  const instant = ms => {
+    const micros = Math.round((ms - Math.floor(ms / 1000) * 1000) * 1000); // within the second, exact for a double
+    return `${new Date(ms).toISOString().slice(0, 19).replace("T", " ")}${micros ? `.${String(micros).padStart(6, "0").replace(/0+$/, "")}` : ""}`;
+  };
+  const text = [...rows.dates.map(c => [c, day]), ...rows.stamps.map(c => [c, instant])].filter(([c]) => preset.click.includes(c));
+  if (text.length) rows = rows.map(r => ({ ...r, ...Object.fromEntries(text.filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r[c])])) }));
   const format = formatter(tile.format);
   // A preset's `with.<column>` part joins its option only when the rows have that optional column (candlestick volume).
   const template = Object.entries(preset.with ?? {}).reduce((o, [column, part]) => (rows[0][column] === undefined ? o : restyle(o, part, [])), preset.option);

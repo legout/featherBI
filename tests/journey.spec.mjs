@@ -337,7 +337,7 @@ test("SQL table: a click on a DATE row sets the day it shows; BIGINT identifiers
     const largest = await page.context().newPage();
     await largest.goto(page.url());
     await amount(largest, "200");
-    await expect(select(largest)).toHaveValue("9007199254740996");
+    await expect(select(largest)).toHaveText("9007199254740996");
   });
 });
 

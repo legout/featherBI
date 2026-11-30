@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { setFilter } from "./filter-control.mjs";
+import { filterButton, setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -100,7 +100,7 @@ test("tabs: only the open tab queries; a filter applies in the tab opened next; 
   const freshErrors = watch(fresh);
   await fresh.goto(page.url());
   await expect(fresh.getByRole("tab", { name: "Detail" })).toHaveAttribute("aria-selected", "true");
-  await expect(region(fresh)).toHaveValue("EU");
+  await expect(filterButton(fresh, "region")).toHaveText("EU");
   await expect(kpi(fresh, "Orders")).toHaveText("6");
   await rows(fresh, ["Online", "360.00"], ["Retail", "490.00"]);
   expect(await queried(fresh)).not.toContain(TAB_1);
@@ -122,7 +122,7 @@ test("tabs: only the open tab queries; a filter applies in the tab opened next; 
   expect(await queried(slow)).not.toContain(TAB_1); // the engine has not answered anything yet
   await slow.evaluate(() => window.__release());
   await expect(kpi(slow, "Revenue")).toHaveText("$1,410.50"); // README: US
-  await expect(region(slow)).toHaveValue("US");
+  await expect(filterButton(slow, "region")).toHaveText("US");
   expect(slow.url()).toMatch(/#region=US$/);
 
   // A tab closed while its queries are still running starts no further query: US → Online queues a second pass of

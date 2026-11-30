@@ -1,10 +1,11 @@
-// Spec 0005 r3 acceptance 9: an independent shell, exercised through its controls and real charts.
+// Spec 0005 r3 acceptance 9 and spec 0007 acceptance 9 (contract v2): an independent shell, exercised through its controls and real charts.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { filterButton } from './filter-control.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = path.join(root, 'skill/featherbi/scripts/featherbi.mjs');
@@ -12,7 +13,7 @@ const config = path.join(root, 'fixtures/hand/acceptance.yaml');
 const fixture = path.join(root, 'tests/fixtures/plain-shell.js');
 const tile = (page, name) => page.getByRole('group', { name, exact: true });
 
-async function clickEU(page) {
+async function clickBar(page, region, modifier) {
   const chart = tile(page, 'Revenue vs target by region');
   await expect(chart).not.toHaveAttribute('aria-busy', 'true');
   const img = chart.getByRole('img');
@@ -23,15 +24,18 @@ async function clickEU(page) {
     return false;
   }))).toBe(true);
   await img.scrollIntoViewIfNeeded();
-  const point = await img.evaluate(async node => {
+  const point = await img.evaluate(async (node, region) => {
     const { charts } = JSON.parse(document.getElementById('dashboard').textContent);
     const echarts = await import(charts.url);
     const box = node.getBoundingClientRect();
-    const [x, y] = echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, ['EU', 400]);
+    const [x, y] = echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, [region, 400]);
     return { x: box.x + x - 20, y: box.y + y };
-  });
+  }, region);
+  if (modifier) await page.keyboard.down(modifier);
   await page.mouse.click(point.x, point.y);
+  if (modifier) await page.keyboard.up(modifier);
 }
+const clickEU = page => clickBar(page, 'EU');
 
 for (const offline of [false, true]) {
   test(`alternate shell: hand journey${offline ? ' offline' : ''}`, async ({ page }) => {
@@ -69,6 +73,30 @@ for (const offline of [false, true]) {
       await page.getByRole('button', { name: 'Close', exact: true }).click();
       await page.getByRole('button', { name: 'Reset', exact: true }).click();
       await revenue('$2,260.50');
+      // Spec 0007 acceptance 9: examples 1 and 2 through this shell's own controls (a multiple select, one chip per value).
+      const region = page.getByRole('listbox', { name: 'region' });
+      const chips = page.getByLabel('Active filters').getByRole('button');
+      await region.selectOption([{ index: 0 }, { index: 1 }]); // EU and US
+      await revenue('$2,260.50');
+      await expect(region).toHaveValues(['1', '2']); // the plain shell's option indexes
+      await expect(chips).toHaveText(['region: EU ×', 'region: US ×']);
+      expect(new URL(page.url()).hash).toBe('#region=EU&region=US');
+      await page.getByRole('button', { name: 'Remove region: US' }).click();
+      await revenue('$850.00');
+      await expect(region).toHaveValues(['1']);
+      await page.getByRole('button', { name: 'Remove region: EU' }).click();
+      await revenue('$2,260.50');
+      await clickBar(page, 'EU');
+      await revenue('$850.00');
+      await clickBar(page, 'US', 'Control');
+      await revenue('$2,260.50');
+      await expect(chips).toHaveText(['region: EU ×', 'region: US ×']);
+      await clickBar(page, 'EU', 'Control');
+      await revenue('$1,410.50');
+      await expect(chips).toHaveText(['region: US ×']);
+      await clickBar(page, 'US');
+      await revenue('$2,260.50');
+      await expect(chips).toHaveCount(0);
       expect(requests).toEqual([]);
       expect(errors).toEqual([]);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -77,8 +105,9 @@ for (const offline of [false, true]) {
 
 for (const [name, contents] of [
   ['missing', null],
-  ['no declaration', '// not a manifest\nexport const manifest = { shell: 1 };\nexport function mount() {}\n'],
-  ['wrong version', 'export const manifest = { shell: 2 };\n'],
+  ['no declaration', '// not a manifest\nexport const manifest = { shell: 2 };\nexport function mount() {}\n'],
+  ['wrong version', 'export const manifest = { shell: 3 };\n'],
+  ['version 1', fs.readFileSync(fixture, 'utf8').replace('{ shell: 2 }', '{ shell: 1 }')], // spec 0007 §7: v1 is no longer built
 ]) {
   test(`rejects ${name} shell without creating or replacing output`, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bad-shell-'));
@@ -90,7 +119,7 @@ for (const [name, contents] of [
         const result = spawnSync(process.execPath, [cli, 'build', config, '--shell', shell, '--out', out], { cwd: root, encoding: 'utf8' });
         expect(result.status).not.toBe(0);
         expect(result.stderr + result.stdout).toContain(shell);
-        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 1 };');
+        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 2 };');
         if (existing) expect(fs.readFileSync(out, 'utf8')).toBe('keep this file');
         else expect(fs.existsSync(out)).toBe(false);
       }
@@ -118,14 +147,14 @@ test('a navigation while the shell module loads wins over the hash read before i
   const url = variant(dir, source => source.replace('\n', '\nlocation.hash = "#region=US";\nawait new Promise(resolve => addEventListener("hashchange", () => setTimeout(resolve, 50), { once: true }));\n'));
   await page.goto(url);
   await expect(tile(page, 'Revenue').getByText('$1,410.50', { exact: true })).toBeVisible(); // US hand total
-  await expect(page.getByRole('combobox', { name: 'region' })).toHaveValue('2'); // the plain shell's option index of US
+  await expect(page.getByRole('listbox', { name: 'region' })).toHaveValues(['2']); // the plain shell's option index of US
   expect(new URL(page.url()).hash).toBe('#region=US');
 }));
 
 test('a sparse tile handle array stops the page with the contract diagnostic on the root', async ({ page }) => scratch(async dir => {
   const url = variant(dir, source => source.replace('    tiles, exploreHost,', '    tiles: Object.assign(new Array(tiles.length), { 0: tiles[0] }), exploreHost,'));
   await page.goto(url);
-  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v1 \(tile 2 \(echarts\)/);
+  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v2 \(tile 2 \(echarts\)/);
 }));
 
 test('a nonexistent day from a date control changes nothing', async ({ page }) => scratch(async dir => {
@@ -161,12 +190,16 @@ tiles:
   execFileSync(process.execPath, [cli, 'build', yaml, '--out', html], { cwd: root, stdio: 'pipe' });
   await page.goto(pathToFileURL(html).href);
   await revenueIs(page, '3');
-  const region = page.getByRole('combobox', { name: 'region' });
-  await region.selectOption({ index: 1 }); // the "" option, after All
+  const region = filterButton(page, 'region');
+  await expect(region).toHaveText('All');
+  await region.click();
+  const options = page.getByRole('listbox', { name: 'region', exact: true }).getByRole('option');
+  await expect(options).toHaveText(['(empty)', 'EU']);
+  await options.first().click(); // the "" option
   await revenueIs(page, '1');
   expect(new URL(page.url()).hash).toBe('#region=');
   await page.reload();
   await revenueIs(page, '1');
-  expect(await region.evaluate(select => select.selectedIndex)).toBe(1);
-  await expect(page.getByRole('button', { name: 'Clear region' })).toBeVisible();
+  await expect(region).toHaveText('(empty)');
+  await expect(page.getByRole('button', { name: 'Remove region: (empty)' })).toBeVisible();
 }));

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { filterButton, setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -34,7 +35,6 @@ function watch(page) {
 }
 const tile = (page, title) => page.getByRole("group", { name: new RegExp(`^${title}( ·|$)`) }); // a table title also carries its row count
 const kpi = (page, title) => tile(page, title).locator(".stat-value");
-const region = page => page.getByRole("combobox", { name: /^region/ });
 const rows = async (page, ...expected) => {
   const table = tile(page, "Revenue by channel");
   for (const [i, row] of expected.entries()) await expect(table.locator(`[role="row"][aria-rowindex="${i + 2}"]`).getByRole("gridcell")).toHaveText(row);
@@ -82,7 +82,7 @@ test("tabs: only the open tab queries; a filter applies in the tab opened next; 
   expect(await queried(page)).not.toMatch(TAB_2);
 
   // EU in the filter bar, then tab 2: it shows EU values, and it has not queried before it opened.
-  await region(page).selectOption("EU");
+  await setFilter(page, "region", "EU");
   await expect(kpi(page, "Revenue")).toHaveText("$850.00");
   expect(page.url()).toMatch(/#region=EU$/);
   expect(await queried(page)).not.toMatch(TAB_2);
@@ -100,7 +100,7 @@ test("tabs: only the open tab queries; a filter applies in the tab opened next; 
   const freshErrors = watch(fresh);
   await fresh.goto(page.url());
   await expect(fresh.getByRole("tab", { name: "Detail" })).toHaveAttribute("aria-selected", "true");
-  await expect(region(fresh)).toHaveValue("EU");
+  await expect(filterButton(fresh, "region")).toHaveText("EU");
   await expect(kpi(fresh, "Orders")).toHaveText("6");
   await rows(fresh, ["Online", "360.00"], ["Retail", "490.00"]);
   expect(await queried(fresh)).not.toContain(TAB_1);
@@ -122,7 +122,7 @@ test("tabs: only the open tab queries; a filter applies in the tab opened next; 
   expect(await queried(slow)).not.toContain(TAB_1); // the engine has not answered anything yet
   await slow.evaluate(() => window.__release());
   await expect(kpi(slow, "Revenue")).toHaveText("$1,410.50"); // README: US
-  await expect(region(slow)).toHaveValue("US");
+  await expect(filterButton(slow, "region")).toHaveText("US");
   expect(slow.url()).toMatch(/#region=US$/);
 
   // A tab closed while its queries are still running starts no further query: US → Online queues a second pass of
@@ -130,8 +130,8 @@ test("tabs: only the open tab queries; a filter applies in the tab opened next; 
   const passes = async () => (await queried(slow)).split(TAB_1).length - 1;
   const before = await passes();
   await slow.evaluate(() => (window.__hold = "tiles"));
-  await region(slow).selectOption("EU");
-  await slow.getByRole("combobox", { name: /^channel/ }).selectOption("Online");
+  await setFilter(slow, "region", "EU");
+  await setFilter(slow, "channel", "Online");
   await slowTab("Detail").click();
   expect(await passes()).toBe(before + 1); // the EU pass, held; the Online pass waits behind it
   await slow.evaluate(() => window.__release());
@@ -148,9 +148,9 @@ test("tabs: only the open tab queries; a filter applies in the tab opened next; 
   // A query of a tab that has closed since fails: its error is not shown over the open tab. "Overview" queries for US and
   // that query fails; before it answers, "Detail" opens and EU is selected there.
   await slow.evaluate(() => Object.assign(window, { __hold: "tiles", __break: "SUM(revenue) AS value" }));
-  await region(slow).selectOption("US");
+  await setFilter(slow, "region", "US");
   await slowTab("Detail").click();
-  await region(slow).selectOption("EU");
+  await setFilter(slow, "region", "EU");
   await slow.evaluate(() => window.__release());
   await expect(kpi(slow, "Orders")).toHaveText("3"); // README: EU Online, 3 rows
   expect(slow.url()).toMatch(/#region=EU&channel=Online&tab=2$/);
@@ -209,7 +209,7 @@ test("stack: both section titles and all tiles are shown; the values equal the t
   await expect(kpi(section("Detail"), "Orders")).toHaveText("12");
   await rows(page, ["Online", "1,020.00"], ["Retail", "1,240.50"]);
 
-  await region(page).selectOption("EU");
+  await setFilter(page, "region", "EU");
   await expect(kpi(page, "Revenue")).toHaveText("$850.00");
   await expect(kpi(page, "Orders")).toHaveText("6");
   await rows(page, ["Online", "360.00"], ["Retail", "490.00"]);

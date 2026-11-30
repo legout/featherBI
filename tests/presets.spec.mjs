@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { filterButton, filterOptions } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // Spec 0001 §Tile types: the 17 presets of v1; spec 0004 §Four new presets.
@@ -230,8 +231,8 @@ test("a raw DATE x is a category: line and bar draw their points, labelled as IS
   await clickChart(page, line, ["2025-01-15", 150]);
   await revenue(page, "$150.00");
   await expect(page.getByLabel("Active filters")).toContainText("day: 2025-01-15");
-  // The select and the hash hold the same value as after a pick in the select.
-  await expect(page.getByRole("combobox", { name: "day" }).locator("option:checked")).toHaveText("2025-01-15");
+  // The control and the hash hold the same value as after a pick in the select.
+  await expect(filterButton(page, "day")).toHaveText("2025-01-15");
   expect(new URL(page.url()).hash).toBe("#day=2025-01-15");
   await clickChart(page, line, ["2025-01-15", 150]);
   await revenue(page, "$2,260.50");
@@ -253,7 +254,7 @@ test("a TIMESTAMP x keeps one category per instant, also within one second, and 
   const instants = ["2025-01-05 12:00:00.1", "2025-01-05 12:00:00.9", "2025-01-05 12:00:01", "2025-01-05 12:00:01.123456"];
   const amount = text => expect(tile(page, "Amount").getByText(text, { exact: true })).toBeVisible();
   await amount("100");
-  await expect(page.getByRole("combobox", { name: "instant" }).locator("option")).toHaveText(["All", ...instants]);
+  await expect(filterOptions(page, "instant")).toHaveText(instants);
   const label = await tile(page, title).getByRole("img").getAttribute("aria-label");
   for (const [i, instant] of instants.entries()) expect(label, instant).toContain(`the data for ${instant} is ${i}, ${10 * (i + 1)}`);
   // Four bars at four places, left to right.
@@ -265,7 +266,7 @@ test("a TIMESTAMP x keeps one category per instant, also within one second, and 
   await clickChart(page, title, ["2025-01-05 12:00:00.9", 10]);
   await amount("20");
   await expect(page.getByLabel("Active filters")).toContainText("instant: 2025-01-05 12:00:00.9");
-  await expect(page.getByRole("combobox", { name: "instant" }).locator("option:checked")).toHaveText("2025-01-05 12:00:00.9");
+  await expect(filterButton(page, "instant")).toHaveText("2025-01-05 12:00:00.9");
   expect(decodeURIComponent(new URL(page.url()).hash)).toBe("#instant=2025-01-05 12:00:00.9");
   await clickChart(page, title, ["2025-01-05 12:00:00.9", 10]);
   await amount("100");
@@ -281,20 +282,20 @@ test("a TIMESTAMP x keeps one category per instant, also within one second, and 
   const chips = page.getByLabel("Active filters");
   await precise("7");
   const nanos = ["2025-01-05 12:00:00.123456001", "2025-01-05 12:00:00.123456002", "2025-07-05 12:00:00"];
-  await expect(page.getByRole("combobox", { name: "ns", exact: true }).locator("option")).toHaveText(["All", ...nanos]);
+  await expect(filterOptions(page, "ns")).toHaveText(nanos);
   const byNano = await tile(page, "Amount by nanosecond").getByRole("img").getAttribute("aria-label");
   for (const [i, nano] of nanos.entries()) expect(byNano, nano).toContain(`the data for ${nano} is ${i}, ${[1, 2, 4][i]}`);
   await clickChart(page, "Amount by nanosecond", [nanos[1], 1]);
   await precise("2");
   await expect(chips).toContainText(`ns: ${nanos[1]}`);
-  await expect(page.getByRole("combobox", { name: "ns", exact: true }).locator("option:checked")).toHaveText(nanos[1]);
+  await expect(filterButton(page, "ns")).toHaveText(nanos[1]);
   await clickChart(page, "Amount by nanosecond", [nanos[1], 1]);
   await precise("7");
   await expect(chips).toBeEmpty();
 
   // TIMESTAMP WITH TIME ZONE: the chart shows UTC (+00); the options were written in Berlin (12:00 UTC is 13:00+01 in
   // January, 14:00+02 in July). A click sets the option of the same instant: 1 + 2 = 3 in January, 4 in July.
-  await expect(page.getByRole("combobox", { name: "zoned" }).locator("option")).toHaveText(["All", "2025-01-05 13:00:00.5+01", "2025-07-05 14:00:00+02"]);
+  await expect(filterOptions(page, "zoned")).toHaveText(["2025-01-05 13:00:00.5+01", "2025-07-05 14:00:00+02"]);
   const byZone = await tile(page, "Amount by zoned instant").getByRole("img").getAttribute("aria-label");
   expect(byZone).toContain("the data for 2025-01-05 12:00:00.5+00 is 0, 3");
   expect(byZone).toContain("the data for 2025-07-05 12:00:00+00 is 1, 4");
@@ -306,7 +307,7 @@ test("a TIMESTAMP x keeps one category per instant, also within one second, and 
     await clickChart(page, "Amount by zoned instant", [utc, 2]);
     await precise(sum);
     await expect(chips).toContainText(`zoned: ${option}`);
-    await expect(page.getByRole("combobox", { name: "zoned" }).locator("option:checked")).toHaveText(option);
+    await expect(filterButton(page, "zoned")).toHaveText(option);
     await clickChart(page, "Amount by zoned instant", [utc, 2]);
     await precise("7");
     await expect(chips).toBeEmpty();

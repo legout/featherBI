@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
@@ -21,7 +22,7 @@ test("Explore loads on demand and opens with the EU rows on file://", async ({ p
     page.on("request", request => { if (/perspective/i.test(request.url())) requests.push(request.url()); });
     await page.goto(pathToFileURL(html).href);
     await expect(page.getByRole("group", { name: "Revenue" }).getByText("$2,260.50", { exact: true })).toBeVisible();
-    await page.getByLabel("region").selectOption("EU");
+    await setFilter(page, "region", "EU");
     await expect(page.getByRole("group", { name: "Revenue" }).getByText("$850.00", { exact: true })).toBeVisible();
     expect(requests).toEqual([]);
     await page.getByRole("button", { name: "Explore" }).click({ timeout: 10000 });
@@ -31,7 +32,7 @@ test("Explore loads on demand and opens with the EU rows on file://", async ({ p
     await expect.poll(() => viewer.evaluate(async el => (await el.getView()).num_rows())).toBe(6);
     // Reopen after switching to US: every open shows the new filter's rows, never the previous EU ones.
     await page.getByRole("button", { name: "Close" }).click();
-    await page.getByRole("combobox", { name: "region" }).selectOption("US");
+    await setFilter(page, "region", "US");
     await expect(page.getByRole("group", { name: "Revenue" }).getByText("$1,410.50", { exact: true })).toBeVisible();
     // Samples every frame whether the visible viewer shows a region cell "EU" or "US" (its cells live in shadow roots).
     await page.evaluate(() => {

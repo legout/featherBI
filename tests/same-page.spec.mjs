@@ -1,6 +1,9 @@
 // Spec 0005 acceptance 1: every existing fixture config renders the same page as the base commit of the current plan task.
 // Plan 0006 task D1 makes classic-bi the default design (spec 0006 §1): for a config without `design` and `size` the
 // embedded #dashboard data is still byte-identical; the CSS and the accessibility tree are its deliberate difference.
+// Plan 0007 task M1 (spec 0007 §5, §7): the #dashboard data is byte-identical to M1's base. Its deliberate difference is
+// the dimension control, a button with a checkbox list in place of a `<select>`, one chip per selected value, and the
+// shell's contract version (2); so the CSS and the accessibility tree are not compared.
 import { test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -9,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { samePage } from "./same-page.mjs";
 
-const BASE = "500cf8b513b28b6a0474543884207531e48fc2ef"; // D1 base (plan 0006)
+const BASE = "fa0c1e0b3b0f26dca46585027aa9bdeb89933c9d"; // M1 base (plan 0007)
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 // The volume fixture is generated into a per-run temp dir so this spec never writes or deletes the shared
@@ -29,9 +32,6 @@ process.on("exit", () => { try { fs.rmSync(tmp, { recursive: true, force: true }
 
 test.skip(({ browserName }) => browserName !== "chromium", "the comparison is of two builds, not of a browser");
 
-// D1's deliberate difference: the default design's layout (CSS and accessibility tree), for every config.
-// Issue #162 adds two raw-DATE tiles to presets.yaml; they are cut out of its data, the rest is compared as written.
-const added = { "fixtures/hand/presets.yaml": ["Revenue by day and region", "Daily revenue"] };
 const configs = [
   "fixtures/hand/dashboard.yaml",
   "fixtures/hand/acceptance.yaml",
@@ -47,6 +47,6 @@ for (const config of configs) {
   // Stable title: the per-run volume config lives in a fresh temp dir in every worker process.
   const name = config === volumeConfig ? "fixtures/volume/dashboard.yaml (per run)" : config;
   test(`${name} embeds the same dashboard data as the base commit`, async ({ page }) => {
-    await samePage(page, BASE, config, { dataOnly: true, withoutTiles: added[config] ?? [] });
+    await samePage(page, BASE, config, { dataOnly: true });
   });
 }

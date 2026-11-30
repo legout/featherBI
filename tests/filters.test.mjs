@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultRange, expand, latestWins, parseHash, serializeHash } from "../skill/featherbi/scripts/lib/filters.mjs";
 
-// Expected SQL and params are hand-written from spec 0001 §Filters.
+// Expected SQL and params are hand-written from spec 0001 §Filters and spec 0007 §2 (a dimension holds a set of values).
 const dims = { region: { col: "region", cols: { targets: "region_code" } }, channel: { col: "channel" } };
 const date = { col: "order_date", cols: { targets: "month" } };
 const tableColumns = { sales: ["order_date", "region", "channel", "revenue"], targets: ["region_code", "month", "target"], notes: ["id", "text"] };
@@ -14,19 +14,36 @@ test("no active filter expands to TRUE", () => {
 });
 
 test("one dimension is bound as a parameter", () => {
-  assert.deepEqual(run("WHERE {{filters:sales}}", { ...none, dims: { region: "EU" } }), { sql: 'WHERE "region" = $1', params: ["EU"] });
+  assert.deepEqual(run("WHERE {{filters:sales}}", { ...none, dims: { region: ["EU"] } }), { sql: 'WHERE "region" = $1', params: ["EU"] });
+});
+
+test("several values of a dimension are one IN list, every value bound, in the order given; an empty set is All", () => {
+  assert.deepEqual(run("WHERE {{filters:sales}}", { ...none, dims: { region: ["EU", "US"], channel: ["Online"] } }), { sql: 'WHERE "region" IN ($1, $2) AND "channel" = $3', params: ["EU", "US", "Online"] });
+  assert.deepEqual(run("FROM sales s JOIN targets t ON 1=1 WHERE {{filters:sales AS s}} AND {{filters:targets AS t}}", { ...none, dims: { region: ["EU", "US"] } }), {
+    sql: 'FROM sales s JOIN targets t ON 1=1 WHERE "s"."region" IN ($1, $2) AND "t"."region_code" IN ($3, $4)',
+    params: ["EU", "US", "EU", "US"],
+  });
+  assert.deepEqual(run("WHERE {{filters:sales}}", { ...none, dims: { region: ["EU", "US"], channel: ["Online", "Retail"] } }, ["region"]), { sql: 'WHERE "channel" IN ($1, $2)', params: ["Online", "Retail"] });
+  assert.deepEqual(run("WHERE {{filters:sales}}", { ...none, dims: { region: [] } }), { sql: "WHERE TRUE", params: [] });
+  // An id beyond a double is an option as its digits; in a list with plain numbers every value is bound as text, so the
+  // engine compares exact integers. A list of one type is bound as it is.
+  const ids = { id: { col: "id" } };
+  assert.deepEqual(expand("WHERE {{filters:t}}", { ...none, dims: { id: [7, "9007199254740993"] } }, ids, null, { t: ["id"] }), { sql: 'WHERE "id" IN ($1, $2)', params: ["7", "9007199254740993"] });
+  assert.deepEqual(expand("WHERE {{filters:t}}", { ...none, dims: { id: [7, 8] } }, ids, null, { t: ["id"] }), { sql: 'WHERE "id" IN ($1, $2)', params: [7, 8] });
+  // A value is never written into the SQL text, whatever it holds.
+  assert.deepEqual(run("WHERE {{filters:sales}}", { ...none, dims: { region: ["EU", "x') OR 1=1 --"] } }), { sql: 'WHERE "region" IN ($1, $2)', params: ["EU", "x') OR 1=1 --"] });
 });
 
 test("an alias qualifies the columns", () => {
-  assert.deepEqual(run("FROM sales s WHERE {{filters:sales AS s}}", { ...none, dims: { channel: "Online" } }), { sql: 'FROM sales s WHERE "s"."channel" = $1', params: ["Online"] });
+  assert.deepEqual(run("FROM sales s WHERE {{filters:sales AS s}}", { ...none, dims: { channel: ["Online"] } }), { sql: 'FROM sales s WHERE "s"."channel" = $1', params: ["Online"] });
 });
 
 test("a table without the dimension is not filtered by it", () => {
-  assert.deepEqual(run("WHERE {{filters:notes}}", { dims: { region: "EU" }, from: "2025-01-01", to: "2025-03-31" }), { sql: "WHERE TRUE", params: [] });
+  assert.deepEqual(run("WHERE {{filters:notes}}", { dims: { region: ["EU"] }, from: "2025-01-01", to: "2025-03-31" }), { sql: "WHERE TRUE", params: [] });
 });
 
 test("two tables: per-table cols, one placeholder per table, parameters in text order", () => {
-  const state = { dims: { region: "EU", channel: "Online" }, from: "2025-01-01", to: "2025-03-31" };
+  const state = { dims: { region: ["EU"], channel: ["Online"] }, from: "2025-01-01", to: "2025-03-31" };
   assert.deepEqual(run("FROM sales s JOIN targets t ON 1=1 WHERE {{filters:sales AS s}} AND {{filters:targets AS t}}", state), {
     sql:
       'FROM sales s JOIN targets t ON 1=1 WHERE "s"."region" = $1 AND "s"."channel" = $2 AND CAST("s"."order_date" AS DATE) BETWEEN CAST($3 AS DATE) AND CAST($4 AS DATE)' +
@@ -36,7 +53,7 @@ test("two tables: per-table cols, one placeholder per table, parameters in text 
 });
 
 test("exclude drops that dimension, and only that one", () => {
-  const state = { dims: { region: "EU", channel: "Online" }, from: null, to: null };
+  const state = { dims: { region: ["EU"], channel: ["Online"] }, from: null, to: null };
   assert.deepEqual(run("WHERE {{filters:sales}}", state, ["region"]), { sql: 'WHERE "channel" = $1', params: ["Online"] });
 });
 
@@ -66,50 +83,69 @@ const state = (d = {}, from = model.range.from, to = model.range.to) => ({ dims:
 
 test("hash: no active filter is the empty hash; dims follow config order; date only when not the default", () => {
   assert.equal(serializeHash(state(), model), "");
-  assert.equal(serializeHash(state({ region: "EU" }), model), "#region=EU");
-  assert.equal(serializeHash(state({ channel: "Online", region: "EU" }), model), "#region=EU&channel=Online");
-  assert.equal(serializeHash(state({ region: "EU" }, "2025-01-01", "2025-02-28"), model), "#region=EU&date=2025-01-01..2025-02-28");
+  assert.equal(serializeHash(state({ region: ["EU"] }), model), "#region=EU");
+  assert.equal(serializeHash(state({ channel: ["Online"], region: ["EU"] }), model), "#region=EU&channel=Online");
+  assert.equal(serializeHash(state({ region: ["EU"] }, "2025-01-01", "2025-02-28"), model), "#region=EU&date=2025-01-01..2025-02-28");
   assert.equal(serializeHash(state({}, "2025-01-01", "2025-02-28"), model), "#date=2025-01-01..2025-02-28");
-  assert.equal(serializeHash(state({ region: "R&D x" }), model), "#region=R%26D%20x");
+  assert.equal(serializeHash(state({ region: ["R&D x"] }), model), "#region=R%26D%20x");
 });
 
 test("hash: a valid hash parses back to the state, URL-decoded", () => {
-  assert.deepEqual(parseHash("#region=EU&channel=Online&date=2025-01-01..2025-02-28", model), state({ region: "EU", channel: "Online" }, "2025-01-01", "2025-02-28"));
-  assert.deepEqual(parseHash("#region=R%26D%20x", model), state({ region: "R&D x" }));
+  assert.deepEqual(parseHash("#region=EU&channel=Online&date=2025-01-01..2025-02-28", model), state({ region: ["EU"], channel: ["Online"] }, "2025-01-01", "2025-02-28"));
+  assert.deepEqual(parseHash("#region=R%26D%20x", model), state({ region: ["R&D x"] }));
   assert.deepEqual(parseHash("", model), state());
   assert.deepEqual(parseHash("#", model), state());
 });
 
+// Spec 0007 §6 and acceptance 5: one part per selected value, in option order; each part is checked on its own.
+test("hash: a set is one part per value, in option order; repeated keys parse back, unknown values drop, duplicates collapse", () => {
+  assert.equal(serializeHash(state({ region: ["EU", "US"] }), model), "#region=EU&region=US");
+  assert.equal(serializeHash(state({ channel: ["Online"], region: ["EU", "R&D x"] }, "2025-01-01", "2025-02-28"), model), "#region=EU&region=R%26D%20x&channel=Online&date=2025-01-01..2025-02-28");
+  assert.equal(serializeHash(state({ region: [] }), model), "");
+  assert.deepEqual(parseHash("#region=EU&region=US&region=XX&channel=Online", model), state({ region: ["EU", "US"], channel: ["Online"] }));
+  assert.deepEqual(parseHash("#region=US&channel=Retail&region=EU&region=US", model), state({ region: ["EU", "US"], channel: ["Retail"] }));
+  assert.deepEqual(parseHash("#region=EU", model), state({ region: ["EU"] })); // a link from before sets
+  assert.deepEqual(parseHash("#region=XX&region=%E0%A4%A&region=US", model), state({ region: ["US"] }));
+});
+
 test("hash: every invalid part is ignored and the valid parts still apply", () => {
-  assert.deepEqual(parseHash("#country=FR&region=EU", model), state({ region: "EU" })); // undeclared dimension
-  assert.deepEqual(parseHash("#region=Mars&channel=Retail", model), state({ channel: "Retail" })); // unknown value
-  assert.deepEqual(parseHash("#region=EU&date=2025-03-01..2025-01-01", model), state({ region: "EU" })); // from > to
+  assert.deepEqual(parseHash("#country=FR&region=EU", model), state({ region: ["EU"] })); // undeclared dimension
+  assert.deepEqual(parseHash("#region=Mars&channel=Retail", model), state({ channel: ["Retail"] })); // unknown value
+  assert.deepEqual(parseHash("#region=EU&date=2025-03-01..2025-01-01", model), state({ region: ["EU"] })); // from > to
   assert.deepEqual(parseHash("#date=2025-02-30..2025-03-01", model), state()); // not a calendar date
   assert.deepEqual(parseHash("#date=2025-1-1..2025-03-01", model), state()); // not ISO
   assert.deepEqual(parseHash("#date=2025-03-01..2025-03-01", model), state({}, "2025-03-01", "2025-03-01")); // from = to is allowed
-  assert.deepEqual(parseHash("#region=%E0%A4%A&channel=Online&&=x&junk", model), state({ channel: "Online" })); // malformed encoding, empty parts
+  assert.deepEqual(parseHash("#region=%E0%A4%A&channel=Online&&=x&junk", model), state({ channel: ["Online"] })); // malformed encoding, empty parts
   assert.deepEqual(parseHash("#constructor=EU&__proto__=EU&date=EU", model), state()); // names that exist on every object are not dimensions
+  // A declared dimension with such a name is one like any other: its link applies, and no selection is the empty set.
+  const teams = { ...model, dims: { ...dims, constructor: { col: "constructor" } }, options: { ...model.options, constructor: ["Ferrari", "McLaren"] } };
+  assert.deepEqual(parseHash("#constructor=Ferrari", teams), state({ constructor: ["Ferrari"] }));
+  assert.deepEqual(parseHash("#constructor=McLaren&constructor=Ferrari&constructor=EU", teams), state({ constructor: ["Ferrari", "McLaren"] }));
+  assert.equal(serializeHash(state({ constructor: ["Ferrari"] }), teams), "#constructor=Ferrari");
+  assert.equal(serializeHash(state(), teams), "");
+  assert.equal(serializeHash(state({ region: ["EU"] }), teams), "#region=EU");
+  assert.deepEqual(expand("WHERE {{filters:f1}}", { dims: {}, from: null, to: null }, teams.dims, null, { f1: ["constructor"] }), { sql: "WHERE TRUE", params: [] });
 });
 
 // Spec 0005 §5: with `layout: tabs` the model carries the number of tabs; the open tab is `tab=<n>` (1-based) when it is not the first.
 const tabbed = { ...model, tabs: 2 };
 
 test("hash: the open tab follows the filters as `tab=<n>`, only when it is not the first", () => {
-  assert.equal(serializeHash({ ...state({ region: "EU" }), tab: 2 }, tabbed), "#region=EU&tab=2");
-  assert.equal(serializeHash({ ...state({ region: "EU" }, "2025-01-01", "2025-02-28"), tab: 2 }, tabbed), "#region=EU&date=2025-01-01..2025-02-28&tab=2");
+  assert.equal(serializeHash({ ...state({ region: ["EU"] }), tab: 2 }, tabbed), "#region=EU&tab=2");
+  assert.equal(serializeHash({ ...state({ region: ["EU"] }, "2025-01-01", "2025-02-28"), tab: 2 }, tabbed), "#region=EU&date=2025-01-01..2025-02-28&tab=2");
   assert.equal(serializeHash({ ...state(), tab: 2 }, tabbed), "#tab=2");
-  assert.equal(serializeHash({ ...state({ region: "EU" }), tab: 1 }, tabbed), "#region=EU");
+  assert.equal(serializeHash({ ...state({ region: ["EU"] }), tab: 1 }, tabbed), "#region=EU");
   assert.equal(serializeHash({ ...state(), tab: 1 }, tabbed), "");
-  assert.deepEqual(parseHash("#region=EU&tab=2", tabbed), { ...state({ region: "EU" }), tab: 2 }); // round trip
+  assert.deepEqual(parseHash("#region=EU&tab=2", tabbed), { ...state({ region: ["EU"] }), tab: 2 }); // round trip
   assert.deepEqual(parseHash("#tab=2", tabbed), { ...state(), tab: 2 });
 });
 
 test("hash: an invalid or out-of-range tab is ignored and the valid parts still apply", () => {
   for (const tab of ["0", "9", "3", "x", "-1", "1.5", "2x", "2e0", "", " 2", "9".repeat(400)]) {
-    assert.deepEqual(parseHash(`#region=EU&tab=${encodeURIComponent(tab)}`, tabbed), state({ region: "EU" }), `tab=${tab.slice(0, 5)}`);
+    assert.deepEqual(parseHash(`#region=EU&tab=${encodeURIComponent(tab)}`, tabbed), state({ region: ["EU"] }), `tab=${tab.slice(0, 5)}`);
   }
   assert.deepEqual(parseHash("#tab=2&tab=9", tabbed), { ...state(), tab: 2 }); // the invalid one is ignored, not the valid one
-  assert.deepEqual(parseHash("#region=EU&tab=2", model), state({ region: "EU" })); // no tabs on the page: nothing to open
+  assert.deepEqual(parseHash("#region=EU&tab=2", model), state({ region: ["EU"] })); // no tabs on the page: nothing to open
 });
 
 test("sequence: a result for an older number is never painted, and the newest state is the one painted", async () => {

@@ -10,8 +10,8 @@
 | **Tile SQL** | The SQL of a tile. It runs in the browser over snapshot tables, with `{{filters:<table>}}` placeholders, and must meet its tile type's result contract. |
 | **Tile** | One element of the dashboard: `kpi`, `echarts`, `pivot`, `table`, `text`. It is configured, never coded. |
 | **Preset** | A reviewed ECharts option template from the skill (for example `donut`, `heatmap`), selected by name in a tile. |
-| **Dimension (dim)** | A column that filters can select or cross-filter on. Every filterable column must be declared. |
-| **Cross-filter** | A filter set by clicking an element of a tile. It applies to all tiles, except where a tile `exclude`s that dimension. |
+| **Dimension (dim)** | A column that filters can select or cross-filter on. Every filterable column must be declared. Its filter state is a set of values: an empty set means All, several values combine with OR (`IN`), and different dimensions combine with AND (spec 0007). |
+| **Cross-filter** | A filter set by clicking an element of a tile: a plain click replaces the dimension's set with the clicked value, Ctrl/Cmd+click toggles it in the set. It applies to all tiles, except where a tile `exclude`s that dimension. |
 | **Engine adapter** | The small layer that hides which browser DuckDB build runs (Haybarn-Wasm by default, upstream duckdb-wasm as an alternative). |
 | **Remote snapshot** | Snapshot tables uploaded to an S3-compatible bucket by `build --remote` and reached from the HTML through presigned GET URLs that expire (spec 0002). |
 | **Theme** | The look of a dashboard: a built-in name or a theme file, selected with `theme:` in the dashboard config and embedded in the HTML (spec 0003). |
@@ -21,7 +21,7 @@
 | **Layout** | How sections are shown: `stack` (all, one under the other, the default) or `tabs` (one tab per section; a closed tab does not query). |
 | **Design** | The layout of a dashboard's page, one of four built into the skill and selected with `design:` in the dashboard config; `classic-bi` is the default. A theme still owns colours, font and logo (spec 0006, ADR 0004). |
 | **Tile size** | A tile's priority, `size: small`, `medium`, `large` or `wide`; each design maps it to its grid. A KPI is `small` and every other tile `medium` by default. |
-| **Shell** | The browser module that renders the page chrome (header, filter bar, sections or tabs, cards, Explore dialog) through the versioned shell contract (`shell: 1`, `references/shell.md`). The default ships with the skill; `build --shell <file>` swaps it (spec 0005 §6, ADR 0003). |
+| **Shell** | The browser module that renders the page chrome (header, filter bar, sections or tabs, cards, Explore dialog) through the versioned shell contract (`shell: 2`, `references/shell.md`). The default ships with the skill; `build --shell <file>` swaps it (spec 0005 §6, spec 0007 §7, ADR 0003). |
 | **Explore** | The on-demand Perspective panel for free pivoting. It is not a tile and is not re-rendered by filters. |
 | **Brainstorming mode** | The skill flow for "make me a dashboard from this data": profile, domain guess, one interview round, three proposals, build the picked one (spec 0004). Skipped when the request is specific. |
 | **Domain playbook** | A per-domain reference in the skill (`references/domains/<domain>.md`) with detection signals, interview questions, figures, tile ideas and traps, read in brainstorming mode. |

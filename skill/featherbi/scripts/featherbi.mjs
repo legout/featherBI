@@ -32,8 +32,8 @@ function earlierBuild(out) {
 }
 
 // The selected shell (spec 0005 §6.2), `--shell <file>` or the installed default: its bytes, once its first line declares
-// contract v1. The file is read, never imported or run; anything else stops the build before any output is written or uploaded.
-const DECLARATION = "export const manifest = { shell: 1 };";
+// contract v2 (spec 0007 §7; v1 is no longer supported). The file is read, never imported or run; anything else stops the build before any output is written or uploaded.
+const DECLARATION = "export const manifest = { shell: 2 };";
 function readShell(file) {
   const at = path.resolve(file);
   let bytes;
@@ -43,7 +43,8 @@ function readShell(file) {
     throw new Error(`shell ${at}: the file cannot be read (${e.code ?? e.message}); a shell is an ES module whose first line is \`${DECLARATION}\``);
   }
   const first = bytes.toString("utf8").replace(/^\uFEFF/, "").split("\n")[0].replace(/\r$/, "");
-  if (first !== DECLARATION) throw new Error(`shell ${at}: the first line must be exactly \`${DECLARATION}\` (shell contract v1, references/shell.md)`);
+  const other = /^export const manifest = \{ shell: (\d+) \};$/.exec(first)?.[1];
+  if (first !== DECLARATION) throw new Error(`shell ${at}: ${other ? `it declares shell contract v${other}, which this featherBI does not support; ` : ""}the first line must be exactly \`${DECLARATION}\` (shell contract v2, references/shell.md)`);
   return bytes;
 }
 

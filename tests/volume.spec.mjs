@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { filterButton, setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = path.join(root, "fixtures/volume");
@@ -44,15 +45,15 @@ test("the volume page has the acceptance 2 shape and the hand-computed totals, a
     await expect(tile(page, title).locator("canvas").first()).toBeVisible();
   await expect(tile(page, "Region × month").locator("table")).toHaveCount(1);
   await expect(tile(page, "Sales rows")).toContainText("1000000 rows");
-  await expect(page.locator("#filters select")).toHaveCount(2);
+  for (const name of ["region", "channel"]) await expect(filterButton(page, name)).toHaveText("All");
   await expect(page.locator('#filters input[type="date"]')).toHaveCount(2);
 
   // Cross-filter: the pivot's EU row filters every tile (EU revenue 25 000 000.00, 500 000 rows).
   await tile(page, "Region × month").getByRole("button", { name: "EU", exact: true }).click();
   await expect(tile(page, "Revenue").getByText("$25,000,000.00", { exact: true })).toBeVisible();
   await expect(tile(page, "Sales rows")).toContainText("500000 rows");
-  // The channel select narrows further: EU + Online (i mod 4 = 0) is 12 497 500.00.
-  await page.locator("#filters select").nth(1).selectOption("Online");
+  // The channel control narrows further: EU + Online (i mod 4 = 0) is 12 497 500.00.
+  await setFilter(page, "channel", "Online");
   await expect(tile(page, "Revenue").getByText("$12,497,500.00", { exact: true })).toBeVisible();
   await expect(tile(page, "Sales rows")).toContainText("250000 rows");
   expect(errors).toEqual([]);

@@ -5,8 +5,17 @@ const colOf = (spec, table) => spec.cols?.[table] ?? spec.col;
 // Tile `option` keys that bind chart data; rejected at build time and ignored at render time. Single source for both renderer.js and validate.mjs.
 export const DATA_KEYS = ["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"];
 
-// Pure: (sql, state, dims, date, tableColumns, exclude) -> {sql, params}. state = {dims: {name: value}, from, to}.
-// Every value is a numbered parameter ($1, $2, ...) in text order.
+// A dimension's selected values in the order of its options, each once (spec 0007). A set holds options only.
+export const inOptionOrder = (values, options = []) => {
+  const chosen = new Set(values);
+  return options.filter(o => chosen.has(o));
+};
+// A dimension's set in a `dims` state object: its own entry only, as a dimension may be named `constructor`.
+export const selected = (dims, name) => (dims && Object.hasOwn(dims, name) ? dims[name] : []);
+
+// Pure: (sql, state, dims, date, tableColumns, exclude) -> {sql, params}. state = {dims: {name: [value, …]}, from, to}:
+// a dimension holds a set of values, and an empty or missing set is All (spec 0007 §1).
+// Every value is a numbered parameter ($1, $2, ...) in text order: one value is `col = $n`, several are `col IN ($n, $m, …)`.
 export function expand(sql, state, dims, date, tableColumns, exclude = []) {
   const params = [];
   const bind = v => `$${params.push(v)}`;
@@ -16,9 +25,13 @@ export function expand(sql, state, dims, date, tableColumns, exclude = []) {
     const has = col => tableColumns[table].includes(col);
     const preds = [];
     for (const [name, spec] of Object.entries(dims ?? {})) {
-      const value = state.dims?.[name];
-      if (value == null || exclude.includes(name) || !has(colOf(spec, table))) continue;
-      preds.push(`${q}${ident(colOf(spec, table))} = ${bind(value)}`);
+      const values = selected(state.dims, name);
+      if (!values.length || exclude.includes(name) || !has(colOf(spec, table))) continue;
+      const col = `${q}${ident(colOf(spec, table))}`;
+      // An integer beyond a double is an option as its exact digits (text) next to plain numbers. In one list the engine
+      // would compare them all as doubles and lose those digits, so such a list is bound as text throughout.
+      const text = values.some(v => typeof v === "string") && values.some(v => typeof v === "number");
+      preds.push(values.length === 1 ? `${col} = ${bind(values[0])}` : `${col} IN (${values.map(v => bind(text ? String(v) : v)).join(", ")})`);
     }
     if (date && state.from && state.to && has(colOf(date, table))) {
       preds.push(`CAST(${q}${ident(colOf(date, table))} AS DATE) BETWEEN CAST(${bind(state.from)} AS DATE) AND CAST(${bind(state.to)} AS DATE)`);
@@ -66,10 +79,11 @@ export function buildModel(config, tableColumns, query) {
   return Object.defineProperty(model, "period", { value: real.length ? { min: real.map(b => b.first).sort()[0], max: real.map(b => b.last).sort().at(-1) } : null });
 }
 
-// URL hash (spec 0001 §Filters): `#<dim>=<value>&…&date=<from>..<to>`, dims in config order, date only when it differs from the default.
+// URL hash (spec 0001 §Filters, spec 0007 §6): `#<dim>=<value>&…&date=<from>..<to>`, dims in config order, one part per selected
+// value in option order, date only when it differs from the default.
 // A page with tabs (`model.tabs`, their number) adds the open tab as `tab=<n>`, 1-based, when it is not the first (spec 0005 §5).
 export function serializeHash(state, model) {
-  const parts = Object.keys(model.dims).filter(n => state.dims[n] != null).map(n => `${encodeURIComponent(n)}=${encodeURIComponent(state.dims[n])}`);
+  const parts = Object.keys(model.dims).flatMap(n => inOptionOrder(selected(state.dims, n), model.options[n]).map(v => `${encodeURIComponent(n)}=${encodeURIComponent(v)}`));
   if (model.date && (state.from !== model.range.from || state.to !== model.range.to)) parts.push(`date=${state.from}..${state.to}`);
   if (model.tabs && state.tab > 1) parts.push(`tab=${state.tab}`);
   return parts.length ? `#${parts.join("&")}` : "";
@@ -83,9 +97,13 @@ const isoDate = s => {
 
 // The hash is untrusted: a dimension must be declared and its value one of the embedded options; date needs two valid ISO dates, from <= to;
 // tab needs the plain digits of one of the page's tab numbers.
-// Every part that fails is ignored. Returns the full state (defaults where the hash says nothing).
+// Every part is checked on its own and ignored when it fails; a dimension's parts add up to its set, a repeated value counts once.
+// Returns the full state (defaults where the hash says nothing).
 export function parseHash(hash, model) {
   const out = { dims: {}, ...model.range };
+  // Per dimension named in the hash: its options by their text (the first of two that print alike) and the ones chosen.
+  // One lookup per part and one pass over the options at the end, so a link with every option selected stays linear.
+  const seen = new Map();
   for (const part of hash.replace(/^#/, "").split("&")) {
     try {
       const at = part.indexOf("=");
@@ -97,11 +115,17 @@ export function parseHash(hash, model) {
       } else if (name === "tab") {
         if (/^[1-9]\d*$/.test(value) && Number(value) <= model.tabs) out.tab = Number(value); // no tabs: never true
       } else if (Object.hasOwn(model.dims, name)) {
-        const match = model.options[name]?.find(v => String(v) === value);
-        if (match !== undefined) out.dims[name] = match;
+        if (!seen.has(name)) {
+          const byText = new Map();
+          for (const option of model.options[name] ?? []) if (!byText.has(String(option))) byText.set(String(option), option);
+          seen.set(name, { byText, chosen: [] });
+        }
+        const { byText, chosen } = seen.get(name);
+        if (byText.has(value)) chosen.push(byText.get(value));
       }
     } catch {} // malformed %-encoding: this part is ignored
   }
+  for (const [name, { chosen }] of seen) if (chosen.length) out.dims[name] = inOptionOrder(chosen, model.options[name]);
   return out;
 }
 

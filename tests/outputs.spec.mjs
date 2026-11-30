@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
@@ -223,7 +224,7 @@ test("--split served by http.server shows the acceptance 1 values: totals, EU cl
     await expect(pivotRow("US")).toHaveCount(0);
     await expect(page.getByRole("group", { name: "Sales rows" })).toContainText("6 rows (filtered)");
     await expect(bars).toHaveAttribute("aria-label", /representing revenue\..*for EU is 0, 850.*representing target\..*for EU is 0, 800/s);
-    await page.getByRole("combobox", { name: /^channel/ }).selectOption("Online");
+    await setFilter(page, "channel", "Online");
     await kpi("$360.00");
     await expect(bars).toHaveAttribute("aria-label", /representing target\..*for EU is 0, 800,.*for US is 1, 1500\./s);
     await page.getByRole("button", { name: "Reset" }).click();

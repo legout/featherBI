@@ -34,7 +34,7 @@
       }
     ],
     "dataset": {
-      "source": "@rows"
+      "source": "@days"
     },
     "series": [
       {

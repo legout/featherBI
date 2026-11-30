@@ -218,6 +218,8 @@ const BIND = {
     let sum = 0;
     return [...rows].sort((a, b) => b.y - a.y).map(r => ({ ...r, share: (100 * (sum += r.y)) / total }));
   },
+  // candlestick: its rows as they are. chartOption already writes the DATE values as text; the name stays so the embedded preset is unchanged.
+  days: rows => rows,
   // histogram: one rectangle per row, from `lo` to `hi` on the value axis and `count` high; the series of one bin share its width side by side.
   // Whole pixels and no outline, so neighbours meet without a seam.
   bins: rows => (params, api) => {

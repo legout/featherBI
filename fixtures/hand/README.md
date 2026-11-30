@@ -92,6 +92,18 @@ itself, so the categories are the nine sales days, labelled `2025-01-05` and so 
 150.00 on 2025-01-15, that day's one order, so a click on that point sets `day` and leaves
 150.00. On 2025-02-05 the bar is 120 + 220 = 340.
 
+**TIMESTAMP `x`** (`timestamps.yaml`, bar "Amount by instant"): four made-up rows, written inline
+in the source, two pairs within one second. Each instant is its own category, labelled as the
+`instant` select shows it, and a click on a bar leaves that row's amount:
+
+| ts | amount |
+|---|---:|
+| 2025-01-05 12:00:00.1 | 10 |
+| 2025-01-05 12:00:00.9 | 20 |
+| 2025-01-05 12:00:01 | 30 |
+| 2025-01-05 12:00:01.123456 | 40 |
+| Total | 100 |
+
 **Candlestick**, three made-up price rows on three of the sales days (`x` is a DATE), written
 inline in the tile SQL. A click on 2025-01-15 leaves that day's one order, 150.00:
 

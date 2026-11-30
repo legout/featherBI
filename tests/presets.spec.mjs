@@ -8,14 +8,14 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const PRESETS = ["pareto", "histogram", "candlestick", "timeline", "line", "area", "bar", "stacked-bar", "hbar", "pie", "donut", "scatter", "heatmap", "treemap", "sunburst", "funnel", "gauge", "sankey", "waterfall", "boxplot", "calendar"];
 
 test.beforeAll(() => {
-  execFileSync("node", ["skill/featherbi/scripts/featherbi.mjs", "build", "fixtures/hand/presets.yaml"], { cwd: root, stdio: "pipe" });
+  for (const config of ["presets", "timestamps"]) execFileSync("node", ["skill/featherbi/scripts/featherbi.mjs", "build", `fixtures/hand/${config}.yaml`], { cwd: root, stdio: "pipe" });
 });
 
-async function open(page) {
+async function open(page, name = "hand-presets") {
   const errors = [];
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", e => errors.push(String(e)));
-  await page.goto(pathToFileURL(root + "fixtures/hand/dist/hand-presets.html").href);
+  await page.goto(pathToFileURL(root + `fixtures/hand/dist/${name}.html`).href);
   return errors;
 }
 
@@ -226,6 +226,36 @@ test("a raw DATE x is a category: line and bar draw their points, labelled as IS
   await expect(tile(page, bar).getByRole("img")).toHaveAttribute("aria-label", /2025-02-05/);
   await expect.poll(async () => (await at(page, bar, ["2025-02-05", 170])).rgba[3]).toBe(255);
   expect(await colour(page, bar, ["2025-02-05", 370]), "above the 340 bar").not.toBe(await colour(page, bar, ["2025-02-05", 170]));
+  expect(errors).toEqual([]);
+});
+
+test("a TIMESTAMP x keeps one category per instant, also within one second, and a click sets that instant", async ({ page }) => {
+  const errors = await open(page, "hand-timestamps");
+  // README: four instants with 10, 20, 30 and 40; two pairs share a second. The labels are the select's options.
+  const title = "Amount by instant";
+  const instants = ["2025-01-05 12:00:00.1", "2025-01-05 12:00:00.9", "2025-01-05 12:00:01", "2025-01-05 12:00:01.123456"];
+  const amount = text => expect(tile(page, "Amount").getByText(text, { exact: true })).toBeVisible();
+  await amount("100");
+  await expect(page.getByRole("combobox", { name: "instant" }).locator("option")).toHaveText(["All", ...instants]);
+  const label = await tile(page, title).getByRole("img").getAttribute("aria-label");
+  for (const [i, instant] of instants.entries()) expect(label, instant).toContain(`the data for ${instant} is ${i}, ${10 * (i + 1)}`);
+  // Four bars at four places, left to right.
+  const xs = [];
+  for (const instant of instants) xs.push((await at(page, title, [instant, 5])).x);
+  expect(new Set(xs).size).toBe(4);
+  expect(xs).toEqual([...xs].sort((a, b) => a - b));
+  // A click on the 12:00:00.9 bar (20) leaves that instant alone; the same click again clears it.
+  await clickChart(page, title, ["2025-01-05 12:00:00.9", 10]);
+  await amount("20");
+  await expect(page.getByLabel("Active filters")).toContainText("instant: 2025-01-05 12:00:00.9");
+  await expect(page.getByRole("combobox", { name: "instant" }).locator("option:checked")).toHaveText("2025-01-05 12:00:00.9");
+  expect(decodeURIComponent(new URL(page.url()).hash)).toBe("#instant=2025-01-05 12:00:00.9");
+  await clickChart(page, title, ["2025-01-05 12:00:00.9", 10]);
+  await amount("100");
+  // Microseconds keep their identity too: 40 at 12:00:01.123456.
+  await clickChart(page, title, ["2025-01-05 12:00:01.123456", 20]);
+  await amount("40");
+  await expect(page.getByLabel("Active filters")).toContainText("instant: 2025-01-05 12:00:01.123456");
   expect(errors).toEqual([]);
 });
 

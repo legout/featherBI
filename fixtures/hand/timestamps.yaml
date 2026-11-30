@@ -1,0 +1,27 @@
+# A TIMESTAMP as a chart category and click dimension, with sub-second values.
+# Opened by tests/presets.spec.mjs; the expected values are in README.md.
+title: Hand timestamps
+name: hand-timestamps
+sources:
+  events:
+    read: >-
+      (VALUES
+        (TIMESTAMP '2025-01-05 12:00:00.100', 10),
+        (TIMESTAMP '2025-01-05 12:00:00.900', 20),
+        (TIMESTAMP '2025-01-05 12:00:01', 30),
+        (TIMESTAMP '2025-01-05 12:00:01.123456', 40)
+      ) AS t(ts, amount)
+dims:
+  instant: {col: ts}
+tiles:
+  - type: kpi
+    title: Amount
+    sql: "SELECT SUM(amount) AS value FROM events WHERE {{filters:events}}"
+  - type: echarts
+    preset: bar
+    title: Amount by instant
+    click: instant
+    exclude: [instant]
+    sql: >
+      SELECT ts AS x, SUM(amount) AS y
+      FROM events WHERE {{filters:events}} GROUP BY 1 ORDER BY 1

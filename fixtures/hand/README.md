@@ -104,6 +104,21 @@ in the source, two pairs within one second. Each instant is its own category, la
 | 2025-01-05 12:00:01.123456 | 40 |
 | Total | 100 |
 
+The same config has `precise`, three rows for the two timestamp types a millisecond number cannot
+carry. `ns` is a `TIMESTAMP_NS`: the first two rows are one nanosecond apart and stay two
+categories. `zoned` is a `TIMESTAMP WITH TIME ZONE`: the chart shows it in UTC, while the test
+builds the page with `TZ=Europe/Berlin`, so the `zoned` select has `2025-01-05 13:00:00.5+01`
+and `2025-07-05 14:00:00+02`. A click sets the option of the same instant.
+
+| ns | zoned (UTC) | amount |
+|---|---|---:|
+| 2025-01-05 12:00:00.123456001 | 2025-01-05 12:00:00.5+00 | 1 |
+| 2025-01-05 12:00:00.123456002 | 2025-01-05 12:00:00.5+00 | 2 |
+| 2025-07-05 12:00:00 | 2025-07-05 12:00:00+00 | 4 |
+| Total | | 7 |
+
+By `zoned`: January 1 + 2 = 3, July 4.
+
 **Candlestick**, three made-up price rows on three of the sales days (`x` is a DATE), written
 inline in the tile SQL. A click on 2025-01-15 leaves that day's one order, 150.00:
 

@@ -8,7 +8,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const PRESETS = ["pareto", "histogram", "candlestick", "timeline", "line", "area", "bar", "stacked-bar", "hbar", "pie", "donut", "scatter", "heatmap", "treemap", "sunburst", "funnel", "gauge", "sankey", "waterfall", "boxplot", "calendar"];
 
 test.beforeAll(() => {
-  for (const config of ["presets", "timestamps"]) execFileSync("node", ["skill/featherbi/scripts/featherbi.mjs", "build", `fixtures/hand/${config}.yaml`], { cwd: root, stdio: "pipe" });
+  // Built as on a machine in Berlin, so the options of a TIMESTAMP WITH TIME ZONE dimension carry +01 and +02, not +00.
+  for (const config of ["presets", "timestamps"]) execFileSync("node", ["skill/featherbi/scripts/featherbi.mjs", "build", `fixtures/hand/${config}.yaml`], { cwd: root, stdio: "pipe", env: { ...process.env, TZ: "Europe/Berlin" } });
 });
 
 async function open(page, name = "hand-presets") {
@@ -256,6 +257,40 @@ test("a TIMESTAMP x keeps one category per instant, also within one second, and 
   await clickChart(page, title, ["2025-01-05 12:00:01.123456", 20]);
   await amount("40");
   await expect(page.getByLabel("Active filters")).toContainText("instant: 2025-01-05 12:00:01.123456");
+  await clickChart(page, title, ["2025-01-05 12:00:01.123456", 20]);
+  await amount("100");
+
+  // README: TIMESTAMP_NS, two instants one nanosecond apart (1 and 2) and a third (4) are three categories.
+  const precise = text => expect(tile(page, "Precise amount").getByText(text, { exact: true })).toBeVisible();
+  const chips = page.getByLabel("Active filters");
+  await precise("7");
+  const nanos = ["2025-01-05 12:00:00.123456001", "2025-01-05 12:00:00.123456002", "2025-07-05 12:00:00"];
+  await expect(page.getByRole("combobox", { name: "ns", exact: true }).locator("option")).toHaveText(["All", ...nanos]);
+  const byNano = await tile(page, "Amount by nanosecond").getByRole("img").getAttribute("aria-label");
+  for (const [i, nano] of nanos.entries()) expect(byNano, nano).toContain(`the data for ${nano} is ${i}, ${[1, 2, 4][i]}`);
+  await clickChart(page, "Amount by nanosecond", [nanos[1], 1]);
+  await precise("2");
+  await expect(chips).toContainText(`ns: ${nanos[1]}`);
+  await expect(page.getByRole("combobox", { name: "ns", exact: true }).locator("option:checked")).toHaveText(nanos[1]);
+  await clickChart(page, "Amount by nanosecond", [nanos[1], 1]);
+  await precise("7");
+  await expect(chips).toBeEmpty();
+
+  // TIMESTAMP WITH TIME ZONE: the chart shows UTC (+00); the options were written in Berlin (12:00 UTC is 13:00+01 in
+  // January, 14:00+02 in July). A click sets the option of the same instant: 1 + 2 = 3 in January, 4 in July.
+  await expect(page.getByRole("combobox", { name: "zoned" }).locator("option")).toHaveText(["All", "2025-01-05 13:00:00.5+01", "2025-07-05 14:00:00+02"]);
+  const byZone = await tile(page, "Amount by zoned instant").getByRole("img").getAttribute("aria-label");
+  expect(byZone).toContain("the data for 2025-01-05 12:00:00.5+00 is 0, 3");
+  expect(byZone).toContain("the data for 2025-07-05 12:00:00+00 is 1, 4");
+  for (const [utc, option, sum] of [["2025-07-05 12:00:00+00", "2025-07-05 14:00:00+02", "4"], ["2025-01-05 12:00:00.5+00", "2025-01-05 13:00:00.5+01", "3"]]) {
+    await clickChart(page, "Amount by zoned instant", [utc, 2]);
+    await precise(sum);
+    await expect(chips).toContainText(`zoned: ${option}`);
+    await expect(page.getByRole("combobox", { name: "zoned" }).locator("option:checked")).toHaveText(option);
+    await clickChart(page, "Amount by zoned instant", [utc, 2]);
+    await precise("7");
+    await expect(chips).toBeEmpty();
+  }
   expect(errors).toEqual([]);
 });
 

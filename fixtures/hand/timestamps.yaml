@@ -11,8 +11,20 @@ sources:
         (TIMESTAMP '2025-01-05 12:00:01', 30),
         (TIMESTAMP '2025-01-05 12:00:01.123456', 40)
       ) AS t(ts, amount)
+  # Two instants within one microsecond, and a TIMESTAMP WITH TIME ZONE whose
+  # select options carry the offset of the machine that builds the page.
+  precise:
+    read: >-
+      (SELECT ns::TIMESTAMP_NS AS ns, zoned::TIMESTAMPTZ AS zoned, amount
+      FROM (VALUES
+        ('2025-01-05 12:00:00.123456001', '2025-01-05 12:00:00.5+00', 1),
+        ('2025-01-05 12:00:00.123456002', '2025-01-05 12:00:00.5+00', 2),
+        ('2025-07-05 12:00:00', '2025-07-05 12:00:00+00', 4)
+      ) AS t(ns, zoned, amount))
 dims:
   instant: {col: ts}
+  ns: {col: ns}
+  zoned: {col: zoned}
 tiles:
   - type: kpi
     title: Amount
@@ -25,3 +37,22 @@ tiles:
     sql: >
       SELECT ts AS x, SUM(amount) AS y
       FROM events WHERE {{filters:events}} GROUP BY 1 ORDER BY 1
+  - type: kpi
+    title: Precise amount
+    sql: "SELECT SUM(amount) AS value FROM precise WHERE {{filters:precise}}"
+  - type: echarts
+    preset: bar
+    title: Amount by nanosecond
+    click: ns
+    exclude: [ns]
+    sql: >
+      SELECT ns AS x, SUM(amount) AS y
+      FROM precise WHERE {{filters:precise}} GROUP BY 1 ORDER BY 1
+  - type: echarts
+    preset: bar
+    title: Amount by zoned instant
+    click: zoned
+    exclude: [zoned]
+    sql: >
+      SELECT zoned AS x, SUM(amount) AS y
+      FROM precise WHERE {{filters:precise}} GROUP BY 1 ORDER BY 1

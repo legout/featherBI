@@ -5,6 +5,8 @@ sources:
     read: "read_parquet('observations.parquet')"
 dims:
   station: {col: station}
+ranges:
+  temperature: {col: temp_c}
 date: {col: day, default: all}
 tiles:
   - type: kpi

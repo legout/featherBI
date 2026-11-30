@@ -149,7 +149,7 @@ const asOption = (dim, value) => {
 
 // One tile query: the tile's SQL with the active filters expanded and bound.
 function run(engine, tile, sql) {
-  const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, tile.exclude);
+  const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, tile.exclude, filters.ranges);
   return engine.query(x.sql, x.params);
 }
 
@@ -490,7 +490,7 @@ function mountTable(tile, handle) {
       try {
         const selected = ["__row", ...tile.columns].map(ident).join(", ");
         const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
-        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, tile.exclude);
+        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, tile.exclude, filters.ranges);
         const sort = params.sortModel.map(({ colId, sort }) => `${ident(colId)} ${sort.toUpperCase()}`);
         sort.push(ident("__row"));
         // pi-lens-ignore: no-sql-in-code-js
@@ -550,7 +550,7 @@ function mountSqlTable(tile, handle) {
   return async (engine, current) => {
     try {
       if (!engine || !agGrid) return;
-      const x = expand(tile.sql, state, filters.dims, filters.date, filters.tableColumns, tile.exclude);
+      const x = expand(tile.sql, state, filters.dims, filters.date, filters.tableColumns, tile.exclude, filters.ranges);
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
@@ -662,12 +662,13 @@ async function download(remote, until) {
 // default range is anchored on the snapshot (spec 0007 §1).
 const filters = config.filters;
 // `tab` is the open tab of a page with tabs, 1-based (spec 0005 §5).
-const state = { dims: {}, ...filters.range, tab: 1 };
+// `ranges` holds an entry per range filter that has an endpoint: {min, max}, each a number or null (spec 0008 §1).
+const state = { dims: {}, ranges: {}, ...filters.range, tab: 1 };
 // A change of the state goes to the URL at once (no history entry per change); until the engine is up that is all `refresh` does.
 const sync = () => history.replaceState(null, "", serializeHash(state, filters) || location.pathname + location.search);
 let refresh = sync;
 let barReady = false; // the filter bar is drawn once the engine has had its turn
-const drawFilters = () => barReady && view.filters({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null });
+const drawFilters = () => barReady && view.filters({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])) });
 // Every change of a dimension's set ends here: options only, in option order; an empty set is no entry.
 const setDim = (name, values) => {
   const kept = inOptionOrder(values, filters.options[name]);
@@ -705,6 +706,7 @@ const page = {
   hasDate: Boolean(filters.date),
   exploreTable: config.explore?.table ?? null,
   dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
+  ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),
   layout: config.layout ?? "flat",
   design: boot.design,
   groups: [],
@@ -730,7 +732,7 @@ function setTheme(value) {
 }
 let openExplore = () => {};
 let closeExplore = () => {};
-// User gestures from the shell. Each is checked: only declared dimensions and their options, dates, in-range tabs.
+// User gestures from the shell. Each is checked: only declared dimensions and their options, declared ranges with numbers, dates, in-range tabs.
 const actions = Object.freeze({
   // Replaces the dimension's set; an empty array is All.
   dim(name, values) {
@@ -752,9 +754,18 @@ const actions = Object.freeze({
     drawFilters();
     refresh();
   },
+  // Sets a range filter's endpoints, each a finite number or null (open); both null clears it. Inclusive (spec 0008 §1).
+  range(name, min, max) {
+    if (!Object.hasOwn(filters.ranges ?? {}, name) || !isRange(min, max)) return;
+    if (min === null && max === null) delete state.ranges[name];
+    else state.ranges[name] = { min, max };
+    drawFilters();
+    refresh();
+  },
   // The global defaults; the open tab stays.
   reset() {
     state.dims = {};
+    state.ranges = {};
     Object.assign(state, filters.range);
     drawFilters();
     refresh();
@@ -814,6 +825,7 @@ const groups = page.groups.map(group =>
 // From here on, so a fragment navigation while the engine starts applies too.
 addEventListener("hashchange", () => {
   state.dims = {};
+  state.ranges = {};
   Object.assign(state, filters.range, { tab: 1 }, parseHash(location.hash, filters));
   drawFilters();
   if (tabbed) view.tab(state.tab, false);
@@ -917,7 +929,7 @@ if (config.explore && !expired) {
   openExplore = () => {
     if (phase !== "closed") return; // already open or loading: not a second load
     const mine = ++seq;
-    const x = expand(`SELECT * FROM ${ident(name)} WHERE {{filters:${name}}}`, state, filters.dims, filters.date, filters.tableColumns);
+    const x = expand(`SELECT * FROM ${ident(name)} WHERE {{filters:${name}}}`, state, filters.dims, filters.date, filters.tableColumns, [], filters.ranges);
     show("loading");
     chain = chain.then(async () => {
       if (mine !== seq) return; // closed again before its turn

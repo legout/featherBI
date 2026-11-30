@@ -282,6 +282,8 @@ test("a TIMESTAMP x keeps one category per instant, also within one second, and 
   const byZone = await tile(page, "Amount by zoned instant").getByRole("img").getAttribute("aria-label");
   expect(byZone).toContain("the data for 2025-01-05 12:00:00.5+00 is 0, 3");
   expect(byZone).toContain("the data for 2025-07-05 12:00:00+00 is 1, 4");
+  // The July bar left the chart with the `ns` filter above and grows back in: it is clicked once it is drawn.
+  await expect.poll(async () => (await at(page, "Amount by zoned instant", ["2025-07-05 12:00:00+00", 3.5])).rgba[3]).toBe(255);
   for (const [utc, option, sum] of [["2025-07-05 12:00:00+00", "2025-07-05 14:00:00+02", "4"], ["2025-01-05 12:00:00.5+00", "2025-01-05 13:00:00.5+01", "3"]]) {
     await clickChart(page, "Amount by zoned instant", [utc, 2]);
     await precise(sum);

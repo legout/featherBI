@@ -1,4 +1,4 @@
-// Spec 0007 acceptance 1, 2, 5 and 8, the search field of §5 and Explore (§8), with the default shell: the hand acceptance
+// Spec 0007 acceptance 1–8, the search field of §5 and Explore (§8), with the default shell: the hand acceptance
 // fixture built with the real CLI and opened over file://. Values: fixtures/hand/README.md (EU 850.00, US 1,410.50, total
 // 2,260.50, Online 1,020.00). The plain shell's turn at examples 1 and 2 (acceptance 9) is in shell.spec.mjs.
 import { execFileSync } from "node:child_process";
@@ -18,6 +18,45 @@ test.beforeAll(() => {
   for (const file of ["sales.parquet", "targets.xlsx"]) fs.copyFileSync(`${root}fixtures/hand/${file}`, path.join(tmp, file));
   const yaml = fs.readFileSync(`${root}fixtures/hand/acceptance.yaml`, "utf8");
   for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${yaml}`);
+  fs.copyFileSync(`${root}examples/sensor-time-series/dashboard.yaml`, path.join(tmp, "sensor.yaml"));
+  execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/sensor-time-series/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
+  fs.writeFileSync(path.join(tmp, "heatmap.yaml"), `title: Heatmap pairs
+name: heatmap-pairs
+sources:
+  sales:
+    read: "read_parquet('sales.parquet')"
+dims:
+  region: {col: region}
+  channel: {col: channel}
+tiles:
+  - { type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}" }
+  - type: echarts
+    preset: heatmap
+    title: Region × channel
+    click: [region, channel]
+    exclude: [region, channel]
+    sql: "SELECT region AS x, channel AS y, SUM(revenue) AS value FROM sales WHERE {{filters:sales}} GROUP BY 1, 2 ORDER BY 1, 2"
+`);
+  fs.writeFileSync(path.join(tmp, "rows.yaml"), `title: Row clicks
+name: row-clicks
+sources:
+  sales:
+    read: "read_parquet('sales.parquet')"
+dims:
+  region: {col: region}
+tiles:
+  - { type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}" }
+  - type: pivot
+    title: Pivot regions
+    click: region
+    exclude: [region]
+    sql: "SELECT region AS r, 'revenue' AS c, SUM(revenue) AS v FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1"
+  - type: table
+    title: SQL regions
+    click: region
+    exclude: [region]
+    sql: "SELECT region, SUM(revenue) AS revenue FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1"
+`);
   // Twelve codes, one row each, amount = its number: all 1 + 2 + … + 12 = 78; c10 + c11 + c12 = 33; c10 + c11 = 21.
   fs.writeFileSync(path.join(tmp, "codes.yaml"), `title: Codes
 name: codes
@@ -149,6 +188,59 @@ test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click t
   expect(errors).toEqual([]);
 });
 
+test("selection highlight: a chart excluding its own dimension dims only unselected elements, and clearing restores all", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("classic-bi"));
+  const alpha = async region => {
+    const chart = tile(page, "Revenue vs target by region");
+    await expect(chart).not.toHaveAttribute("aria-busy", "true");
+    return chart.getByRole("img").evaluate(async (node, region) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const echarts = await import(charts.url);
+      const [x, y] = echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, [region, 400]);
+      const canvas = node.querySelector("canvas");
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      return canvas.getContext("2d").getImageData(Math.round((x - 20) * scale), Math.round(y * scale), 1, 1).data[3];
+    }, region);
+  };
+  await expect.poll(() => alpha("EU")).toBe(255);
+  await expect.poll(() => alpha("US")).toBe(255);
+  await setFilter(page, "region", "EU");
+  await expect.poll(() => alpha("EU")).toBe(255);
+  await expect.poll(() => alpha("US")).toBeLessThan(255);
+  await page.getByRole("button", { name: "Remove region: EU" }).click();
+  await expect.poll(() => alpha("EU")).toBe(255);
+  await expect.poll(() => alpha("US")).toBe(255);
+  expect(errors).toEqual([]);
+});
+
+test("heatmap: a plain click sets a pair and Ctrl+click on another cell adds its values to both sets", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("heatmap"));
+  const clickCell = async (x, y, modifier) => {
+    const chart = tile(page, "Region × channel");
+    await expect(chart).not.toHaveAttribute("aria-busy", "true");
+    const at = await chart.getByRole("img").evaluate(async (node, point) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const echarts = await import(charts.url);
+      const box = node.getBoundingClientRect();
+      const [px, py] = echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, point);
+      return { x: box.x + px, y: box.y + py };
+    }, [x, y]);
+    if (modifier) await page.keyboard.down(modifier);
+    await page.mouse.click(at.x, at.y);
+    if (modifier) await page.keyboard.up(modifier);
+  };
+  await clickCell("EU", "Online");
+  await revenueIs(page, "$360.00"); // hand README: EU Online = 100 + 120 + 140
+  await expect(chips(page)).toHaveText(["region: EU×", "channel: Online×"]);
+  await clickCell("US", "Retail", "Control");
+  await revenueIs(page, "$2,260.50"); // both values of each dimension are now selected
+  await expect(chips(page)).toHaveText(["region: EU×", "region: US×", "channel: Online×", "channel: Retail×"]);
+  expect(hash(page)).toBe("#region=EU&region=US&channel=Online&channel=Retail");
+  expect(errors).toEqual([]);
+});
+
 test("a chart key written as text selects the dimension's own option, which its chip removes; a dimension may be named constructor", async ({ page }) => {
   const errors = watch(page);
   await page.goto(built("teams"));
@@ -204,6 +296,52 @@ test("link: repeated keys apply value by value, an unknown value is ignored, a s
   await expect(filterButton(old, "region")).toHaveText("EU");
   expect(hash(old)).toBe("#region=EU");
   expect([...errors, ...oldErrors]).toEqual([]);
+});
+
+test("pivot rows: modified clicks and Enter toggle without touching the other value", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("rows"));
+  const pivot = tile(page, "Pivot regions");
+  const pivotRow = region => pivot.getByRole("button", { name: region, exact: true });
+  await pivotRow("EU").press("Enter");
+  await revenueIs(page, "$850.00");
+  await pivotRow("US").click({ modifiers: ["Control"] });
+  await revenueIs(page, "$2,260.50");
+  await pivotRow("EU").press("Meta+Enter");
+  await revenueIs(page, "$1,410.50");
+  await pivotRow("EU").press("Control+Enter");
+  await revenueIs(page, "$2,260.50");
+  await expect(chips(page)).toHaveText(["region: EU×", "region: US×"]);
+  expect(hash(page)).toBe("#region=EU&region=US");
+  expect(errors).toEqual([]);
+});
+
+test("SQL-table rows: modified clicks and Enter toggle without touching the other value", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("rows"));
+  const table = page.getByRole("group", { name: /^SQL regions/ }); // the grid appends its row count to the title
+  const cell = region => table.getByRole("row", { name: new RegExp(`^${region}\\b`) }).getByRole("gridcell").first();
+  await cell("EU").press("Enter");
+  await revenueIs(page, "$850.00");
+  await cell("US").click({ modifiers: ["Control"] });
+  await revenueIs(page, "$2,260.50");
+  await cell("EU").press("Meta+Enter");
+  await revenueIs(page, "$1,410.50");
+  await cell("EU").press("Control+Enter");
+  await revenueIs(page, "$2,260.50");
+  await expect(chips(page)).toHaveText(["region: EU×", "region: US×"]);
+  expect(hash(page)).toBe("#region=EU&region=US");
+  expect(errors).toEqual([]);
+});
+
+test("sensor S1 and S2: the reading count and average hand-derived from the generator", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("sensor"));
+  await setFilter(page, "sensor", "S1", "S2");
+  await expect(tile(page, "Readings").getByText("2,880", { exact: true })).toBeVisible();
+  await expect(tile(page, "Average °C").getByText("23.45", { exact: true })).toBeVisible();
+  expect(hash(page)).toBe("#sensor=S1&sensor=S2");
+  expect(errors).toEqual([]);
 });
 
 test("keyboard: the control opens, moves, toggles and closes by keys, and focus returns to its button", async ({ page }) => {

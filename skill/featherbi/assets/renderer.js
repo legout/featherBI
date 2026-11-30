@@ -304,6 +304,7 @@ function chartOption(tile, preset, rows) {
   const highlighted = [].concat(tile.click ?? []).flatMap((dim, i) =>
     tile.exclude?.includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
   );
+  const isSelected = data => highlighted.every(({ dim, column, values }) => values.includes(asOption(dim, data?.[column])));
   const format = formatter(tile.format);
   // A preset's `with.<column>` part joins its option only when the rows have that optional column (candlestick volume).
   const template = Object.entries(preset.with ?? {}).reduce((o, [column, part]) => (rows[0][column] === undefined ? o : restyle(o, part, [])), preset.option);
@@ -334,11 +335,16 @@ function chartOption(tile, preset, rows) {
         ...series.itemStyle,
         color: params => {
           const original = typeof color === "function" ? color(params) : color ?? params.color;
-          return highlighted.every(({ dim, column, values }) => values.includes(asOption(dim, params.data?.[column])))
-            ? original
-            : resolve(original).replace("rgb(", "rgba(").replace(")", ", 0.25)");
+          return isSelected(params.data) ? original : resolve(original).replace("rgb(", "rgba(").replace(")", ", 0.25)");
         },
       };
+      if (series.type === "line") {
+        const source = option.dataset?.[series.datasetIndex ?? 0]?.source ?? rows;
+        series.data = source.map(row => ({ ...row, value: [row.x, row.y], ...(isSelected(row) ? {} : { itemStyle: { opacity: 0.25 } }) }));
+      } else if (series.type === "sankey") {
+        const opacity = series.lineStyle?.opacity ?? 0.35;
+        series.links = series.links.map(link => (isSelected(link) ? link : { ...link, lineStyle: { ...link.lineStyle, opacity: opacity * 0.25 } }));
+      }
     }
   }
   return option;

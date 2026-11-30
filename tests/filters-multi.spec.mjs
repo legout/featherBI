@@ -37,6 +37,24 @@ tiles:
     exclude: [region, channel]
     sql: "SELECT region AS x, channel AS y, SUM(revenue) AS value FROM sales WHERE {{filters:sales}} GROUP BY 1, 2 ORDER BY 1, 2"
 `);
+  fs.writeFileSync(path.join(tmp, "highlight.yaml"), `title: Highlight variants
+name: highlight-variants
+sources:
+  sales:
+    read: "read_parquet('sales.parquet')"
+dims:
+  region: {col: region}
+  channel: {col: channel}
+tiles:
+  - type: echarts
+    preset: sankey
+    title: Region to channel
+    click: [region, channel]
+    exclude: [region, channel]
+    sql: "SELECT region AS source, channel AS target, SUM(revenue) AS value FROM sales WHERE {{filters:sales}} GROUP BY 1, 2 ORDER BY 1, 2"
+  - { type: echarts, preset: line, title: Lines, click: region, exclude: [region], sql: "SELECT region AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" }
+  - { type: echarts, preset: area, title: Areas, click: region, exclude: [region], sql: "SELECT region AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" }
+`);
   fs.writeFileSync(path.join(tmp, "rows.yaml"), `title: Row clicks
 name: row-clicks
 sources:
@@ -191,7 +209,7 @@ test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click t
 test("selection highlight: a chart excluding its own dimension dims only unselected elements, and clearing restores all", async ({ page }) => {
   const errors = watch(page);
   await page.goto(built("classic-bi"));
-  const alpha = async region => {
+  const barAlpha = async region => {
     const chart = tile(page, "Revenue vs target by region");
     await expect(chart).not.toHaveAttribute("aria-busy", "true");
     return chart.getByRole("img").evaluate(async (node, region) => {
@@ -203,14 +221,69 @@ test("selection highlight: a chart excluding its own dimension dims only unselec
       return canvas.getContext("2d").getImageData(Math.round((x - 20) * scale), Math.round(y * scale), 1, 1).data[3];
     }, region);
   };
-  await expect.poll(() => alpha("EU")).toBe(255);
-  await expect.poll(() => alpha("US")).toBe(255);
+  await expect.poll(() => barAlpha("EU")).toBe(255);
+  await expect.poll(() => barAlpha("US")).toBe(255);
   await setFilter(page, "region", "EU");
-  await expect.poll(() => alpha("EU")).toBe(255);
-  await expect.poll(() => alpha("US")).toBeLessThan(255);
+  await expect.poll(() => barAlpha("EU")).toBe(255);
+  await expect.poll(() => barAlpha("US")).toBeLessThan(255);
   await page.getByRole("button", { name: "Remove region: EU" }).click();
-  await expect.poll(() => alpha("EU")).toBe(255);
-  await expect.poll(() => alpha("US")).toBe(255);
+  await expect.poll(() => barAlpha("EU")).toBe(255);
+  await expect.poll(() => barAlpha("US")).toBe(255);
+
+  await page.goto(built("highlight"));
+  const pointAlpha = async (title, region, value) => {
+    const chart = tile(page, title);
+    await expect(chart).not.toHaveAttribute("aria-busy", "true");
+    return chart.getByRole("img").evaluate(async (node, point) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const echarts = await import(charts.url);
+      const [x, y] = echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, point);
+      const canvas = node.querySelector("canvas");
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      return canvas.getContext("2d").getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data[3];
+    }, [region, value]);
+  };
+  const linkAt = async index => {
+    const chart = tile(page, "Region to channel");
+    await expect(chart).not.toHaveAttribute("aria-busy", "true");
+    return chart.getByRole("img").evaluate(async (node, index) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const echarts = await import(charts.url);
+      const chart = echarts.getInstanceByDom(node);
+      const edge = chart.getModel().getSeriesByIndex(0).getGraph().getEdgeByIndex(index);
+      const source = edge.node1.getLayout();
+      const target = edge.node2.getLayout();
+      const { dy, sy, ty } = edge.getLayout();
+      const x = (source.x + source.dx + target.x) / 2; // default curvature puts both control points here
+      const y = (source.y + sy + target.y + ty + dy) / 2;
+      const canvas = node.querySelector("canvas");
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      const alpha = canvas.getContext("2d").getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data[3];
+      const box = node.getBoundingClientRect();
+      return { x: box.x + x, y: box.y + y, alpha };
+    }, index);
+  };
+  await expect.poll(async () => (await linkAt(0)).alpha).toBeGreaterThan(0); // SQL order: EU→Online
+  await expect.poll(async () => (await linkAt(1)).alpha).toBeGreaterThan(0); // EU→Retail
+  const selectedLink = await linkAt(0);
+  const otherLink = await linkAt(1);
+  await tile(page, "Region to channel").getByRole("img").scrollIntoViewIfNeeded();
+  await page.mouse.click(selectedLink.x, selectedLink.y);
+  await expect(chips(page)).toHaveText(["region: EU×", "channel: Online×"]);
+  expect(hash(page)).toBe("#region=EU&channel=Online");
+  await expect.poll(async () => (await linkAt(0)).alpha).toBe(selectedLink.alpha);
+  for (const title of ["Lines", "Areas"]) {
+    await expect.poll(() => pointAlpha(title, "EU", 360)).toBe(255);
+    await expect.poll(() => pointAlpha(title, "US", 660)).toBeLessThan(255);
+  }
+  await expect.poll(async () => (await linkAt(1)).alpha).toBeLessThan(otherLink.alpha);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect.poll(async () => (await linkAt(0)).alpha).toBe(selectedLink.alpha);
+  await expect.poll(async () => (await linkAt(1)).alpha).toBe(otherLink.alpha);
+  for (const title of ["Lines", "Areas"]) {
+    await expect.poll(() => pointAlpha(title, "EU", 850)).toBe(255);
+    await expect.poll(() => pointAlpha(title, "US", 1410.5)).toBe(255);
+  }
   expect(errors).toEqual([]);
 });
 

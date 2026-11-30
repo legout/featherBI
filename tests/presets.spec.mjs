@@ -206,6 +206,27 @@ test("candlestick draws a rising row in the theme's success colour, with the vol
   expect(errors).toEqual([]);
 });
 
+test("a raw DATE x is a category: line and bar draw their points, labelled as ISO days, and a click sets the day", async ({ page }) => {
+  const errors = await open(page);
+  // README: EU sold 150.00 on 2025-01-15, the only order of that day. Series 0 is EU; a click must hit the point.
+  const line = "Revenue by day and region";
+  await expect(tile(page, line).getByRole("img")).toHaveAttribute("aria-label", /2025-01-15/);
+  await expect(tile(page, line).getByRole("img")).not.toHaveAttribute("aria-label", /\d{13}/); // no epoch milliseconds
+  await clickChart(page, line, ["2025-01-15", 150]);
+  await revenue(page, "$150.00");
+  await expect(page.getByLabel("Active filters")).toContainText("day: 2025-01-15");
+  await expect(page.getByLabel("day", { exact: true })).toHaveValue("2025-01-15");
+  await clickChart(page, line, ["2025-01-15", 150]);
+  await revenue(page, "$2,260.50");
+  await expect(page.getByLabel("Active filters")).toBeEmpty();
+  // Without `series`: 2025-02-05 has 120 + 220 = 340, so its bar covers 170 and ends below 400.
+  const bar = "Revenue by day";
+  await expect(tile(page, bar).getByRole("img")).toHaveAttribute("aria-label", /2025-02-05/);
+  await expect.poll(async () => (await at(page, bar, ["2025-02-05", 170])).rgba[3]).toBe(255);
+  expect(await colour(page, bar, ["2025-02-05", 370]), "above the 340 bar").not.toBe(await colour(page, bar, ["2025-02-05", 170]));
+  expect(errors).toEqual([]);
+});
+
 test("timeline draws one bar per row from its start to its end", async ({ page }) => {
   const errors = await open(page);
   const title = "Machine states";

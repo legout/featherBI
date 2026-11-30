@@ -300,6 +300,10 @@ function chartOption(tile, preset, rows) {
     }),
   );
   if (Object.keys(text).length) rows = rows.map((r, i) => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r, i)])) }));
+  // A chart that excludes its click dimension keeps every element: dim those outside the selected set (spec 0007 §4).
+  const highlighted = [].concat(tile.click ?? []).flatMap((dim, i) =>
+    tile.exclude?.includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
+  );
   const format = formatter(tile.format);
   // A preset's `with.<column>` part joins its option only when the rows have that optional column (candlestick volume).
   const template = Object.entries(preset.with ?? {}).reduce((o, [column, part]) => (rows[0][column] === undefined ? o : restyle(o, part, [])), preset.option);
@@ -322,7 +326,21 @@ function chartOption(tile, preset, rows) {
     option.dataset = names.map(name => ({ ...option.dataset, source: rows.filter(r => r[by] === name) }));
     option.series = names.map((name, datasetIndex) => ({ ...option.series[0], name: String(name), datasetIndex }));
   }
-  for (const series of option.series) series.cursor = tile.click && preset.click.length ? "pointer" : "default";
+  for (const series of option.series) {
+    series.cursor = tile.click && preset.click.length ? "pointer" : "default";
+    if (highlighted.length) {
+      const color = series.itemStyle?.color;
+      series.itemStyle = {
+        ...series.itemStyle,
+        color: params => {
+          const original = typeof color === "function" ? color(params) : color ?? params.color;
+          return highlighted.every(({ dim, column, values }) => values.includes(asOption(dim, params.data?.[column])))
+            ? original
+            : resolve(original).replace("rgb(", "rgba(").replace(")", ", 0.25)");
+        },
+      };
+    }
+  }
   return option;
 }
 
@@ -408,7 +426,13 @@ function mountPivot(tile, handle) {
         if (tile.click && !entry.total) {
           const button = el("button", "link cursor-pointer", label);
           button.type = "button";
-          button.onclick = () => pick([tile.click], [asOption(tile.click, label)]);
+          const activate = event => pick([tile.click], [asOption(tile.click, label)], event.ctrlKey || event.metaKey);
+          button.onclick = activate;
+          button.onkeydown = event => {
+            if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+            event.preventDefault(); // the native click would otherwise activate the row a second time
+            activate(event);
+          };
           th.append(button);
         } else th.textContent = label;
         tr.append(th);
@@ -528,13 +552,13 @@ function mountSqlTable(tile, handle) {
       const rowData = rows.slice(0, 1000);
       if (api) return api.setGridOption("rowData", rowData);
       // A row sets the dimension to its value in the first column; the same value again clears it.
-      const pickRow = row => {
+      const pickRow = (row, event) => {
         let value = row?.[rows.columns[0]];
         if (value == null) return;
         // The form the filter options have: a DATE as the day the cell shows.
         if (rows.dates.includes(rows.columns[0])) value = new Date(value).toISOString().slice(0, 10);
         else value = asOption(tile.click, value);
-        pick([tile.click], [value]);
+        pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
       };
       api = agGrid.createGrid(body, {
         theme: "legacy",
@@ -549,8 +573,8 @@ function mountSqlTable(tile, handle) {
         animateRows: false,
         ...(tile.click && {
           rowClass: "cursor-pointer",
-          onRowClicked: event => pickRow(event.data),
-          onCellKeyDown: event => event.event.key === "Enter" && pickRow(event.data),
+          onRowClicked: event => pickRow(event.data, event.event),
+          onCellKeyDown: event => event.event.key === "Enter" && pickRow(event.data, event.event),
         }),
       });
     } finally {

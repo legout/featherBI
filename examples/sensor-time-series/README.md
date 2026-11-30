@@ -17,3 +17,6 @@ Row `i` (0 … 5 759): `sensor = S(i mod 4 + 1)`, `minute = i div 4` (0 … 1 43
 | Maximum °C | `28.9` | sensor S4 (offset 3) at minute 59 of an hour: 20 + 3 + 5.9 |
 | Minimum °C | `20` | sensor S1 (offset 0) at minute 0 of an hour |
 | Average °C | `24.45` | 20 + mean offset 1.5 + mean of (0 … 59) / 10 = 2.95 |
+
+With **S1 + S2** selected, **Readings** is **2,880** (2 × 1 440) and **Average °C** is **23.45**:
+20 + mean sensor offset (0 + 1) / 2 + mean of (0 … 59) / 10 = 20 + 0.5 + 2.95.

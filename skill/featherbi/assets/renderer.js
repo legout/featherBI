@@ -638,16 +638,24 @@ const sync = () => history.replaceState(null, "", serializeHash(state, filters) 
 let refresh = sync;
 let barReady = false; // the filter bar is drawn once the engine has had its turn
 const drawFilters = () => barReady && view.filters({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null });
-// Every change of a dimension's set ends here: kept in option order, an empty set is no entry.
+// Every change of a dimension's set ends here: options only, in option order; an empty set is no entry.
 const setDim = (name, values) => {
-  if (values.length) state.dims[name] = inOptionOrder(values, filters.options[name]);
+  const kept = inOptionOrder(values, filters.options[name]);
+  if (kept.length) state.dims[name] = kept;
   else delete state.dims[name];
 };
-const toggled = (name, value) => ((state.dims[name] ?? []).includes(value) ? state.dims[name].filter(v => v !== value) : [...(state.dims[name] ?? []), value]);
+const toggled = (name, value) => (selected(state.dims, name).includes(value) ? selected(state.dims, name).filter(v => v !== value) : [...selected(state.dims, name), value]);
 // A click on a tile's element (spec 0007 §3): a plain click replaces each dimension's set with the clicked value, and
 // clears it when that value is already the only selection; a toggle click adds or removes the value, the others stay.
-function pick(dims, values, toggle = false) {
-  const only = dims.every((dim, i) => state.dims[dim]?.length === 1 && state.dims[dim][0] === values[i]);
+// The clicked value becomes the dimension's own option, also when the tile wrote it as text (`id::VARCHAR AS x` over a
+// numeric dimension): the state holds options only, so the shell's chip and checkbox act on it. No such option: no click.
+function pick(dims, clicked, toggle = false) {
+  const values = dims.map((dim, i) => {
+    const options = filters.options[dim] ?? [];
+    return options.includes(clicked[i]) ? clicked[i] : options.find(o => String(o) === String(clicked[i]));
+  });
+  if (values.includes(undefined)) return;
+  const only = dims.every((dim, i) => selected(state.dims, dim).length === 1 && selected(state.dims, dim)[0] === values[i]);
   dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : only ? [] : [values[i]]));
   drawFilters();
   refresh();

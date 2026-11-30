@@ -89,7 +89,7 @@ export function mount(root, page, actions) {
     filters({ dims, from, to }) {
       chips.replaceChildren();
       for (const [name, { select, options }] of selects) {
-        const chosen = dims[name] ?? [];
+        const chosen = Object.hasOwn(dims, name) ? dims[name] : [];
         options.forEach((value, i) => {
           select.options[i].selected = chosen.some(v => Object.is(v, value));
           if (!select.options[i].selected) return;

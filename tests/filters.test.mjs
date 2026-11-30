@@ -25,6 +25,11 @@ test("several values of a dimension are one IN list, every value bound, in the o
   });
   assert.deepEqual(run("WHERE {{filters:sales}}", { ...none, dims: { region: ["EU", "US"], channel: ["Online", "Retail"] } }, ["region"]), { sql: 'WHERE "channel" IN ($1, $2)', params: ["Online", "Retail"] });
   assert.deepEqual(run("WHERE {{filters:sales}}", { ...none, dims: { region: [] } }), { sql: "WHERE TRUE", params: [] });
+  // An id beyond a double is an option as its digits; in a list with plain numbers every value is bound as text, so the
+  // engine compares exact integers. A list of one type is bound as it is.
+  const ids = { id: { col: "id" } };
+  assert.deepEqual(expand("WHERE {{filters:t}}", { ...none, dims: { id: [7, "9007199254740993"] } }, ids, null, { t: ["id"] }), { sql: 'WHERE "id" IN ($1, $2)', params: ["7", "9007199254740993"] });
+  assert.deepEqual(expand("WHERE {{filters:t}}", { ...none, dims: { id: [7, 8] } }, ids, null, { t: ["id"] }), { sql: 'WHERE "id" IN ($1, $2)', params: [7, 8] });
   // A value is never written into the SQL text, whatever it holds.
   assert.deepEqual(run("WHERE {{filters:sales}}", { ...none, dims: { region: ["EU", "x') OR 1=1 --"] } }), { sql: 'WHERE "region" IN ($1, $2)', params: ["EU", "x') OR 1=1 --"] });
 });
@@ -112,6 +117,14 @@ test("hash: every invalid part is ignored and the valid parts still apply", () =
   assert.deepEqual(parseHash("#date=2025-03-01..2025-03-01", model), state({}, "2025-03-01", "2025-03-01")); // from = to is allowed
   assert.deepEqual(parseHash("#region=%E0%A4%A&channel=Online&&=x&junk", model), state({ channel: ["Online"] })); // malformed encoding, empty parts
   assert.deepEqual(parseHash("#constructor=EU&__proto__=EU&date=EU", model), state()); // names that exist on every object are not dimensions
+  // A declared dimension with such a name is one like any other: its link applies, and no selection is the empty set.
+  const teams = { ...model, dims: { ...dims, constructor: { col: "constructor" } }, options: { ...model.options, constructor: ["Ferrari", "McLaren"] } };
+  assert.deepEqual(parseHash("#constructor=Ferrari", teams), state({ constructor: ["Ferrari"] }));
+  assert.deepEqual(parseHash("#constructor=McLaren&constructor=Ferrari&constructor=EU", teams), state({ constructor: ["Ferrari", "McLaren"] }));
+  assert.equal(serializeHash(state({ constructor: ["Ferrari"] }), teams), "#constructor=Ferrari");
+  assert.equal(serializeHash(state(), teams), "");
+  assert.equal(serializeHash(state({ region: ["EU"] }), teams), "#region=EU");
+  assert.deepEqual(expand("WHERE {{filters:f1}}", { dims: {}, from: null, to: null }, teams.dims, null, { f1: ["constructor"] }), { sql: "WHERE TRUE", params: [] });
 });
 
 // Spec 0005 §5: with `layout: tabs` the model carries the number of tabs; the open tab is `tab=<n>` (1-based) when it is not the first.

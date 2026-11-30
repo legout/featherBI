@@ -29,6 +29,21 @@ dims:
 tiles:
   - { type: kpi, title: Amount, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}" }
 `);
+  // A numeric dimension whose chart writes its categories as text, and a dimension named like a member of every object.
+  // Two rows: id 7 has 10, id 8 has 20, together 30.
+  fs.writeFileSync(path.join(tmp, "teams.yaml"), `title: Teams
+name: teams
+sources:
+  t:
+    read: "(VALUES (7, 10, 'Ferrari'), (8, 20, 'McLaren')) v(id, points, constructor)"
+dims:
+  id: {col: id}
+  constructor: {col: constructor}
+explore: false
+tiles:
+  - { type: kpi, title: Points, sql: "SELECT SUM(points) AS value FROM t WHERE {{filters:t}}" }
+  - { type: echarts, preset: bar, title: Points by id, click: id, exclude: [id], sql: "SELECT id::VARCHAR AS x, points AS y FROM t WHERE {{filters:t}} ORDER BY 1" }
+`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -131,6 +146,46 @@ test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click t
   await clickRevenueBar(page, "US");
   await revenueIs(page, "$1,410.50");
   await expect(chips(page)).toHaveText(["region: US×"]);
+  expect(errors).toEqual([]);
+});
+
+test("a chart key written as text selects the dimension's own option, which its chip removes; a dimension may be named constructor", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("teams"));
+  const pointsAre = text => expect(tile(page, "Points").getByText(text, { exact: true })).toBeVisible();
+  await pointsAre("30");
+  const chart = tile(page, "Points by id");
+  await expect(chart).not.toHaveAttribute("aria-busy", "true");
+  await expect(chart.getByRole("img")).toHaveAttribute("aria-label", /for 8 is 1, 20/);
+  // The bar of id 7 at half its height, clicked once it is drawn there.
+  const bar = () => chart.getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const echarts = await import(charts.url);
+    const box = node.getBoundingClientRect();
+    const [x, y] = echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, ["7", 5]);
+    const canvas = node.querySelector("canvas");
+    const scale = canvas.width / canvas.getBoundingClientRect().width;
+    return { x: box.x + x, y: box.y + y, alpha: canvas.getContext("2d").getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data[3] };
+  });
+  await expect.poll(async () => (await bar()).alpha).toBe(255);
+  const at = await bar();
+  await page.mouse.click(at.x, at.y);
+  await pointsAre("10");
+  await expect(filterButton(page, "id")).toHaveText("7");
+  expect(hash(page)).toBe("#id=7");
+  await page.getByRole("button", { name: "Remove id: 7" }).click();
+  await pointsAre("30");
+  await expect(chips(page)).toHaveCount(0);
+  await expect(filterButton(page, "id")).toHaveText("All");
+  expect(hash(page)).toBe("");
+  // A dimension named like a member of every object: no selection reads All, and a link from before sets applies.
+  await expect(filterButton(page, "constructor")).toHaveText("All");
+  await page.goto(`${built("teams")}#constructor=McLaren`);
+  await pointsAre("20");
+  await expect(filterButton(page, "constructor")).toHaveText("McLaren");
+  await page.getByRole("button", { name: "Remove constructor: McLaren" }).click();
+  await pointsAre("30");
+  expect(hash(page)).toBe("");
   expect(errors).toEqual([]);
 });
 

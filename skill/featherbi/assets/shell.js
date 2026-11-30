@@ -578,7 +578,7 @@ export function mount(root, page, actions) {
         reset.onclick = () => actions.reset();
         bar.append(...controls.map(control => control.wrap), ...dates.map(date => date.wrap), ...(activeFilters ? [] : [chips]), reset);
       }
-      const sets = page.dimensions.map(({ name }) => dims[name] ?? []); // a missing name and an empty set are All
+      const sets = page.dimensions.map(({ name }) => (Object.hasOwn(dims, name) ? dims[name] : [])); // a missing name and an empty set are All; own entries only (a dimension may be named `constructor`)
       const active = sets.filter(values => values.length).length;
       disclosureLabel.textContent = active ? `Filters (${active})` : "Filters"; // the closed panel still says that filters apply
       for (const [i, control] of controls.entries()) control.paint(sets[i]);

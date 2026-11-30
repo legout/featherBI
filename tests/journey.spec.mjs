@@ -273,9 +273,12 @@ test("SQL table: a click on a DATE row sets the day it shows; BIGINT identifiers
     title: "Types",
     // Two neighbouring order ids above 2^53: a double holds only the first. The third, 2^60, fits a double exactly, but
     // JavaScript prints that number as 1152921504606847000. ...995 and ...996 both round to ...996, which a double holds.
-    sources: { sales: { read: "read_parquet('sales.parquet')" }, orders: { read: "(VALUES (9007199254740992::BIGINT, 10), (9007199254740993::BIGINT, 20), (9007199254740995::BIGINT, 100), (9007199254740996::BIGINT, 200), (1152921504606846976::BIGINT, 40)) t(order_id, amount)" } },
-    dims: { day: { col: "order_date" }, order: { col: "order_id" } },
+    sources: { sales: { read: "read_parquet('sales.parquet')" }, orders: { read: "(VALUES (9007199254740992::BIGINT, 10), (9007199254740993::BIGINT, 20), (9007199254740995::BIGINT, 100), (9007199254740996::BIGINT, 200), (1152921504606846976::BIGINT, 40)) t(order_id, amount)" },
+      // A small id next to the two neighbours above 2^53: 1 + 10 + 20 = 31; the first and the third are 1 + 20 = 21.
+      mixed: { read: "(VALUES (7::BIGINT, 1), (9007199254740992::BIGINT, 10), (9007199254740993::BIGINT, 20)) t(id, amount)" } },
+    dims: { day: { col: "order_date" }, order: { col: "order_id" }, id: { col: "id" } },
     tiles: [
+      { type: "kpi", title: "Mixed amount", sql: "SELECT SUM(amount) AS value FROM mixed WHERE {{filters:mixed}}" },
       { type: "kpi", title: "Amount", sql: "SELECT SUM(amount) AS value FROM orders WHERE {{filters:orders}}" },
       { type: "kpi", title: "Revenue", format: "currency", sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}" },
       { type: "table", title: "Days", click: "day", exclude: ["day"], sql: "SELECT order_date, SUM(revenue) AS revenue FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
@@ -338,6 +341,15 @@ test("SQL table: a click on a DATE row sets the day it shows; BIGINT identifiers
     await largest.goto(page.url());
     await amount(largest, "200");
     await expect(select(largest)).toHaveText("9007199254740996");
+
+    // A set of a small id and a large one keeps the large one exact: its neighbour ...992 (10) is not selected.
+    const mixed = text => expect(tile(page, "Mixed amount").getByText(text, { exact: true })).toBeVisible();
+    await mixed("31");
+    await setFilter(page, "id", "7", "9007199254740993");
+    expect(page.url()).toMatch(/#order=9007199254740996&id=7&id=9007199254740993$/);
+    await mixed("21");
+    await setFilter(page, "id", "9007199254740992", "9007199254740993");
+    await mixed("30");
   });
 });
 

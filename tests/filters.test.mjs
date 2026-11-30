@@ -57,6 +57,35 @@ test("exclude drops that dimension, and only that one", () => {
   assert.deepEqual(run("WHERE {{filters:sales}}", state, ["region"]), { sql: 'WHERE "channel" = $1', params: ["Online"] });
 });
 
+// Spec 0008 §1: a range filter holds {min, max}, each a finite number or null; a non-null endpoint is inclusive.
+const ranges = { revenue: { col: "revenue", cols: { targets: "target" } } };
+const ranged = (sql, state, exclude) => expand(sql, state, dims, date, tableColumns, exclude, ranges);
+
+test("a range is BETWEEN with both endpoints, >= with a minimum only, <= with a maximum only, each bound", () => {
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: 10, max: 20 } } }), { sql: 'WHERE "revenue" BETWEEN $1 AND $2', params: [10, 20] });
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: 10, max: null } } }), { sql: 'WHERE "revenue" >= $1', params: [10] });
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: null, max: 20 } } }), { sql: 'WHERE "revenue" <= $1', params: [20] });
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: 0, max: null } } }), { sql: 'WHERE "revenue" >= $1', params: [0] }); // 0 is an endpoint
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: -1.5, max: 0 } } }), { sql: 'WHERE "revenue" BETWEEN $1 AND $2', params: [-1.5, 0] });
+  // Both endpoints null, no entry, or a state without ranges: no filter.
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: null, max: null } } }), { sql: "WHERE TRUE", params: [] });
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: {} }), { sql: "WHERE TRUE", params: [] });
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", none), { sql: "WHERE TRUE", params: [] });
+});
+
+test("a range combines with dimensions and the date by AND, per table and alias, and exclude drops it", () => {
+  const state = { dims: { region: ["EU", "US"] }, from: "2025-01-01", to: "2025-03-31", ranges: { revenue: { min: 10, max: 20 } } };
+  assert.deepEqual(ranged("FROM sales s JOIN targets t ON 1=1 WHERE {{filters:sales AS s}} AND {{filters:targets AS t}}", state), {
+    sql:
+      'FROM sales s JOIN targets t ON 1=1 WHERE "s"."region" IN ($1, $2) AND CAST("s"."order_date" AS DATE) BETWEEN CAST($3 AS DATE) AND CAST($4 AS DATE) AND "s"."revenue" BETWEEN $5 AND $6' +
+      ' AND "t"."region_code" IN ($7, $8) AND CAST("t"."month" AS DATE) BETWEEN CAST($9 AS DATE) AND CAST($10 AS DATE) AND "t"."target" BETWEEN $11 AND $12',
+    params: ["EU", "US", "2025-01-01", "2025-03-31", 10, 20, "EU", "US", "2025-01-01", "2025-03-31", 10, 20],
+  });
+  assert.deepEqual(ranged("WHERE {{filters:notes}}", state), { sql: "WHERE TRUE", params: [] }); // a table without the column
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, dims: { channel: ["Online"] }, ranges: { revenue: { min: 10, max: null } } }, ["revenue"]), { sql: 'WHERE "channel" = $1', params: ["Online"] });
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, dims: { channel: ["Online"] }, ranges: { revenue: { min: null, max: 20 } } }, ["channel"]), { sql: 'WHERE "revenue" <= $1', params: [20] });
+});
+
 test("an unknown table or placeholder is an error", () => {
   assert.throws(() => run("{{filters:ghost}}", none), /ghost/);
   assert.throws(() => run("{{nope}}", none), /nope/);
@@ -125,6 +154,41 @@ test("hash: every invalid part is ignored and the valid parts still apply", () =
   assert.equal(serializeHash(state(), teams), "");
   assert.equal(serializeHash(state({ region: ["EU"] }), teams), "#region=EU");
   assert.deepEqual(expand("WHERE {{filters:f1}}", { dims: {}, from: null, to: null }, teams.dims, null, { f1: ["constructor"] }), { sql: "WHERE TRUE", params: [] });
+});
+
+// Spec 0008 §5: `<range>=<min>..<max>`, an absent endpoint empty; ranges follow the dimensions, in config order.
+const withRanges = { ...model, ranges: { revenue: { col: "revenue" }, "net margin": { col: "margin" } } };
+const rstate = (r, d = {}, from, to) => ({ ...state(d, from, to), ranges: r });
+
+test("hash: a range is `name=min..max`, an open endpoint is empty, and each form parses back", () => {
+  assert.equal(serializeHash(rstate({ revenue: { min: 10, max: 20 } }), withRanges), "#revenue=10..20");
+  assert.equal(serializeHash(rstate({ revenue: { min: 10, max: null } }), withRanges), "#revenue=10..");
+  assert.equal(serializeHash(rstate({ revenue: { min: null, max: 20 } }), withRanges), "#revenue=..20");
+  assert.equal(serializeHash(rstate({ revenue: { min: -5, max: 1.5 } }), withRanges), "#revenue=-5..1.5");
+  assert.equal(serializeHash(rstate({ revenue: { min: 0, max: 0 } }), withRanges), "#revenue=0..0");
+  assert.equal(serializeHash(rstate({}), withRanges), "");
+  assert.equal(serializeHash(rstate({ revenue: { min: null, max: null } }), withRanges), "");
+  assert.equal(serializeHash(rstate({ "net margin": { min: 0.25, max: null }, revenue: { min: null, max: 20 } }, { region: ["EU"] }, "2025-01-01", "2025-02-28"), withRanges), "#region=EU&revenue=..20&net%20margin=0.25..&date=2025-01-01..2025-02-28");
+  assert.deepEqual(parseHash("#revenue=10..20", withRanges), rstate({ revenue: { min: 10, max: 20 } }));
+  assert.deepEqual(parseHash("#revenue=10..", withRanges), rstate({ revenue: { min: 10, max: null } }));
+  assert.deepEqual(parseHash("#revenue=..20", withRanges), rstate({ revenue: { min: null, max: 20 } }));
+  assert.deepEqual(parseHash("#revenue=-5..1.5", withRanges), rstate({ revenue: { min: -5, max: 1.5 } }));
+  assert.deepEqual(parseHash("#revenue=0..0", withRanges), rstate({ revenue: { min: 0, max: 0 } })); // min = max is allowed
+  assert.deepEqual(parseHash("#region=EU&revenue=..20&net%20margin=0.25..&date=2025-01-01..2025-02-28", withRanges), rstate({ revenue: { min: null, max: 20 }, "net margin": { min: 0.25, max: null } }, { region: ["EU"] }, "2025-01-01", "2025-02-28"));
+  assert.deepEqual(parseHash("", withRanges), rstate({}));
+  // A number as the state writes it, however large or small.
+  for (const n of [1e21, 1e-7, -2.5e-9, 123456789.125]) assert.deepEqual(parseHash(serializeHash(rstate({ revenue: { min: n, max: null } }), withRanges), withRanges), rstate({ revenue: { min: n, max: null } }), String(n));
+});
+
+// Spec 0008 §5 and acceptance 8: a declared name, at least one endpoint, each supplied endpoint a finite number, min <= max.
+test("hash: an invalid range part is dropped and the valid parts still apply", () => {
+  assert.deepEqual(parseHash("#revenue=20..10&revenue=x..5&date=2025-02-01..2025-02-28", withRanges), rstate({}, {}, "2025-02-01", "2025-02-28")); // acceptance 8
+  const bad = ["..", "", "10", "10..20..30", "10...20", "x..5", "5..x", "1e999..", "..-1e999", "NaN..", "Infinity..", "..-Infinity", "0x10..", " 10..", "10 ..", "1,5..2", "10..null", "null..10", "undefined..", "1e..", "--1..", "+1..", ".5..", "5...", "١٠.."];
+  for (const value of bad) assert.deepEqual(parseHash(`#region=EU&revenue=${encodeURIComponent(value)}`, withRanges), rstate({}, { region: ["EU"] }), `revenue=${value}`);
+  assert.deepEqual(parseHash("#price=1..2&constructor=1..2&__proto__=1..2&revenue=1..2", withRanges), rstate({ revenue: { min: 1, max: 2 } })); // undeclared names
+  assert.deepEqual(parseHash("#revenue=1..2&revenue=9..3", withRanges), rstate({ revenue: { min: 1, max: 2 } })); // the invalid one is ignored, not the valid one
+  assert.deepEqual(parseHash("#revenue=%E0%A4%A..2&net%20margin=..3", withRanges), rstate({ "net margin": { min: null, max: 3 } })); // malformed encoding
+  assert.deepEqual(parseHash("#revenue=1..2&region=EU", model), state({ region: ["EU"] })); // a page without ranges
 });
 
 // Spec 0005 §5: with `layout: tabs` the model carries the number of tabs; the open tab is `tab=<n>` (1-based) when it is not the first.

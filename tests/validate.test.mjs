@@ -86,6 +86,17 @@ const cases = [
   // Spec 0006 acceptance 6: an unknown `design` or tile `size`.
   ["an unknown design", c => (c.design = "magazine"), [], /design.*classic-bi.*market-desk.*timetable-board.*visible-grid/is],
   ["an unknown tile size", tile({ type: "kpi", sql: "SELECT 1 AS value", size: "huge" }), [], /tile "?t1"?.*size.*small.*medium.*large.*wide/is],
+  // Spec 0008 §1 and acceptance 7: every range rejection names the key.
+  ["a range named like a dimension", c => (c.ranges = { region: { col: "revenue" } }), [], /ranges.*`region`.*dimension/is],
+  ["a range named date", c => (c.ranges = { date: { col: "revenue" } }), [], /ranges.*`date`.*reserved/is],
+  ["a range named tab", c => (c.ranges = { tab: { col: "revenue" } }), [], /ranges.*`tab`.*reserved/is],
+  ["a range column missing from every source", c => (c.ranges = { amount: { col: "profit" } }), [], /ranges.*amount.*profit.*not in any source/is],
+  ["a range per-table column that is missing", c => (c.ranges = { amount: { cols: { sales: "profit" } } }), [], /ranges.*amount.*profit.*not in any source/is],
+  ["a non-numeric range column", c => (c.ranges = { amount: { col: "channel" } }), [], /ranges.*amount.*channel.*not numeric/is],
+  ["a date range column", c => (c.ranges = { amount: { col: "order_date" } }), [], /ranges.*amount.*order_date.*not numeric/is],
+  ["a range that is numeric in one table only", c => (c.ranges = { amount: { col: "revenue", cols: { targets: "region_code" } } }), [], /ranges.*amount.*region_code.*not numeric/is],
+  ["a range without a column", c => (c.ranges = { amount: {} }), [], /ranges\.amount/is],
+  ["a range with an unknown key", c => (c.ranges = { amount: { col: "revenue", min: 0 } }), [], /ranges\.amount.*unknown key.*min/is],
   ["--offline with --split", () => {}, ["--offline", "--split"], /--offline.*--split|--split.*--offline/is],
   ["--offline with engine duckdb-wasm", c => (c.engine = "duckdb-wasm"), ["--offline"], /--offline.*duckdb-wasm/is],
   ...["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"].map(k => [
@@ -123,6 +134,9 @@ test("a valid config with filters, an alias and a join builds", () => {
     const config = base();
     config.locale = "de-DE";
     config.design = "visible-grid";
+    // Spec 0008 §1: a range over a DECIMAL and an integer column, one tile excluding it.
+    config.ranges = { amount: { col: "revenue", cols: { targets: "target" } } };
+    config.tiles[0].exclude = ["amount"];
     config.tiles[0].size = "wide";
     config.tiles[0].format = { style: "currency", currency: "EUR", decimals: 6, unit: "net" };
     config.tiles.push(

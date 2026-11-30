@@ -1,6 +1,6 @@
 # Plan 0007: multi-value filters
 
-Status: **proposed** (2026-11-30; awaiting owner approval). Source: [spec 0007 revision 1](../specs/2026-11-30-0007-multi-value-filters.md), approved by the owner on 2026-11-30, whole spec.
+Status: **approved** by the owner on 2026-11-30 ("erstelle die issues entsprechend"). Source: [spec 0007 revision 1](../specs/2026-11-30-0007-multi-value-filters.md), approved by the owner on 2026-11-30, whole spec.
 Architecture: [ADR 0003](../adr/0003-replaceable-page-shell.md) (contract change bumps the version), [ADR 0004](../adr/0004-built-in-dashboard-designs.md) (four built-in designs).
 Contract: planning-contract v1. Installed provenance: unknown.
 Capture checkpoint: CONTEXT.md wording of dimension/filter state as a set (M1); no new ADR; no blocking uncertainty.

@@ -125,6 +125,20 @@ async function at(page, title, point, seriesIndex = 0) {
   );
 }
 const colour = (...args) => at(...args).then(p => p.rgba.join());
+// Waits until a chart has finished drawing its current data. After a filter change the bars of the previous data shrink
+// away while the new ones grow, so until then a pixel can show a bar that is on its way out.
+const settled = (page, title) =>
+  expect
+    .poll(() =>
+      tile(page, title)
+        .getByRole("img")
+        .evaluate(async node => {
+          const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+          const echarts = await import(charts.url);
+          return echarts.getInstanceByDom(node).getZr().animation.isFinished();
+        }),
+    )
+    .toBe(true);
 
 test("pareto sorts the bars descending and its cumulative line ends at 100 %", async ({ page }) => {
   const errors = await open(page);
@@ -224,7 +238,9 @@ test("a raw DATE x is a category: line and bar draw their points, labelled as IS
   await expect(page.getByLabel("Active filters")).toBeEmpty();
   // Without `series`: 2025-02-05 has 120 + 220 = 340, so its bar covers 170 and ends below 400.
   const bar = "Daily revenue";
+  // The chart is back on all nine days (the click above had left it one day) and has finished drawing them.
   await expect(tile(page, bar).getByRole("img")).toHaveAttribute("aria-label", /2025-02-05/);
+  await settled(page, bar);
   await expect.poll(async () => (await at(page, bar, ["2025-02-05", 170])).rgba[3]).toBe(255);
   expect(await colour(page, bar, ["2025-02-05", 370]), "above the 340 bar").not.toBe(await colour(page, bar, ["2025-02-05", 170]));
   expect(errors).toEqual([]);
@@ -283,6 +299,8 @@ test("a TIMESTAMP x keeps one category per instant, also within one second, and 
   expect(byZone).toContain("the data for 2025-01-05 12:00:00.5+00 is 0, 3");
   expect(byZone).toContain("the data for 2025-07-05 12:00:00+00 is 1, 4");
   // The July bar left the chart with the `ns` filter above and grows back in: it is clicked once it is drawn.
+  await expect(tile(page, "Amount by zoned instant").getByRole("img")).toHaveAttribute("aria-label", /2025-07-05/);
+  await settled(page, "Amount by zoned instant");
   await expect.poll(async () => (await at(page, "Amount by zoned instant", ["2025-07-05 12:00:00+00", 3.5])).rgba[3]).toBe(255);
   for (const [utc, option, sum] of [["2025-07-05 12:00:00+00", "2025-07-05 14:00:00+02", "4"], ["2025-01-05 12:00:00.5+00", "2025-01-05 13:00:00.5+01", "3"]]) {
     await clickChart(page, "Amount by zoned instant", [utc, 2]);

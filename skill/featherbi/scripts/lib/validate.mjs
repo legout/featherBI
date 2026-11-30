@@ -124,7 +124,7 @@ export function validate(config, snapshots) {
     // Select options and the default date range, computed once; the first option of each dimension is the sample value.
     const model = buildModel(config, columns, sql => must(q(sql)));
     const noop = { dims: {}, from: null, to: null };
-    const sample = { dims: Object.fromEntries(Object.entries(model.options).filter(([, v]) => v.length).map(([k, v]) => [k, v[0]])), ...model.range };
+    const sample = { dims: Object.fromEntries(Object.entries(model.options).filter(([, v]) => v.length).map(([k, v]) => [k, [v[0]]])), ...model.range };
 
     tiles.forEach(([tile, name]) => {
       const fail = msg => { throw new Error(`${name}: ${msg}`); };

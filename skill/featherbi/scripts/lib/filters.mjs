@@ -5,8 +5,12 @@ const colOf = (spec, table) => spec.cols?.[table] ?? spec.col;
 // Tile `option` keys that bind chart data; rejected at build time and ignored at render time. Single source for both renderer.js and validate.mjs.
 export const DATA_KEYS = ["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"];
 
-// Pure: (sql, state, dims, date, tableColumns, exclude) -> {sql, params}. state = {dims: {name: value}, from, to}.
-// Every value is a numbered parameter ($1, $2, ...) in text order.
+// A dimension's selected values in the order of its options, each once (spec 0007); a value that is no option keeps its place after them.
+export const inOptionOrder = (values, options = []) => [...options.filter(o => values.includes(o)), ...values.filter((v, i) => !options.includes(v) && values.indexOf(v) === i)];
+
+// Pure: (sql, state, dims, date, tableColumns, exclude) -> {sql, params}. state = {dims: {name: [value, …]}, from, to}:
+// a dimension holds a set of values, and an empty or missing set is All (spec 0007 §1).
+// Every value is a numbered parameter ($1, $2, ...) in text order: one value is `col = $n`, several are `col IN ($n, $m, …)`.
 export function expand(sql, state, dims, date, tableColumns, exclude = []) {
   const params = [];
   const bind = v => `$${params.push(v)}`;
@@ -16,9 +20,10 @@ export function expand(sql, state, dims, date, tableColumns, exclude = []) {
     const has = col => tableColumns[table].includes(col);
     const preds = [];
     for (const [name, spec] of Object.entries(dims ?? {})) {
-      const value = state.dims?.[name];
-      if (value == null || exclude.includes(name) || !has(colOf(spec, table))) continue;
-      preds.push(`${q}${ident(colOf(spec, table))} = ${bind(value)}`);
+      const values = state.dims?.[name] ?? [];
+      if (!values.length || exclude.includes(name) || !has(colOf(spec, table))) continue;
+      const col = `${q}${ident(colOf(spec, table))}`;
+      preds.push(values.length === 1 ? `${col} = ${bind(values[0])}` : `${col} IN (${values.map(bind).join(", ")})`);
     }
     if (date && state.from && state.to && has(colOf(date, table))) {
       preds.push(`CAST(${q}${ident(colOf(date, table))} AS DATE) BETWEEN CAST(${bind(state.from)} AS DATE) AND CAST(${bind(state.to)} AS DATE)`);
@@ -66,10 +71,11 @@ export function buildModel(config, tableColumns, query) {
   return Object.defineProperty(model, "period", { value: real.length ? { min: real.map(b => b.first).sort()[0], max: real.map(b => b.last).sort().at(-1) } : null });
 }
 
-// URL hash (spec 0001 §Filters): `#<dim>=<value>&…&date=<from>..<to>`, dims in config order, date only when it differs from the default.
+// URL hash (spec 0001 §Filters, spec 0007 §6): `#<dim>=<value>&…&date=<from>..<to>`, dims in config order, one part per selected
+// value in option order, date only when it differs from the default.
 // A page with tabs (`model.tabs`, their number) adds the open tab as `tab=<n>`, 1-based, when it is not the first (spec 0005 §5).
 export function serializeHash(state, model) {
-  const parts = Object.keys(model.dims).filter(n => state.dims[n] != null).map(n => `${encodeURIComponent(n)}=${encodeURIComponent(state.dims[n])}`);
+  const parts = Object.keys(model.dims).flatMap(n => inOptionOrder(state.dims[n] ?? [], model.options[n]).map(v => `${encodeURIComponent(n)}=${encodeURIComponent(v)}`));
   if (model.date && (state.from !== model.range.from || state.to !== model.range.to)) parts.push(`date=${state.from}..${state.to}`);
   if (model.tabs && state.tab > 1) parts.push(`tab=${state.tab}`);
   return parts.length ? `#${parts.join("&")}` : "";
@@ -83,7 +89,8 @@ const isoDate = s => {
 
 // The hash is untrusted: a dimension must be declared and its value one of the embedded options; date needs two valid ISO dates, from <= to;
 // tab needs the plain digits of one of the page's tab numbers.
-// Every part that fails is ignored. Returns the full state (defaults where the hash says nothing).
+// Every part is checked on its own and ignored when it fails; a dimension's parts add up to its set, a repeated value counts once.
+// Returns the full state (defaults where the hash says nothing).
 export function parseHash(hash, model) {
   const out = { dims: {}, ...model.range };
   for (const part of hash.replace(/^#/, "").split("&")) {
@@ -98,7 +105,7 @@ export function parseHash(hash, model) {
         if (/^[1-9]\d*$/.test(value) && Number(value) <= model.tabs) out.tab = Number(value); // no tabs: never true
       } else if (Object.hasOwn(model.dims, name)) {
         const match = model.options[name]?.find(v => String(v) === value);
-        if (match !== undefined) out.dims[name] = match;
+        if (match !== undefined) out.dims[name] = inOptionOrder([...(out.dims[name] ?? []), match], model.options[name]);
       }
     } catch {} // malformed %-encoding: this part is ignored
   }

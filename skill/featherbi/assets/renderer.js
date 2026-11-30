@@ -62,7 +62,9 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
         const result = await statement.query(...params);
         const rows = result.toArray().map(row => Object.fromEntries(result.schema.fields.map(f => [f.name, plain(row[f.name], f.type, exact)])));
         rows.columns = result.schema.fields.map(f => f.name); // in SQL order, also when there are no rows
-        rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns, for `@days`
+        rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns
+        // The TIMESTAMP columns, each with a function that returns its values as exact text, row by row.
+        rows.stamps = Object.fromEntries(result.schema.fields.filter(f => String(f.type).startsWith("Timestamp")).map(f => [f.name, () => stampTexts(result.getChild(f.name), f.type)]));
         // The numeric columns, each with its DECIMAL scale (null for the other number types), for table cells.
         rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
         return rows;
@@ -81,6 +83,30 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
     },
   };
 }
+
+// The values of a TIMESTAMP column as text in the form of the engine's VARCHAR cast, which is the form of the filter options:
+// `2025-01-05 14:30:00`, with the fraction of the second the value has, to the column's own precision (a TIMESTAMP_NS keeps
+// nine digits), and `+00` for a TIMESTAMP WITH TIME ZONE (always UTC). Read from the column's raw integers, because the
+// number a row carries is in milliseconds and cannot hold more than microseconds. A NULL row gets a text nobody reads.
+function stampTexts(vector, type) {
+  const digits = type.unit * 3; // Arrow's TimeUnit: 0 seconds, 1 milli-, 2 micro-, 3 nanoseconds
+  const scale = 10n ** BigInt(digits);
+  return vector.data.flatMap(chunk =>
+    Array.from({ length: chunk.length }, (_, i) => {
+      const raw = chunk.values[i]; // as the library's own getter indexes a chunk
+      const part = ((raw % scale) + scale) % scale; // the fraction, also before 1970
+      const date = new Date(Number((raw - part) / scale) * 1000);
+      const fraction = digits ? String(part).padStart(digits, "0").replace(/0+$/, "") : "";
+      return `${date.toISOString().slice(0, 19).replace("T", " ")}${fraction && `.${fraction}`}${type.timezone == null ? "" : "+00"}`;
+    }),
+  );
+}
+// A TIMESTAMP WITH TIME ZONE text (`2025-01-05 13:00:00.5+01`) as its instant, null for any other text. The options of such a
+// dimension carry the offset of the machine that built the page, a chart's categories are in UTC.
+const zoned = text => {
+  const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(\.\d+)?([+-])(\d\d)(?::(\d\d))?(?::(\d\d))?$/.exec(text);
+  return m && `${Date.parse(`${m[1]}T${m[2]}Z`) / 1000 - Number(`${m[4]}1`) * (m[5] * 3600 + (m[6] ?? 0) * 60 + Number(m[7] ?? 0))}${m[3] ?? ""}`;
+};
 
 // Number and date formats (spec 0005 §2): `Intl` in the config's `locale`; without one en-US, as before `locale` existed.
 const number = options => new Intl.NumberFormat(config.locale ?? "en-US", options);
@@ -113,6 +139,8 @@ function cellText(rows, field, value, isDate = rows.dates.includes(field)) {
 // shortcut: two such ids that round to the same number pick the option with the number's exact digits, else the first;
 // upgrade when chart and pivot rows keep BigInt.
 const asOption = (dim, value) => {
+  // A TIMESTAMP WITH TIME ZONE category is the option of the same instant, whatever offset that one is written with.
+  if (typeof value === "string") return (zoned(value) != null && !(filters.options[dim] ?? []).includes(value) && filters.options[dim]?.find(o => typeof o === "string" && zoned(o) === zoned(value))) || value;
   if (typeof value !== "bigint" && !(typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value))) return value;
   const options = (filters.options[dim] ?? []).filter(o => typeof o === "string");
   const exact = String(BigInt(value)); // the integer the number holds, not its rounded print
@@ -217,8 +245,8 @@ const BIND = {
     let sum = 0;
     return [...rows].sort((a, b) => b.y - a.y).map(r => ({ ...r, share: (100 * (sum += r.y)) / total }));
   },
-  // candlestick: DATE values as "2025-01-05", so they are categories (a number would be read as a category index) and match the options of a click dimension
-  days: rows => rows.map(r => ({ ...r, ...Object.fromEntries((rows.dates ?? []).filter(c => r[c] != null).map(c => [c, new Date(r[c]).toISOString().slice(0, 10)])) })),
+  // candlestick: its rows as they are. chartOption already writes the DATE values as text; the name stays so the embedded preset is unchanged.
+  days: rows => rows,
   // histogram: one rectangle per row, from `lo` to `hi` on the value axis and `count` high; the series of one bin share its width side by side.
   // Whole pixels and no outline, so neighbours meet without a seam.
   bins: rows => (params, api) => {
@@ -261,6 +289,17 @@ const restyle = (base, over, skip = DATA_KEYS) => {
 
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
 function chartOption(tile, preset, rows) {
+  // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
+  // would read as an index, so it becomes text: `2025-01-05`, or the exact instant as `stampTexts` writes it.
+  const text = Object.fromEntries(
+    preset.click.flatMap(c => {
+      if (rows.dates.includes(c)) return [[c, r => (Number.isNaN(new Date(r[c]).getTime()) ? (r[c] > 0 ? "infinity" : "-infinity") : new Date(r[c]).toISOString().slice(0, 10))]];
+      if (!Object.hasOwn(rows.stamps, c)) return []; // own keys only: a column may be named `constructor`
+      const texts = rows.stamps[c]();
+      return [[c, (_, i) => texts[i]]];
+    }),
+  );
+  if (Object.keys(text).length) rows = rows.map((r, i) => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r, i)])) }));
   const format = formatter(tile.format);
   // A preset's `with.<column>` part joins its option only when the rows have that optional column (candlestick volume).
   const template = Object.entries(preset.with ?? {}).reduce((o, [column, part]) => (rows[0][column] === undefined ? o : restyle(o, part, [])), preset.option);

@@ -72,6 +72,21 @@ tiles:
       SELECT strftime(order_date, '%Y-%m') AS x, SUM(revenue) AS y,
         region AS series
       FROM sales WHERE {{filters:sales}} GROUP BY 1, 3 ORDER BY 1, 3
+  # `x` is a raw DATE: the labels read 2025-01-05 and a click sets `day`.
+  - type: echarts
+    preset: line
+    title: Revenue by day and region
+    click: day
+    exclude: [day]
+    sql: >
+      SELECT order_date AS x, SUM(revenue) AS y, region AS series
+      FROM sales WHERE {{filters:sales}} GROUP BY 1, 3 ORDER BY 1, 3
+  - type: echarts
+    preset: bar
+    title: Daily revenue
+    sql: >
+      SELECT order_date AS x, SUM(revenue) AS y
+      FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1
   - type: echarts
     preset: area
     title: Revenue by month

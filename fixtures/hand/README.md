@@ -87,6 +87,38 @@ The same bins by channel (`series`); the two channels share only the 200..250 bi
 | 200 | 250 | 200, 220, 240 = 3 | 230.50 = 1 |
 | 250 | 300 | | 250, 270 = 2 |
 
+**Raw DATE `x`** (line "Revenue by day and region", bar "Daily revenue"): `x` is `order_date`
+itself, so the categories are the nine sales days, labelled `2025-01-05` and so on. EU sold
+150.00 on 2025-01-15, that day's one order, so a click on that point sets `day` and leaves
+150.00. On 2025-02-05 the bar is 120 + 220 = 340.
+
+**TIMESTAMP `x`** (`timestamps.yaml`, bar "Amount by instant"): four made-up rows, written inline
+in the source, two pairs within one second. Each instant is its own category, labelled as the
+`instant` select shows it, and a click on a bar leaves that row's amount:
+
+| ts | amount |
+|---|---:|
+| 2025-01-05 12:00:00.1 | 10 |
+| 2025-01-05 12:00:00.9 | 20 |
+| 2025-01-05 12:00:01 | 30 |
+| 2025-01-05 12:00:01.123456 | 40 |
+| Total | 100 |
+
+The same config has `precise`, three rows for the two timestamp types a millisecond number cannot
+carry. `ns` is a `TIMESTAMP_NS`: the first two rows are one nanosecond apart and stay two
+categories. `zoned` is a `TIMESTAMP WITH TIME ZONE`: the chart shows it in UTC, while the test
+builds the page with `TZ=Europe/Berlin`, so the `zoned` select has `2025-01-05 13:00:00.5+01`
+and `2025-07-05 14:00:00+02`. A click sets the option of the same instant.
+
+| ns | zoned (UTC) | amount |
+|---|---|---:|
+| 2025-01-05 12:00:00.123456001 | 2025-01-05 12:00:00.5+00 | 1 |
+| 2025-01-05 12:00:00.123456002 | 2025-01-05 12:00:00.5+00 | 2 |
+| 2025-07-05 12:00:00 | 2025-07-05 12:00:00+00 | 4 |
+| Total | | 7 |
+
+By `zoned`: January 1 + 2 = 3, July 4.
+
 **Candlestick**, three made-up price rows on three of the sales days (`x` is a DATE), written
 inline in the tile SQL. A click on 2025-01-15 leaves that day's one order, 150.00:
 

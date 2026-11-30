@@ -8,14 +8,15 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const PRESETS = ["pareto", "histogram", "candlestick", "timeline", "line", "area", "bar", "stacked-bar", "hbar", "pie", "donut", "scatter", "heatmap", "treemap", "sunburst", "funnel", "gauge", "sankey", "waterfall", "boxplot", "calendar"];
 
 test.beforeAll(() => {
-  execFileSync("node", ["skill/featherbi/scripts/featherbi.mjs", "build", "fixtures/hand/presets.yaml"], { cwd: root, stdio: "pipe" });
+  // Built as on a machine in Berlin, so the options of a TIMESTAMP WITH TIME ZONE dimension carry +01 and +02, not +00.
+  for (const config of ["presets", "timestamps"]) execFileSync("node", ["skill/featherbi/scripts/featherbi.mjs", "build", `fixtures/hand/${config}.yaml`], { cwd: root, stdio: "pipe", env: { ...process.env, TZ: "Europe/Berlin" } });
 });
 
-async function open(page) {
+async function open(page, name = "hand-presets") {
   const errors = [];
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", e => errors.push(String(e)));
-  await page.goto(pathToFileURL(root + "fixtures/hand/dist/hand-presets.html").href);
+  await page.goto(pathToFileURL(root + `fixtures/hand/dist/${name}.html`).href);
   return errors;
 }
 
@@ -124,6 +125,20 @@ async function at(page, title, point, seriesIndex = 0) {
   );
 }
 const colour = (...args) => at(...args).then(p => p.rgba.join());
+// Waits until a chart has finished drawing its current data. After a filter change the bars of the previous data shrink
+// away while the new ones grow, so until then a pixel can show a bar that is on its way out.
+const settled = (page, title) =>
+  expect
+    .poll(() =>
+      tile(page, title)
+        .getByRole("img")
+        .evaluate(async node => {
+          const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+          const echarts = await import(charts.url);
+          return echarts.getInstanceByDom(node).getZr().animation.isFinished();
+        }),
+    )
+    .toBe(true);
 
 test("pareto sorts the bars descending and its cumulative line ends at 100 %", async ({ page }) => {
   const errors = await open(page);
@@ -203,6 +218,99 @@ test("candlestick draws a rising row in the theme's success colour, with the vol
   await clickChart(page, title, ["2025-01-15", 106]);
   await revenue(page, "$2,260.50");
   await expect(page.getByLabel("Active filters")).toBeEmpty();
+  expect(errors).toEqual([]);
+});
+
+test("a raw DATE x is a category: line and bar draw their points, labelled as ISO days, and a click sets the day", async ({ page }) => {
+  const errors = await open(page);
+  // README: EU sold 150.00 on 2025-01-15, the only order of that day. Series 0 is EU; a click must hit the point.
+  const line = "Revenue by day and region";
+  await expect(tile(page, line).getByRole("img")).toHaveAttribute("aria-label", /2025-01-15/);
+  await expect(tile(page, line).getByRole("img")).not.toHaveAttribute("aria-label", /\d{13}/); // no epoch milliseconds
+  await clickChart(page, line, ["2025-01-15", 150]);
+  await revenue(page, "$150.00");
+  await expect(page.getByLabel("Active filters")).toContainText("day: 2025-01-15");
+  // The select and the hash hold the same value as after a pick in the select.
+  await expect(page.getByRole("combobox", { name: "day" }).locator("option:checked")).toHaveText("2025-01-15");
+  expect(new URL(page.url()).hash).toBe("#day=2025-01-15");
+  await clickChart(page, line, ["2025-01-15", 150]);
+  await revenue(page, "$2,260.50");
+  await expect(page.getByLabel("Active filters")).toBeEmpty();
+  // Without `series`: 2025-02-05 has 120 + 220 = 340, so its bar covers 170 and ends below 400.
+  const bar = "Daily revenue";
+  // The chart is back on all nine days (the click above had left it one day) and has finished drawing them.
+  await expect(tile(page, bar).getByRole("img")).toHaveAttribute("aria-label", /2025-02-05/);
+  await settled(page, bar);
+  await expect.poll(async () => (await at(page, bar, ["2025-02-05", 170])).rgba[3]).toBe(255);
+  expect(await colour(page, bar, ["2025-02-05", 370]), "above the 340 bar").not.toBe(await colour(page, bar, ["2025-02-05", 170]));
+  expect(errors).toEqual([]);
+});
+
+test("a TIMESTAMP x keeps one category per instant, also within one second, and a click sets that instant", async ({ page }) => {
+  const errors = await open(page, "hand-timestamps");
+  // README: four instants with 10, 20, 30 and 40; two pairs share a second. The labels are the select's options.
+  const title = "Amount by instant";
+  const instants = ["2025-01-05 12:00:00.1", "2025-01-05 12:00:00.9", "2025-01-05 12:00:01", "2025-01-05 12:00:01.123456"];
+  const amount = text => expect(tile(page, "Amount").getByText(text, { exact: true })).toBeVisible();
+  await amount("100");
+  await expect(page.getByRole("combobox", { name: "instant" }).locator("option")).toHaveText(["All", ...instants]);
+  const label = await tile(page, title).getByRole("img").getAttribute("aria-label");
+  for (const [i, instant] of instants.entries()) expect(label, instant).toContain(`the data for ${instant} is ${i}, ${10 * (i + 1)}`);
+  // Four bars at four places, left to right.
+  const xs = [];
+  for (const instant of instants) xs.push((await at(page, title, [instant, 5])).x);
+  expect(new Set(xs).size).toBe(4);
+  expect(xs).toEqual([...xs].sort((a, b) => a - b));
+  // A click on the 12:00:00.9 bar (20) leaves that instant alone; the same click again clears it.
+  await clickChart(page, title, ["2025-01-05 12:00:00.9", 10]);
+  await amount("20");
+  await expect(page.getByLabel("Active filters")).toContainText("instant: 2025-01-05 12:00:00.9");
+  await expect(page.getByRole("combobox", { name: "instant" }).locator("option:checked")).toHaveText("2025-01-05 12:00:00.9");
+  expect(decodeURIComponent(new URL(page.url()).hash)).toBe("#instant=2025-01-05 12:00:00.9");
+  await clickChart(page, title, ["2025-01-05 12:00:00.9", 10]);
+  await amount("100");
+  // Microseconds keep their identity too: 40 at 12:00:01.123456.
+  await clickChart(page, title, ["2025-01-05 12:00:01.123456", 20]);
+  await amount("40");
+  await expect(page.getByLabel("Active filters")).toContainText("instant: 2025-01-05 12:00:01.123456");
+  await clickChart(page, title, ["2025-01-05 12:00:01.123456", 20]);
+  await amount("100");
+
+  // README: TIMESTAMP_NS, two instants one nanosecond apart (1 and 2) and a third (4) are three categories.
+  const precise = text => expect(tile(page, "Precise amount").getByText(text, { exact: true })).toBeVisible();
+  const chips = page.getByLabel("Active filters");
+  await precise("7");
+  const nanos = ["2025-01-05 12:00:00.123456001", "2025-01-05 12:00:00.123456002", "2025-07-05 12:00:00"];
+  await expect(page.getByRole("combobox", { name: "ns", exact: true }).locator("option")).toHaveText(["All", ...nanos]);
+  const byNano = await tile(page, "Amount by nanosecond").getByRole("img").getAttribute("aria-label");
+  for (const [i, nano] of nanos.entries()) expect(byNano, nano).toContain(`the data for ${nano} is ${i}, ${[1, 2, 4][i]}`);
+  await clickChart(page, "Amount by nanosecond", [nanos[1], 1]);
+  await precise("2");
+  await expect(chips).toContainText(`ns: ${nanos[1]}`);
+  await expect(page.getByRole("combobox", { name: "ns", exact: true }).locator("option:checked")).toHaveText(nanos[1]);
+  await clickChart(page, "Amount by nanosecond", [nanos[1], 1]);
+  await precise("7");
+  await expect(chips).toBeEmpty();
+
+  // TIMESTAMP WITH TIME ZONE: the chart shows UTC (+00); the options were written in Berlin (12:00 UTC is 13:00+01 in
+  // January, 14:00+02 in July). A click sets the option of the same instant: 1 + 2 = 3 in January, 4 in July.
+  await expect(page.getByRole("combobox", { name: "zoned" }).locator("option")).toHaveText(["All", "2025-01-05 13:00:00.5+01", "2025-07-05 14:00:00+02"]);
+  const byZone = await tile(page, "Amount by zoned instant").getByRole("img").getAttribute("aria-label");
+  expect(byZone).toContain("the data for 2025-01-05 12:00:00.5+00 is 0, 3");
+  expect(byZone).toContain("the data for 2025-07-05 12:00:00+00 is 1, 4");
+  // The July bar left the chart with the `ns` filter above and grows back in: it is clicked once it is drawn.
+  await expect(tile(page, "Amount by zoned instant").getByRole("img")).toHaveAttribute("aria-label", /2025-07-05/);
+  await settled(page, "Amount by zoned instant");
+  await expect.poll(async () => (await at(page, "Amount by zoned instant", ["2025-07-05 12:00:00+00", 3.5])).rgba[3]).toBe(255);
+  for (const [utc, option, sum] of [["2025-07-05 12:00:00+00", "2025-07-05 14:00:00+02", "4"], ["2025-01-05 12:00:00.5+00", "2025-01-05 13:00:00.5+01", "3"]]) {
+    await clickChart(page, "Amount by zoned instant", [utc, 2]);
+    await precise(sum);
+    await expect(chips).toContainText(`zoned: ${option}`);
+    await expect(page.getByRole("combobox", { name: "zoned" }).locator("option:checked")).toHaveText(option);
+    await clickChart(page, "Amount by zoned instant", [utc, 2]);
+    await precise("7");
+    await expect(chips).toBeEmpty();
+  }
   expect(errors).toEqual([]);
 });
 

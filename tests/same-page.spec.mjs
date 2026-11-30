@@ -30,6 +30,8 @@ process.on("exit", () => { try { fs.rmSync(tmp, { recursive: true, force: true }
 test.skip(({ browserName }) => browserName !== "chromium", "the comparison is of two builds, not of a browser");
 
 // D1's deliberate difference: the default design's layout (CSS and accessibility tree), for every config.
+// Issue #162 adds two raw-DATE tiles to presets.yaml; they are cut out of its data, the rest is compared as written.
+const added = { "fixtures/hand/presets.yaml": ["Revenue by day and region", "Daily revenue"] };
 const configs = [
   "fixtures/hand/dashboard.yaml",
   "fixtures/hand/acceptance.yaml",
@@ -45,6 +47,6 @@ for (const config of configs) {
   // Stable title: the per-run volume config lives in a fresh temp dir in every worker process.
   const name = config === volumeConfig ? "fixtures/volume/dashboard.yaml (per run)" : config;
   test(`${name} embeds the same dashboard data as the base commit`, async ({ page }) => {
-    await samePage(page, BASE, config, { dataOnly: true });
+    await samePage(page, BASE, config, { dataOnly: true, withoutTiles: added[config] ?? [] });
   });
 }

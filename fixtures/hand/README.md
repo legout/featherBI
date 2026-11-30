@@ -87,6 +87,11 @@ The same bins by channel (`series`); the two channels share only the 200..250 bi
 | 200 | 250 | 200, 220, 240 = 3 | 230.50 = 1 |
 | 250 | 300 | | 250, 270 = 2 |
 
+**Raw DATE `x`** (line "Revenue by day and region", bar "Daily revenue"): `x` is `order_date`
+itself, so the categories are the nine sales days, labelled `2025-01-05` and so on. EU sold
+150.00 on 2025-01-15, that day's one order, so a click on that point sets `day` and leaves
+150.00. On 2025-02-05 the bar is 120 + 220 = 340.
+
 **Candlestick**, three made-up price rows on three of the sales days (`x` is a DATE), written
 inline in the tile SQL. A click on 2025-01-15 leaves that day's one order, 150.00:
 

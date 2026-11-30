@@ -215,12 +215,14 @@ test("a raw DATE x is a category: line and bar draw their points, labelled as IS
   await clickChart(page, line, ["2025-01-15", 150]);
   await revenue(page, "$150.00");
   await expect(page.getByLabel("Active filters")).toContainText("day: 2025-01-15");
-  await expect(page.getByLabel("day", { exact: true })).toHaveValue("2025-01-15");
+  // The select and the hash hold the same value as after a pick in the select.
+  await expect(page.getByRole("combobox", { name: "day" }).locator("option:checked")).toHaveText("2025-01-15");
+  expect(new URL(page.url()).hash).toBe("#day=2025-01-15");
   await clickChart(page, line, ["2025-01-15", 150]);
   await revenue(page, "$2,260.50");
   await expect(page.getByLabel("Active filters")).toBeEmpty();
   // Without `series`: 2025-02-05 has 120 + 220 = 340, so its bar covers 170 and ends below 400.
-  const bar = "Revenue by day";
+  const bar = "Daily revenue";
   await expect(tile(page, bar).getByRole("img")).toHaveAttribute("aria-label", /2025-02-05/);
   await expect.poll(async () => (await at(page, bar, ["2025-02-05", 170])).rgba[3]).toBe(255);
   expect(await colour(page, bar, ["2025-02-05", 370]), "above the 340 bar").not.toBe(await colour(page, bar, ["2025-02-05", 170]));

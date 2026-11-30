@@ -16,7 +16,7 @@ KPIs, each with a DuckDB SQL recipe over snapshot tables.
 
 ## Tile ideas
 
-Preset or tile type, and the question each answers.
+Preset or tile type, and the question each answers. For a trend, a `DATE` column can be `x` as it is (one point per day); use `strftime` for a coarser grain (`references/presets.md`, "Dates on a category axis").
 
 ## Traps
 

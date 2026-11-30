@@ -62,7 +62,8 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
         const result = await statement.query(...params);
         const rows = result.toArray().map(row => Object.fromEntries(result.schema.fields.map(f => [f.name, plain(row[f.name], f.type, exact)])));
         rows.columns = result.schema.fields.map(f => f.name); // in SQL order, also when there are no rows
-        rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns, for `@days`
+        rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns
+        rows.stamps = result.schema.fields.filter(f => String(f.type).startsWith("Timestamp")).map(f => f.name);
         // The numeric columns, each with its DECIMAL scale (null for the other number types), for table cells.
         rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
         return rows;
@@ -217,8 +218,6 @@ const BIND = {
     let sum = 0;
     return [...rows].sort((a, b) => b.y - a.y).map(r => ({ ...r, share: (100 * (sum += r.y)) / total }));
   },
-  // candlestick: DATE values as "2025-01-05", so they are categories (a number would be read as a category index) and match the options of a click dimension
-  days: rows => rows.map(r => ({ ...r, ...Object.fromEntries((rows.dates ?? []).filter(c => r[c] != null).map(c => [c, new Date(r[c]).toISOString().slice(0, 10)])) })),
   // histogram: one rectangle per row, from `lo` to `hi` on the value axis and `count` high; the series of one bin share its width side by side.
   // Whole pixels and no outline, so neighbours meet without a seam.
   bins: rows => (params, api) => {
@@ -261,6 +260,10 @@ const restyle = (base, over, skip = DATA_KEYS) => {
 
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
 function chartOption(tile, preset, rows) {
+  // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
+  // would read as an index, so it becomes text: `2025-01-05` or `2025-01-05 14:30:00` (UTC), the form of the filter options.
+  const text = Object.fromEntries([...rows.dates.map(c => [c, 10]), ...rows.stamps.map(c => [c, 19])].filter(([c]) => preset.click.includes(c)));
+  if (Object.keys(text).length) rows = rows.map(r => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, n]) => [c, new Date(r[c]).toISOString().slice(0, n).replace("T", " ")])) }));
   const format = formatter(tile.format);
   // A preset's `with.<column>` part joins its option only when the rows have that optional column (candlestick volume).
   const template = Object.entries(preset.with ?? {}).reduce((o, [column, part]) => (rows[0][column] === undefined ? o : restyle(o, part, [])), preset.option);

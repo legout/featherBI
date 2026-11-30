@@ -1,4 +1,4 @@
-export const manifest = { shell: 1 };
+export const manifest = { shell: 2 };
 
 export function mount(root, page, actions) {
   const el = (tag, parent, text) => {
@@ -23,10 +23,9 @@ export function mount(root, page, actions) {
   const selects = new Map();
   for (const dimension of page.dimensions) {
     const label = el('label', bar, dimension.name);
-    const select = el('select', label);
-    el('option', select, 'All').value = '';
+    const select = el('select', label); select.multiple = true; // nothing selected is All
     dimension.options.forEach((value, i) => { el('option', select, String(value)).value = String(i + 1); });
-    select.onchange = () => actions.dim(dimension.name, select.selectedIndex ? dimension.options[select.selectedIndex - 1] : null);
+    select.onchange = () => actions.dim(dimension.name, dimension.options.filter((_, i) => select.options[i].selected));
     selects.set(dimension.name, { select, options: dimension.options });
   }
   const dates = {};
@@ -90,9 +89,12 @@ export function mount(root, page, actions) {
     filters({ dims, from, to }) {
       chips.replaceChildren();
       for (const [name, { select, options }] of selects) {
-        const i = Object.hasOwn(dims, name) ? options.findIndex(value => Object.is(value, dims[name])) : -1;
-        select.selectedIndex = i + 1;
-        if (i >= 0) { const clear = el('button', chips, `${name}: ${String(options[i])} ×`); clear.setAttribute('aria-label', `Clear ${name}`); clear.onclick = () => actions.dim(name, null); }
+        const chosen = dims[name] ?? [];
+        options.forEach((value, i) => {
+          select.options[i].selected = chosen.some(v => Object.is(v, value));
+          if (!select.options[i].selected) return;
+          const remove = el('button', chips, `${name}: ${String(value)} ×`); remove.setAttribute('aria-label', `Remove ${name}: ${String(value)}`); remove.onclick = () => actions.toggle(name, value);
+        });
       }
       if (dates.from) dates.from.value = from || '';
       if (dates.to) dates.to.value = to || '';

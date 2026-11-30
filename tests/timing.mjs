@@ -45,12 +45,14 @@ try {
   const initial = await time("", () => page.goto(pathToFileURL(html).href));
   console.log(`initial load: ${Math.round(initial)} ms`);
 
-  const region = page.locator("#filters select").first();
+  // The region control's EU option, toggled on and off: one filter change per click, unfiltered again after the sixth.
+  await page.getByRole("button", { name: /^region / }).click();
+  const option = page.getByRole("listbox", { name: "region", exact: true }).getByRole("option", { name: "EU", exact: true });
   const filter = [];
-  for (const value of ["EU", "US", "EU", "US", "EU", "US"]) filter.push(await time(await kpi(), () => region.selectOption(value)));
+  for (let i = 0; i < 6; i++) filter.push(await time(await kpi(), () => option.click()));
   report("filter change", filter);
+  await page.keyboard.press("Escape");
 
-  await time(await kpi(), () => region.selectOption("")); // back to unfiltered; each click then toggles EU on or off
   const eu = page.getByRole("group", { name: "Region × month" }).getByRole("button", { name: "EU", exact: true });
   const cross = [];
   for (let i = 0; i < 6; i++) cross.push(await time(await kpi(), () => eu.click()));

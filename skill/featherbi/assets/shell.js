@@ -1,5 +1,5 @@
-export const manifest = { shell: 1 };
-// featherBI default shell (contract v1, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
+export const manifest = { shell: 2 };
+// featherBI default shell (contract v2, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
 // only through mount(); everything it paints arrives as plain values, every user gesture leaves as an action.
 // Layout: one of the four designs of spec 0006 (`page.design`, DESIGNS below). classic-bi: header, section rail on the
 // left when the config has sections, the tile canvas, and the filter panel docked on the right. Below `lg` every design
@@ -18,6 +18,8 @@ const svg = (tag, attributes, child) => {
   return node;
 };
 const NO_DATA_CLASS = "text-base-content/80";
+// An option as the viewer reads it: an empty string still needs a name.
+const optionText = value => (value === "" ? "(empty)" : String(value));
 const ICON = { class: "size-4", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round" };
 const sun = () => {
   const icon = svg("svg", { ...ICON, "aria-hidden": "true" }, svg("circle", { cx: 12, cy: 12, r: 4 }));
@@ -54,7 +56,7 @@ const CLASSIC = {
   sideTitle: "text-sm font-semibold max-lg:hidden",
   bar: "grid grid-cols-2 gap-3 max-lg:hidden max-lg:pb-2 lg:grid-cols-1",
   field: "flex min-w-0 flex-col gap-1 text-xs",
-  on: "", // added to the select of a dimension that has a value
+  on: "", // added to the control of a dimension that has a value
   chips: "col-span-full flex flex-wrap items-center gap-2 empty:hidden",
   chip: "badge badge-neutral gap-1",
   reset: "btn btn-sm col-span-full",
@@ -420,55 +422,185 @@ export function mount(root, page, actions) {
     dialog.append(head, exploreHost);
   }
 
+  // A dimension's control (spec 0007 §5): a button that says what is selected and opens a list with a checkbox per
+  // option, a search field over more than 10 options, Select all and Clear. The list is a popover in the top layer, so
+  // a scrolling panel does not clip it; the browser closes it on Escape and on a click outside.
+  const dimensionControl = (i, { name, options }) => {
+    const wrap = el("div", D.field);
+    const caption = wrap.appendChild(el("span", "text-base-content/80", name));
+    const button = wrap.appendChild(el("button", ""));
+    const shown = button.appendChild(el("span", "min-w-0 truncate"));
+    const panel = wrap.appendChild(el("div", "m-0 w-max max-w-[min(20rem,calc(100vw-1rem))] flex-col gap-2 overflow-hidden rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md open:flex"));
+    const search = options.length > 10 ? panel.appendChild(el("input", "input input-sm w-full shrink-0")) : null;
+    const list = panel.appendChild(el("div", "flex min-h-0 flex-col overflow-y-auto"));
+    const none = panel.appendChild(el("p", "px-2 py-1 text-base-content/80", "No matching values"));
+    const foot = panel.appendChild(el("div", "flex shrink-0 justify-between gap-2 border-t border-base-300 pt-2"));
+    [caption.id, button.id, list.id] = [`filter-${i}-label`, `filter-${i}-button`, `filter-${i}-list`];
+    button.type = "button";
+    button.setAttribute("aria-labelledby", `${caption.id} ${button.id}`); // "region EU, US"
+    button.setAttribute("aria-haspopup", "listbox");
+    button.setAttribute("aria-controls", list.id);
+    button.setAttribute("aria-expanded", "false");
+    panel.popover = "auto";
+    button.popoverTargetElement = panel; // the browser toggles it, also when the click that closes it is on the button
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-multiselectable", "true");
+    list.setAttribute("aria-label", name);
+    none.hidden = true;
+    let chosen = []; // as last painted, for Select all over a search
+    let current = null; // the list's one stop in the Tab order
+    const go = row => {
+      if (current) current.tabIndex = -1;
+      current = row;
+      row.tabIndex = 0;
+      row.focus();
+    };
+    const boxes = [];
+    const rows = options.map(value => {
+      const row = list.appendChild(el("div", "flex cursor-pointer items-center gap-2 rounded-field px-2 py-1.5 outline-offset-[-2px] hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-primary"));
+      row.setAttribute("role", "option");
+      row.tabIndex = -1;
+      const box = row.appendChild(Object.assign(el("input", "checkbox checkbox-xs"), { type: "checkbox", inert: true })); // the mark only: the option is the control
+      boxes.push(box);
+      row.append(el("span", "min-w-0 break-words", optionText(value)));
+      row.onclick = () => {
+        go(row);
+        actions.toggle(name, value);
+      };
+      return row;
+    });
+    const visible = () => rows.filter(row => !row.hidden);
+    if (rows.length) (current = rows[0]).tabIndex = 0;
+    if (search) {
+      search.type = "search";
+      search.placeholder = "Search";
+      search.setAttribute("aria-label", `Search ${name}`);
+      search.oninput = () => {
+        const term = search.value.trim().toLowerCase();
+        for (const [k, row] of rows.entries()) row.hidden = !optionText(options[k]).toLowerCase().includes(term);
+        none.hidden = visible().length > 0;
+        if (current?.hidden && visible().length) {
+          current.tabIndex = -1;
+          (current = visible()[0]).tabIndex = 0;
+        }
+      };
+    }
+    // Arrow keys move, Home and End jump, Space or Enter toggles; Up from the first option returns to the search field.
+    panel.onkeydown = event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        panel.hidePopover();
+        return button.focus();
+      }
+      const shownRows = visible();
+      const at = shownRows.indexOf(document.activeElement);
+      if (event.target === search ? event.key !== "ArrowDown" : at < 0) return;
+      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: shownRows.length - 1 }[event.key];
+      if (to !== undefined) {
+        event.preventDefault();
+        if (to < 0 && search) search.focus();
+        else if (shownRows.length) go(shownRows[Math.min(Math.max(to, 0), shownRows.length - 1)]);
+      } else if (event.key === " " || event.key === "Enter") {
+        event.preventDefault();
+        document.activeElement.click();
+      }
+    };
+    const all = foot.appendChild(el("button", "btn btn-xs btn-ghost", "Select all"));
+    const clear = foot.appendChild(el("button", "btn btn-xs btn-ghost", "Clear"));
+    all.type = clear.type = "button";
+    // Select all adds the options the search shows; Clear empties the set.
+    all.onclick = () => actions.dim(name, options.filter((value, k) => !rows[k].hidden || chosen.some(v => Object.is(v, value))));
+    clear.onclick = () => actions.dim(name, []);
+    // Under the button, or above it where the window has more room there; never wider or taller than the window.
+    const place = () => {
+      const at = button.getBoundingClientRect();
+      const [above, below] = [at.top, innerHeight - at.bottom];
+      const up = below < 256 && above > below;
+      Object.assign(panel.style, {
+        inset: "auto",
+        left: `${Math.max(8, Math.min(at.left, innerWidth - panel.offsetWidth - 8))}px`,
+        [up ? "bottom" : "top"]: `${(up ? innerHeight - at.top : at.bottom) + 4}px`,
+        minWidth: `${at.width}px`,
+        maxHeight: `${Math.max(up ? above : below, 168) - 12}px`,
+      });
+    };
+    panel.addEventListener("beforetoggle", event => event.newState === "open" && place());
+    panel.addEventListener("toggle", event => {
+      const open = event.newState === "open";
+      button.setAttribute("aria-expanded", open);
+      for (const type of ["scroll", "resize"]) (open ? addEventListener : removeEventListener)(type, place, true);
+      if (open) {
+        place(); // now with its own width
+        if (search) search.focus();
+        else if (current) go(visible().find(row => row.getAttribute("aria-selected") === "true") ?? current);
+      } else if (wrap.contains(document.activeElement) || document.activeElement === document.body) button.focus();
+    });
+    // Tab leaves the list: it closes behind the focus.
+    panel.addEventListener("focusout", event => event.relatedTarget && !wrap.contains(event.relatedTarget) && panel.hidePopover());
+    return {
+      wrap,
+      paint(values) {
+        chosen = values;
+        for (const [k, row] of rows.entries()) {
+          // By identity, not by DOM string: an option may be "" or print like another value.
+          const on = values.some(v => Object.is(v, options[k]));
+          row.setAttribute("aria-selected", on);
+          boxes[k].checked = on;
+        }
+        shown.textContent = !values.length ? "All" : values.length <= 2 ? values.map(optionText).join(", ") : `${values.length} selected`;
+        button.className = `select select-sm w-full cursor-pointer text-left${values.length ? D.on : ""}`;
+      },
+    };
+  };
+  let controls = null;
+  let dates = [];
+  const chips = el("div", D.chips);
+  const reset = el("button", D.reset, "Reset");
+
   let until = null;
   let progress = null;
   return {
     tiles: handles,
     exploreHost,
     filters({ dims, from, to }) {
-      bar.replaceChildren();
-      const active = Object.keys(dims).length;
-      disclosureLabel.textContent = active ? `Filters (${active})` : "Filters"; // the closed panel still says that filters apply
-      const field = (label, control) => {
-        const wrap = el("label", D.field);
-        wrap.append(el("span", "text-base-content/80", label), control);
-        bar.append(wrap);
-      };
-      for (const { name, options } of page.dimensions) {
-        const select = el("select", `select select-sm w-full${Object.hasOwn(dims, name) ? D.on : ""}`);
-        select.append(new Option("All", ""));
-        for (const v of options) select.append(new Option(v, v));
-        // By position, not by DOM string: an option may be "" or print like another value.
-        select.selectedIndex = Object.hasOwn(dims, name) ? options.findIndex(v => Object.is(v, dims[name])) + 1 : 0;
-        select.onchange = () => actions.dim(name, select.selectedIndex === 0 ? null : options[select.selectedIndex - 1]);
-        field(name, select);
-      }
-      if (page.hasDate) {
-        for (const [key, value] of [["from", from], ["to", to]]) {
+      // The controls are built once and repainted, so an open list and the focus in it outlive a change.
+      if (!controls) {
+        controls = page.dimensions.map((dimension, i) => dimensionControl(i, dimension));
+        dates = (page.hasDate ? [["from", "From"], ["to", "To"]] : []).map(([key, label]) => {
           const input = el("input", "input input-sm w-full");
           input.type = "date";
-          input.value = value ?? "";
           input.onchange = () => actions.date(key, input.value || null);
-          field(key === "from" ? "From" : "To", input);
+          const wrap = el("label", D.field);
+          wrap.append(el("span", "text-base-content/80", label), input);
+          return { key, input, wrap };
+        });
+        chips.setAttribute("aria-label", "Active filters");
+        reset.onclick = () => actions.reset();
+        bar.append(...controls.map(control => control.wrap), ...dates.map(date => date.wrap), ...(activeFilters ? [] : [chips]), reset);
+      }
+      const sets = page.dimensions.map(({ name }) => dims[name] ?? []); // a missing name and an empty set are All
+      const active = sets.filter(values => values.length).length;
+      disclosureLabel.textContent = active ? `Filters (${active})` : "Filters"; // the closed panel still says that filters apply
+      for (const [i, control] of controls.entries()) control.paint(sets[i]);
+      for (const { key, input } of dates) input.value = (key === "from" ? from : to) ?? "";
+      // One chip per selected value; its × removes that value only. The keyboard's place among the chips survives a removal.
+      const focused = [...chips.querySelectorAll("button")].indexOf(document.activeElement);
+      chips.replaceChildren();
+      for (const [i, { name }] of page.dimensions.entries()) {
+        for (const value of sets[i]) {
+          const chip = el("span", D.chip, `${name}: ${optionText(value)}`);
+          const x = el("button", "cursor-pointer", "×");
+          x.type = "button";
+          x.setAttribute("aria-label", `Remove ${name}: ${optionText(value)}`);
+          x.onclick = () => actions.toggle(name, value);
+          chip.append(x);
+          chips.append(chip);
         }
       }
-      const chips = el("div", D.chips);
-      chips.setAttribute("aria-label", "Active filters");
-      for (const [name, value] of Object.entries(dims)) {
-        const chip = el("span", D.chip, `${name}: ${value}`);
-        const x = el("button", "cursor-pointer", "×");
-        x.setAttribute("aria-label", `Clear ${name}`);
-        x.onclick = () => actions.dim(name, null);
-        chip.append(x);
-        chips.append(chip);
-      }
-      const reset = el("button", D.reset, "Reset");
-      reset.onclick = () => actions.reset();
       // The date range is a filter too: the rail never says "None" over a narrowed period.
-      const dates = from ?? to ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null;
-      if (activeFilters) activeFilters.replaceChildren(...(active || dates ? [chips, dates].filter(Boolean) : [el("p", "text-base-content/80", "None")]));
-      else bar.append(chips);
-      bar.append(reset);
+      const range = from ?? to ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null;
+      if (activeFilters) activeFilters.replaceChildren(...(active || range ? [chips, range].filter(Boolean) : [el("p", "text-base-content/80", "None")]));
+      if (focused >= 0) ([...chips.querySelectorAll("button")].at(Math.min(focused, chips.childElementCount - 1)) ?? reset).focus();
     },
     tab(n, focus) {
       if (!tabbed) return;

@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
+import { filterButton } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const EXPIRED = "This dashboard's data link has expired. Ask the author to rebuild it.";
@@ -120,7 +121,7 @@ test("past expiresAt: the expiry message, no download and no tile query; filters
   await expect(revenue.locator(".stat-value")).toHaveText("–");
   await expect(tile(page, "Region × month")).not.toHaveAttribute("aria-busy", "true");
   await expect(tile(page, "Region × month").getByRole("row")).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: /^region/ })).toBeVisible();
+  await expect(filterButton(page, "region")).toBeVisible();
   await expect(page.getByRole("banner")).not.toContainText("Data available until");
   expect(s3.gets).toBe(0);
   expect(errors).toEqual([]);

@@ -41,7 +41,7 @@ tiles:
 
 ## Filters in tile SQL
 
-`{{filters:<table>}}` expands to the active filters that apply to that table (`TRUE` when none). With an alias: `{{filters:sales AS s}}`. A join uses one placeholder per table. `exclude: [dim]` on a tile drops that dimension from its placeholders, so a tile does not filter itself. Each dimension holds one value; a click or select replaces it, clicking again clears it.
+`{{filters:<table>}}` expands to the active filters that apply to that table (`TRUE` when none). With an alias: `{{filters:sales AS s}}`. A join uses one placeholder per table. `exclude: [dim]` on a tile drops that dimension from its placeholders, so a tile does not filter itself. Each dimension holds a **set** of values (none selected means All): one value expands to `col = $1`, several to `col IN ($1, $2, …)`, always as bound parameters. The viewer picks values in the dimension's filter control (a checkbox list) or by clicking a chart: a plain click replaces the set with the clicked value (and clears it when that value is the only selection), Ctrl+click or Cmd+click adds or removes the clicked value. The URL hash carries one `<dim>=<value>` part per selected value (`#region=EU&region=US`). There is no per-dimension switch back to a single value.
 
 ## Tiles
 

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { filterButton, filterOptions, setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -84,12 +85,12 @@ test("selects narrow the KPI, chips appear and clear, Reset restores totals and 
   await expect(page.getByLabel("From")).toHaveValue("2024-04-01");
   await expect(page.getByLabel("To")).toHaveValue("2025-03-25");
 
-  await page.getByLabel("region").selectOption("EU");
+  await setFilter(page, "region", "EU");
   await revenue("$850.00");
   await expect(chips).toContainText("region: EU");
-  await page.getByRole("combobox", { name: /^channel/ }).selectOption("Online");
+  await setFilter(page, "channel", "Online");
   await revenue("$360.00"); // EU + Online: 100 + 120 + 140
-  await page.getByRole("button", { name: "Clear region" }).click();
+  await page.getByRole("button", { name: "Remove region: EU" }).click();
   await revenue("$1,020.00");
   await expect(chips).not.toContainText("region: EU");
 
@@ -121,17 +122,17 @@ test("latest state wins: EU then US before the first result paints only US; the 
     new MutationObserver(() => window.__painted.push(node.textContent)).observe(node, { childList: true, characterData: true, subtree: true });
   });
   await page.evaluate(() => (window.__lag = 1500));
-  await page.getByRole("combobox", { name: /^region/ }).selectOption("EU");
-  await page.getByRole("combobox", { name: /^region/ }).selectOption("US");
+  await setFilter(page, "region", "EU");
+  await setFilter(page, "region", "US");
   await expect(kpi).toHaveText("$1,410.50"); // hand total of US
   expect(await page.evaluate(() => window.__painted)).not.toContain("$850.00"); // EU's hand total is never painted
   await page.evaluate(() => (window.__lag = 0));
 
-  await page.getByRole("combobox", { name: /^region/ }).selectOption("EU");
+  await setFilter(page, "region", "EU");
   await expect(kpi).toHaveText("$850.00");
   expect(page.url()).toMatch(/#region=EU$/);
   const history = await page.evaluate(() => history.length);
-  await page.getByRole("combobox", { name: /^channel/ }).selectOption("Online");
+  await setFilter(page, "channel", "Online");
   await expect(kpi).toHaveText("$360.00");
   expect(await page.evaluate(() => history.length)).toBe(history); // replaceState: no entry per click
 
@@ -181,12 +182,12 @@ test("acceptance 1 and 3: every tile renders; EU click, channel Online and Reset
   await expect(bars).toHaveAttribute("aria-label", labelOf("for EU is 0, 850", "for EU is 0, 800")); // the target bar stays
 
   // Channel Online: revenue narrows (EU Online 360, US Online 660), the targets do not.
-  await page.getByRole("combobox", { name: /^channel/ }).selectOption("Online");
+  await setFilter(page, "channel", "Online");
   await kpi("$360.00");
   await expect(bars).toHaveAttribute("aria-label", labelOf("for EU is 0, 360,.*for US is 1, 660\\.", "for EU is 0, 800,.*for US is 1, 1500\\."));
 
   // Explore with region = EU: six rows (README).
-  await page.getByRole("combobox", { name: /^channel/ }).selectOption("");
+  await setFilter(page, "channel");
   await kpi("$850.00");
   await page.getByRole("button", { name: "Explore" }).click();
   const viewer = page.locator("perspective-viewer");
@@ -216,9 +217,9 @@ test("SQL table: region totals in SQL order, channel Online narrows them, a clic
 
   await expect(table.getByRole("columnheader")).toHaveText(["region", "revenue"]); // the result's columns, in SQL order
   await shows(["EU", "850.00"], ["US", "1,410.50"]);
-  await page.getByRole("combobox", { name: /^channel/ }).selectOption("Online");
+  await setFilter(page, "channel", "Online");
   await shows(["EU", "360.00"], ["US", "660.00"]);
-  await page.getByRole("combobox", { name: /^channel/ }).selectOption("");
+  await setFilter(page, "channel");
   await shows(["EU", "850.00"], ["US", "1,410.50"]);
 
   await cells(1).first().click();
@@ -292,7 +293,7 @@ test("SQL table: a click on a DATE row sets the day it shows; BIGINT identifiers
     await second.first().click();
     await kpi("$150.00");
     expect(page.url()).toMatch(/#day=2025-01-15$/);
-    await expect(page.getByRole("combobox", { name: /^day/ })).toHaveValue("2025-01-15");
+    await expect(filterButton(page, "day")).toHaveText("2025-01-15");
     const fresh = await page.context().newPage(); // the hash round trip
     await fresh.goto(page.url());
     await expect(tile(fresh, "Revenue").getByText("$150.00", { exact: true })).toBeVisible();
@@ -304,35 +305,35 @@ test("SQL table: a click on a DATE row sets the day it shows; BIGINT identifiers
     // The second id is a filter value of its own: the select lists both, a click on its row leaves its amount (20, not 10
     // or the total 370), and the copied URL opens the same selection.
     const amount = (p, text) => expect(tile(p, "Amount").getByText(text, { exact: true })).toBeVisible();
-    const select = p => p.getByRole("combobox", { name: /^order/ });
-    await expect(select(page).getByRole("option")).toHaveText(["All", "9007199254740992", "9007199254740993", "9007199254740995", "9007199254740996", "1152921504606846976"]);
+    const select = p => filterButton(p, "order");
+    await expect(filterOptions(page, "order")).toHaveText(["9007199254740992", "9007199254740993", "9007199254740995", "9007199254740996", "1152921504606846976"]);
     await amount(page, "370");
     await orders.nth(2).click();
     await amount(page, "20");
     expect(page.url()).toMatch(/#order=9007199254740993$/);
-    await expect(select(page)).toHaveValue("9007199254740993");
+    await expect(select(page)).toHaveText("9007199254740993");
     const copied = await page.context().newPage();
     await copied.goto(page.url());
     await amount(copied, "20");
-    await expect(select(copied)).toHaveValue("9007199254740993");
+    await expect(select(copied)).toHaveText("9007199254740993");
     await expect(copied.getByLabel("Active filters")).toContainText("order: 9007199254740993");
 
     // A pivot click on the 2^60 order (its last row) sets the same exact value as the option, so its link restores it too.
     await tile(page, "By order").getByRole("button").last().click();
     await amount(page, "40");
     expect(page.url()).toMatch(/#order=1152921504606846976$/);
-    await expect(select(page)).toHaveValue("1152921504606846976");
+    await expect(select(page)).toHaveText("1152921504606846976");
     const pivoted = await page.context().newPage();
     await pivoted.goto(page.url());
     await amount(pivoted, "40");
-    await expect(select(pivoted)).toHaveValue("1152921504606846976");
+    await expect(select(pivoted)).toHaveText("1152921504606846976");
 
     // A pivot whose only row is ...996, an id a double holds exactly: its click selects that order (200), not ...995 (100),
     // the earlier option that rounds to the same number.
     await tile(page, "Largest").getByRole("button").last().click();
     await amount(page, "200");
     expect(page.url()).toMatch(/#order=9007199254740996$/);
-    await expect(select(page)).toHaveValue("9007199254740996");
+    await expect(select(page)).toHaveText("9007199254740996");
     const largest = await page.context().newPage();
     await largest.goto(page.url());
     await amount(largest, "200");
@@ -397,7 +398,7 @@ test("latest state wins on every tile: EU then US before the first result paints
   await page.evaluate(() => (window.__lag = 0));
 
   // Hash: selecting EU sets #region=EU; a fresh tab on that URL shows the README EU values on every value-bearing tile.
-  await page.getByRole("combobox", { name: /^region/ }).selectOption("EU");
+  await setFilter(page, "region", "EU");
   await expect(kpi).toHaveText("$850.00");
   expect(page.url()).toMatch(/#region=EU$/);
   const fresh = await page.context().newPage();

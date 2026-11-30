@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { filterButton, setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const OTHER_DESIGNS = ["market-desk", "timetable-board", "visible-grid"];
@@ -74,7 +75,7 @@ const settled = async page => {
 };
 
 const box = locator => locator.boundingBox();
-const controls = page => [page.getByRole("combobox", { name: "region" }), page.getByRole("combobox", { name: "channel" }), page.getByLabel("From"), page.getByLabel("To"), page.getByRole("button", { name: "Reset", exact: true })];
+const controls = page => [filterButton(page, "region"), filterButton(page, "channel"), page.getByLabel("From"), page.getByLabel("To"), page.getByRole("button", { name: "Reset", exact: true })];
 // A real mouse click on the revenue bar of a region, at the pixel the chart library reports for it (the revenue bar is
 // 20 px left of the pair's middle).
 async function clickRevenueBar(page, region) {
@@ -172,7 +173,7 @@ test.describe("desktop 1440×900", () => {
       }
       await clickRevenueBar(page, "EU");
       await revenueIs(page, "$850.00");
-      await expect(page.getByRole("combobox", { name: "region" })).toHaveValue(/./); // the select shows the clicked region
+      await expect(filterButton(page, "region")).toHaveText("EU"); // the control shows the clicked region
       if (design === "market-desk") {
         // The context rail right of the tiles names the active filter.
         const context = page.getByRole("complementary", { name: "Context" });
@@ -197,7 +198,7 @@ test.describe("desktop 1440×900", () => {
         // tiles, and still names the active filters and the data status; two medium tiles stand side by side.
         const context = page.getByRole("complementary", { name: "Context" });
         await expect.poll(async () => (await box(context)).y + (await box(context)).height).toBeLessThanOrEqual((await box(tile(page, "Revenue"))).y);
-        expect((await box(context)).y + (await box(context)).height).toBeLessThanOrEqual((await box(page.getByRole("combobox", { name: "region" }))).y);
+        expect((await box(context)).y + (await box(context)).height).toBeLessThanOrEqual((await box(filterButton(page, "region"))).y);
         for (const text of ["Active filters", "Dates 2025-01-05 – 2025-03-25", "Data as of 03/25/2025"]) await expect(context.getByText(text)).toBeVisible();
         expect((await box(tile(page, "Region × month"))).y).toBe((await box(tile(page, "Revenue by channel"))).y);
         for (const control of controls(page)) expect((await box(control)).x + (await box(control)).width).toBeLessThanOrEqual((await box(tile(page, "Revenue"))).x);
@@ -240,7 +241,7 @@ test.describe("desktop 1440×900", () => {
       await expect(tile(page, "Orders")).toBeHidden();
       expect(await queried(page)).toContain("SUM(revenue) AS value");
       expect(await queried(page)).not.toContain("COUNT(*)"); // the Orders KPI of the closed tab
-      await page.getByRole("combobox", { name: "region" }).selectOption("EU");
+      await setFilter(page, "region", "EU");
       await revenueIs(page, "$850.00");
       expect(await queried(page)).not.toContain("COUNT(*)");
       await tab("Detail").click();
@@ -314,14 +315,14 @@ test.describe("narrow 390×844", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await inOrder(TITLES);
     await revenueIs(page, "$2,260.50");
-    const region = page.getByRole("combobox", { name: "region" });
+    const region = filterButton(page, "region");
     const disclosure = page.getByRole("button", { name: /^Filters/ });
     await expect(disclosure).toHaveAttribute("aria-expanded", "false");
     await expect(region).toBeHidden();
     await disclosure.click();
     await expect(disclosure).toHaveAttribute("aria-expanded", "true");
     for (const control of controls(page)) await expect(control).toBeVisible();
-    await region.selectOption("EU");
+    await setFilter(page, "region", "EU");
     await revenueIs(page, "$850.00");
     await expect(region).toBeVisible(); // the panel stays open over a filter change
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

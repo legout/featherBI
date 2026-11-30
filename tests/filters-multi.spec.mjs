@@ -1,0 +1,228 @@
+// Spec 0007 acceptance 1, 2, 5 and 8, the search field of §5 and Explore (§8), with the default shell: the hand acceptance
+// fixture built with the real CLI and opened over file://. Values: fixtures/hand/README.md (EU 850.00, US 1,410.50, total
+// 2,260.50, Online 1,020.00). The plain shell's turn at examples 1 and 2 (acceptance 9) is in shell.spec.mjs.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { expect, test } from "@playwright/test";
+import { filterButton, setFilter } from "./filter-control.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const DESIGNS = ["classic-bi", "market-desk", "timetable-board", "visible-grid"];
+
+let tmp;
+test.beforeAll(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "filters-multi-"));
+  for (const file of ["sales.parquet", "targets.xlsx"]) fs.copyFileSync(`${root}fixtures/hand/${file}`, path.join(tmp, file));
+  const yaml = fs.readFileSync(`${root}fixtures/hand/acceptance.yaml`, "utf8");
+  for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${yaml}`);
+  // Twelve codes, one row each, amount = its number: all 1 + 2 + … + 12 = 78; c10 + c11 + c12 = 33; c10 + c11 = 21.
+  fs.writeFileSync(path.join(tmp, "codes.yaml"), `title: Codes
+name: codes
+sources:
+  t:
+    read: "(SELECT 'c' || lpad(i::VARCHAR, 2, '0') AS code, i AS amount FROM range(1, 13) r(i))"
+dims:
+  code: {col: code}
+tiles:
+  - { type: kpi, title: Amount, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}" }
+`);
+});
+test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+// Built once per worker. -> the page's URL
+function built(config) {
+  const out = path.join(tmp, `${config}.html`);
+  if (!fs.existsSync(out)) execFileSync("node", [`${root}skill/featherbi/scripts/featherbi.mjs`, "build", `${config}.yaml`, "--out", out], { cwd: tmp, stdio: "pipe" });
+  return pathToFileURL(out).href;
+}
+function watch(page) {
+  const errors = [];
+  page.on("console", m => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", e => errors.push(String(e)));
+  return errors;
+}
+const tile = (page, title) => page.getByRole("group", { name: title, exact: true });
+const revenueIs = (page, amount) => expect(tile(page, "Revenue").getByText(amount, { exact: true })).toBeVisible();
+const chips = page => page.getByLabel("Active filters").locator(":scope > *");
+const hash = page => new URL(page.url()).hash;
+
+// A real mouse click on the revenue bar of a region (20 px left of the pair's middle), with the modifier key held.
+async function clickRevenueBar(page, region, modifier) {
+  const chart = tile(page, "Revenue vs target by region");
+  await expect(chart).not.toHaveAttribute("aria-busy", "true");
+  const img = chart.getByRole("img");
+  await expect(img).toHaveAttribute("aria-label", /for US is 1, 1,?410\.5/); // the chart excludes `region`: both bars stay
+  await img.scrollIntoViewIfNeeded();
+  const at = await img.evaluate(async (node, region) => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const echarts = await import(charts.url);
+    const box = node.getBoundingClientRect();
+    const [x, y] = echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, [region, 400]);
+    return { x: box.x + x - 20, y: box.y + y };
+  }, region);
+  if (modifier) await page.keyboard.down(modifier);
+  await page.mouse.click(at.x, at.y);
+  if (modifier) await page.keyboard.up(modifier);
+}
+
+for (const design of DESIGNS) {
+  test(`control (${design}): EU and US checked, their chips, the US chip removed`, async ({ page }) => {
+    const errors = watch(page);
+    await page.goto(built(design));
+    await revenueIs(page, "$2,260.50");
+    const region = filterButton(page, "region");
+    await expect(region).toHaveText("All");
+    await region.click();
+    await expect(region).toHaveAttribute("aria-expanded", "true");
+    const list = page.getByRole("listbox", { name: "region", exact: true });
+    await expect(list.getByRole("option")).toHaveText(["EU", "US"]);
+    await expect(page.getByRole("searchbox")).toHaveCount(0); // two options: no search field
+    await list.getByRole("option", { name: "EU" }).click();
+    await revenueIs(page, "$850.00");
+    await expect(list).toBeVisible(); // the popover stays open for the next value
+    await list.getByRole("option", { name: "US" }).click();
+    await revenueIs(page, "$2,260.50");
+    await expect(list.getByRole("option", { selected: true })).toHaveText(["EU", "US"]);
+    await expect(region).toHaveText("EU, US");
+    await expect(chips(page)).toHaveText(["region: EU×", "region: US×"]);
+    expect(hash(page)).toBe("#region=EU&region=US");
+    await page.keyboard.press("Escape");
+    await expect(list).toBeHidden();
+    await page.getByRole("button", { name: "Remove region: US" }).click();
+    await revenueIs(page, "$850.00");
+    await expect(region).toHaveText("EU");
+    await expect(chips(page)).toHaveText(["region: EU×"]);
+    expect(hash(page)).toBe("#region=EU");
+    // Reset clears every set.
+    await setFilter(page, "channel", "Online", "Retail");
+    await expect(chips(page)).toHaveCount(3);
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await revenueIs(page, "$2,260.50");
+    await expect(chips(page)).toHaveCount(0);
+    await expect(region).toHaveText("All");
+    expect(hash(page)).toBe("");
+    expect(errors).toEqual([]);
+  });
+}
+
+test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click toggle", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("classic-bi"));
+  await revenueIs(page, "$2,260.50");
+  await clickRevenueBar(page, "EU");
+  await revenueIs(page, "$850.00");
+  await clickRevenueBar(page, "US", "Control");
+  await revenueIs(page, "$2,260.50");
+  await expect(chips(page)).toHaveText(["region: EU×", "region: US×"]);
+  expect(hash(page)).toBe("#region=EU&region=US");
+  await clickRevenueBar(page, "EU", "Meta"); // Cmd
+  await revenueIs(page, "$1,410.50");
+  await expect(chips(page)).toHaveText(["region: US×"]);
+  await clickRevenueBar(page, "US"); // the only selection: All
+  await revenueIs(page, "$2,260.50");
+  await expect(chips(page)).toHaveCount(0);
+  expect(hash(page)).toBe("");
+  // A plain click replaces a set of several values with the clicked one.
+  await setFilter(page, "region", "EU", "US");
+  await expect(chips(page)).toHaveCount(2);
+  await clickRevenueBar(page, "US");
+  await revenueIs(page, "$1,410.50");
+  await expect(chips(page)).toHaveText(["region: US×"]);
+  expect(errors).toEqual([]);
+});
+
+test("link: repeated keys apply value by value, an unknown value is ignored, a single-value link still works", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(`${built("classic-bi")}#region=EU&region=US&region=XX&channel=Online`);
+  await revenueIs(page, "$1,020.00"); // README: Online, both regions
+  await expect(filterButton(page, "region")).toHaveText("EU, US");
+  await expect(filterButton(page, "channel")).toHaveText("Online");
+  await expect(chips(page)).toHaveText(["region: EU×", "region: US×", "channel: Online×"]);
+  expect(hash(page)).toBe("#region=EU&region=US&channel=Online");
+  const old = await page.context().newPage();
+  const oldErrors = watch(old);
+  await old.goto(`${built("classic-bi")}#region=EU`); // a link from before sets
+  await revenueIs(old, "$850.00");
+  await expect(filterButton(old, "region")).toHaveText("EU");
+  expect(hash(old)).toBe("#region=EU");
+  expect([...errors, ...oldErrors]).toEqual([]);
+});
+
+test("keyboard: the control opens, moves, toggles and closes by keys, and focus returns to its button", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("classic-bi"));
+  await revenueIs(page, "$2,260.50");
+  const region = filterButton(page, "region");
+  const list = page.getByRole("listbox", { name: "region", exact: true });
+  const option = name => list.getByRole("option", { name, exact: true });
+  await region.focus();
+  await page.keyboard.press("Enter");
+  await expect(option("EU")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(option("US")).toBeFocused();
+  await page.keyboard.press("Space");
+  await revenueIs(page, "$1,410.50");
+  await expect(option("US")).toHaveAttribute("aria-selected", "true");
+  await expect(option("US")).toBeFocused(); // a toggle keeps the place in the list
+  await page.keyboard.press("ArrowUp");
+  await expect(option("EU")).toBeFocused();
+  await page.keyboard.press("Space");
+  await revenueIs(page, "$2,260.50");
+  await page.keyboard.press("Space"); // and off again
+  await revenueIs(page, "$1,410.50");
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(region).toBeFocused();
+  await expect(region).toHaveAttribute("aria-expanded", "false");
+  await expect(region).toHaveText("US");
+  // The value's chip is a button in the Tab order.
+  const remove = page.getByRole("button", { name: "Remove region: US" });
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await revenueIs(page, "$2,260.50");
+  expect(errors).toEqual([]);
+});
+
+test("more than 10 options: search narrows the list, Select all and Clear, three values read as a count, Explore gets the set", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("codes"));
+  const amountIs = text => expect(tile(page, "Amount").getByText(text, { exact: true })).toBeVisible();
+  await amountIs("78");
+  const code = filterButton(page, "code");
+  await code.click();
+  const list = page.getByRole("listbox", { name: "code", exact: true });
+  const search = page.getByRole("searchbox", { name: "Search code" });
+  await expect(search).toBeFocused();
+  await expect(list.getByRole("option")).toHaveCount(12);
+  await search.fill("C1"); // any case
+  await expect(list.getByRole("option")).toHaveText(["c10", "c11", "c12"]);
+  await page.keyboard.press("ArrowDown"); // from the search field into the list
+  await expect(list.getByRole("option", { name: "c10" })).toBeFocused();
+  await page.getByRole("button", { name: "Select all", exact: true }).click(); // the options shown
+  await amountIs("33");
+  await expect(code).toHaveText("3 selected");
+  expect(hash(page)).toBe("#code=c10&code=c11&code=c12");
+  await search.fill("zz");
+  await expect(list.getByRole("option")).toHaveCount(0);
+  await expect(page.getByText("No matching values")).toBeVisible();
+  await search.fill("");
+  await expect(list.getByRole("option")).toHaveCount(12);
+  await list.getByRole("option", { name: "c12" }).click();
+  await amountIs("21");
+  await expect(code).toHaveText("c10, c11");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Explore" }).click();
+  const viewer = page.locator("perspective-viewer");
+  await expect(viewer).toBeVisible();
+  await expect.poll(() => viewer.evaluate(async el => (await el.getView()).num_rows())).toBe(2); // c10 and c11 of 12 rows
+  await page.getByRole("button", { name: "Close" }).click();
+  await code.click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await amountIs("78");
+  await expect(code).toHaveText("All");
+  expect(hash(page)).toBe("");
+  expect(errors).toEqual([]);
+});

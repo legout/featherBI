@@ -338,15 +338,13 @@ function mountChart(tile, handle) {
     chart = echarts.init(node, chartTheme());
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(node);
-    // A click sets the clicked element's key columns as the tile's click dimensions; the same click again clears them.
+    // A click selects the clicked element's key columns in the tile's click dimensions; with Ctrl or Cmd it toggles them.
     chart.on("click", p => {
       const dims = [].concat(tile.click ?? []).slice(0, preset.click.length);
       const values = dims.map((dim, i) => asOption(dim, p.data?.[preset.click[i]]));
       if (!dims.length || values.some(v => v == null)) return;
-      const same = dims.every((dim, i) => state.dims[dim] === values[i]);
-      dims.forEach((dim, i) => (same ? delete state.dims[dim] : (state.dims[dim] = values[i])));
-      drawFilters();
-      refresh();
+      const mouse = p.event?.event;
+      pick(dims, values, Boolean(mouse?.ctrlKey || mouse?.metaKey));
     });
   };
   return async (engine, current) => {
@@ -410,13 +408,7 @@ function mountPivot(tile, handle) {
         if (tile.click && !entry.total) {
           const button = el("button", "link cursor-pointer", label);
           button.type = "button";
-          button.onclick = () => {
-            const value = asOption(tile.click, label);
-            if (state.dims[tile.click] === value) delete state.dims[tile.click];
-            else state.dims[tile.click] = value;
-            drawFilters();
-            refresh();
-          };
+          button.onclick = () => pick([tile.click], [asOption(tile.click, label)]);
           th.append(button);
         } else th.textContent = label;
         tr.append(th);
@@ -536,16 +528,13 @@ function mountSqlTable(tile, handle) {
       const rowData = rows.slice(0, 1000);
       if (api) return api.setGridOption("rowData", rowData);
       // A row sets the dimension to its value in the first column; the same value again clears it.
-      const pick = row => {
+      const pickRow = row => {
         let value = row?.[rows.columns[0]];
         if (value == null) return;
         // The form the filter options have: a DATE as the day the cell shows.
         if (rows.dates.includes(rows.columns[0])) value = new Date(value).toISOString().slice(0, 10);
         else value = asOption(tile.click, value);
-        if (state.dims[tile.click] === value) delete state.dims[tile.click];
-        else state.dims[tile.click] = value;
-        drawFilters();
-        refresh();
+        pick([tile.click], [value]);
       };
       api = agGrid.createGrid(body, {
         theme: "legacy",
@@ -560,8 +549,8 @@ function mountSqlTable(tile, handle) {
         animateRows: false,
         ...(tile.click && {
           rowClass: "cursor-pointer",
-          onRowClicked: event => pick(event.data),
-          onCellKeyDown: event => event.event.key === "Enter" && pick(event.data),
+          onRowClicked: event => pickRow(event.data),
+          onCellKeyDown: event => event.event.key === "Enter" && pickRow(event.data),
         }),
       });
     } finally {
@@ -639,7 +628,8 @@ async function download(remote, until) {
   return expired ? null : tables;
 }
 
-// Filter state: one value per dimension plus the date range; the default range is anchored on the snapshot.
+// Filter state: a set of values per dimension (an array in option order; no entry means All) plus the date range; the
+// default range is anchored on the snapshot (spec 0007 §1).
 const filters = config.filters;
 // `tab` is the open tab of a page with tabs, 1-based (spec 0005 §5).
 const state = { dims: {}, ...filters.range, tab: 1 };
@@ -647,7 +637,21 @@ const state = { dims: {}, ...filters.range, tab: 1 };
 const sync = () => history.replaceState(null, "", serializeHash(state, filters) || location.pathname + location.search);
 let refresh = sync;
 let barReady = false; // the filter bar is drawn once the engine has had its turn
-const drawFilters = () => barReady && view.filters({ dims: { ...state.dims }, from: state.from ?? null, to: state.to ?? null });
+const drawFilters = () => barReady && view.filters({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null });
+// Every change of a dimension's set ends here: kept in option order, an empty set is no entry.
+const setDim = (name, values) => {
+  if (values.length) state.dims[name] = inOptionOrder(values, filters.options[name]);
+  else delete state.dims[name];
+};
+const toggled = (name, value) => ((state.dims[name] ?? []).includes(value) ? state.dims[name].filter(v => v !== value) : [...(state.dims[name] ?? []), value]);
+// A click on a tile's element (spec 0007 §3): a plain click replaces each dimension's set with the clicked value, and
+// clears it when that value is already the only selection; a toggle click adds or removes the value, the others stay.
+function pick(dims, values, toggle = false) {
+  const only = dims.every((dim, i) => state.dims[dim]?.length === 1 && state.dims[dim][0] === values[i]);
+  dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : only ? [] : [values[i]]));
+  drawFilters();
+  refresh();
+}
 
 // The shell's inputs (references/shell.md): plain text and values, never SQL, source paths or library objects.
 const tabbed = config.layout === "tabs";
@@ -690,11 +694,17 @@ let openExplore = () => {};
 let closeExplore = () => {};
 // User gestures from the shell. Each is checked: only declared dimensions and their options, dates, in-range tabs.
 const actions = Object.freeze({
-  dim(name, value) {
-    if (!Object.hasOwn(filters.dims, name)) return;
-    if (value === null) delete state.dims[name];
-    else if (filters.options[name].includes(value)) state.dims[name] = value;
-    else return;
+  // Replaces the dimension's set; an empty array is All.
+  dim(name, values) {
+    if (!Object.hasOwn(filters.dims, name) || !Array.isArray(values) || !values.every(value => filters.options[name].includes(value))) return;
+    setDim(name, values);
+    drawFilters();
+    refresh();
+  },
+  // Adds one option to the dimension's set, or removes it.
+  toggle(name, value) {
+    if (!Object.hasOwn(filters.dims, name) || !filters.options[name].includes(value)) return;
+    setDim(name, toggled(name, value));
     drawFilters();
     refresh();
   },
@@ -730,7 +740,7 @@ const frame = document.getElementById("featherbi");
 let view;
 try {
   const shell = await import(boot.shell);
-  if (shell.manifest?.shell !== 1) throw new Error("it does not export manifest = { shell: 1 }");
+  if (shell.manifest?.shell !== 2) throw new Error("it does not export manifest = { shell: 2 }");
   if (typeof shell.mount !== "function") throw new Error("it does not export a mount function");
   // The hash as it is now, after the import: a navigation while the shell loaded counts.
   Object.assign(state, parseHash(location.hash, filters)); // untrusted: only the valid parts apply
@@ -746,7 +756,7 @@ try {
   }
   if (page.exploreTable == null ? view.exploreHost !== null : !(view.exploreHost instanceof HTMLElement)) throw new Error(`mount() must return exploreHost as ${page.exploreTable == null ? "null (Explore is off)" : "an element (Explore is on)"}`);
 } catch (error) {
-  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v1 (${error.message}).`);
+  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v2 (${error.message}).`);
   throw error;
 }
 view.theme(dark);

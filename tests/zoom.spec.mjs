@@ -41,12 +41,12 @@ function built(config) {
   if (!fs.existsSync(out)) execFileSync("node", [cli, "build", `${config}.yaml`, "--out", out], { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
-async function open(page, config) {
+async function open(page, config, hash = "") {
   const errors = [];
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", e => errors.push(String(e)));
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto(built(config));
+  await page.goto(built(config) + hash);
   return errors;
 }
 const tile = (page, title) => page.getByRole("group", { name: title, exact: true });
@@ -180,11 +180,9 @@ test("box zoom narrows both axes without changing KPIs or the hash; Reset zoom a
 });
 
 test("double-click reset preserves active filters, while genuine single clicks retain their behavior", async ({ page }) => {
-  const errors = await open(page, "hand");
-  const title = "Daily revenue";
   const active = "#date=2025-02-01..2025-02-28&region=EU";
-  await page.goto("about:blank");
-  await page.goto(built("hand") + active);
+  const errors = await open(page, "hand", active);
+  const title = "Daily revenue";
   await shows(page, "Revenue", "$300.00"); // hand README: EU's February revenue, 120 + 180
   const selected = new URL(page.url()).hash;
   const allLabels = await xLabels(page, title);

@@ -556,9 +556,10 @@ export function mount(root, page, actions) {
   // A bound or an endpoint is a number, or the digits of an integer a number cannot hold (a string): `exact` compares both.
   const exact = value => (typeof value === "string" ? BigInt(value) : value);
   // Typed text as a range value: an integer a number cannot hold keeps its exact digits however it is written
-  // (`9007199254740993.0`, `9.007199254740993e15`), as the input's own number would round them; otherwise a number.
+  // (`9007199254740993.0`, `9.007199254740993e15`, `.9007199254740993e16`), as the input's own number would round them;
+  // otherwise a number.
   const numeral = text => {
-    const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text);
+    const m = /^(-?)(\d*)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text);
     const n = Number(text);
     if (!m || !Number.isFinite(n) || Math.abs(n) < 2 ** 53) return n;
     const [, sign, int, frac = "", exp = "0"] = m;

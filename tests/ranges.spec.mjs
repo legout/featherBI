@@ -41,6 +41,17 @@ tiles:
   - { type: kpi, title: Actuals, sql: "SELECT COUNT(*) AS value FROM actuals WHERE {{filters:actuals}}" }
   - { type: kpi, title: Limits, sql: "SELECT COUNT(*) AS value FROM limits WHERE {{filters:limits}}" }
 `);
+  // A DOUBLE that holds an integer exactly though DuckDB prints it rounded (1.0000000000000001e+18).
+  fs.writeFileSync(path.join(tmp, "float.yaml"), `title: Float
+name: float
+sources:
+  t: { read: "(SELECT 1000000000000000128::DOUBLE AS tick)" }
+ranges:
+  tick: {col: tick}
+explore: false
+tiles:
+  - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}" }
+`);
   // Two counters a double cannot tell apart; step also exercises a range named like an object member.
   fs.writeFileSync(path.join(tmp, "counters.yaml"), `title: Counters
 name: counters
@@ -252,6 +263,20 @@ test("integer decimal and exponent spellings retain exact digits in links and in
     await expect(input).toHaveValue(high);
     expect(hash(page)).toBe(`#tick=${high}..`);
   }
+  // A number input also takes a leading decimal point; that text, not the input's rounded number, is the value.
+  await page.goto(url);
+  await enter(input, ".9007199254740993e16");
+  await precisionShows(page, "Amount", "20");
+  expect(hash(page)).toBe(`#tick=${high}..`);
+});
+
+test("a DOUBLE range's own maximum keeps its row", async ({ page }) => {
+  await page.goto(built("float"));
+  const max = page.getByRole("spinbutton", { name: "tick maximum" });
+  await expect(max).toHaveAttribute("max", "1000000000000000128"); // the stored double exactly: 10^18 + 2^7
+  await enter(max, "1000000000000000128");
+  await precisionShows(page, "Rows", "1");
+  expect(hash(page)).toBe("#tick=..1000000000000000128");
 });
 
 test("out-of-domain endpoints remain active and exclude NULL", async ({ page }) => {

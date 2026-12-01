@@ -110,7 +110,9 @@ export function expand(sql, state, dims, date, tableColumns, exclude = [], range
         const b = `TRY_CAST(${bind(text)} AS ${type})`;
         return negative === lower ? `COALESCE(${b}, ${col})` : b;
       };
-      const end = (v, lower) => (fixed ? grid(v, lower) : type ? bind(toDouble(v, lower)) : typeof v === "string" ? `CAST(${bind(v)} AS HUGEINT)` : bind(v));
+      // A double beyond 2^53 is bound as its exact digits and cast: as a JSON number Firefox's engine rejects some of them.
+      const float = d => (Number.isSafeInteger(d) || !Number.isInteger(d) ? bind(d) : `CAST(${bind(String(BigInt(d)))} AS DOUBLE)`);
+      const end = (v, lower) => (fixed ? grid(v, lower) : type ? float(toDouble(v, lower)) : typeof v === "string" ? `CAST(${bind(v)} AS HUGEINT)` : bind(v));
       preds.push(min != null && max != null ? `${col} BETWEEN ${end(min, true)} AND ${end(max, false)}` : min != null ? `${col} >= ${end(min, true)}` : `${col} <= ${end(max, false)}`);
     }
     return preds.length ? preds.join(" AND ") : "TRUE";
@@ -156,11 +158,18 @@ export function buildModel(config, tableColumns, query, types = {}) {
   // Each range filter's smallest and largest finite value over its tables, for its inputs' bounds (spec 0008 §1); null
   // without a value. Read table by table as text, in the column's own type, so an integer keeps every digit.
   // shortcut: a value with a fraction beyond 2^53 (a wide DECIMAL) is rounded to a double; upgrade when one needs exact decimals.
-  const bound = text => numeral(text);
+  // A FLOAT or DOUBLE prints as its shortest spelling (`1.0000000000000001e+18`), not its digits: read as the double it
+  // stores, which beyond 2^53 is an integer whose exact digits BigInt gives.
+  const float = text => {
+    const d = Number(text);
+    return Math.abs(d) < 2 ** 53 ? d : String(BigInt(d));
+  };
   const limits = Object.fromEntries(Object.entries(config.ranges ?? {}).map(([name, spec]) => {
     const found = Object.keys(tableColumns).filter(t => tableColumns[t].includes(colOf(spec, t))).flatMap(t => {
-      const c = ident(colOf(spec, t));
+      const isFloat = /^(FLOAT|DOUBLE)$/.test(types[t]?.[colOf(spec, t)] ?? "");
+      const c = isFloat ? `CAST(${ident(colOf(spec, t))} AS DOUBLE)` : ident(colOf(spec, t));
       const [row] = query(`SELECT min(${c})::VARCHAR AS min, max(${c})::VARCHAR AS max FROM ${ident(t)} WHERE isfinite(CAST(${c} AS DOUBLE))`);
+      const bound = isFloat ? float : numeral;
       return row?.min == null ? [] : [{ min: bound(row.min), max: bound(row.max) }];
     });
     const pick = (key, wins) => found.map(b => b[key]).reduce((a, b) => (a === null || wins(exact(b), exact(a)) ? b : a), null);

@@ -65,8 +65,10 @@ Rows are drawn in the order the SQL returns them, so add an `ORDER BY`.
 
 - The brushing tile is **not filtered by its own target(s)** (no `exclude` needed): it keeps every point and marks the selection. Every other tile filters. A span follows the filter wherever it is changed (inputs, chip, link, Reset).
 - On `line` and `area` a drag selects the `x` values the SQL returns inside the span, so for `brush: date` return one row per day (also for days without data) when a drag should be able to end on any day. On a `scatter` a drag selects the dragged interval itself, rounded to the precision of the drag.
-- The tile gets a small toolbar: **Select range** (the drag tool, on by default) and **Clear selection**. The selection is also cleared by its filter chip (dates other than the default have one), by Reset and by a plain click on an empty place of the plot. A drag of a few pixels is a click, not a selection.
+- The tile gets a small toolbar: **Select range** (the default drag tool with `brush`), **Zoom box**, **Reset zoom** and **Clear selection**. The selection is also cleared by its filter chip (dates other than the default have one), by Reset and by a plain click on an empty place of the plot. A drag of a few pixels is a click, not a selection.
 - The build stops, naming the tile, for `brush` on another preset or tile type, an undeclared target, `brush: date` without `date` in the config or with an `x` that is no date (a list of dates is none), a range filter with an `x` (or `y`) that is no number, two targets outside `scatter`, a dimension on a `scatter`, and `brush` together with `click`.
+
+**Zoom.** Every `line`, `area` and `scatter` tile has local zoom by default; set `zoom: false` to remove its zoom controls. Without `brush`, **Zoom box** is the default drag tool. A rectangle zooms both axes, and the slider under the plot zooms or pans x. Ctrl/Cmd + mouse wheel and a two-finger pinch zoom x; an unmodified wheel scrolls the page. **Reset zoom** or a double-click restores the full view. Zoom never changes filters, queries or the URL hash. It survives a data refresh while its window overlaps the data, and the page's Reset clears it.
 
 ### The 21 presets
 

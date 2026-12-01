@@ -207,6 +207,7 @@ function chartTheme() {
     categoryAxis: axis,
     valueAxis: axis,
     legend: { textStyle: { color: text }, top: 0 },
+    dataZoom: { backgroundColor: surface, fillerColor: blend("primary", 15, "base-100"), borderColor: line, textStyle: { color: muted }, handleStyle: { color: tone("primary") }, moveHandleStyle: { color: tone("primary") } },
     tooltip: { backgroundColor: surface, borderColor: line, textStyle: { color: text } },
     visualMap: { inRange: { color: [blend("primary", 15, "base-100"), tone("primary")] }, textStyle: { color: muted } },
     calendar: { itemStyle: { color: "transparent", borderColor: line }, splitLine: { lineStyle: { color: muted } }, dayLabel: { color: muted }, monthLabel: { color: muted }, yearLabel: { color: muted } },
@@ -336,6 +337,15 @@ function chartOption(tile, preset, rows) {
     }
   }
   const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches, ...bound }, tile.option);
+  // Local view only: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
+  if (zoomable(tile)) {
+    option.grid = { ...option.grid, bottom: 36 };
+    option.dataZoom = [
+      { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false },
+      { type: "slider", xAxisIndex: 0, height: 20, bottom: 0 },
+      { type: "inside", yAxisIndex: 0, disabled: true, filterMode: "none" },
+    ];
+  }
   if (option.tooltip) option.tooltip = { confine: true, valueFormatter: v => (typeof v === "number" ? format.format(v) : v), ...option.tooltip };
   // A `series` column (timeline: `state`) splits the preset's one series into one per value, each over its own rows.
   const by = preset.split ?? "series";
@@ -485,42 +495,79 @@ function toolButton(name, icon) {
   button.append(icon);
   return button;
 }
-// Brush on a chart (spec 0008 §2, §4): the toolbar's Select range and Clear selection above the plot, and the drag itself.
-// Nothing is applied before the button is released; the marked span is drawn from the filter state (chartOption).
-// -> the node the chart is drawn in.
+// The chart toolbar (spec 0008 §2–§4): drag tools and local zoom above the renderer-owned plot.
+// Nothing is applied before a brush button is released; the marked span is drawn from the filter state (chartOption).
 const brushTools = []; // each toolbar's fit to the filter state, run on every change of it
-function mountBrush(tile, host, getChart) {
-  const targets = [].concat(tile.brush);
+const zoomResets = []; // local windows are not filter state; page Reset clears them explicitly
+const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
+function mountTools(tile, host, getChart) {
+  const targets = tile.brush === undefined ? [] : [].concat(tile.brush);
+  const zoom = zoomable(tile);
   const frame = host.appendChild(el("div", "flex size-full flex-col"));
   const bar = frame.appendChild(el("div", "relative z-10 flex justify-end gap-1")); // above the shell's no-data text
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", "Chart actions");
   const plot = frame.appendChild(el("div", "relative min-h-0 flex-1"));
-  // A selection frame with corner ticks, and the same frame struck through.
-  const select = bar.appendChild(toolButton("Select range", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4")));
-  const clear = bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6")));
-  let active = true; // the default drag tool of a tile with `brush`
+  // A selection frame with corner ticks, a zoom frame with a plus, and the selection frame struck through.
+  const select = targets.length ? bar.appendChild(toolButton("Select range", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"))) : null;
+  const box = zoom ? bar.appendChild(toolButton("Zoom box", toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
+  const reset = zoom ? bar.appendChild(toolButton("Reset zoom", toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"))) : null;
+  const clear = targets.length ? bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
+  let active = targets.length ? "select" : "box"; // Select range wins by default; without brush, Zoom box.
   const sync = () => {
-    select.setAttribute("aria-pressed", String(active));
-    select.classList.toggle("btn-active", active);
-    plot.style.touchAction = active ? (targets.length > 1 ? "none" : "pan-y") : "";
+    for (const [button, tool] of [[select, "select"], [box, "box"]]) {
+      if (!button) continue;
+      button.setAttribute("aria-pressed", String(active === tool));
+      button.classList.toggle("btn-active", active === tool);
+    }
+    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" ? "none" : "pan-y";
+    // A drag pans x only while neither rectangle tool owns it.
+    if (zoom) getChart()?.setOption({ dataZoom: [{ moveOnMouseMove: active === "none" }, {}, {}] });
+    if (!targets.length) return;
     const none = !targets.some(isBrushed);
     if (none && document.activeElement === clear) select.focus(); // the keyboard does not stay on a button that switches off
     clear.disabled = none;
   };
-  select.onclick = () => {
-    active = !active;
+  const choose = tool => {
+    active = active === tool ? "none" : tool;
     sync();
   };
+  if (select) select.onclick = () => choose("select");
+  if (box) box.onclick = () => choose("box");
+  const pendingClicks = new Map();
+  let firstClick, lastClick;
+  // Observe both constituent clicks even when one has no ZRender filter action.
+  if (zoom) plot.addEventListener("click", event => {
+    firstClick = lastClick;
+    lastClick = event;
+  }, { capture: true });
+  const deferClick = (event, callback) => {
+    if (!zoom) return callback();
+    // shortcut: the browser doesn't expose its double-click interval; keep the existing 500 ms wait unless this gesture changes.
+    pendingClicks.set(event, setTimeout(() => {
+      pendingClicks.delete(event);
+      callback();
+    }, 500));
+  };
+  const resetZoom = () => {
+    const chart = getChart();
+    if (!chart) return;
+    for (const [dataZoomIndex] of (chart.getOption()?.dataZoom ?? []).entries()) chart.dispatchAction({ type: "dataZoom", dataZoomIndex, start: 0, end: 100 });
+  };
+  if (reset) reset.onclick = resetZoom;
+  if (zoom) zoomResets.push(() => {
+    for (const timer of pendingClicks.values()) clearTimeout(timer);
+    pendingClicks.clear();
+    resetZoom();
+  });
   const clearSelection = () => {
     targets.forEach(clearBrush);
     drawFilters();
     refresh();
   };
-  clear.onclick = clearSelection;
+  if (clear) clear.onclick = clearSelection;
   brushTools.push(sync);
   sync();
-
   // The plot area in the chart's pixels, null while the chart shows no data.
   // shortcut: read from the chart library's grid model, which its public API does not expose; upgrade when it does.
   const area = () => getChart()?.getModel().getComponent("grid")?.coordinateSystem?.getRect() ?? null;
@@ -529,22 +576,54 @@ function mountBrush(tile, host, getChart) {
     const box = plot.getBoundingClientRect();
     return [event.clientX - box.left, event.clientY - box.top];
   };
+  // ECharts 6.1 cancels even its disabled wheel behavior. Stop only its propagation for a plain wheel, never the native
+  // page-scroll default; modified wheels are cancelled below to avoid the browser's own zoom and change only dataZoom.
+  if (zoom) plot.addEventListener("wheel", event => {
+    if (!event.ctrlKey && !event.metaKey) event.stopImmediatePropagation();
+  }, { capture: true });
+  if (zoom) plot.addEventListener("wheel", event => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    const chart = getChart();
+    const current = chart?.getOption()?.dataZoom?.[0];
+    const rect = area();
+    if (!current || !rect || !event.deltaY) return;
+    event.preventDefault();
+    const { start, end } = current;
+    const span = end - start;
+    const next = Math.max(1, Math.min(100, span * (event.deltaY > 0 ? 1.1 : 1 / 1.1)));
+    const [x] = local(event);
+    const at = Math.max(0, Math.min(1, (x - rect.x) / rect.width));
+    const anchor = start + span * at;
+    const from = Math.max(0, Math.min(100 - next, anchor - (anchor - start) * next / span));
+    chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, start: from, end: from + next });
+  }, { capture: true, passive: false });
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
   const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
   // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
   // that clears the selection either.
   let dragged = false;
+  let multiTouch = false;
   let stop = null; // ends the listening of the gesture in progress
   plot.addEventListener("pointerdown", event => {
-    if (event.isPrimary) dragged = false; // a second finger leaves the first one's drag as it is
+    if (event.isPrimary) dragged = false;
+    // The second finger turns the rectangle gesture into ECharts' pinch; its later primary release applies no selection.
+    if (zoom && !event.isPrimary && stop) {
+      multiTouch = true;
+      dragged = true;
+      band.hidden = true;
+      return;
+    }
     const rect = area();
     const start = local(event);
-    if (!active || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...start)) return;
+    const tool = active;
+    if (!["select", "box"].includes(tool) || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...start)) return;
+    multiTouch = false;
     stop?.(); // a press whose release never arrived
+    const dimensions = tool === "box" ? 2 : targets.length;
     const clamp = ([x, y]) => [Math.min(Math.max(x, rect.x), rect.x + rect.width), Math.min(Math.max(y, rect.y), rect.y + rect.height)];
-    // The dragged rectangle; a single target spans the plot's height.
-    const boxTo = end => [[start[0], end[0]], targets.length > 1 ? [start[1], end[1]] : [rect.y, rect.y + rect.height]].map(pair => pair.sort((a, b) => a - b));
+    // The dragged rectangle; a single brush target spans the plot's height, while box zoom always uses both axes.
+    const boxTo = end => [[start[0], end[0]], dimensions > 1 ? [start[1], end[1]] : [rect.y, rect.y + rect.height]].map(pair => pair.sort((a, b) => a - b));
     const noSelect = e => e.preventDefault();
     const move = e => {
       if (e.pointerId !== event.pointerId) return;
@@ -558,9 +637,23 @@ function mountBrush(tile, host, getChart) {
       if (e.pointerId !== event.pointerId) return; // another finger neither applies nor ends this drag
       stop();
       const box = boxTo(clamp(local(e)));
-      // A brush that ends with zero width is ignored.
-      if (e.type !== "pointerup" || box.slice(0, targets.length).some(([low, high]) => high - low <= MIN_DRAG) || !area()) return;
-      const selection = brushSelection(getChart(), targets, box);
+      // A brush or box zoom that ends with zero width is ignored.
+      if (e.type !== "pointerup" || multiTouch || box.slice(0, dimensions).some(([low, high]) => high - low <= MIN_DRAG) || !area()) return;
+      const chart = getChart();
+      if (tool === "box") {
+        const endpoints = (axis, pixels) => {
+          const name = `${axis}Axis`;
+          const model = chart.getOption()[name][0];
+          const values = pixels.map(pixel => chart.convertFromPixel({ [`${name}Index`]: 0 }, pixel));
+          if (model.type !== "category") return values.sort((a, b) => a - b);
+          return values.map(Math.round).sort((a, b) => a - b).map(i => Math.max(0, Math.min(model.data.length - 1, i)));
+        };
+        const [x0, x1] = endpoints("x", box[0]);
+        const [y0, y1] = endpoints("y", box[1]);
+        chart.dispatchAction({ type: "dataZoom", batch: [{ dataZoomIndex: 0, startValue: x0, endValue: x1 }, { dataZoomIndex: 2, startValue: y0, endValue: y1 }] });
+        return;
+      }
+      const selection = brushSelection(chart, targets, box);
       if (selection) applyBrush(selection);
     };
     stop = () => {
@@ -578,10 +671,18 @@ function mountBrush(tile, host, getChart) {
   });
   return {
     plot,
+    deferClick,
+    onDoubleClick() {
+      for (const event of [firstClick, lastClick]) {
+        clearTimeout(pendingClicks.get(event));
+        pendingClicks.delete(event);
+      }
+      resetZoom();
+    },
     // ZRender can synthesize a click from touchend without a DOM click.
     onClick(event) {
-      if (dragged || stop || event.target || !targets.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
-      clearSelection();
+      if (!targets.length || dragged || stop || event.target || !targets.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
+      deferClick(event.event, clearSelection);
     },
   };
 }
@@ -592,11 +693,12 @@ const charts = [];
 // Mounts a chart tile in its loading state and returns the function that draws it from its rows.
 function mountChart(tile, handle) {
   const preset = config.presets[tile.preset];
+  const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
   let chart;
-  // A tile with `brush` has its toolbar above the plot, both in the tile's host.
-  const brush = tile.brush === undefined ? null : mountBrush(tile, handle.host, () => chart);
+  // Brush and zoom controls belong to the tile's chart host, not to the page shell.
+  const tools = tile.brush === undefined && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
   const start = () => {
-    const node = brush?.plot ?? handle.host;
+    const node = tools?.plot ?? handle.host;
     chart = echarts.init(node, chartTheme());
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(node);
@@ -606,9 +708,25 @@ function mountChart(tile, handle) {
       const values = dims.map((dim, i) => asOption(dim, p.data?.[preset.click[i]]));
       if (!dims.length || values.some(v => v == null)) return;
       const mouse = p.event?.event;
-      pick(dims, values, Boolean(mouse?.ctrlKey || mouse?.metaKey));
+      const toggle = Boolean(mouse?.ctrlKey || mouse?.metaKey);
+      const apply = () => pick(dims, values, toggle);
+      if (zoomable(tile)) tools.deferClick(mouse, apply);
+      else apply();
     });
-    if (brush) chart.getZr().on("click", brush.onClick);
+    if (tools) chart.getZr().on("click", tools.onClick);
+    if (zoomable(tile)) {
+      chart.getZr().on("dblclick", tools.onDoubleClick);
+      chart.on("datazoom", event => {
+        // Gestures and resets replace carried ranges on the axes they touch. ECharts' slider and pinch only touch x.
+        for (const { dataZoomIndex } of event.batch ?? [event]) {
+          if (dataZoomIndex === 2) carriedZoom.delete(2);
+          else {
+            carriedZoom.delete(0);
+            carriedZoom.delete(1);
+          }
+        }
+      });
+    }
   };
   return async (engine, current) => {
     try {
@@ -617,8 +735,34 @@ function mountChart(tile, handle) {
       if (!current()) return; // an older state's result is never painted
       if (!chart) start();
       handle.update({ empty: rows.length ? null : NO_DATA });
-      if (rows.length) chart.setOption(chartOption(tile, preset, rows), true);
-      else chart.clear();
+      if (rows.length) {
+        // notMerge replaces the data, but an overlapping local view survives with its domain endpoint identities.
+        const previous = zoomable(tile) ? chart.getOption() : null;
+        const option = chartOption(tile, preset, rows);
+        if (previous?.dataZoom) option.dataZoom = option.dataZoom.map((zoom, i) => {
+          const { start, end } = previous.dataZoom[i];
+          let { startValue, endValue } = previous.dataZoom[i];
+          const carried = carriedZoom.delete(i);
+          if (!carried && start === 0 && end === 100) return zoom; // an untouched axis still autosizes to the refreshed data
+          if (i < 2 && previous.xAxis[0].type === "category") {
+            const oldData = previous.xAxis[0].data;
+            const index = value => typeof value === "number" ? value : oldData.indexOf(value);
+            const visible = new Set(oldData.slice(index(startValue), index(endValue) + 1));
+            const newData = option.xAxis.data;
+            // Keep the span of surviving identities, passing ordinals (even for numeric labels) to ECharts.
+            const first = newData.findIndex(value => visible.has(value));
+            if (first === -1) return zoom;
+            startValue = first;
+            endValue = newData.findLastIndex(value => visible.has(value));
+          }
+          carriedZoom.add(i);
+          return { ...zoom, startValue, endValue };
+        });
+        chart.setOption(option, true);
+      } else {
+        carriedZoom.clear();
+        chart.clear();
+      }
     } finally {
       if (current()) handle.update({ busy: false });
     }
@@ -1018,6 +1162,7 @@ const actions = Object.freeze({
     state.dims = {};
     state.ranges = {};
     Object.assign(state, filters.range);
+    zoomResets.forEach(reset => reset());
     drawFilters();
     refresh();
   },

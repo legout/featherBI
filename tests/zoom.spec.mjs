@@ -1,0 +1,425 @@
+// Spec 0008 §3, §4 and acceptance 5–6: real CLI builds over file://, driven through the chart toolbar and pointer gestures.
+// Zoom is local to the chart: the hand fixture's $2,260.50 KPI and the URL hash are independent oracles.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { expect, test } from "@playwright/test";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const cli = `${root}skill/featherbi/scripts/featherbi.mjs`;
+let tmp;
+
+test.beforeAll(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "zoom-"));
+  fs.copyFileSync(`${root}fixtures/hand/sales.parquet`, path.join(tmp, "sales.parquet"));
+  const brush = fs.readFileSync(`${root}fixtures/hand/brush.yaml`, "utf8");
+  fs.writeFileSync(path.join(tmp, "hand.yaml"), brush);
+  const plain = brush.replace(/^    brush:.*\n/gm, "");
+  if (plain.includes("brush:")) throw new Error("the hand brush fixture no longer has the brush keys this test removes");
+  fs.writeFileSync(path.join(tmp, "plain.yaml"), plain);
+  const click = plain.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    click: day\n    exclude: [day, date]\n");
+  if (!click.includes("click: day")) throw new Error("the hand fixture no longer has the line this test configures");
+  fs.writeFileSync(path.join(tmp, "click.yaml"), click);
+  const off = brush.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    zoom: false\n");
+  if (!off.includes("zoom: false")) throw new Error("the hand brush fixture no longer has the line this test configures");
+  fs.writeFileSync(path.join(tmp, "off.yaml"), off);
+  fs.writeFileSync(path.join(tmp, "numeric.yaml"), `title: Numeric categories
+name: numeric-categories
+sources:
+  t: { read: "(VALUES (1, 8), (2, 16), (3, 24), (4, 32), (5, 40)) v(x, y)" }
+explore: false
+tiles:
+  - { type: echarts, preset: line, title: Numeric categories, sql: "SELECT x, y FROM t ORDER BY x" }
+`);
+});
+test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+function built(config) {
+  const out = path.join(tmp, `${config}.html`);
+  if (!fs.existsSync(out)) execFileSync("node", [cli, "build", `${config}.yaml`, "--out", out], { cwd: tmp, stdio: "pipe" });
+  return pathToFileURL(out).href;
+}
+async function open(page, config, hash = "") {
+  const errors = [];
+  page.on("console", m => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", e => errors.push(String(e)));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(built(config) + hash);
+  return errors;
+}
+const tile = (page, title) => page.getByRole("group", { name: title, exact: true });
+const shows = (page, title, text) => expect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
+const zoomBox = (page, title) => tile(page, title).getByRole("button", { name: "Zoom box" });
+const resetZoom = (page, title) => tile(page, title).getByRole("button", { name: "Reset zoom" });
+
+// A data coordinate as a viewport point, using the chart's public conversion API.
+async function chartPoint(page, title, point) {
+  const chart = tile(page, title);
+  await expect(chart).not.toHaveAttribute("aria-busy", "true");
+  const image = chart.getByRole("img");
+  await image.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+  return image.evaluate(async (node, point) => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const echarts = await import(charts.url);
+    const box = node.getBoundingClientRect();
+    const [x, y] = echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, point);
+    return { x: box.x + x, y: box.y + y };
+  }, point);
+}
+async function boxZoom(page, title, from, to) {
+  const a = await chartPoint(page, title, from);
+  const b = await chartPoint(page, title, to);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  await page.mouse.up();
+}
+async function paintedAt(page, title, point) {
+  return tile(page, title).getByRole("img").evaluate((node, point) => {
+    const box = node.getBoundingClientRect();
+    const x = point.x - box.x;
+    const y = point.y - box.y;
+    return [...node.querySelectorAll("canvas")].some(canvas => {
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      return canvas.getContext("2d").getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data[3] > 0;
+    });
+  }, point);
+}
+const xLabels = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const chart = (await import(charts.url)).getInstanceByDom(node);
+  return chart.getModel().getComponent("xAxis").axis.getViewLabels().map(label => label.formattedLabel);
+});
+const zoomWindow = (page, title, index = 0) => tile(page, title).getByRole("img").evaluate(async (node, index) => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const chart = (await import(charts.url)).getInstanceByDom(node);
+  const { start, end } = chart.getOption().dataZoom[index];
+  return { start, end };
+}, index);
+const zoomCategories = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const chart = (await import(charts.url)).getInstanceByDom(node);
+  const option = chart.getOption();
+  const { startValue, endValue } = option.dataZoom[0];
+  const data = option.xAxis[0].data;
+  const start = typeof startValue === "number" ? startValue : data.indexOf(startValue);
+  const end = typeof endValue === "number" ? endValue : data.indexOf(endValue);
+  return data.slice(start, end + 1);
+});
+
+test("toolbar: named keyboard controls switch the drag tool, and zoom false removes zoom controls", async ({ page }) => {
+  const errors = await open(page, "plain");
+  await shows(page, "Revenue", "$2,260.50");
+  for (const title of ["Daily revenue", "Revenue by sales day", "Orders by day and amount"]) {
+    await expect(zoomBox(page, title)).toBeVisible();
+    await expect(zoomBox(page, title)).toHaveAttribute("aria-pressed", "true");
+    await expect(resetZoom(page, title)).toBeVisible();
+    await expect(tile(page, title).getByRole("button", { name: "Select range" })).toHaveCount(0);
+    await expect(tile(page, title).getByRole("button", { name: "Clear selection" })).toHaveCount(0);
+  }
+  await zoomBox(page, "Daily revenue").focus();
+  await page.keyboard.press("Enter");
+  await expect(zoomBox(page, "Daily revenue")).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Space");
+  await expect(zoomBox(page, "Daily revenue")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Tab");
+  await expect(resetZoom(page, "Daily revenue")).toBeFocused();
+
+  await page.goto(built("hand"));
+  const select = tile(page, "Daily revenue").getByRole("button", { name: "Select range" });
+  await expect(select).toHaveAttribute("aria-pressed", "true");
+  await expect(zoomBox(page, "Daily revenue")).toHaveAttribute("aria-pressed", "false");
+  await select.focus();
+  await page.keyboard.press("Tab");
+  await expect(zoomBox(page, "Daily revenue")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(select).toHaveAttribute("aria-pressed", "false");
+  await expect(zoomBox(page, "Daily revenue")).toHaveAttribute("aria-pressed", "true");
+
+  await page.goto(built("off"));
+  await expect(zoomBox(page, "Daily revenue")).toHaveCount(0);
+  await expect(resetZoom(page, "Daily revenue")).toHaveCount(0);
+  await expect(tile(page, "Daily revenue").getByRole("button", { name: "Select range" })).toBeVisible();
+  await expect(tile(page, "Daily revenue").getByRole("button", { name: "Clear selection" })).toBeVisible();
+  await expect(zoomBox(page, "Revenue by sales day")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("box zoom narrows both axes without changing KPIs or the hash; Reset zoom and double-click restore the view", async ({ page }) => {
+  const errors = await open(page, "plain");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$2,260.50");
+  const allLabels = await xLabels(page, title);
+  expect(allLabels.length).toBeGreaterThan(10);
+  const url = page.url();
+
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 300]);
+  await expect.poll(() => xLabels(page, title)).not.toEqual(allLabels);
+  expect((await xLabels(page, title)).length).toBeLessThan(allLabels.length);
+  // Hand fixture: Feb 4=0 and Feb 5=340, so their segment's midpoint is y=170, between gridlines.
+  // The defective filter removes Feb 5 and instead joins Feb 4 directly to Feb 6 at y=0.
+  const a = await chartPoint(page, title, ["2025-02-04", 0]);
+  const b = await chartPoint(page, title, ["2025-02-05", 340]);
+  const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  await expect.poll(() => paintedAt(page, title, midpoint)).toBe(true);
+  await shows(page, "Revenue", "$2,260.50");
+  expect(page.url()).toBe(url);
+
+  await resetZoom(page, title).click();
+  await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 300]);
+  await expect.poll(() => xLabels(page, title)).not.toEqual(allLabels);
+  const empty = await chartPoint(page, title, ["2025-02-05", 100]);
+  await page.mouse.dblclick(empty.x, empty.y);
+  await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
+  await shows(page, "Revenue", "$2,260.50");
+  expect(page.url()).toBe(url);
+  expect(errors).toEqual([]);
+});
+
+test("double-click reset preserves active filters, while genuine single clicks retain their behavior", async ({ page }) => {
+  const active = "#date=2025-02-01..2025-02-28&region=EU";
+  const errors = await open(page, "hand", active);
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$300.00"); // hand README: EU's February revenue, 120 + 180
+  const selected = new URL(page.url()).hash;
+  const allLabels = await xLabels(page, title);
+  await zoomBox(page, title).click();
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 100]);
+  const empty = await chartPoint(page, title, ["2025-02-02", 80]);
+  await page.mouse.dblclick(empty.x, empty.y);
+  await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
+  await shows(page, "Revenue", "$300.00");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+  await expect(page.getByRole("button", { name: "Remove region: EU" })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(selected);
+
+  // On a click-enabled chart, even a double-click on a data point is only a local zoom reset.
+  await page.goto(built("click") + active);
+  await shows(page, "Revenue", "$300.00");
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-28", 200]);
+  let point = await chartPoint(page, title, ["2025-02-15", 180]);
+  await page.mouse.dblclick(point.x, point.y);
+  await page.waitForTimeout(800);
+  await shows(page, "Revenue", "$300.00");
+  expect(new URL(page.url()).hash).toBe(selected);
+  // A subsequent genuine single click still selects Feb 15: EU's 180 order; the date and region remain.
+  point = await chartPoint(page, title, ["2025-02-15", 180]);
+  await page.mouse.click(point.x, point.y);
+  await shows(page, "Revenue", "$180.00");
+  const params = new URL(page.url()).hash.slice(1);
+  expect(new URLSearchParams(params).get("day")).toBe("2025-02-15");
+  expect(new URLSearchParams(params).get("date")).toBe("2025-02-01..2025-02-28");
+  expect(new URLSearchParams(params).get("region")).toBe("EU");
+  expect(errors).toEqual([]);
+});
+
+test("rapid distinct point clicks keep both selections and double-click resets only zoom", async ({ page }) => {
+  const errors = await open(page, "click", "#date=2025-02-01..2025-02-28&region=EU");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$300.00");
+  const first = await chartPoint(page, title, ["2025-02-05", 120]);
+  const second = await chartPoint(page, title, ["2025-02-15", 180]);
+  expect(Math.abs(second.x - first.x)).toBeGreaterThan(30);
+  // Hover reveals the auto-hidden point symbol before the timed clicks.
+  await page.mouse.move(first.x, first.y);
+  await expect(tile(page, title).getByText("2025-02-05", { exact: true })).toBeVisible();
+  await expect(tile(page, title).getByText("$120.00", { exact: true })).toBeVisible();
+  const started = Date.now();
+  await page.mouse.click(first.x, first.y);
+  await page.keyboard.down("Control");
+  await page.mouse.click(second.x, second.y);
+  await page.keyboard.up("Control");
+  expect(Date.now() - started).toBeLessThan(500);
+  // Allow the single-click disambiguation timer and resulting refreshes to settle.
+  await page.waitForTimeout(800);
+  await expect(page.getByRole("button", { name: "Remove day: 2025-02-05" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove day: 2025-02-15" })).toBeVisible();
+  await shows(page, "Revenue", "$300.00"); // EU Feb 5 + Feb 15 = 120 + 180
+  const selected = new URL(page.url()).hash;
+  const allLabels = await xLabels(page, title);
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-20", 160]);
+  await expect.poll(() => xLabels(page, title)).not.toEqual(allLabels);
+  const point = await chartPoint(page, title, ["2025-02-05", 120]);
+  await page.mouse.dblclick(point.x, point.y);
+  await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
+  await page.waitForTimeout(800);
+  await shows(page, "Revenue", "$300.00");
+  expect(new URL(page.url()).hash).toBe(selected);
+  expect(errors).toEqual([]);
+});
+
+test("the x slider and Ctrl/Cmd wheel zoom locally; a plain wheel only scrolls the page", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const errors = await open(page, "plain");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$2,260.50");
+  const url = page.url();
+  const point = await chartPoint(page, title, ["2025-02-15", 100]);
+  await page.mouse.move(point.x, point.y);
+  const scroll = await page.evaluate(() => scrollY);
+  await page.mouse.wheel(0, 240);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(scroll);
+  expect(await zoomWindow(page, title)).toEqual({ start: 0, end: 100 });
+
+  for (const modifier of ["Control", "Meta"]) {
+    await resetZoom(page, title).click();
+    await page.mouse.move(point.x, point.y);
+    await page.keyboard.down(modifier);
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up(modifier);
+    await expect.poll(async () => {
+      const { start, end } = await zoomWindow(page, title);
+      return end - start;
+    }).toBeLessThan(100);
+    await shows(page, "Revenue", "$2,260.50");
+    expect(page.url()).toBe(url);
+  }
+
+  await resetZoom(page, title).click();
+  await tile(page, title).getByRole("img").evaluate(node => node.scrollIntoView({ block: "end" }));
+  const handle = await tile(page, title).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const chart = (await import(charts.url)).getInstanceByDom(node);
+    const model = chart.getModel().getComponent("dataZoom", 1);
+    const slider = chart.getViewOfComponentModel(model);
+    const box = node.getBoundingClientRect();
+    return { x: box.x + slider._location.x + slider._handleEnds[1], y: box.y + slider._location.y + slider._size[1] / 2 };
+  });
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  await page.mouse.move(handle.x - 100, handle.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await zoomWindow(page, title)).end).toBeLessThan(100);
+  await shows(page, "Revenue", "$2,260.50");
+  expect(page.url()).toBe(url);
+  expect(errors).toEqual([]);
+});
+
+test("x-only wheel zoom keeps the y axis automatic after removing a filter", async ({ page }) => {
+  const errors = await open(page, "plain", "#region=EU");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$850.00");
+  const point = await chartPoint(page, title, ["2025-02-05", 120]);
+  await page.mouse.move(point.x, point.y);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await expect.poll(async () => (await zoomWindow(page, title)).end - (await zoomWindow(page, title)).start).toBeLessThan(100);
+  expect(await zoomWindow(page, title, 2)).toEqual({ start: 0, end: 100 });
+  await page.getByRole("button", { name: "Remove region: EU" }).click();
+  await shows(page, "Revenue", "$2,260.50");
+  await expect.poll(() => zoomWindow(page, title, 2)).toEqual({ start: 0, end: 100 });
+  // The unfiltered Feb 5 peak is 120 + 220 = 340; it must remain on the plotted axis.
+  const peak = await chartPoint(page, title, ["2025-02-05", 340]);
+  await expect.poll(() => paintedAt(page, title, peak)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test.describe("touch zoom", () => {
+  test.use({ hasTouch: true });
+  test("a two-finger pinch zooms x without a filter or hash change", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP touch emulation is Chromium-only");
+    const errors = await open(page, "hand");
+    const title = "Daily revenue";
+    await shows(page, "Revenue", "$2,260.50");
+    const url = page.url();
+    const center = await chartPoint(page, title, ["2025-02-15", 100]);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: center.x - 40, y: center.y }, { x: center.x + 40, y: center.y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: center.x - 100, y: center.y }, { x: center.x + 100, y: center.y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(async () => {
+      const { start, end } = await zoomWindow(page, title);
+      return end - start;
+    }).toBeLessThan(100);
+    await shows(page, "Revenue", "$2,260.50");
+    expect(page.url()).toBe(url);
+    expect(errors).toEqual([]);
+  });
+  test("zoom false lets the primary brush finish after a secondary pointerdown", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP touch emulation is Chromium-only");
+    const errors = await open(page, "off");
+    const title = "Daily revenue";
+    await shows(page, "Revenue", "$2,260.50");
+    const first = await chartPoint(page, title, ["2025-02-01", 137]);
+    const middle = await chartPoint(page, title, ["2025-02-15", 137]);
+    const last = await chartPoint(page, title, ["2025-02-28", 137]);
+    const other = await chartPoint(page, title, ["2025-01-05", 137]);
+    const primary = (point, x = point.x) => ({ x, y: point.y, id: 1 });
+    const secondary = { x: other.x, y: other.y, id: 2 };
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [primary(first, first.x - 3)] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [primary(middle)] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [primary(middle), secondary] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [primary(last, last.x + 3), secondary] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [secondary] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await shows(page, "Revenue", "$790.00");
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+    await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+    expect(new URL(page.url()).hash).toBe("#date=2025-02-01..2025-02-28");
+    expect(errors).toEqual([]);
+  });
+});
+
+test("box zoom selects numeric categories 2 through 4, not their zero-based positions", async ({ page }) => {
+  const errors = await open(page, "numeric");
+  const title = "Numeric categories";
+  await expect.poll(() => zoomCategories(page, title)).toEqual([1, 2, 3, 4, 5]);
+  // On a category axis these conversion inputs are ordinals 1..3, hence the displayed labels 2..4; y is 8*x.
+  await boxZoom(page, title, [1, 16], [3, 32]);
+  await expect.poll(() => zoomCategories(page, title)).toEqual([2, 3, 4]);
+  expect(errors).toEqual([]);
+});
+
+test("a partially overlapping refresh retains only surviving zoomed dates", async ({ page }) => {
+  const errors = await open(page, "hand");
+  const title = "Revenue by sales day";
+  await shows(page, "Revenue", "$2,260.50");
+  await zoomBox(page, title).click();
+  await boxZoom(page, title, ["2025-02-05", 0], ["2025-03-05", 380]);
+  await expect.poll(() => zoomCategories(page, title)).toEqual(["2025-02-05", "2025-02-15", "2025-02-25", "2025-03-05"]);
+  await page.getByLabel("From", { exact: true }).fill("2025-02-15");
+  await shows(page, "Revenue", "$1,220.50"); // 2,260.50 minus January's 700 and Feb 5's 340
+  await expect.poll(() => zoomCategories(page, title)).toEqual(["2025-02-15", "2025-02-25", "2025-03-05"]);
+  expect(errors).toEqual([]);
+});
+
+test("an overlapping data refresh preserves domain endpoint identities, and page Reset restores the full view", async ({ page }) => {
+  const errors = await open(page, "hand");
+  const title = "Revenue by sales day";
+  await shows(page, "Revenue", "$2,260.50");
+  await zoomBox(page, title).click();
+  await boxZoom(page, title, ["2025-02-05", 0], ["2025-03-05", 240]);
+  const categories = ["2025-02-05", "2025-02-15", "2025-02-25", "2025-03-05"];
+  await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
+
+  // From Feb 5 the domain loses January, but all four inspected categories (Feb 5, Feb 15, Feb 25, Mar 5) remain.
+  await page.getByLabel("From", { exact: true }).fill("2025-02-05");
+  await shows(page, "Revenue", "$1,560.50"); // hand README: total 2,260.50 less January's 700.00
+  await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
+
+  // The domain now equals the box. Widening it again must not restore automatic x sizing.
+  await page.getByLabel("To", { exact: true }).fill("2025-03-05");
+  await shows(page, "Revenue", "$1,170.00"); // February's 790 plus Mar 5's 380
+  await expect.poll(() => zoomWindow(page, title)).toEqual({ start: 0, end: 100 });
+  await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
+  await page.getByLabel("From", { exact: true }).fill("2025-01-01");
+  await shows(page, "Revenue", "$1,870.00"); // the boxed dates plus January's 700
+  await expect.poll(() => tile(page, title).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getOption().xAxis[0].data;
+  })).toEqual(["2025-01-05", "2025-01-15", "2025-01-25", ...categories]);
+  await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
+
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await shows(page, "Revenue", "$2,260.50");
+  await expect.poll(() => zoomWindow(page, title)).toEqual({ start: 0, end: 100 });
+  expect(errors).toEqual([]);
+});

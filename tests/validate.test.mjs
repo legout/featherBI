@@ -100,6 +100,8 @@ const cases = [
   ["a range over an all-null list column", c => ((c.sources.lists = { read: "(SELECT NULL::INTEGER[] AS samples)" }), (c.ranges = { band: { col: "samples" } })), [], /ranges.*band.*samples.*INTEGER\[\].*not numeric/is],
   ["a range without a column", c => (c.ranges = { amount: {} }), [], /ranges\.amount/is],
   ["a range with an unknown key", c => (c.ranges = { amount: { col: "revenue", min: 0 } }), [], /ranges\.amount.*unknown key.*min/is],
+  // Spec 0008 §3: the zoom switch is boolean; omitted means on, false hides zoom.
+  ["zoom must be a boolean", tile({ type: "echarts", preset: "line", zoom: "false", sql: "SELECT order_date AS x, SUM(revenue) AS y FROM sales GROUP BY 1" }), [], /config.*zoom.*boolean/is],
   // Spec 0008 §2 and acceptance 7: every brush rejection names the tile.
   ["brush on another preset", tile({ type: "echarts", preset: "bar", brush: "date", sql: "SELECT order_date AS x, SUM(revenue) AS y FROM sales GROUP BY 1" }), [], /tile "?t1"?.*brush.*line, area.*scatter/is],
   ["brush on a tile that is no chart", tile({ type: "kpi", brush: "date", sql: "SELECT 1 AS value" }), [], /tile "?t1"?.*brush.*line, area.*scatter/is],

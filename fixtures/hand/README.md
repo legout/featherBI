@@ -150,5 +150,6 @@ Each brushing chart leaves out its own target, so it keeps every point; the KPIs
 | "Revenue by sales day" (`brush: day`), the three sales days 2025-01-15, 2025-01-25, 2025-02-05 | 150 + 250 + (120 + 220) | 740.00 | 4 |
 | the same after the chip 2025-01-15 is removed | 250 + (120 + 220) | 590.00 | 3 |
 | "Orders by day and amount" (`brush: [date, amount]`), 2025-01-10 to 2025-02-10 and 110 to 230 | 150 (01-15), 120 and 220 (02-05); 250 (01-25) is above 230, 100 and 200 (01-05) are before the 10th | 490.00 | 3 |
+| the same after the date chip is removed: 110 to 230 over the whole period | 200 + 150 + 120 + 220 + 180 + 140 + 160; 100 is below, 250, 270, 240 and 230.50 are above | 1,170.00 | 7 |
 
 The default date range (`default: all`) is the first to the last sales day, 2025-01-05 to 2025-03-25.

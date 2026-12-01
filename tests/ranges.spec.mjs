@@ -186,7 +186,7 @@ test("untrusted link: reversed and non-numeric range parts are dropped, the date
   await shows(page, "Observations", "84");
   await expect(least(page)).toHaveValue("");
   await expect(most(page)).toHaveValue("");
-  await expect(chips(page)).toHaveCount(0);
+  await expect(chips(page)).toHaveText(["date: 2025-02-01 – 2025-02-28×"]); // no range chip; the dates are not the default
   await expect(page.getByLabel("From")).toHaveValue("2025-02-01");
   expect(errors).toEqual([]);
 });

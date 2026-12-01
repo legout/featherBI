@@ -23,6 +23,35 @@ test.beforeAll(() => {
   const both = weather.replace("  temperature: {col: temp_c}\n", "  temperature: {col: temp_c}\n  precipitation: {col: precip_mm}\n").replace("brush: temperature\n", "brush: [temperature, precipitation]\n");
   if (!both.includes("precipitation: {col: precip_mm}") || !both.includes("brush: [temperature, precipitation]")) throw new Error("the weather example no longer has the range or the brush this test rewrites");
   fs.writeFileSync(path.join(tmp, "weather-2d.yaml"), both);
+  // Two counters a double cannot tell apart; the line's SQL returns the upper one only.
+  fs.writeFileSync(path.join(tmp, "counters.yaml"), `title: Counters
+name: counters
+sources:
+  t:
+    read: "(VALUES (9007199254740992::BIGINT, 7), (9007199254740993::BIGINT, 11)) v(counter, reading)"
+ranges:
+  counter: {col: counter}
+explore: false
+tiles:
+  - { type: kpi, title: Reading, sql: "SELECT SUM(reading) AS value FROM t WHERE {{filters:t}}" }
+  - { type: echarts, preset: line, title: Upper counter, brush: counter, sql: "SELECT counter AS x, reading AS y FROM t WHERE {{filters:t}} AND counter > 9007199254740992" }
+`);
+  // The hand data in German: a line with one series per region and a scatter over days.
+  fs.writeFileSync(path.join(tmp, "hand-de.yaml"), `title: Hand brush, German
+name: hand-de
+locale: de-DE
+sources:
+  sales:
+    read: "read_parquet('sales.parquet')"
+ranges:
+  amount: {col: revenue}
+date: {col: order_date, default: all}
+explore: false
+tiles:
+  - { type: kpi, title: Orders, sql: "SELECT COUNT(*) AS value FROM sales WHERE {{filters:sales}}" }
+  - { type: echarts, preset: line, title: Revenue by day and region, brush: date, sql: "SELECT order_date AS x, region AS series, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1, 2 ORDER BY 1, 2" }
+  - { type: echarts, preset: scatter, title: Orders by day and amount, brush: [date, amount], sql: "SELECT order_date AS x, revenue AS y FROM sales WHERE {{filters:sales}} ORDER BY 1, 2" }
+`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -149,6 +178,43 @@ test("date brush: the marked span follows the date inputs, a link and Reset; a s
   expect(errors).toEqual([]);
 });
 
+// §2: "a brush that ends with zero width is ignored", and one gesture is one pointer's.
+test("drag gestures: out and back to the start changes nothing; only the pointer that started a drag ends it", async ({ page }) => {
+  const errors = await open(page, "hand", "#date=2025-02-01..2025-02-28");
+  const line = "Daily revenue";
+  await shows(page, "Revenue", "$790.00");
+  // From an empty place in March to January and back to the same pixel: no selection, and no click that clears February.
+  const start = await chartPoint(page, line, ["2025-03-10", 137]);
+  const far = await chartPoint(page, line, ["2025-01-10", 137]);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(far.x, far.y, { steps: 8 });
+  await page.mouse.move(start.x, start.y, { steps: 8 });
+  await page.mouse.up();
+  expect(hash(page)).toBe("#date=2025-02-01..2025-02-28");
+  await shows(page, "Revenue", "$790.00");
+  await marked(page, line, ["2025-02-20", 137]).toBe(true);
+
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await shows(page, "Revenue", "$2,260.50");
+  // The button is down on 2025-02-01 when a second pointer (another finger) moves and lifts over 2025-01-05: nothing is applied.
+  const first = await chartPoint(page, line, ["2025-02-01", 137]);
+  const last = await chartPoint(page, line, ["2025-02-28", 137]);
+  const other = await chartPoint(page, line, ["2025-01-05", 137]);
+  await page.mouse.move(first.x - 3, first.y);
+  await page.mouse.down();
+  await page.evaluate(([clientX, clientY]) => {
+    for (const type of ["pointermove", "pointerup"]) dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: "touch", isPrimary: false, clientX, clientY, bubbles: true }));
+  }, [other.x, other.y]);
+  expect(hash(page)).toBe("");
+  // The drag goes on and ends with the pointer that started it.
+  await page.mouse.move(last.x + 3, last.y, { steps: 8 });
+  await page.mouse.up();
+  await shows(page, "Revenue", "$790.00");
+  expect(hash(page)).toBe("#date=2025-02-01..2025-02-28");
+  expect(errors).toEqual([]);
+});
+
 // §4: the toolbar's buttons by keyboard. Select range is the drag tool; switched off, a drag selects nothing.
 test("toolbar: Select range and Clear selection are named buttons that work from the keyboard", async ({ page }) => {
   const errors = await open(page, "hand");
@@ -219,10 +285,22 @@ test("two-target brush with a date x: a rectangle sets the date range and the ra
   await shows(page, "Orders", "3");
   await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-01-10");
   await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-10");
-  await expect(chips(page)).toHaveText(["amount: 110 – 230×"]);
+  // A date range other than the default has its chip, after the range's (spec 0008 §5).
+  await expect(chips(page)).toHaveText(["amount: 110 – 230×", "date: 2025-01-10 – 2025-02-10×"]);
   expect(hash(page)).toBe("#amount=110..230&date=2025-01-10..2025-02-10");
   // The scatter keeps the orders outside the rectangle: 230.50 on 2025-03-25.
   await marked(page, scatter, [Date.parse("2025-03-25"), 230.5]).toBe(true);
+  await marked(page, "Daily revenue", ["2025-01-20", 137]).toBe(true);
+  // The date chip's × restores the default dates and leaves the amount: 200 + 150 + 120 + 220 + 180 + 140 + 160 = 1,170.00
+  // over 7 orders lie in 110 to 230 (100 is below; 250, 270, 240 and 230.50 are above).
+  await page.getByRole("button", { name: "Remove date: 2025-01-10 – 2025-02-10" }).click();
+  await shows(page, "Revenue", "$1,170.00");
+  await shows(page, "Orders", "7");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-01-05");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-03-25");
+  await expect(chips(page)).toHaveText(["amount: 110 – 230×"]);
+  expect(hash(page)).toBe("#amount=110..230");
+  await marked(page, "Daily revenue", ["2025-01-20", 137]).toBe(false);
   // Clear selection clears both targets.
   await clear(page, scatter).click();
   await shows(page, "Revenue", "$2,260.50");
@@ -326,5 +404,62 @@ test("2-D brush: a rectangle sets both ranges and each chip × clears one", asyn
   await page.getByRole("button", { name: "Remove precipitation: 1 – 5" }).click();
   await shows(page, "Observations", "270");
   await marked(page, scatter, [21.6, 3]).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+// Spec 0008 revision 3: 9007199254740992 (reading 7) and 9007199254740993 (reading 11) are the same double. The line has
+// the upper counter only, as its one category (position 0); 7.3 is a height without a point.
+test("category brush on a BIGINT range: the brushed counter keeps every digit and selects its own row", async ({ page }) => {
+  const [low, high] = ["9007199254740992", "9007199254740993"];
+  const line = "Upper counter";
+  const errors = await open(page, "counters", `#counter=${low}..${low}`);
+  await shows(page, "Reading", "7");
+  // The lower counter is selected: the upper one, the line's only category, is not marked.
+  await marked(page, line, [0, 7.3]).toBe(false);
+  await drag(page, line, [0, 7.3], [0, 7.3], { pad: 40 });
+  await shows(page, "Reading", "11");
+  expect(hash(page)).toBe(`#counter=${high}..${high}`);
+  await expect(chips(page)).toHaveText([`counter: ${high} – ${high}×`]);
+  await marked(page, line, [0, 7.3]).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+// The chart library itself, for what a canvas does not expose: a legend click, the labels an axis shows.
+const inChart = (page, title, act) =>
+  tile(page, title).getByRole("img").evaluate(async (node, act) => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const chart = (await import(charts.url)).getInstanceByDom(node);
+    if (act === "x labels") return chart.getModel().getComponent("xAxis").axis.getViewLabels().map(label => label.formattedLabel);
+    chart.dispatchAction({ type: "legendToggleSelect", name: act });
+  }, act);
+
+// EU and US each have a line. 285 is a height above both (at most 270) and between the gridlines.
+test("the marked span stays when the first series is hidden in the legend", async ({ page }) => {
+  const errors = await open(page, "hand-de", "#date=2025-02-01..2025-02-28");
+  const line = "Revenue by day and region";
+  await shows(page, "Orders", "4");
+  await marked(page, line, ["2025-02-15", 285]).toBe(true);
+  await marked(page, line, ["2025-03-15", 285]).toBe(false);
+  await marked(page, line, ["2025-03-15", 160]).toBe(true); // EU's 160.00, outside the span
+  await inChart(page, line, "EU");
+  await marked(page, line, ["2025-03-15", 160]).toBe(false); // EU is no longer drawn
+  await marked(page, line, ["2025-02-15", 285]).toBe(true);
+  await marked(page, line, ["2025-03-15", 285]).toBe(false);
+  expect(hash(page)).toBe("#date=2025-02-01..2025-02-28");
+  // The span still follows the filter: to 2025-03-20 it covers 2025-03-15 (4 + 3 orders).
+  await page.getByLabel("To", { exact: true }).fill("2025-03-20");
+  await shows(page, "Orders", "7");
+  await marked(page, line, ["2025-03-15", 285]).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("a scatter over days labels its x axis with dates in the config's locale", async ({ page }) => {
+  const errors = await open(page, "hand-de");
+  const scatter = "Orders by day and amount";
+  await shows(page, "Orders", "12");
+  await chartPoint(page, scatter, [Date.parse("2025-02-05"), 120]); // drawn
+  const labels = await inChart(page, scatter, "x labels");
+  expect(labels.length).toBeGreaterThan(1);
+  for (const label of labels) expect(label).toMatch(/^\d\d\.\d\d\.2025$/); // de-DE: 05.02.2025
   expect(errors).toEqual([]);
 });

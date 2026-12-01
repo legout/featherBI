@@ -412,7 +412,10 @@ test("an overlapping data refresh preserves domain endpoint identities, and page
   await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
   await page.getByLabel("From", { exact: true }).fill("2025-01-01");
   await shows(page, "Revenue", "$1,870.00"); // the boxed dates plus January's 700
-  await expect(tile(page, title)).not.toHaveAttribute("aria-busy", "true");
+  await expect.poll(() => tile(page, title).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getOption().xAxis[0].data;
+  })).toEqual(["2025-01-05", "2025-01-15", "2025-01-25", ...categories]);
   await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
 
   await page.getByRole("button", { name: "Reset", exact: true }).click();

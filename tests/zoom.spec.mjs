@@ -65,6 +65,17 @@ async function boxZoom(page, title, from, to) {
   await page.mouse.move(b.x, b.y, { steps: 8 });
   await page.mouse.up();
 }
+async function paintedAt(page, title, point) {
+  return tile(page, title).getByRole("img").evaluate((node, point) => {
+    const box = node.getBoundingClientRect();
+    const x = point.x - box.x;
+    const y = point.y - box.y;
+    return [...node.querySelectorAll("canvas")].some(canvas => {
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      return canvas.getContext("2d").getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data[3] > 0;
+    });
+  }, point);
+}
 const xLabels = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
   const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
   const chart = (await import(charts.url)).getInstanceByDom(node);
@@ -126,6 +137,12 @@ test("box zoom narrows both axes without changing KPIs or the hash; Reset zoom a
   await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 300]);
   await expect.poll(() => xLabels(page, title)).not.toEqual(allLabels);
   expect((await xLabels(page, title)).length).toBeLessThan(allLabels.length);
+  // Hand fixture: Feb 4=0 and Feb 5=340, so their segment's midpoint is y=170, between gridlines.
+  // The defective filter removes Feb 5 and instead joins Feb 4 directly to Feb 6 at y=0.
+  const a = await chartPoint(page, title, ["2025-02-04", 0]);
+  const b = await chartPoint(page, title, ["2025-02-05", 340]);
+  const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  await expect.poll(() => paintedAt(page, title, midpoint)).toBe(true);
   await shows(page, "Revenue", "$2,260.50");
   expect(page.url()).toBe(url);
 

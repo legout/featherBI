@@ -343,7 +343,7 @@ function chartOption(tile, preset, rows) {
     option.dataZoom = [
       { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false },
       { type: "slider", xAxisIndex: 0, height: 20, bottom: 0 },
-      { type: "inside", yAxisIndex: 0, disabled: true },
+      { type: "inside", yAxisIndex: 0, disabled: true, filterMode: "none" },
     ];
   }
   if (option.tooltip) option.tooltip = { confine: true, valueFormatter: v => (typeof v === "number" ? format.format(v) : v), ...option.tooltip };

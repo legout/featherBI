@@ -1,0 +1,234 @@
+// Spec 0008 §3, §4 and acceptance 5–6: real CLI builds over file://, driven through the chart toolbar and pointer gestures.
+// Zoom is local to the chart: the hand fixture's $2,260.50 KPI and the URL hash are independent oracles.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { expect, test } from "@playwright/test";
+import { setFilter } from "./filter-control.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const cli = `${root}skill/featherbi/scripts/featherbi.mjs`;
+let tmp;
+
+test.beforeAll(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "zoom-"));
+  fs.copyFileSync(`${root}fixtures/hand/sales.parquet`, path.join(tmp, "sales.parquet"));
+  const brush = fs.readFileSync(`${root}fixtures/hand/brush.yaml`, "utf8");
+  fs.writeFileSync(path.join(tmp, "hand.yaml"), brush);
+  const plain = brush.replace(/^    brush:.*\n/gm, "");
+  if (plain.includes("brush:")) throw new Error("the hand brush fixture no longer has the brush keys this test removes");
+  fs.writeFileSync(path.join(tmp, "plain.yaml"), plain);
+  const off = brush.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    zoom: false\n");
+  if (!off.includes("zoom: false")) throw new Error("the hand brush fixture no longer has the line this test configures");
+  fs.writeFileSync(path.join(tmp, "off.yaml"), off);
+});
+test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+function built(config) {
+  const out = path.join(tmp, `${config}.html`);
+  if (!fs.existsSync(out)) execFileSync("node", [cli, "build", `${config}.yaml`, "--out", out], { cwd: tmp, stdio: "pipe" });
+  return pathToFileURL(out).href;
+}
+async function open(page, config) {
+  const errors = [];
+  page.on("console", m => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", e => errors.push(String(e)));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(built(config));
+  return errors;
+}
+const tile = (page, title) => page.getByRole("group", { name: title, exact: true });
+const shows = (page, title, text) => expect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
+const zoomBox = (page, title) => tile(page, title).getByRole("button", { name: "Zoom box" });
+const resetZoom = (page, title) => tile(page, title).getByRole("button", { name: "Reset zoom" });
+
+// A data coordinate as a viewport point, using the chart's public conversion API.
+async function chartPoint(page, title, point) {
+  const chart = tile(page, title);
+  await expect(chart).not.toHaveAttribute("aria-busy", "true");
+  await chart.scrollIntoViewIfNeeded();
+  return chart.getByRole("img").evaluate(async (node, point) => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const echarts = await import(charts.url);
+    const box = node.getBoundingClientRect();
+    const [x, y] = echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, point);
+    return { x: box.x + x, y: box.y + y };
+  }, point);
+}
+async function boxZoom(page, title, from, to) {
+  const a = await chartPoint(page, title, from);
+  const b = await chartPoint(page, title, to);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  await page.mouse.up();
+}
+const xLabels = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const chart = (await import(charts.url)).getInstanceByDom(node);
+  return chart.getModel().getComponent("xAxis").axis.getViewLabels().map(label => label.formattedLabel);
+});
+const zoomWindow = (page, title, index = 0) => tile(page, title).getByRole("img").evaluate(async (node, index) => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const chart = (await import(charts.url)).getInstanceByDom(node);
+  const { start, end } = chart.getOption().dataZoom[index];
+  return { start, end };
+}, index);
+
+test("toolbar: named keyboard controls switch the drag tool, and zoom false removes zoom controls", async ({ page }) => {
+  const errors = await open(page, "plain");
+  await shows(page, "Revenue", "$2,260.50");
+  for (const title of ["Daily revenue", "Revenue by sales day", "Orders by day and amount"]) {
+    await expect(zoomBox(page, title)).toBeVisible();
+    await expect(zoomBox(page, title)).toHaveAttribute("aria-pressed", "true");
+    await expect(resetZoom(page, title)).toBeVisible();
+    await expect(tile(page, title).getByRole("button", { name: "Select range" })).toHaveCount(0);
+    await expect(tile(page, title).getByRole("button", { name: "Clear selection" })).toHaveCount(0);
+  }
+  await zoomBox(page, "Daily revenue").focus();
+  await page.keyboard.press("Enter");
+  await expect(zoomBox(page, "Daily revenue")).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Space");
+  await expect(zoomBox(page, "Daily revenue")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Tab");
+  await expect(resetZoom(page, "Daily revenue")).toBeFocused();
+
+  await page.goto(built("hand"));
+  const select = tile(page, "Daily revenue").getByRole("button", { name: "Select range" });
+  await expect(select).toHaveAttribute("aria-pressed", "true");
+  await expect(zoomBox(page, "Daily revenue")).toHaveAttribute("aria-pressed", "false");
+  await select.focus();
+  await page.keyboard.press("Tab");
+  await expect(zoomBox(page, "Daily revenue")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(select).toHaveAttribute("aria-pressed", "false");
+  await expect(zoomBox(page, "Daily revenue")).toHaveAttribute("aria-pressed", "true");
+
+  await page.goto(built("off"));
+  await expect(zoomBox(page, "Daily revenue")).toHaveCount(0);
+  await expect(resetZoom(page, "Daily revenue")).toHaveCount(0);
+  await expect(tile(page, "Daily revenue").getByRole("button", { name: "Select range" })).toBeVisible();
+  await expect(tile(page, "Daily revenue").getByRole("button", { name: "Clear selection" })).toBeVisible();
+  await expect(zoomBox(page, "Revenue by sales day")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("box zoom narrows both axes without changing KPIs or the hash; Reset zoom and double-click restore the view", async ({ page }) => {
+  const errors = await open(page, "plain");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$2,260.50");
+  const allLabels = await xLabels(page, title);
+  expect(allLabels.length).toBeGreaterThan(10);
+  const url = page.url();
+
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 300]);
+  await expect.poll(() => xLabels(page, title)).not.toEqual(allLabels);
+  expect((await xLabels(page, title)).length).toBeLessThan(allLabels.length);
+  await shows(page, "Revenue", "$2,260.50");
+  expect(page.url()).toBe(url);
+
+  await resetZoom(page, title).click();
+  await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 300]);
+  await expect.poll(() => xLabels(page, title)).not.toEqual(allLabels);
+  const empty = await chartPoint(page, title, ["2025-02-05", 100]);
+  await page.mouse.dblclick(empty.x, empty.y);
+  await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
+  await shows(page, "Revenue", "$2,260.50");
+  expect(page.url()).toBe(url);
+  expect(errors).toEqual([]);
+});
+
+test("the x slider and Ctrl/Cmd wheel zoom locally; a plain wheel only scrolls the page", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const errors = await open(page, "plain");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$2,260.50");
+  const url = page.url();
+  const point = await chartPoint(page, title, ["2025-02-15", 100]);
+  await page.mouse.move(point.x, point.y);
+  const scroll = await page.evaluate(() => scrollY);
+  await page.mouse.wheel(0, 240);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(scroll);
+  expect(await zoomWindow(page, title)).toEqual({ start: 0, end: 100 });
+
+  for (const modifier of ["Control", "Meta"]) {
+    await resetZoom(page, title).click();
+    await page.mouse.move(point.x, point.y);
+    await page.keyboard.down(modifier);
+    await page.mouse.wheel(0, -240);
+    await page.keyboard.up(modifier);
+    await expect.poll(async () => {
+      const { start, end } = await zoomWindow(page, title);
+      return end - start;
+    }).toBeLessThan(100);
+    await shows(page, "Revenue", "$2,260.50");
+    expect(page.url()).toBe(url);
+  }
+
+  await resetZoom(page, title).click();
+  await tile(page, title).getByRole("img").evaluate(node => node.scrollIntoView({ block: "end" }));
+  const handle = await tile(page, title).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const chart = (await import(charts.url)).getInstanceByDom(node);
+    const model = chart.getModel().getComponent("dataZoom", 1);
+    const slider = chart.getViewOfComponentModel(model);
+    const box = node.getBoundingClientRect();
+    return { x: box.x + slider._location.x + slider._handleEnds[1], y: box.y + slider._location.y + slider._size[1] / 2 };
+  });
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  await page.mouse.move(handle.x - 100, handle.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await zoomWindow(page, title)).end).toBeLessThan(100);
+  await shows(page, "Revenue", "$2,260.50");
+  expect(page.url()).toBe(url);
+  expect(errors).toEqual([]);
+});
+
+test.describe("touch zoom", () => {
+  test.use({ hasTouch: true });
+  test("a two-finger pinch zooms x without a filter or hash change", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP touch emulation is Chromium-only");
+    const errors = await open(page, "hand");
+    const title = "Daily revenue";
+    await shows(page, "Revenue", "$2,260.50");
+    const url = page.url();
+    const center = await chartPoint(page, title, ["2025-02-15", 100]);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: center.x - 40, y: center.y }, { x: center.x + 40, y: center.y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: center.x - 100, y: center.y }, { x: center.x + 100, y: center.y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(async () => {
+      const { start, end } = await zoomWindow(page, title);
+      return end - start;
+    }).toBeLessThan(100);
+    await shows(page, "Revenue", "$2,260.50");
+    expect(page.url()).toBe(url);
+    expect(errors).toEqual([]);
+  });
+});
+
+test("an overlapping data refresh preserves the window, and page Reset restores the full view", async ({ page }) => {
+  const errors = await open(page, "hand");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$2,260.50");
+  await zoomBox(page, title).click();
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 300]);
+  await expect.poll(async () => {
+    const { start, end } = await zoomWindow(page, title);
+    return end - start;
+  }).toBeLessThan(100);
+  const zoomed = await zoomWindow(page, title);
+
+  await setFilter(page, "region", "EU");
+  await shows(page, "Revenue", "$850.00"); // hand README: EU total; February remains in the data
+  await expect.poll(() => zoomWindow(page, title)).toEqual(zoomed);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await shows(page, "Revenue", "$2,260.50");
+  await expect.poll(() => zoomWindow(page, title)).toEqual({ start: 0, end: 100 });
+  expect(errors).toEqual([]);
+});

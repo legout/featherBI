@@ -4,6 +4,8 @@
 // Plan 0007 task M1 (spec 0007 §5, §7): the #dashboard data is byte-identical to M1's base. Its deliberate difference is
 // the dimension control, a button with a checkbox list in place of a `<select>`, one chip per selected value, and the
 // shell's contract version (2); so the CSS and the accessibility tree are not compared.
+// Plan 0008 task B3 adds the renderer-owned zoom toolbar and x-range slider to every line/area/scatter tile (unless
+// `zoom: false`). That is the deliberate rendered-page difference; embedded dashboard data remains byte-identical.
 import { test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

@@ -281,6 +281,10 @@ test("toolbar: Select range and Clear selection are named buttons that work from
   await expect(clear(page, line)).toBeEnabled();
   await select(page, line).focus();
   await page.keyboard.press("Tab");
+  await expect(tile(page, line).getByRole("button", { name: "Zoom box" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(tile(page, line).getByRole("button", { name: "Reset zoom" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(clear(page, line)).toBeFocused();
   await page.keyboard.press("Enter");
   await shows(page, "Revenue", "$2,260.50");

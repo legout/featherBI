@@ -138,3 +138,17 @@ inline in the tile SQL. A click on 2025-01-15 leaves that day's one order, 150.0
 | M2 | 09:00 | 15:00 | run |
 
 M1 has no bar from 13:00 to 14:00; M2 has none before 09:00 or after 15:00.
+
+## Brush (`brush.yaml`)
+
+Each brushing chart leaves out its own target, so it keeps every point; the KPIs follow the selection.
+
+| Brush | Selection | Revenue | Orders |
+|---|---|---:|---:|
+| "Daily revenue" (`brush: date`), 2025-02-01 to 2025-02-28 | the February column above | 790.00 | 4 |
+| the same, with region = EU | 120 + 180 | 300.00 | 2 |
+| "Revenue by sales day" (`brush: day`), the three sales days 2025-01-15, 2025-01-25, 2025-02-05 | 150 + 250 + (120 + 220) | 740.00 | 4 |
+| the same after the chip 2025-01-15 is removed | 250 + (120 + 220) | 590.00 | 3 |
+| "Orders by day and amount" (`brush: [date, amount]`), 2025-01-10 to 2025-02-10 and 110 to 230 | 150 (01-15), 120 and 220 (02-05); 250 (01-25) is above 230, 100 and 200 (01-05) are before the 10th | 490.00 | 3 |
+
+The default date range (`default: all`) is the first to the last sales day, 2025-01-05 to 2025-03-25.

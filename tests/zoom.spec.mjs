@@ -203,6 +203,7 @@ test("double-click reset preserves active filters, while genuine single clicks r
   await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-28", 200]);
   let point = await chartPoint(page, title, ["2025-02-15", 180]);
   await page.mouse.dblclick(point.x, point.y);
+  await page.waitForTimeout(800);
   await shows(page, "Revenue", "$300.00");
   expect(new URL(page.url()).hash).toBe(selected);
   // A subsequent genuine single click still selects Feb 15: EU's 180 order; the date and region remain.
@@ -213,6 +214,37 @@ test("double-click reset preserves active filters, while genuine single clicks r
   expect(new URLSearchParams(params).get("day")).toBe("2025-02-15");
   expect(new URLSearchParams(params).get("date")).toBe("2025-02-01..2025-02-28");
   expect(new URLSearchParams(params).get("region")).toBe("EU");
+  expect(errors).toEqual([]);
+});
+
+test("rapid distinct point clicks keep both selections and double-click resets only zoom", async ({ page }) => {
+  const errors = await open(page, "click", "#date=2025-02-01..2025-02-28&region=EU");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$300.00");
+  const first = await chartPoint(page, title, ["2025-02-05", 120]);
+  const second = await chartPoint(page, title, ["2025-02-15", 180]);
+  expect(Math.abs(second.x - first.x)).toBeGreaterThan(30);
+  const started = Date.now();
+  await page.mouse.click(first.x, first.y);
+  await page.keyboard.down("Control");
+  await page.mouse.click(second.x, second.y);
+  await page.keyboard.up("Control");
+  expect(Date.now() - started).toBeLessThan(500);
+  // Allow the single-click disambiguation timer and resulting refreshes to settle.
+  await page.waitForTimeout(800);
+  await expect(page.getByRole("button", { name: "Remove day: 2025-02-05" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove day: 2025-02-15" })).toBeVisible();
+  await shows(page, "Revenue", "$300.00"); // EU Feb 5 + Feb 15 = 120 + 180
+  const selected = new URL(page.url()).hash;
+  const allLabels = await xLabels(page, title);
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-20", 160]);
+  await expect.poll(() => xLabels(page, title)).not.toEqual(allLabels);
+  const point = await chartPoint(page, title, ["2025-02-05", 120]);
+  await page.mouse.dblclick(point.x, point.y);
+  await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
+  await page.waitForTimeout(800);
+  await shows(page, "Revenue", "$300.00");
+  expect(new URL(page.url()).hash).toBe(selected);
   expect(errors).toEqual([]);
 });
 
@@ -260,6 +292,26 @@ test("the x slider and Ctrl/Cmd wheel zoom locally; a plain wheel only scrolls t
   await expect.poll(async () => (await zoomWindow(page, title)).end).toBeLessThan(100);
   await shows(page, "Revenue", "$2,260.50");
   expect(page.url()).toBe(url);
+  expect(errors).toEqual([]);
+});
+
+test("x-only wheel zoom keeps the y axis automatic after removing a filter", async ({ page }) => {
+  const errors = await open(page, "plain", "#region=EU");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$850.00");
+  const point = await chartPoint(page, title, ["2025-02-05", 120]);
+  await page.mouse.move(point.x, point.y);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await expect.poll(async () => (await zoomWindow(page, title)).end - (await zoomWindow(page, title)).start).toBeLessThan(100);
+  expect(await zoomWindow(page, title, 2)).toEqual({ start: 0, end: 100 });
+  await page.getByRole("button", { name: "Remove region: EU" }).click();
+  await shows(page, "Revenue", "$2,260.50");
+  await expect.poll(() => zoomWindow(page, title, 2)).toEqual({ start: 0, end: 100 });
+  // The unfiltered Feb 5 peak is 120 + 220 = 340; it must remain on the plotted axis.
+  const peak = await chartPoint(page, title, ["2025-02-05", 340]);
+  await expect.poll(() => paintedAt(page, title, peak)).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -319,6 +371,19 @@ test("box zoom selects numeric categories 2 through 4, not their zero-based posi
   // On a category axis these conversion inputs are ordinals 1..3, hence the displayed labels 2..4; y is 8*x.
   await boxZoom(page, title, [1, 16], [3, 32]);
   await expect.poll(() => zoomCategories(page, title)).toEqual([2, 3, 4]);
+  expect(errors).toEqual([]);
+});
+
+test("a partially overlapping refresh retains only surviving zoomed dates", async ({ page }) => {
+  const errors = await open(page, "hand");
+  const title = "Revenue by sales day";
+  await shows(page, "Revenue", "$2,260.50");
+  await zoomBox(page, title).click();
+  await boxZoom(page, title, ["2025-02-05", 0], ["2025-03-05", 380]);
+  await expect.poll(() => zoomCategories(page, title)).toEqual(["2025-02-05", "2025-02-15", "2025-02-25", "2025-03-05"]);
+  await page.getByLabel("From", { exact: true }).fill("2025-02-15");
+  await shows(page, "Revenue", "$1,220.50"); // 2,260.50 minus January's 700 and Feb 5's 340
+  await expect.poll(() => zoomCategories(page, title)).toEqual(["2025-02-15", "2025-02-25", "2025-03-05"]);
   expect(errors).toEqual([]);
 });
 

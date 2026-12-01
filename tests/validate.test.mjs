@@ -100,6 +100,20 @@ const cases = [
   ["a range over an all-null list column", c => ((c.sources.lists = { read: "(SELECT NULL::INTEGER[] AS samples)" }), (c.ranges = { band: { col: "samples" } })), [], /ranges.*band.*samples.*INTEGER\[\].*not numeric/is],
   ["a range without a column", c => (c.ranges = { amount: {} }), [], /ranges\.amount/is],
   ["a range with an unknown key", c => (c.ranges = { amount: { col: "revenue", min: 0 } }), [], /ranges\.amount.*unknown key.*min/is],
+  // Spec 0008 §2 and acceptance 7: every brush rejection names the tile.
+  ["brush on another preset", tile({ type: "echarts", preset: "bar", brush: "date", sql: "SELECT order_date AS x, SUM(revenue) AS y FROM sales GROUP BY 1" }), [], /tile "?t1"?.*brush.*line, area.*scatter/is],
+  ["brush on a tile that is no chart", tile({ type: "kpi", brush: "date", sql: "SELECT 1 AS value" }), [], /tile "?t1"?.*brush.*line, area.*scatter/is],
+  ["brush on an undeclared target", tile({ type: "echarts", preset: "line", brush: "country", sql: "SELECT region AS x, 1 AS y FROM sales" }), [], /tile "?t1"?.*brush.*country.*not/is],
+  // `constructor` is on every object: only the config's own `dims` and `ranges` keys are declared.
+  ["brush on a name every object has", tile({ type: "echarts", preset: "line", brush: "constructor", sql: "SELECT region AS x, 1 AS y FROM sales" }), [], /tile "?t1"?.*brush.*constructor.*not/is],
+  ["brush: date without a date in the config", c => (delete c.date, tile({ type: "echarts", preset: "line", brush: "date", sql: "SELECT order_date AS x, SUM(revenue) AS y FROM sales GROUP BY 1" })(c)), [], /tile "?t1"?.*brush.*date.*`date`/is],
+  ["brush: date with an x that is no date", tile({ type: "echarts", preset: "line", brush: "date", sql: "SELECT strftime(order_date, '%Y-%m') AS x, SUM(revenue) AS y FROM sales GROUP BY 1" }), [], /tile "?t1"?.*brush.*date.*x.*VARCHAR/is],
+  ["brush: date with an x that is a list of dates", tile({ type: "echarts", preset: "line", brush: "date", sql: "SELECT [order_date] AS x, SUM(revenue) AS y FROM sales GROUP BY 1" }), [], /tile "?t1"?.*brush.*date.*x.*DATE\[\]/is],
+  ["brush on a range with an x that is no number", c => ((c.ranges = { amount: { col: "revenue" } }), tile({ type: "echarts", preset: "line", brush: "amount", sql: "SELECT region AS x, SUM(revenue) AS y FROM sales GROUP BY 1" })(c)), [], /tile "?t1"?.*brush.*amount.*x.*VARCHAR.*numeric/is],
+  ["a two-target brush outside scatter", c => ((c.ranges = { amount: { col: "revenue" } }), tile({ type: "echarts", preset: "line", brush: ["date", "amount"], sql: "SELECT order_date AS x, SUM(revenue) AS y FROM sales GROUP BY 1" })(c)), [], /tile "?t1"?.*brush.*two.*scatter/is],
+  ["brush together with click", tile({ type: "echarts", preset: "line", brush: "region", click: "region", sql: "SELECT region AS x, SUM(revenue) AS y FROM sales GROUP BY 1" }), [], /tile "?t1"?.*`brush`.*`click`/is],
+  ["a scatter brush whose y target is no range", tile({ type: "echarts", preset: "scatter", brush: ["date", "region"], sql: "SELECT order_date AS x, revenue AS y FROM sales" }), [], /tile "?t1"?.*brush.*region.*y.*range/is],
+  ["a scatter brush whose y is no number", c => ((c.ranges = { amount: { col: "revenue" } }), tile({ type: "echarts", preset: "scatter", brush: ["date", "amount"], sql: "SELECT order_date AS x, region AS y FROM sales" })(c)), [], /tile "?t1"?.*brush.*amount.*y.*VARCHAR.*numeric/is],
   ["--offline with --split", () => {}, ["--offline", "--split"], /--offline.*--split|--split.*--offline/is],
   ["--offline with engine duckdb-wasm", c => (c.engine = "duckdb-wasm"), ["--offline"], /--offline.*duckdb-wasm/is],
   ...["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"].map(k => [
@@ -154,6 +168,11 @@ test("a valid config with filters, an alias and a join builds", () => {
       },
       { id: "tbl", type: "table", title: "Rows", source: "sales", columns: ["order_date", "region", "revenue"] },
       { id: "sqltbl", type: "table", title: "By region", click: "region", sql: "SELECT region, SUM(revenue) AS revenue FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
+      // Spec 0008 §2: every brush target kind on its presets.
+      { id: "days", type: "echarts", preset: "line", title: "Days", brush: "date", sql: "SELECT order_date AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
+      { id: "regions", type: "echarts", preset: "area", title: "Regions", brush: "region", sql: "SELECT region AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
+      { id: "amounts", type: "echarts", preset: "line", title: "Amounts", brush: "amount", sql: "SELECT revenue AS x, COUNT(*) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
+      { id: "cloud", type: "echarts", preset: "scatter", title: "Cloud", brush: ["date", "amount"], sql: "SELECT order_date AS x, revenue AS y FROM sales WHERE {{filters:sales}}" },
     );
     fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
     const r = spawnSync("node", [cli, "build", "dashboard.yaml"], { cwd: tmp, encoding: "utf8" });

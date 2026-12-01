@@ -42,3 +42,17 @@ With the band 10 – 20 °C the KPIs show:
   (15 · 4 = 60), Valley on those with m ≤ 6 (m = 5, 1, 3: 9 days · 2 = 18), Peak on those with m ≥ 8 (m = 9: 3 days · 8 = 24).
 
 February 2025 alone (28 days, 3 stations) has 84 observations.
+
+## Brush (scatter "Precipitation against temperature", worked on paper from the rule)
+
+The scatter has `brush: temperature`: a drag from 10 to 20 °C sets the band above (171 observations, chip
+`temperature: 10 – 20`), and the scatter itself keeps every point.
+
+With a second range `precipitation: {col: precip_mm}` and `brush: [temperature, precipitation]`, a rectangle from
+10 to 20 °C and from 1 to 5 mm keeps the wet readings of 2 mm (Valley) and 4 mm (Coast) in the band; Peak's 8 mm and
+every dry reading are outside:
+
+| Selection | Coast (4 mm) | Valley (2 mm) | Peak (8 mm) | Observations | Precipitation mm |
+|---|---|---|---|---|---|
+| 10 – 20 °C and 1 – 5 mm | all 15 wet days | wet days with m ≤ 6: 9 | none | 24 | 15 · 4 + 9 · 2 = 78 |
+| 1 – 5 mm alone | 15 | 15 | none | 30 | 15 · 4 + 15 · 2 = 90 |

@@ -76,6 +76,7 @@
             }
           },
           "click": { "type": ["string", "array"], "items": { "type": "string" } },
+          "brush": { "type": ["string", "array"], "minLength": 1, "minItems": 1, "items": { "type": "string", "minLength": 1 } },
           "exclude": { "type": "array", "items": { "type": "string" } }
         }
       }

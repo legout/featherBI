@@ -19,6 +19,10 @@ The owner plans a derived edition, maintained outside this repository, that rend
 5. **Only the default shell ships in this repository.** Derived editions keep their shells, and any company or brand assets, in their own repositories.
 6. **A contract change bumps the version.** The build rejects a shell whose declared version it does not support.
 
+### Amendment (owner, 2026-12-01, issue #171): `page.defaultDates` stays in `shell: 2`
+
+Decision 6 stands. One scoped exception: the read-only `page.defaultDates` and the date chip it serves ([spec 0008](../specs/2026-11-30-0008-brush-and-zoom.md) §5, §6) join the shell v2 change of specs 0007 and 0008 instead of becoming `shell: 3`. The reasons are specific to this case: shell v2 is unpublished, no release happened between its changes, and the member is additive (a v2 shell that ignores it still builds and runs, without a date chip). This is no general waiver: any other contract change, and any change after shell v2 is released, bumps the version.
+
 ## Alternatives considered
 
 - **Fork the renderer per edition:** rejected; every core change has to be ported by hand.

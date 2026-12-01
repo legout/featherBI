@@ -1,0 +1,53 @@
+# Brush selection (spec 0008 §2) on the hand data: a date brush, a category
+# brush and a two-target scatter brush. Opened by tests/brush.spec.mjs; the
+# expected values are in README.md ("Brush").
+title: Hand brush
+name: hand-brush
+sources:
+  sales:
+    read: "read_parquet('sales.parquet')"
+dims:
+  region: {col: region}
+  day: {col: order_date}
+ranges:
+  amount: {col: revenue}
+date: {col: order_date, default: all}
+explore: false
+tiles:
+  - type: kpi
+    title: Revenue
+    format: currency
+    sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"
+  - type: kpi
+    title: Orders
+    sql: "SELECT COUNT(*) AS value FROM sales WHERE {{filters:sales}}"
+  # One point per calendar day, also on days without an order, so a drag can
+  # start and end on any day.
+  - type: echarts
+    preset: line
+    title: Daily revenue
+    size: wide
+    brush: date
+    format: currency
+    sql: >
+      SELECT d::DATE AS x, COALESCE(SUM(s.revenue), 0) AS y
+      FROM generate_series(
+        DATE '2025-01-01', DATE '2025-03-31', INTERVAL 1 DAY) AS t(d)
+      LEFT JOIN sales s ON s.order_date = d::DATE AND {{filters:sales AS s}}
+      GROUP BY 1 ORDER BY 1
+  - type: echarts
+    preset: area
+    title: Revenue by sales day
+    brush: day
+    format: currency
+    sql: >
+      SELECT order_date AS x, SUM(revenue) AS y
+      FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1
+  - type: echarts
+    preset: scatter
+    title: Orders by day and amount
+    brush: [date, amount]
+    format: currency
+    sql: >
+      SELECT order_date AS x, revenue AS y
+      FROM sales WHERE {{filters:sales}} ORDER BY 1, 2

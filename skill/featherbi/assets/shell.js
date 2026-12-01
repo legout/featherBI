@@ -668,7 +668,9 @@ export function mount(root, page, actions) {
       const sets = page.dimensions.map(({ name }) => (Object.hasOwn(dims, name) ? dims[name] : [])); // a missing name and an empty set are All; own entries only (a dimension may be named `constructor`)
       // A missing name is open at both ends; own entries only, as for a dimension.
       const bands = page.ranges.map(({ name }) => (Object.hasOwn(ranges, name) ? ranges[name] : { min: null, max: null }));
-      const active = sets.filter(values => values.length).length + bands.filter(({ min, max }) => min != null || max != null).length;
+      // The dates count as a filter, with a chip, once they differ from the page's default range.
+      const dated = page.defaultDates != null && (from !== page.defaultDates.from || to !== page.defaultDates.to);
+      const active = sets.filter(values => values.length).length + bands.filter(({ min, max }) => min != null || max != null).length + dated;
       disclosureLabel.textContent = active ? `Filters (${active})` : "Filters"; // the closed panel still says that filters apply
       for (const [i, control] of controls.entries()) control.paint(sets[i]);
       for (const [i, span] of spans.entries()) span.paint(bands[i]);
@@ -698,8 +700,22 @@ export function mount(root, page, actions) {
         chip.append(x);
         chips.append(chip);
       }
+      // One chip for dates other than the default; its × restores the default range and leaves the other filters.
+      if (dated) {
+        const text = `date: ${from ?? "…"} – ${to ?? "…"}`;
+        const chip = el("span", D.chip, text);
+        const x = el("button", "cursor-pointer", "×");
+        x.type = "button";
+        x.setAttribute("aria-label", `Remove ${text}`);
+        x.onclick = () => {
+          actions.date("from", page.defaultDates.from);
+          actions.date("to", page.defaultDates.to);
+        };
+        chip.append(x);
+        chips.append(chip);
+      }
       // The date range is a filter too: the rail never says "None" over a narrowed period.
-      const range = from ?? to ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null;
+      const range = !dated && (from ?? to) ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null; // other dates are the chip
       if (activeFilters) activeFilters.replaceChildren(...(active || range ? [chips, range].filter(Boolean) : [el("p", "text-base-content/80", "None")]));
       if (focused >= 0) ([...chips.querySelectorAll("button")].at(Math.min(focused, chips.childElementCount - 1)) ?? reset).focus();
     },

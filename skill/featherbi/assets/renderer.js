@@ -149,8 +149,9 @@ const asOption = (dim, value) => {
 
 // One tile query: the tile's SQL with the active filters expanded and bound.
 function run(engine, tile, sql) {
-  const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, tile.exclude, filters.ranges);
-  return engine.query(x.sql, x.params);
+  const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+  // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
+  return engine.query(x.sql, x.params, tile.brush !== undefined);
 }
 
 const NO_DATA = "No data for the current filters.";
@@ -300,6 +301,16 @@ function chartOption(tile, preset, rows) {
     }),
   );
   if (Object.keys(text).length) rows = rows.map((r, i) => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r, i)])) }));
+  // Name large integer categories by their exact digits. A DOUBLE's shortest spelling may not be the integer it stores.
+  const [onX, onY] = [].concat(tile.brush ?? []);
+  if (onX) {
+    const named = preset.option.xAxis?.type === "category";
+    const exactRange = named && brushKind(onX) === "range" && rows.numbers?.x === null;
+    rows = rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => {
+      if (k === "x" && named && (typeof v === "bigint" || (exactRange && Number.isInteger(v) && !Number.isSafeInteger(v)))) return [k, String(BigInt(v))];
+      return [k, typeof v === "bigint" ? Number(v) : v];
+    })));
+  }
   // A chart that excludes its click dimension keeps every element: dim those outside the selected set (spec 0007 §4).
   const highlighted = [].concat(tile.click ?? []).flatMap((dim, i) =>
     tile.exclude?.includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
@@ -309,6 +320,12 @@ function chartOption(tile, preset, rows) {
   // A preset's `with.<column>` part joins its option only when the rows have that optional column (candlestick volume).
   const template = Object.entries(preset.with ?? {}).reduce((o, [column, part]) => (rows[0][column] === undefined ? o : restyle(o, part, [])), preset.option);
   const bound = bind(template, rows, format);
+  // A scatter over days has a time axis in UTC, as its values are; with a `locale` its labels are that locale's dates.
+  // Before the value axes get their number labels below.
+  if (onX === "date" && bound.xAxis.type === "value") {
+    bound.useUTC = true;
+    bound.xAxis = { ...bound.xAxis, type: "time", ...(config.locale ? { axisLabel: { ...bound.xAxis.axisLabel, hideOverlap: true, formatter: v => DAY.format(new Date(v)) } } : {}) };
+  }
   // With a `locale`, the preset's value-axis labels take its form (the chart library writes en-US separators, the Pareto
   // preset a fixed "{value} %" over 0–100). Before the tile's `option`, so an author's own label format replaces it.
   if (config.locale) {
@@ -347,7 +364,226 @@ function chartOption(tile, preset, rows) {
       }
     }
   }
+  // Brush (spec 0008 §2): the tile leaves out its own targets, so the selection is marked on the full data instead.
+  if (onX) {
+    const areas = [];
+    if (option.xAxis.type === "category") {
+      // One area per run of neighbouring selected categories, onY index: a number there is a position, not a name.
+      const inside = isBrushed(onX) ? option.xAxis.data.map(x => inBrush(onX, x)) : [];
+      inside.forEach((on, i) => on && (inside[i - 1] ? (areas.at(-1)[1].xAxis = i) : areas.push([{ xAxis: i }, { xAxis: i }])));
+    } else {
+      // A scatter over days: its tooltip is a text node, like every tooltip made here.
+      if (onX === "date") {
+        const stamp = v => new Date(v).toISOString().slice(0, 16).replace("T", " ").replace(/ 00:00$/, "");
+        option.tooltip = { ...option.tooltip, formatter: p => el("span", "", `${stamp(p.data.x)}: ${format.format(p.data.y)}`) };
+      }
+      const [from, to] = [{}, {}];
+      if (isBrushed(onX)) [from.xAxis, to.xAxis] = brushSpan(onX);
+      if (onY && isBrushed(onY)) [from.yAxis, to.yAxis] = brushSpan(onY);
+      if (isBrushed(onX) || (onY && isBrushed(onY))) areas.push([from, to]);
+    }
+    const primary = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
+    // On a series of its own, without data or a name: the legend cannot hide it with one of the tile's series.
+    // Silent: a click inside the marked span still reaches the plot.
+    if (areas.length) option.series.push({ type: option.series[0].type, data: [], silent: true, tooltip: { show: false }, markArea: { silent: true, animation: false, itemStyle: { color: primary.replace("rgb(", "rgba(").replace(")", ", 0.18)"), borderColor: primary, borderWidth: 1 }, data: areas } });
+  }
   return option;
+}
+
+// A brush target (spec 0008 §2) is `date`, a range filter or a dimension.
+const brushKind = target => (target === "date" ? "date" : Object.hasOwn(filters.ranges ?? {}, target) ? "range" : "dim");
+// Whether the target holds a selection a brush could have made: a date range other than the default, an endpoint, a set.
+const isBrushed = target => {
+  if (brushKind(target) === "date") return Boolean(state.from && state.to) && (state.from !== filters.range.from || state.to !== filters.range.to);
+  if (brushKind(target) === "dim") return selected(state.dims, target).length > 0;
+  const { min, max } = rangeOf(state.ranges, target);
+  return min != null || max != null;
+};
+// Whether a category of a brushing chart lies in its target's selection; a range compares by exact value (spec 0008 r3).
+const inBrush = (target, x) => {
+  if (brushKind(target) === "date") return String(x).slice(0, 10) >= state.from && String(x).slice(0, 10) <= state.to;
+  if (brushKind(target) === "dim") return selected(state.dims, target).includes(optionOf(target, asOption(target, x)));
+  const { min, max } = rangeOf(state.ranges, target);
+  const at = x == null ? NaN : numeral(String(x));
+  return (typeof at === "string" || Number.isFinite(at)) && (min == null || exact(at) >= exact(min)) && (max == null || exact(at) <= exact(max));
+};
+// A target's selection on a value or time axis; an open end reaches the edge of the plot.
+// shortcut: a range endpoint beyond 2^53 is placed as a double, as a value axis holds it; upgrade when a scatter needs such an axis.
+const DAY_MS = 86400000;
+const brushSpan = target => {
+  if (brushKind(target) === "date") return [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1];
+  const { min, max } = rangeOf(state.ranges, target);
+  return [min == null ? -Infinity : Number(min), max == null ? Infinity : Number(max)];
+};
+const clearBrush = target => {
+  if (brushKind(target) === "date") Object.assign(state, filters.range);
+  else if (brushKind(target) === "dim") setDim(target, []);
+  else delete state.ranges[target];
+};
+// A dragged value at the precision of the drag: the nearest multiple of 1, 2 or 5 times a power of ten that is at least two
+// pixels wide, so a drag from 10 to 20 gives 10 and 20, not 10.04 and 19.97.
+const snapped = (value, perPixel) => {
+  if (!(perPixel > 0)) return value;
+  const power = Math.floor(Math.log10(2 * perPixel));
+  const lead = (2 * perPixel) / 10 ** power;
+  const unit = (lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10) * 10 ** power;
+  return Number((Math.round(value / unit) * unit).toFixed(Math.min(100, Math.max(0, -power))));
+};
+// What a drag over a brushing chart selects, per target: [target, value] pairs, or null when any target gets nothing.
+// `box` is the dragged rectangle in the chart's pixels, [[x0, x1], [y0, y1]].
+function brushSelection(chart, targets, box) {
+  const out = [];
+  for (const [i, target] of targets.entries()) {
+    const kind = brushKind(target);
+    const axis = i ? { yAxisIndex: 0 } : { xAxisIndex: 0 };
+    const [low, high] = box[i];
+    const categories = i === 0 && chart.getOption().xAxis[0].type === "category" ? chart.getOption().xAxis[0].data : null;
+    // The x values inside the span: on a category axis those whose position is; a value or time axis gives its two ends.
+    const inside = categories?.filter((_, c) => chart.convertToPixel(axis, c) >= low && chart.convertToPixel(axis, c) <= high);
+    const ends = categories ? null : [low, high].map(pixel => chart.convertFromPixel(axis, pixel)).sort((a, b) => a - b);
+    if (kind === "dim") {
+      const values = inside.map(x => optionOf(target, asOption(target, x))).filter(v => v !== undefined);
+      if (!values.length) return null;
+      out.push([target, values]);
+    } else if (kind === "date") {
+      // Whole days: every day the span touches.
+      const days = (inside ?? ends.map(ms => (Number.isFinite(ms) ? new Date(ms).toISOString() : ""))).map(x => String(x).slice(0, 10)).filter(isoDate).sort();
+      if (!days.length || (ends && days.length < 2)) return null;
+      out.push([target, { from: days[0], to: days.at(-1) }]);
+    } else {
+      // Each as an endpoint: a number, or the exact digits of an integer beyond a double (a category of a BIGINT column).
+      const numbers = (inside ?? ends.map(v => snapped(v, (ends[1] - ends[0]) / (high - low)))).filter(x => x != null).map(x => numeral(String(x))).filter(v => typeof v === "string" || Number.isFinite(v));
+      if (!numbers.length || (ends && numbers.length < 2)) return null;
+      out.push([target, { min: numbers.reduce((a, b) => (exact(b) < exact(a) ? b : a)), max: numbers.reduce((a, b) => (exact(b) > exact(a) ? b : a)) }]);
+    }
+  }
+  return out;
+}
+function applyBrush(selection) {
+  for (const [target, value] of selection) {
+    if (brushKind(target) === "date") Object.assign(state, value);
+    else if (brushKind(target) === "dim") setDim(target, value);
+    else put(state.ranges, target, { min: numeral(String(value.min)), max: numeral(String(value.max)) }); // exact digits beyond 2^53 (revision 3)
+  }
+  drawFilters();
+  refresh();
+}
+
+// The chart toolbar's icons (spec 0008 §4): drawn, 24 units, one stroke.
+function toolIcon(...paths) {
+  const NS = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(NS, "svg");
+  for (const [name, value] of Object.entries({ class: "size-4", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round", "aria-hidden": "true" })) icon.setAttribute(name, value);
+  for (const d of paths) icon.appendChild(document.createElementNS(NS, "path")).setAttribute("d", d);
+  return icon;
+}
+function toolButton(name, icon) {
+  const button = el("button", "btn btn-xs btn-ghost btn-square");
+  button.type = "button";
+  button.title = name;
+  button.setAttribute("aria-label", name);
+  button.append(icon);
+  return button;
+}
+// Brush on a chart (spec 0008 §2, §4): the toolbar's Select range and Clear selection above the plot, and the drag itself.
+// Nothing is applied before the button is released; the marked span is drawn from the filter state (chartOption).
+// -> the node the chart is drawn in.
+const brushTools = []; // each toolbar's fit to the filter state, run on every change of it
+function mountBrush(tile, host, getChart) {
+  const targets = [].concat(tile.brush);
+  const frame = host.appendChild(el("div", "flex size-full flex-col"));
+  const bar = frame.appendChild(el("div", "relative z-10 flex justify-end gap-1")); // above the shell's no-data text
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Chart actions");
+  const plot = frame.appendChild(el("div", "relative min-h-0 flex-1"));
+  // A selection frame with corner ticks, and the same frame struck through.
+  const select = bar.appendChild(toolButton("Select range", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4")));
+  const clear = bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6")));
+  let active = true; // the default drag tool of a tile with `brush`
+  const sync = () => {
+    select.setAttribute("aria-pressed", String(active));
+    select.classList.toggle("btn-active", active);
+    plot.style.touchAction = active ? (targets.length > 1 ? "none" : "pan-y") : "";
+    const none = !targets.some(isBrushed);
+    if (none && document.activeElement === clear) select.focus(); // the keyboard does not stay on a button that switches off
+    clear.disabled = none;
+  };
+  select.onclick = () => {
+    active = !active;
+    sync();
+  };
+  const clearSelection = () => {
+    targets.forEach(clearBrush);
+    drawFilters();
+    refresh();
+  };
+  clear.onclick = clearSelection;
+  brushTools.push(sync);
+  sync();
+
+  // The plot area in the chart's pixels, null while the chart shows no data.
+  // shortcut: read from the chart library's grid model, which its public API does not expose; upgrade when it does.
+  const area = () => getChart()?.getModel().getComponent("grid")?.coordinateSystem?.getRect() ?? null;
+  const within = (rect, x, y) => x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+  const local = event => {
+    const box = plot.getBoundingClientRect();
+    return [event.clientX - box.left, event.clientY - box.top];
+  };
+  const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
+  band.hidden = true;
+  const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
+  // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
+  // that clears the selection either.
+  let dragged = false;
+  let stop = null; // ends the listening of the gesture in progress
+  plot.addEventListener("pointerdown", event => {
+    if (event.isPrimary) dragged = false; // a second finger leaves the first one's drag as it is
+    const rect = area();
+    const start = local(event);
+    if (!active || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...start)) return;
+    stop?.(); // a press whose release never arrived
+    const clamp = ([x, y]) => [Math.min(Math.max(x, rect.x), rect.x + rect.width), Math.min(Math.max(y, rect.y), rect.y + rect.height)];
+    // The dragged rectangle; a single target spans the plot's height.
+    const boxTo = end => [[start[0], end[0]], targets.length > 1 ? [start[1], end[1]] : [rect.y, rect.y + rect.height]].map(pair => pair.sort((a, b) => a - b));
+    const noSelect = e => e.preventDefault();
+    const move = e => {
+      if (e.pointerId !== event.pointerId) return;
+      const point = local(e);
+      dragged ||= Math.hypot(point[0] - start[0], point[1] - start[1]) > MIN_DRAG;
+      const [[x0, x1], [y0, y1]] = boxTo(clamp(point));
+      Object.assign(band.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+      band.hidden = false;
+    };
+    const end = e => {
+      if (e.pointerId !== event.pointerId) return; // another finger neither applies nor ends this drag
+      stop();
+      const box = boxTo(clamp(local(e)));
+      // A brush that ends with zero width is ignored.
+      if (e.type !== "pointerup" || box.slice(0, targets.length).some(([low, high]) => high - low <= MIN_DRAG) || !area()) return;
+      const selection = brushSelection(getChart(), targets, box);
+      if (selection) applyBrush(selection);
+    };
+    stop = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", end);
+      removeEventListener("pointercancel", end);
+      document.removeEventListener("selectstart", noSelect);
+      band.hidden = true;
+      stop = null;
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", end);
+    addEventListener("pointercancel", end);
+    document.addEventListener("selectstart", noSelect);
+  });
+  return {
+    plot,
+    // ZRender can synthesize a click from touchend without a DOM click.
+    onClick(event) {
+      if (dragged || stop || event.target || !targets.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
+      clearSelection();
+    },
+  };
 }
 
 let echarts; // the chart library, loaded once when the dashboard has a chart tile
@@ -357,8 +593,10 @@ const charts = [];
 function mountChart(tile, handle) {
   const preset = config.presets[tile.preset];
   let chart;
+  // A tile with `brush` has its toolbar above the plot, both in the tile's host.
+  const brush = tile.brush === undefined ? null : mountBrush(tile, handle.host, () => chart);
   const start = () => {
-    const node = handle.host;
+    const node = brush?.plot ?? handle.host;
     chart = echarts.init(node, chartTheme());
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(node);
@@ -370,6 +608,7 @@ function mountChart(tile, handle) {
       const mouse = p.event?.event;
       pick(dims, values, Boolean(mouse?.ctrlKey || mouse?.metaKey));
     });
+    if (brush) chart.getZr().on("click", brush.onClick);
   };
   return async (engine, current) => {
     try {
@@ -490,7 +729,7 @@ function mountTable(tile, handle) {
       try {
         const selected = ["__row", ...tile.columns].map(ident).join(", ");
         const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
-        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, tile.exclude, filters.ranges);
+        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
         const sort = params.sortModel.map(({ colId, sort }) => `${ident(colId)} ${sort.toUpperCase()}`);
         sort.push(ident("__row"));
         // pi-lens-ignore: no-sql-in-code-js
@@ -550,7 +789,7 @@ function mountSqlTable(tile, handle) {
   return async (engine, current) => {
     try {
       if (!engine || !agGrid) return;
-      const x = expand(tile.sql, state, filters.dims, filters.date, filters.tableColumns, tile.exclude, filters.ranges);
+      const x = expand(tile.sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
@@ -669,7 +908,11 @@ const state = { dims: {}, ranges: {}, ...filters.range, tab: 1 };
 const sync = () => history.replaceState(null, "", serializeHash(state, filters) || location.pathname + location.search);
 let refresh = sync;
 let barReady = false; // the filter bar is drawn once the engine has had its turn
-const drawFilters = () => barReady && view.filters({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])) });
+const drawFilters = () => {
+  for (const fit of brushTools) fit();
+  if (barReady) drawBar();
+};
+const drawBar = () => view.filters({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])) });
 // Every change of a dimension's set ends here: options only, in option order; an empty set is no entry.
 const setDim = (name, values) => {
   const kept = inOptionOrder(values, filters.options[name]);
@@ -677,15 +920,17 @@ const setDim = (name, values) => {
   else delete state.dims[name];
 };
 const toggled = (name, value) => (selected(state.dims, name).includes(value) ? selected(state.dims, name).filter(v => v !== value) : [...selected(state.dims, name), value]);
+// A value a tile shows as the dimension's own option, undefined without one.
+const optionOf = (dim, value) => {
+  const options = filters.options[dim] ?? [];
+  return options.includes(value) ? value : options.find(o => String(o) === String(value));
+};
 // A click on a tile's element (spec 0007 §3): a plain click replaces each dimension's set with the clicked value, and
 // clears it when that value is already the only selection; a toggle click adds or removes the value, the others stay.
 // The clicked value becomes the dimension's own option, also when the tile wrote it as text (`id::VARCHAR AS x` over a
 // numeric dimension): the state holds options only, so the shell's chip and checkbox act on it. No such option: no click.
 function pick(dims, clicked, toggle = false) {
-  const values = dims.map((dim, i) => {
-    const options = filters.options[dim] ?? [];
-    return options.includes(clicked[i]) ? clicked[i] : options.find(o => String(o) === String(clicked[i]));
-  });
+  const values = dims.map((dim, i) => optionOf(dim, clicked[i]));
   if (values.includes(undefined)) return;
   const only = dims.every((dim, i) => selected(state.dims, dim).length === 1 && selected(state.dims, dim)[0] === values[i]);
   dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : only ? [] : [values[i]]));
@@ -705,6 +950,7 @@ const page = {
   headerLine,
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
+  defaultDates: filters.date ? { ...filters.range } : null,
   exploreTable: config.explore?.table ?? null,
   dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
   ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),
@@ -750,7 +996,9 @@ const actions = Object.freeze({
     refresh();
   },
   date(key, value) {
-    if (!filters.date || (key !== "from" && key !== "to") || (value !== null && !(typeof value === "string" && isoDate(value)))) return;
+    if (!filters.date || (key !== "from" && key !== "to")) return;
+    // Only the build's own default can bypass ISO-day validation (for example DuckDB's infinity).
+    if (value !== filters.range[key] && value !== null && !(typeof value === "string" && isoDate(value))) return;
     state[key] = value;
     drawFilters();
     refresh();

@@ -71,11 +71,17 @@ for (const offline of [false, true]) {
       await revenue('$300.00');
       await explore(2);
       await page.getByRole('button', { name: 'Close', exact: true }).click();
+      // Spec 0008 §5, §6: dates other than `page.defaultDates` have a chip; its × restores them and leaves the region (EU is 850.00).
+      const chips = page.getByLabel('Active filters').getByRole('button');
+      await expect(chips).toHaveText(['region: EU ×', 'date: 2025-02-01 – 2025-02-28 ×']);
+      await page.getByRole('button', { name: 'Remove date: 2025-02-01 – 2025-02-28' }).click();
+      await revenue('$850.00');
+      await expect(chips).toHaveText(['region: EU ×']);
+      expect(new URL(page.url()).hash).toBe('#region=EU');
       await page.getByRole('button', { name: 'Reset', exact: true }).click();
       await revenue('$2,260.50');
       // Spec 0007 acceptance 9: examples 1 and 2 through this shell's own controls (a multiple select, one chip per value).
       const region = page.getByRole('listbox', { name: 'region' });
-      const chips = page.getByLabel('Active filters').getByRole('button');
       await region.selectOption([{ index: 0 }, { index: 1 }]); // EU and US
       await revenue('$2,260.50');
       await expect(region).toHaveValues(['1', '2']); // the plain shell's option indexes
@@ -140,6 +146,32 @@ const scratch = async run => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shell-review-'));
   try { await run(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 };
+
+for (const shell of ['default', 'plain']) {
+  test(`date chip restores an infinite default without clearing region (${shell} shell)`, async ({ page }) => scratch(async dir => {
+    // EU: January 7 + February 11 + infinity 19 = 37; US is excluded.
+    const yaml = path.join(dir, 'infinite.yaml'), html = path.join(dir, 'infinite.html');
+    fs.writeFileSync(yaml, `title: Infinite dates
+name: infinite
+sources:
+  t: { read: "(VALUES (DATE '2025-01-05', 'EU', 7), (DATE '2025-02-10', 'EU', 11), (DATE 'infinity', 'EU', 19), (DATE '2025-02-10', 'US', 100)) v(day, region, amount)" }
+dims:
+  region: {col: region}
+date: {col: day, default: all}
+explore: false
+tiles:
+  - { type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}" }
+`);
+    execFileSync(process.execPath, [cli, 'build', yaml, '--out', html, '--offline', ...(shell === 'plain' ? ['--shell', fixture] : [])], { cwd: root, stdio: 'pipe' });
+    await page.goto(pathToFileURL(html).href + '#region=EU&date=2025-02-01..2025-02-28');
+    await expect(tile(page, 'Total').getByText('11', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Remove date: 2025-02-01 – 2025-02-28' }).click();
+    await expect(tile(page, 'Total').getByText('37', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove region: EU' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Remove date:/ })).toHaveCount(0);
+    expect(new URL(page.url()).hash).toBe('#region=EU');
+  }));
+}
 
 test('a navigation while the shell module loads wins over the hash read before it', async ({ page }) => scratch(async dir => {
   // The module's own top-level code runs during the import: it stands in for a viewer navigating meanwhile, and it keeps

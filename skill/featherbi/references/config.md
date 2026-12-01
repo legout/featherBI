@@ -46,12 +46,14 @@ tiles:
 
 A **range filter** (`ranges`) holds a minimum and a maximum, each a number or empty. A set endpoint is inclusive; both empty means no filter. Both set expands to `col BETWEEN $1 AND $2`, a minimum alone to `col >= $1`, a maximum alone to `col <= $1`, always as bound parameters, and it combines with the dimensions and the date range by `AND`. A table without the column is not filtered by that range, and `exclude: [<range name>]` drops it from a tile, as for a dimension. The URL hash carries `<range>=<min>..<max>` with an open endpoint left empty (`#temperature=10..20`, `#temperature=10..`, `#temperature=..20`); a part with an undeclared name, no endpoint, a value that is not a finite number, or a minimum above the maximum is ignored. An integer column keeps every digit, also beyond 2^53 (a `BIGINT` counter): bounds, inputs, chip, link and SQL use the exact value. In the inputs, an edit that is not a number, lies outside the snapshot's bounds or puts the minimum above the maximum is explained and changes nothing; a link may carry a value outside the bounds. Range filters are for number columns only: filter text with a dimension and dates with `date`.
 
+**Brush.** `brush: <target>` on a `line`, `area` or `scatter` tile lets the viewer set a filter by dragging over the chart: `date` (the date range), a range filter, a dimension (its set), or on a scatter `[<x target>, <y target>]`. The tile's placeholders leave out its own brush targets, also the date range for `brush: date`, so it keeps the full context and marks the selection; `brush` and `click` cannot be on the same tile. Details and the build's rejections: `presets.md`.
+
 ## Tiles
 
 | `type` | Keys | SQL result |
 |---|---|---|
 | `kpi` | `sql`, `compare`, `spark`, `format`, `note` (plain text under the value, at most 200 characters) | see `presets.md` |
-| `echarts` | `preset`, `sql`, `click`, `exclude`, `format`, `option` | the preset's columns, see `presets.md` |
+| `echarts` | `preset`, `sql`, `click`, `brush`, `exclude`, `format`, `option` | the preset's columns, see `presets.md` |
 | `pivot` | `sql`, `click`, `format` | rows `r, c, v`; optional booleans `r_total, c_total` mark total rows/columns |
 | `table` | `source`, `columns` | none: the renderer pages the source table; every column must exist in it |
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |

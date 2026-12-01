@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildModel, DATA_KEYS, expand } from "./filters.mjs";
+import { buildModel, DATA_KEYS, excluded, expand } from "./filters.mjs";
 
 const asset = file => new URL(`../../${file}`, import.meta.url);
 const quote = s => `'${String(s).replaceAll("'", "''")}'`;
@@ -58,6 +58,9 @@ function columnsOf(q, sql, params) {
   const r = q(`PREPARE r AS SELECT * FROM (${sql}); EXECUTE r(${params.map(lit).join(", ")});`, { csv: true });
   return r.error ? r : { have: r.header };
 }
+
+// A scalar number type, as a range filter and a brushed value axis need it: `INTEGER[]` is not one.
+const NUMERIC = /^(U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL\(\d+,\d+\))$/;
 
 export function validate(config, snapshots) {
   const errors = [];
@@ -133,7 +136,7 @@ export function validate(config, snapshots) {
     for (const [name, spec] of Object.entries(config.ranges ?? {})) {
       const found = Object.keys(columns).map(t => [t, spec.cols?.[t] ?? spec.col]).filter(([t, c]) => columns[t].includes(c));
       if (!found.length) throw new Error(`ranges: \`${name}\`: column ${[...new Set([spec.col, ...Object.values(spec.cols ?? {})].filter(c => c !== undefined))].map(c => `"${c}"`).join(", ")} is not in any source`);
-      for (const [t, c] of found) if (!/^(U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL\(\d+,\d+\))$/.test(types[t][c])) throw new Error(`ranges: \`${name}\`: column "${c}" of source "${t}" is ${types[t][c]}, not numeric; a range filter needs a number column`);
+      for (const [t, c] of found) if (!NUMERIC.test(types[t][c])) throw new Error(`ranges: \`${name}\`: column "${c}" of source "${t}" is ${types[t][c]}, not numeric; a range filter needs a number column`);
     }
 
     // Select options and the default date range, computed once; the first option of each dimension is the sample value.
@@ -151,6 +154,21 @@ export function validate(config, snapshots) {
       if (decimals !== undefined && !(Number.isInteger(decimals) && decimals >= 0 && decimals <= 6)) fail("format `decimals` must be a whole number from 0 to 6");
       for (const k of Object.keys(tile.option ?? {})) if (DATA_KEYS.includes(k)) fail(`option key "${k}" binds data; data comes from the preset`);
       for (const dim of [].concat(tile.click ?? [])) if (!Object.hasOwn(config.dims ?? {}, dim)) fail(`click on "${dim}", which is not declared in \`dims\``);
+
+      // Spec 0008 §2: `brush` names one target along x (`date`, a range filter or a dimension), on a scatter also two (x, y).
+      const brush = tile.brush === undefined ? [] : [].concat(tile.brush);
+      const isRange = target => Object.hasOwn(config.ranges ?? {}, target);
+      if (brush.length) {
+        if (!["line", "area", "scatter"].includes(preset && tile.preset)) fail("`brush` is only for the line, area and scatter presets");
+        if (tile.click !== undefined) fail("`brush` and `click` cannot be on the same tile");
+        if (brush.length > 2) fail("`brush` takes one target, or two on a scatter (x, y)");
+        if (brush.length === 2 && tile.preset !== "scatter") fail("a `brush` with two targets needs the scatter preset");
+        for (const target of brush) {
+          if (target === "date" ? !config.date : !isRange(target) && !Object.hasOwn(config.dims ?? {}, target)) fail(target === "date" ? "brush on `date`, but the config has no `date`" : `brush on "${target}", which is not \`date\`, a range filter in \`ranges\` or a dimension in \`dims\``);
+        }
+        if (brush.length === 2 && !isRange(brush[1])) fail(`brush on "${brush[1]}" for y: the y target must be a range filter`);
+        if (tile.preset === "scatter" && brush[0] !== "date" && !isRange(brush[0])) fail(`brush on the dimension "${brush[0]}": a scatter has no category x; use line or area, or brush \`date\` or a range filter`);
+      }
 
       // A table shows either a source (paged by the renderer) or a tile SQL result (spec 0005 §1).
       if (tile.type === "table" && tile.source !== undefined && tile.sql !== undefined) fail("a table takes `source` or `sql`, not both");
@@ -174,7 +192,7 @@ export function validate(config, snapshots) {
         for (const mode of ["noop", "sample"]) {
           let x;
           try {
-            x = expand(sql, mode === "noop" ? noop : sample, model.dims, model.date, columns, tile.exclude, model.ranges);
+            x = expand(sql, mode === "noop" ? noop : sample, model.dims, model.date, columns, excluded(tile), model.ranges);
           } catch (e) {
             fail(e.message);
           }
@@ -184,6 +202,19 @@ export function validate(config, snapshots) {
           const missing = required.filter(c => !have.includes(c));
           if (missing.length) fail(`missing result column${missing.length > 1 ? "s" : ""} ${missing.map(c => `"${c}"`).join(", ")} (got ${have.join(", ") || "none"})`);
         }
+      }
+      // A brushed axis has the type its target filters by: a date or timestamp for `date`, a number for a range filter.
+      // Read from the result's own column types, so a result without rows is checked too.
+      if (brush.length) {
+        const x = expand(tile.sql, noop, model.dims, model.date, columns, excluded(tile), model.ranges);
+        const r = q(`PREPARE r AS SELECT typeof(any_value(x)) AS x, typeof(any_value(y)) AS y FROM (${x.sql}); EXECUTE r(${x.params.map(lit).join(", ")});`);
+        if (r.error) fail(`SQL failed: ${r.error}`);
+        brush.forEach((target, i) => {
+          const axis = "xy"[i];
+          const type = r.rows[0][axis];
+          if (target === "date" && !/^(DATE|TIMESTAMP(_S|_MS|_NS| WITH TIME ZONE)?)$/.test(type)) fail(`brush on \`date\`: ${axis} is ${type}, not a DATE or TIMESTAMP`);
+          if (isRange(target) && !NUMERIC.test(type)) fail(`brush on the range filter "${target}": ${axis} is ${type}, not numeric`);
+        });
       }
     });
     return model;

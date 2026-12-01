@@ -44,3 +44,10 @@ tiles:
     sql: >
       SELECT floor(temp_c / 5) * 5 AS lo, floor(temp_c / 5) * 5 + 5 AS hi, COUNT(*) AS count
       FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1
+  - type: echarts
+    preset: scatter
+    title: Precipitation against temperature
+    brush: temperature
+    sql: >
+      SELECT DISTINCT temp_c AS x, precip_mm AS y
+      FROM observations WHERE {{filters:observations}} ORDER BY 1, 2

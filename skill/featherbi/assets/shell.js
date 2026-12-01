@@ -552,7 +552,93 @@ export function mount(root, page, actions) {
       },
     };
   };
+  // A range filter's control (spec 0008 §5): a minimum and a maximum number input with the build's bounds; empty is open.
+  // A bound or an endpoint is a number, or the digits of an integer a number cannot hold (a string): `exact` compares both.
+  const exact = value => (typeof value === "string" ? BigInt(value) : value);
+  // Typed text as a range value: an integer a number cannot hold keeps its exact digits however it is written
+  // (`9007199254740993.0`, `9.007199254740993e15`, `.9007199254740993e16`), as the input's own number would round them;
+  // otherwise a number.
+  const numeral = text => {
+    const m = /^(-?)(\d*)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text);
+    const n = Number(text);
+    if (!m || !Number.isFinite(n) || Math.abs(n) < 2 ** 53) return n;
+    const [, sign, int, frac = "", exp = "0"] = m;
+    const digits = (int + frac).replace(/^0+/, "");
+    const point = digits.length - frac.length + Number(exp);
+    return /^0*$/.test(digits.slice(point)) ? `${sign}${digits.slice(0, point).padEnd(point, "0")}` : n;
+  };
+  const rangeControl = ({ name, min, max }, i) => {
+    const wrap = el("div", D.field);
+    wrap.setAttribute("role", "group");
+    wrap.setAttribute("aria-label", name);
+    wrap.append(el("span", "text-base-content/80", name));
+    const row = wrap.appendChild(el("div", "flex gap-2"));
+    const inputs = [["minimum", "Min", min], ["maximum", "Max", max]].map(([end, short, bound]) => {
+      const input = row.appendChild(el("input", ""));
+      input.type = "number";
+      input.step = "any";
+      if (min != null) input.min = min;
+      if (max != null) input.max = max;
+      input.placeholder = bound == null ? short : `${short} ${bound}`;
+      input.setAttribute("aria-label", `${name} ${end}`);
+      return input;
+    });
+    // Why an edit did not filter, and what to change; announced, and tied to the input that was edited. In the text
+    // colour: the themes' error colour does not reach 4.5:1 on the panel, so the input's border carries it.
+    const problem = wrap.appendChild(el("p", "text-base-content"));
+    problem.id = `range-${i}-problem`;
+    problem.setAttribute("role", "alert");
+    const settle = (input, message) => {
+      for (const other of inputs) {
+        const bad = message != null && other === input;
+        other.classList.toggle("input-error", bad);
+        for (const attribute of ["aria-invalid", "aria-describedby"]) other.removeAttribute(attribute);
+        if (!bad) continue;
+        other.setAttribute("aria-invalid", "true");
+        other.setAttribute("aria-describedby", problem.id);
+      }
+      problem.textContent = message ?? "";
+      problem.hidden = message == null;
+    };
+    settle(null, null);
+    let painted = { min: null, max: null };
+    for (const [k, input] of inputs.entries()) {
+      // An edit sets its own endpoint; the other is the one last painted. Only an empty field opens an endpoint: text that
+      // is no number, a value outside the bounds and a minimum above the maximum say so at the input, and the filter stays.
+      input.onchange = () => {
+        const text = input.value.trim();
+        let value = null;
+        let message = null;
+        if (text === "") {
+          if (input.validity.badInput) message = "Enter a number, or leave the field empty.";
+        } else {
+          value = numeral(text);
+          const [low, high] = k ? [painted.min, value] : [value, painted.max];
+          if (!Number.isFinite(Number(value))) message = "Enter a number, or leave the field empty.";
+          else if (min != null && (exact(value) < exact(min) || exact(value) > exact(max))) message = `Enter a value from ${min} to ${max}.`;
+          else if (low !== null && high !== null && exact(low) > exact(high)) message = "The minimum is above the maximum. Lower the minimum, or raise the maximum.";
+        }
+        settle(input, message);
+        if (message == null) actions.range(name, ...(k ? [painted.min, value] : [value, painted.max]));
+      };
+    }
+    return {
+      wrap,
+      paint(range) {
+        painted = range;
+        for (const [i, input] of inputs.entries()) {
+          const value = i ? range.max : range.min;
+          input.value = value ?? "";
+          input.className = `input input-sm w-full min-w-0 tabular-nums placeholder:text-base-content/80${value == null ? "" : D.on}`;
+        }
+        settle(null, null);
+      },
+    };
+  };
+  // An active range as the viewer reads it: `10 – 20`, `≥ 10`, `≤ 20`.
+  const rangeText = ({ min, max }) => (min != null && max != null ? `${min} – ${max}` : min != null ? `≥ ${min}` : `≤ ${max}`);
   let controls = null;
+  let spans = [];
   let dates = [];
   const chips = el("div", D.chips);
   const reset = el("button", D.reset, "Reset");
@@ -562,10 +648,11 @@ export function mount(root, page, actions) {
   return {
     tiles: handles,
     exploreHost,
-    filters({ dims, from, to }) {
+    filters({ dims, from, to, ranges = {} }) {
       // The controls are built once and repainted, so an open list and the focus in it outlive a change.
       if (!controls) {
         controls = page.dimensions.map((dimension, i) => dimensionControl(i, dimension));
+        spans = page.ranges.map(rangeControl);
         dates = (page.hasDate ? [["from", "From"], ["to", "To"]] : []).map(([key, label]) => {
           const input = el("input", "input input-sm w-full");
           input.type = "date";
@@ -576,12 +663,15 @@ export function mount(root, page, actions) {
         });
         chips.setAttribute("aria-label", "Active filters");
         reset.onclick = () => actions.reset();
-        bar.append(...controls.map(control => control.wrap), ...dates.map(date => date.wrap), ...(activeFilters ? [] : [chips]), reset);
+        bar.append(...controls.map(control => control.wrap), ...spans.map(span => span.wrap), ...dates.map(date => date.wrap), ...(activeFilters ? [] : [chips]), reset);
       }
       const sets = page.dimensions.map(({ name }) => (Object.hasOwn(dims, name) ? dims[name] : [])); // a missing name and an empty set are All; own entries only (a dimension may be named `constructor`)
-      const active = sets.filter(values => values.length).length;
+      // A missing name is open at both ends; own entries only, as for a dimension.
+      const bands = page.ranges.map(({ name }) => (Object.hasOwn(ranges, name) ? ranges[name] : { min: null, max: null }));
+      const active = sets.filter(values => values.length).length + bands.filter(({ min, max }) => min != null || max != null).length;
       disclosureLabel.textContent = active ? `Filters (${active})` : "Filters"; // the closed panel still says that filters apply
       for (const [i, control] of controls.entries()) control.paint(sets[i]);
+      for (const [i, span] of spans.entries()) span.paint(bands[i]);
       for (const { key, input } of dates) input.value = (key === "from" ? from : to) ?? "";
       // One chip per selected value; its × removes that value only. The keyboard's place among the chips survives a removal.
       const focused = [...chips.querySelectorAll("button")].indexOf(document.activeElement);
@@ -596,6 +686,17 @@ export function mount(root, page, actions) {
           chip.append(x);
           chips.append(chip);
         }
+      }
+      // One chip per active range; its × opens both ends.
+      for (const [i, { name }] of page.ranges.entries()) {
+        if (bands[i].min == null && bands[i].max == null) continue;
+        const chip = el("span", D.chip, `${name}: ${rangeText(bands[i])}`);
+        const x = el("button", "cursor-pointer", "×");
+        x.type = "button";
+        x.setAttribute("aria-label", `Remove ${name}: ${rangeText(bands[i])}`);
+        x.onclick = () => actions.range(name, null, null);
+        chip.append(x);
+        chips.append(chip);
       }
       // The date range is a filter too: the rail never says "None" over a narrowed period.
       const range = from ?? to ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null;

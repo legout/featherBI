@@ -86,6 +86,20 @@ const cases = [
   // Spec 0006 acceptance 6: an unknown `design` or tile `size`.
   ["an unknown design", c => (c.design = "magazine"), [], /design.*classic-bi.*market-desk.*timetable-board.*visible-grid/is],
   ["an unknown tile size", tile({ type: "kpi", sql: "SELECT 1 AS value", size: "huge" }), [], /tile "?t1"?.*size.*small.*medium.*large.*wide/is],
+  // Spec 0008 §1 and acceptance 7: every range rejection names the key.
+  ["a range named like a dimension", c => (c.ranges = { region: { col: "revenue" } }), [], /ranges.*`region`.*dimension/is],
+  ["a range named date", c => (c.ranges = { date: { col: "revenue" } }), [], /ranges.*`date`.*reserved/is],
+  ["a range named tab", c => (c.ranges = { tab: { col: "revenue" } }), [], /ranges.*`tab`.*reserved/is],
+  ["a range column missing from every source", c => (c.ranges = { amount: { col: "profit" } }), [], /ranges.*amount.*profit.*not in any source/is],
+  ["a range per-table column that is missing", c => (c.ranges = { amount: { cols: { sales: "profit" } } }), [], /ranges.*amount.*profit.*not in any source/is],
+  ["a non-numeric range column", c => (c.ranges = { amount: { col: "channel" } }), [], /ranges.*amount.*channel.*not numeric/is],
+  ["a date range column", c => (c.ranges = { amount: { col: "order_date" } }), [], /ranges.*amount.*order_date.*not numeric/is],
+  ["a range that is numeric in one table only", c => (c.ranges = { amount: { col: "revenue", cols: { targets: "region_code" } } }), [], /ranges.*amount.*region_code.*not numeric/is],
+  // A list of numbers is not a number, also when it has no value to trip over.
+  ["a range over a list column", c => ((c.sources.lists = { read: "(SELECT [1, 2] AS samples)" }), (c.ranges = { band: { col: "samples" } })), [], /ranges.*band.*samples.*INTEGER\[\].*not numeric/is],
+  ["a range over an all-null list column", c => ((c.sources.lists = { read: "(SELECT NULL::INTEGER[] AS samples)" }), (c.ranges = { band: { col: "samples" } })), [], /ranges.*band.*samples.*INTEGER\[\].*not numeric/is],
+  ["a range without a column", c => (c.ranges = { amount: {} }), [], /ranges\.amount/is],
+  ["a range with an unknown key", c => (c.ranges = { amount: { col: "revenue", min: 0 } }), [], /ranges\.amount.*unknown key.*min/is],
   ["--offline with --split", () => {}, ["--offline", "--split"], /--offline.*--split|--split.*--offline/is],
   ["--offline with engine duckdb-wasm", c => (c.engine = "duckdb-wasm"), ["--offline"], /--offline.*duckdb-wasm/is],
   ...["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"].map(k => [
@@ -123,6 +137,9 @@ test("a valid config with filters, an alias and a join builds", () => {
     const config = base();
     config.locale = "de-DE";
     config.design = "visible-grid";
+    // Spec 0008 §1: a range over a DECIMAL and an integer column, one tile excluding it.
+    config.ranges = { amount: { col: "revenue", cols: { targets: "target" } } };
+    config.tiles[0].exclude = ["amount"];
     config.tiles[0].size = "wide";
     config.tiles[0].format = { style: "currency", currency: "EUR", decimals: 6, unit: "net" };
     config.tiles.push(
@@ -142,6 +159,30 @@ test("a valid config with filters, an alias and a join builds", () => {
     const r = spawnSync("node", [cli, "build", "dashboard.yaml"], { cwd: tmp, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.existsSync(path.join(tmp, "dist", "v.html")), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("a range over DECIMAL and BIGINT tables builds with overall bounds", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "validate-test-"));
+  try {
+    const config = {
+      title: "Mixed", name: "mixed",
+      sources: {
+        actuals: { read: "(SELECT 1.25::DECIMAL(38,20) AS amount)" },
+        limits: { read: "(SELECT 9223372036854775807::BIGINT AS amount)" },
+      },
+      ranges: { amount: { col: "amount" } },
+      tiles: [
+        { type: "kpi", title: "Actuals", sql: "SELECT COUNT(*) AS value FROM actuals WHERE {{filters:actuals}}" },
+        { type: "kpi", title: "Limits", sql: "SELECT COUNT(*) AS value FROM limits WHERE {{filters:limits}}" },
+      ],
+    };
+    fs.writeFileSync(path.join(tmp, "mixed.yaml"), JSON.stringify(config));
+    const r = spawnSync("node", [cli, "build", "mixed.yaml"], { cwd: tmp, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.existsSync(path.join(tmp, "dist", "mixed.html")), true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

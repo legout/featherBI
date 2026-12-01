@@ -20,3 +20,25 @@ Row `i` (0 … 269): `station` by i mod 3 (Coast, Valley, Peak); `d = i div 3` (
 | Precipitation, sum of station totals mm | `210` | wet days d = 5, 11, … 89 are 15 per station; 15 · (4 + 2 + 8) |
 
 Bar check: precipitation by station is Coast 60, Valley 30, Peak 120 (mean station total 70).
+
+## Temperature band (range filter `temperature`, worked on paper from the rule)
+
+`temp_c` is the station's base plus m = d mod 10, and every m occurs 9 times per station (d = 0 … 89). The range filter is
+inclusive at both ends. Per station, the m that fall in the band, and the readings they make:
+
+| Band | Coast (10 + m) | Valley (14 + m) | Peak (2 + m) | Observations |
+|---|---|---|---|---|
+| 10 – 20 °C | m 0 … 9: 90 | m 0 … 6: 63 | m 8, 9: 18 | 171 |
+| ≥ 10 °C (minimum only) | 90 | 90 | 18 | 198 |
+| ≤ 20 °C (maximum only) | 90 | 63 | 90 | 243 |
+
+With the band 10 – 20 °C the KPIs show:
+
+- Observations 171.
+- Average °C 15: per cycle of ten days the temperatures in the band add up to 145 (Coast, 10 + … + 19), 119 (Valley,
+  14 + … + 20) and 21 (Peak, 10 + 11); 9 · (145 + 119 + 21) = 2565, and 2565 / 171 = 15.
+- Maximum °C 20 (Valley, m = 6) and Minimum °C 10 (Coast, m = 0; Peak, m = 8).
+- Precipitation 102 mm: the wet days d = 5, 11, … 89 have m = 5, 1, 7, 3, 9, three times over. Coast is wet on all 15
+  (15 · 4 = 60), Valley on those with m ≤ 6 (m = 5, 1, 3: 9 days · 2 = 18), Peak on those with m ≥ 8 (m = 9: 3 days · 8 = 24).
+
+February 2025 alone (28 days, 3 stations) has 84 observations.

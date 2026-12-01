@@ -1,0 +1,352 @@
+// Spec 0008 §5, §6 and acceptance 8 and 10 (range filters): the weather example built with the real CLI and opened over
+// file://. Expected figures are worked on paper in examples/weather/README.md ("Temperature band"): 10–20 °C has 171
+// observations (average 15, maximum 20, minimum 10, precipitation 102), ≥ 10 °C has 198, ≤ 20 °C has 243, all 270.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { expect, test } from "@playwright/test";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const cli = `${root}skill/featherbi/scripts/featherbi.mjs`;
+const DESIGNS = ["classic-bi", "market-desk", "timetable-board", "visible-grid"];
+
+let tmp;
+test.beforeAll(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ranges-"));
+  execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/weather/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
+  const yaml = fs.readFileSync(`${root}examples/weather/dashboard.yaml`, "utf8");
+  for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${yaml}`);
+  fs.writeFileSync(path.join(tmp, "precision.yaml"), `title: Precision
+name: precision
+sources:
+  t:
+    read: "(VALUES (1::BIGINT, 5), (9007199254740992::BIGINT, 10), (9007199254740993::BIGINT, 20), (NULL::BIGINT, 1000)) v(tick, amount)"
+ranges:
+  tick: {col: tick}
+explore: false
+tiles:
+  - { type: kpi, title: Amount, sql: "SELECT COALESCE(SUM(amount), 0) AS value FROM t WHERE {{filters:t}}" }
+`);
+  fs.writeFileSync(path.join(tmp, "mixed.yaml"), `title: Mixed
+name: mixed
+sources:
+  actuals: { read: "(SELECT 1.25::DECIMAL(38,20) AS amount)" }
+  limits: { read: "(SELECT 9223372036854775807::BIGINT AS amount)" }
+ranges:
+  amount: {col: amount}
+explore: false
+tiles:
+  - { type: kpi, title: Actuals, sql: "SELECT COUNT(*) AS value FROM actuals WHERE {{filters:actuals}}" }
+  - { type: kpi, title: Limits, sql: "SELECT COUNT(*) AS value FROM limits WHERE {{filters:limits}}" }
+`);
+  // A DOUBLE that holds an integer exactly though DuckDB prints it rounded (1.0000000000000001e+18).
+  fs.writeFileSync(path.join(tmp, "float.yaml"), `title: Float
+name: float
+sources:
+  t: { read: "(SELECT 1000000000000000128::DOUBLE AS tick)" }
+ranges:
+  tick: {col: tick}
+explore: false
+tiles:
+  - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}" }
+`);
+  // Two counters a double cannot tell apart; step also exercises a range named like an object member.
+  fs.writeFileSync(path.join(tmp, "counters.yaml"), `title: Counters
+name: counters
+sources:
+  t:
+    read: "(VALUES (9007199254740992::BIGINT, 1, 10), (9007199254740993::BIGINT, 2, 20)) v(tick, step, amount)"
+ranges:
+  tick: {col: tick}
+  __proto__: {col: step}
+explore: false
+tiles:
+  - { type: kpi, title: Amount, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}" }
+`);
+});
+test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+// Built once per worker. -> the page's URL
+function built(config, ...args) {
+  const out = path.join(tmp, `${config}${args.length ? "-shell" : ""}.html`);
+  if (!fs.existsSync(out)) execFileSync("node", [cli, "build", `${config}.yaml`, "--out", out, ...args], { cwd: tmp, stdio: "pipe" });
+  return pathToFileURL(out).href;
+}
+function watch(page) {
+  const errors = [];
+  page.on("console", m => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", e => errors.push(String(e)));
+  return errors;
+}
+const tile = (page, title) => page.getByRole("group", { name: title, exact: true });
+const shows = (page, title, text) => expect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
+const chips = page => page.getByLabel("Active filters").locator(":scope > *");
+const hash = page => new URL(page.url()).hash;
+const least = page => page.getByRole("spinbutton", { name: "temperature minimum" });
+const most = page => page.getByRole("spinbutton", { name: "temperature maximum" });
+// Types into a number input and leaves it, as a viewer does; an empty text empties it.
+async function enter(input, text) {
+  await input.fill(text);
+  await input.blur();
+}
+
+for (const design of DESIGNS) {
+  test(`inputs and chip (${design}): the 10–20 °C band, cleared by its chip and by Reset`, async ({ page }) => {
+    const errors = watch(page);
+    await page.goto(built(design));
+    await shows(page, "Observations", "270");
+    // The inputs carry the build's bounds: Peak 2 + 0 and Valley 14 + 9.
+    await expect(least(page)).toHaveAttribute("min", "2");
+    await expect(most(page)).toHaveAttribute("max", "23");
+    await expect(least(page)).toHaveValue("");
+    await enter(least(page), "10");
+    await enter(most(page), "20");
+    await shows(page, "Observations", "171");
+    await shows(page, "Average °C", "15");
+    await shows(page, "Maximum °C", "20");
+    await shows(page, "Minimum °C", "10");
+    await shows(page, "Precipitation, sum of station totals mm", "102");
+    await expect(chips(page)).toHaveText(["temperature: 10 – 20×"]);
+    expect(hash(page)).toBe("#temperature=10..20");
+    await page.getByRole("button", { name: "Remove temperature: 10 – 20" }).click();
+    await shows(page, "Observations", "270");
+    await expect(chips(page)).toHaveCount(0);
+    await expect(least(page)).toHaveValue("");
+    await expect(most(page)).toHaveValue("");
+    expect(hash(page)).toBe("");
+    await enter(most(page), "20");
+    await shows(page, "Observations", "243");
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await shows(page, "Observations", "270");
+    await expect(most(page)).toHaveValue("");
+    expect(hash(page)).toBe("");
+    expect(errors).toEqual([]);
+  });
+}
+
+test("open endpoints: a minimum alone and a maximum alone filter inclusively, survive reopening and reach Explore; both empty clears", async ({ page, context }) => {
+  const errors = watch(page);
+  const url = built("classic-bi");
+  await page.goto(url);
+  await shows(page, "Observations", "270");
+  await enter(least(page), "10");
+  await shows(page, "Observations", "198");
+  await shows(page, "Minimum °C", "10"); // inclusive: a reading of exactly 10 stays
+  await expect(chips(page)).toHaveText(["temperature: ≥ 10×"]);
+  expect(hash(page)).toBe("#temperature=10..");
+  // The copied link in a new tab.
+  const reopened = await context.newPage();
+  const reopenedErrors = watch(reopened);
+  await reopened.goto(page.url());
+  await shows(reopened, "Observations", "198");
+  await expect(least(reopened)).toHaveValue("10");
+  await expect(most(reopened)).toHaveValue("");
+  await expect(chips(reopened)).toHaveText(["temperature: ≥ 10×"]);
+  await reopened.getByRole("button", { name: "Explore" }).click();
+  const viewer = reopened.locator("perspective-viewer");
+  await expect(viewer).toBeVisible();
+  await expect.poll(() => viewer.evaluate(async el => (await el.getView()).num_rows())).toBe(198);
+  expect(reopenedErrors).toEqual([]);
+  await reopened.close();
+
+  await enter(least(page), "");
+  await shows(page, "Observations", "270"); // both empty: no filter
+  await expect(chips(page)).toHaveCount(0);
+  expect(hash(page)).toBe("");
+  await enter(most(page), "20");
+  await shows(page, "Observations", "243");
+  await shows(page, "Maximum °C", "20");
+  await expect(chips(page)).toHaveText(["temperature: ≤ 20×"]);
+  expect(hash(page)).toBe("#temperature=..20");
+  await page.goto(`${url}#temperature=..20`);
+  await page.reload();
+  await shows(page, "Observations", "243");
+  await expect(least(page)).toHaveValue("");
+  await expect(most(page)).toHaveValue("20");
+  // A minimum above the maximum is not a range: the input says so and nothing changes.
+  await enter(least(page), "21");
+  await expect(least(page)).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("alert")).toHaveText("The minimum is above the maximum. Lower the minimum, or raise the maximum.");
+  await shows(page, "Observations", "243");
+  expect(hash(page)).toBe("#temperature=..20");
+  await enter(least(page), "10");
+  await expect(least(page)).not.toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await shows(page, "Observations", "171");
+  expect(hash(page)).toBe("#temperature=10..20");
+  expect(errors).toEqual([]);
+});
+
+// Acceptance 8. February 2025 is 28 days at 3 stations: 84 observations.
+test("untrusted link: reversed and non-numeric range parts are dropped, the date part applies", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(`${built("classic-bi")}#temperature=20..10&temperature=x..5&date=2025-02-01..2025-02-28`);
+  await shows(page, "Observations", "84");
+  await expect(least(page)).toHaveValue("");
+  await expect(most(page)).toHaveValue("");
+  await expect(chips(page)).toHaveCount(0);
+  await expect(page.getByLabel("From")).toHaveValue("2025-02-01");
+  expect(errors).toEqual([]);
+});
+
+// Spec 0008 revision 3, acceptance 11.
+test("exact large integers: bounds, link, inputs, chip and hash keep every digit and select the right row", async ({ page }) => {
+  const errors = watch(page);
+  const [low, high] = ["9007199254740992", "9007199254740993"];
+  const tickMin = page.getByRole("spinbutton", { name: "tick minimum" });
+  const tickMax = page.getByRole("spinbutton", { name: "tick maximum" });
+  const url = built("counters");
+  await page.goto(`${url}#tick=${high}..${high}`);
+  await shows(page, "Amount", "20"); // the upper counter's row only
+  await expect(tickMin).toHaveAttribute("min", low);
+  await expect(tickMax).toHaveAttribute("max", high);
+  await expect(tickMin).toHaveValue(high);
+  await expect(tickMax).toHaveValue(high);
+  await expect(chips(page)).toHaveText([`tick: ${high} – ${high}×`]);
+  expect(hash(page)).toBe(`#tick=${high}..${high}`);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await shows(page, "Amount", "30");
+  await enter(tickMax, low);
+  await shows(page, "Amount", "10"); // the lower counter's row only
+  await expect(chips(page)).toHaveText([`tick: ≤ ${low}×`]);
+  expect(hash(page)).toBe(`#tick=..${low}`);
+  // One above the maximum, though the same double: not a range.
+  await enter(tickMin, high);
+  await expect(page.getByRole("alert")).toHaveText("The minimum is above the maximum. Lower the minimum, or raise the maximum.");
+  await shows(page, "Amount", "10");
+  expect(hash(page)).toBe(`#tick=..${low}`);
+  // A range named like a member of every object has its bounds and filters.
+  await page.goto(`${url}#__proto__=2..`);
+  await page.reload();
+  await shows(page, "Amount", "20");
+  await expect(page.getByRole("spinbutton", { name: "__proto__ minimum" })).toHaveValue("2");
+  await expect(page.getByRole("spinbutton", { name: "__proto__ minimum" })).toHaveAttribute("min", "1");
+  await expect(chips(page)).toHaveText(["__proto__: ≥ 2×"]);
+  expect(hash(page)).toBe("#__proto__=2..");
+  // Another shell passes the same exact digits through the action.
+  const shell = path.join(tmp, "plain-shell.js");
+  fs.copyFileSync(`${root}tests/fixtures/plain-shell.js`, shell);
+  await page.goto(built("counters", "--shell", shell));
+  await shows(page, "Amount", "30");
+  await enter(tickMin, high);
+  await shows(page, "Amount", "20");
+  expect(hash(page)).toBe(`#tick=${high}..`);
+  expect(errors).toEqual([]);
+});
+
+const precisionExpect = expect.configure({ timeout: 8000 });
+const precisionShows = (page, title, text) => precisionExpect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
+
+test("mixed endpoints select BIGINT rows without rounding", async ({ page }) => {
+  const url = built("precision");
+  await page.goto(`${url}#tick=1..9007199254740992`);
+  await precisionShows(page, "Amount", "15"); // 5 + 10, not the next BIGINT
+  await page.goto(`${url}#tick=1.5..9007199254740992`);
+  await precisionShows(page, "Amount", "10"); // integer column: 1 is below 1.5
+});
+
+test("integer decimal and exponent spellings retain exact digits in links and inputs", async ({ page }) => {
+  const url = built("precision");
+  const input = page.getByRole("spinbutton", { name: "tick minimum" });
+  const high = "9007199254740993";
+  for (const spelling of ["9007199254740993.0", "9.007199254740993e15"]) {
+    await page.goto(`${url}#tick=${spelling}..`);
+    await precisionShows(page, "Amount", "20");
+    await expect(input).toHaveValue(high);
+    await expect(chips(page)).toHaveText([`tick: ≥ ${high}×`]);
+    expect(hash(page)).toBe(`#tick=${high}..`);
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await enter(input, spelling);
+    await precisionShows(page, "Amount", "20");
+    await expect(input).toHaveValue(high);
+    expect(hash(page)).toBe(`#tick=${high}..`);
+  }
+  // A number input also takes a leading decimal point; that text, not the input's rounded number, is the value.
+  await page.goto(url);
+  await enter(input, ".9007199254740993e16");
+  await precisionShows(page, "Amount", "20");
+  expect(hash(page)).toBe(`#tick=${high}..`);
+});
+
+test("a DOUBLE range's own maximum keeps its row", async ({ page }) => {
+  await page.goto(built("float"));
+  const max = page.getByRole("spinbutton", { name: "tick maximum" });
+  await expect(max).toHaveAttribute("max", "1000000000000000128"); // the stored double exactly: 10^18 + 2^7
+  await enter(max, "1000000000000000128");
+  await precisionShows(page, "Rows", "1");
+  expect(hash(page)).toBe("#tick=..1000000000000000128");
+});
+
+test("out-of-domain endpoints remain active and exclude NULL", async ({ page }) => {
+  const url = built("precision");
+  const k = "170141183460469231731687303715884105728";
+  for (const [part, result, chip] of [[`${k}..`, "0", `≥ ${k}`], [`..${k}`, "35", `≤ ${k}`], [`-${k}..`, "35", `≥ -${k}`], [`..-${k}`, "0", `≤ -${k}`]]) {
+    await page.goto(`${url}#tick=${part}`);
+    await precisionExpect(chips(page)).toHaveText([`tick: ${chip}×`]);
+    await precisionShows(page, "Amount", result);
+    expect(hash(page)).toBe(`#tick=${part}`);
+  }
+});
+
+test("mixed fixed-point table types share overall range bounds", async ({ page }) => {
+  const url = built("mixed");
+  const high = "9223372036854775807";
+  await page.goto(`${url}#amount=1.25..${high}`);
+  await shows(page, "Actuals", "1");
+  await shows(page, "Limits", "1");
+  await expect(page.getByRole("spinbutton", { name: "amount minimum" })).toHaveAttribute("min", "1.25");
+  await expect(page.getByRole("spinbutton", { name: "amount maximum" })).toHaveAttribute("max", high);
+  await page.goto(`${url}#amount=${high}..`);
+  await shows(page, "Actuals", "0");
+  await shows(page, "Limits", "1");
+});
+
+// Spec 0008 revision 3, acceptance 12: only an empty field opens an endpoint.
+test("an invalid edit keeps the selection: text that is no number, and a value outside the bounds", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(`${built("classic-bi")}#temperature=10..20`);
+  await shows(page, "Observations", "171");
+  const kept = async message => {
+    await expect(least(page)).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByRole("alert")).toHaveText(message);
+    await shows(page, "Observations", "171");
+    await expect(chips(page)).toHaveText(["temperature: 10 – 20×"]);
+    expect(hash(page)).toBe("#temperature=10..20");
+  };
+  await least(page).focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("-"); // typed, as `fill` refuses text that is no number
+  await least(page).blur();
+  await kept("Enter a number, or leave the field empty.");
+  await enter(least(page), "-50"); // below the snapshot's smallest value, 2
+  await kept("Enter a value from 2 to 23.");
+  await enter(least(page), "12");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await shows(page, "Observations", "135"); // 171 less Coast's and Peak's readings of 10 and 11: 171 − 4 · 9
+  await enter(least(page), "");
+  await shows(page, "Observations", "243"); // an empty field does open the endpoint
+  await expect(chips(page)).toHaveText(["temperature: ≤ 20×"]);
+  expect(errors).toEqual([]);
+});
+
+// Shell contract v2 (spec 0008 §6): another shell gets `page.ranges` and `filters({ranges})` and calls `range()`.
+test("shell v2: the plain shell paints the bounds and the state and sets a range through the action", async ({ page }) => {
+  const errors = watch(page);
+  const shell = path.join(tmp, "plain-shell.js");
+  fs.copyFileSync(`${root}tests/fixtures/plain-shell.js`, shell);
+  await page.goto(`${built("classic-bi", "--shell", shell)}#temperature=10..`);
+  await expect(page.getByText("Plain shell", { exact: true })).toBeVisible();
+  await shows(page, "Observations", "198");
+  await expect(least(page)).toHaveValue("10");
+  await expect(least(page)).toHaveAttribute("min", "2");
+  await expect(most(page)).toHaveAttribute("max", "23");
+  await enter(most(page), "20");
+  await shows(page, "Observations", "171");
+  expect(hash(page)).toBe("#temperature=10..20");
+  await page.getByRole("button", { name: "Remove temperature: 10 – 20" }).click();
+  await shows(page, "Observations", "270");
+  expect(hash(page)).toBe("");
+  expect(errors).toEqual([]);
+});

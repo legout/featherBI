@@ -28,6 +28,18 @@ export function mount(root, page, actions) {
     select.onchange = () => actions.dim(dimension.name, dimension.options.filter((_, i) => select.options[i].selected));
     selects.set(dimension.name, { select, options: dimension.options });
   }
+  const bands = new Map();
+  for (const range of page.ranges) {
+    const inputs = ['minimum', 'maximum'].map(end => {
+      const input = el('input', bar); input.type = 'number'; input.step = 'any'; input.setAttribute('aria-label', `${range.name} ${end}`);
+      if (range.min != null) input.min = range.min;
+      if (range.max != null) input.max = range.max;
+      // An integer a number cannot hold is passed as its digits.
+      input.onchange = () => actions.range(range.name, ...inputs.map(i => (i.value === '' ? null : /^-?\d+$/.test(i.value) && !Number.isSafeInteger(Number(i.value)) ? i.value : Number(i.value))));
+      return input;
+    });
+    bands.set(range.name, inputs);
+  }
   const dates = {};
   if (page.hasDate) for (const name of ['from', 'to']) {
     const label = el('label', bar, name === 'from' ? 'From' : 'To');
@@ -86,8 +98,15 @@ export function mount(root, page, actions) {
   const remote = el('div', main), alerts = el('div', main);
   return {
     tiles, exploreHost,
-    filters({ dims, from, to }) {
+    filters({ dims, from, to, ranges = {} }) {
       chips.replaceChildren();
+      for (const [name, inputs] of bands) {
+        const { min, max } = Object.hasOwn(ranges, name) ? ranges[name] : { min: null, max: null };
+        inputs[0].value = min ?? ''; inputs[1].value = max ?? '';
+        if (min == null && max == null) continue;
+        const text = `${name}: ${min != null && max != null ? `${min} – ${max}` : min != null ? `≥ ${min}` : `≤ ${max}`}`;
+        const remove = el('button', chips, `${text} ×`); remove.setAttribute('aria-label', `Remove ${text}`); remove.onclick = () => actions.range(name, null, null);
+      }
       for (const [name, { select, options }] of selects) {
         const chosen = Object.hasOwn(dims, name) ? dims[name] : [];
         options.forEach((value, i) => {

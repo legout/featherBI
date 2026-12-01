@@ -71,11 +71,17 @@ for (const offline of [false, true]) {
       await revenue('$300.00');
       await explore(2);
       await page.getByRole('button', { name: 'Close', exact: true }).click();
+      // Spec 0008 §5, §6: dates other than `page.defaultDates` have a chip; its × restores them and leaves the region (EU is 850.00).
+      const chips = page.getByLabel('Active filters').getByRole('button');
+      await expect(chips).toHaveText(['region: EU ×', 'date: 2025-02-01 – 2025-02-28 ×']);
+      await page.getByRole('button', { name: 'Remove date: 2025-02-01 – 2025-02-28' }).click();
+      await revenue('$850.00');
+      await expect(chips).toHaveText(['region: EU ×']);
+      expect(new URL(page.url()).hash).toBe('#region=EU');
       await page.getByRole('button', { name: 'Reset', exact: true }).click();
       await revenue('$2,260.50');
       // Spec 0007 acceptance 9: examples 1 and 2 through this shell's own controls (a multiple select, one chip per value).
       const region = page.getByRole('listbox', { name: 'region' });
-      const chips = page.getByLabel('Active filters').getByRole('button');
       await region.selectOption([{ index: 0 }, { index: 1 }]); // EU and US
       await revenue('$2,260.50');
       await expect(region).toHaveValues(['1', '2']); // the plain shell's option indexes

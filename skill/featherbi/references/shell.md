@@ -154,7 +154,7 @@ Version 2 is a **breaking change** (spec 0007 §7): a dimension holds a set of v
 | `actions.dim(name, null)` clears the dimension | `actions.dim(name, [])` |
 | one chip per active dimension, × clears it | one chip per selected value, × calls `actions.toggle(name, value)` |
 | (none) | `actions.toggle(name, value)` adds or removes one value |
-| (none) | `page.defaultDates`: the default date range, for the date chip's × |
+| (none) | `page.defaultDates`: the default date range, for the date chip's × (added to v2 before its release) |
 | (none) | `page.ranges`, `ranges` in `view.filters`, `actions.range(name, min, max)`: numeric range filters (spec 0008 §6) |
 
 Everything else is as in v1, including `page.design` and the tile `size` that spec 0006 added to it.

@@ -115,6 +115,13 @@ export function mount(root, page, actions) {
           const remove = el('button', chips, `${name}: ${String(value)} ×`); remove.setAttribute('aria-label', `Remove ${name}: ${String(value)}`); remove.onclick = () => actions.toggle(name, value);
         });
       }
+      // Dates other than the default: one chip, whose × restores the default range and nothing else.
+      const usual = page.defaultDates;
+      if (usual && (from !== usual.from || to !== usual.to)) {
+        const text = `date: ${from ?? '…'} – ${to ?? '…'}`;
+        const remove = el('button', chips, `${text} ×`); remove.setAttribute('aria-label', `Remove ${text}`);
+        remove.onclick = () => { actions.date('from', usual.from); actions.date('to', usual.to); };
+      }
       if (dates.from) dates.from.value = from || '';
       if (dates.to) dates.to.value = to || '';
     },

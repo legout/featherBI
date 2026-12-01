@@ -224,6 +224,10 @@ test("rapid distinct point clicks keep both selections and double-click resets o
   const first = await chartPoint(page, title, ["2025-02-05", 120]);
   const second = await chartPoint(page, title, ["2025-02-15", 180]);
   expect(Math.abs(second.x - first.x)).toBeGreaterThan(30);
+  // Hover reveals the auto-hidden point symbol before the timed clicks.
+  await page.mouse.move(first.x, first.y);
+  await expect(tile(page, title).getByText("2025-02-05", { exact: true })).toBeVisible();
+  await expect(tile(page, title).getByText("$120.00", { exact: true })).toBeVisible();
   const started = Date.now();
   await page.mouse.click(first.x, first.y);
   await page.keyboard.down("Control");

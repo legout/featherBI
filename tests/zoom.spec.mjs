@@ -6,7 +6,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const cli = `${root}skill/featherbi/scripts/featherbi.mjs`;
@@ -91,6 +90,16 @@ const zoomWindow = (page, title, index = 0) => tile(page, title).getByRole("img"
   const { start, end } = chart.getOption().dataZoom[index];
   return { start, end };
 }, index);
+const zoomCategories = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const chart = (await import(charts.url)).getInstanceByDom(node);
+  const option = chart.getOption();
+  const { startValue, endValue } = option.dataZoom[0];
+  const data = option.xAxis[0].data;
+  const start = typeof startValue === "number" ? startValue : data.indexOf(startValue);
+  const end = typeof endValue === "number" ? endValue : data.indexOf(endValue);
+  return data.slice(start, end + 1);
+});
 
 test("toolbar: named keyboard controls switch the drag tool, and zoom false removes zoom controls", async ({ page }) => {
   const errors = await open(page, "plain");
@@ -272,21 +281,19 @@ test.describe("touch zoom", () => {
   });
 });
 
-test("an overlapping data refresh preserves the window, and page Reset restores the full view", async ({ page }) => {
+test("an overlapping data refresh preserves domain endpoint identities, and page Reset restores the full view", async ({ page }) => {
   const errors = await open(page, "hand");
-  const title = "Daily revenue";
+  const title = "Revenue by sales day";
   await shows(page, "Revenue", "$2,260.50");
   await zoomBox(page, title).click();
-  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 300]);
-  await expect.poll(async () => {
-    const { start, end } = await zoomWindow(page, title);
-    return end - start;
-  }).toBeLessThan(100);
-  const zoomed = await zoomWindow(page, title);
+  await boxZoom(page, title, ["2025-02-05", 0], ["2025-03-05", 380]);
+  const categories = ["2025-02-05", "2025-02-15", "2025-02-25", "2025-03-05"];
+  await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
 
-  await setFilter(page, "region", "EU");
-  await shows(page, "Revenue", "$850.00"); // hand README: EU total; February remains in the data
-  await expect.poll(() => zoomWindow(page, title)).toEqual(zoomed);
+  // From Feb 5 the domain loses January, but all four inspected categories (Feb 5, Feb 15, Feb 25, Mar 5) remain.
+  await page.getByLabel("From", { exact: true }).fill("2025-02-05");
+  await shows(page, "Revenue", "$1,560.50"); // hand README: total 2,260.50 less January's 700.00
+  await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await shows(page, "Revenue", "$2,260.50");
   await expect.poll(() => zoomWindow(page, title)).toEqual({ start: 0, end: 100 });

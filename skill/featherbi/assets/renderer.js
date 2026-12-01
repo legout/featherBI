@@ -705,10 +705,24 @@ function mountChart(tile, handle) {
       if (!chart) start();
       handle.update({ empty: rows.length ? null : NO_DATA });
       if (rows.length) {
-        // notMerge replaces the data, but an overlapping local view survives with its value/percentage window.
-        const kept = zoomable(tile) ? chart.getOption()?.dataZoom?.map(({ start, end, startValue, endValue }) => ({ start, end, startValue, endValue })) : null;
+        // notMerge replaces the data, but an overlapping local view survives with its domain endpoint identities.
+        const previous = zoomable(tile) ? chart.getOption() : null;
+        const kept = previous?.dataZoom?.map(({ start, end, startValue, endValue }) => ({ start, end, startValue, endValue }));
         const option = chartOption(tile, preset, rows);
-        if (kept?.some(zoom => zoom.start !== 0 || zoom.end !== 100)) option.dataZoom = option.dataZoom.map((zoom, i) => ({ ...zoom, ...kept[i] }));
+        if (kept?.some(zoom => zoom.start !== 0 || zoom.end !== 100)) option.dataZoom = option.dataZoom.map((zoom, i) => {
+          const before = kept[i];
+          if (i < 2 && previous.xAxis?.[0]?.type === "category") {
+            const oldData = previous.xAxis[0].data;
+            const newData = option.xAxis.data;
+            const identity = value => oldData[typeof value === "number" ? value : oldData.indexOf(value)];
+            const startValue = newData.indexOf(identity(before.startValue));
+            const endValue = newData.indexOf(identity(before.endValue));
+            // Numeric category labels are values to preserve, but ordinals to pass back to ECharts.
+            if (startValue >= 0 && endValue >= 0) return { ...zoom, startValue, endValue };
+            return { ...zoom, ...before }; // an endpoint left the domain: retain the previous overlapping-window behavior
+          }
+          return { ...zoom, startValue: before.startValue, endValue: before.endValue };
+        });
         chart.setOption(option, true);
       } else chart.clear();
     } finally {

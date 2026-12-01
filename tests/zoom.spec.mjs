@@ -20,6 +20,9 @@ test.beforeAll(() => {
   const plain = brush.replace(/^    brush:.*\n/gm, "");
   if (plain.includes("brush:")) throw new Error("the hand brush fixture no longer has the brush keys this test removes");
   fs.writeFileSync(path.join(tmp, "plain.yaml"), plain);
+  const click = plain.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    click: day\n    exclude: [day, date]\n");
+  if (!click.includes("click: day")) throw new Error("the hand fixture no longer has the line this test configures");
+  fs.writeFileSync(path.join(tmp, "click.yaml"), click);
   const off = brush.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    zoom: false\n");
   if (!off.includes("zoom: false")) throw new Error("the hand brush fixture no longer has the line this test configures");
   fs.writeFileSync(path.join(tmp, "off.yaml"), off);
@@ -48,8 +51,9 @@ const resetZoom = (page, title) => tile(page, title).getByRole("button", { name:
 async function chartPoint(page, title, point) {
   const chart = tile(page, title);
   await expect(chart).not.toHaveAttribute("aria-busy", "true");
-  await chart.scrollIntoViewIfNeeded();
-  return chart.getByRole("img").evaluate(async (node, point) => {
+  const image = chart.getByRole("img");
+  await image.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+  return image.evaluate(async (node, point) => {
     const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
     const echarts = await import(charts.url);
     const box = node.getBoundingClientRect();
@@ -155,6 +159,45 @@ test("box zoom narrows both axes without changing KPIs or the hash; Reset zoom a
   await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
   await shows(page, "Revenue", "$2,260.50");
   expect(page.url()).toBe(url);
+  expect(errors).toEqual([]);
+});
+
+test("double-click reset preserves active filters, while genuine single clicks retain their behavior", async ({ page }) => {
+  const errors = await open(page, "hand");
+  const title = "Daily revenue";
+  const active = "#date=2025-02-01..2025-02-28&region=EU";
+  await page.goto("about:blank");
+  await page.goto(built("hand") + active);
+  await shows(page, "Revenue", "$300.00"); // hand README: EU's February revenue, 120 + 180
+  const selected = new URL(page.url()).hash;
+  const allLabels = await xLabels(page, title);
+  await zoomBox(page, title).click();
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 100]);
+  const empty = await chartPoint(page, title, ["2025-02-02", 80]);
+  await page.mouse.dblclick(empty.x, empty.y);
+  await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
+  await shows(page, "Revenue", "$300.00");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+  await expect(page.getByRole("button", { name: "Remove region: EU" })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(selected);
+
+  // On a click-enabled chart, even a double-click on a data point is only a local zoom reset.
+  await page.goto(built("click") + active);
+  await shows(page, "Revenue", "$300.00");
+  await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-28", 200]);
+  let point = await chartPoint(page, title, ["2025-02-15", 180]);
+  await page.mouse.dblclick(point.x, point.y);
+  await shows(page, "Revenue", "$300.00");
+  expect(new URL(page.url()).hash).toBe(selected);
+  // A subsequent genuine single click still selects Feb 15: EU's 180 order; the date and region remain.
+  point = await chartPoint(page, title, ["2025-02-15", 180]);
+  await page.mouse.click(point.x, point.y);
+  await shows(page, "Revenue", "$180.00");
+  const params = new URL(page.url()).hash.slice(1);
+  expect(new URLSearchParams(params).get("day")).toBe("2025-02-15");
+  expect(new URLSearchParams(params).get("date")).toBe("2025-02-01..2025-02-28");
+  expect(new URLSearchParams(params).get("region")).toBe("EU");
   expect(errors).toEqual([]);
 });
 

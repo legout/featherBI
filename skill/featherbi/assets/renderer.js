@@ -534,7 +534,15 @@ function mountTools(tile, host, getChart) {
   };
   if (select) select.onclick = () => choose("select");
   if (box) box.onclick = () => choose("box");
+  let clickTimer;
+  const deferClick = callback => {
+    if (!zoom) return callback();
+    clearTimeout(clickTimer);
+    // A single click acts after the usual double-click window; a zoom reset cancels the pending filter action.
+    clickTimer = setTimeout(callback, 500);
+  };
   const resetZoom = () => {
+    clearTimeout(clickTimer);
     const chart = getChart();
     if (!chart) return;
     for (const [dataZoomIndex] of (chart.getOption()?.dataZoom ?? []).entries()) chart.dispatchAction({ type: "dataZoom", dataZoomIndex, start: 0, end: 100 });
@@ -653,10 +661,11 @@ function mountTools(tile, host, getChart) {
   return {
     plot,
     resetZoom,
+    deferClick,
     // ZRender can synthesize a click from touchend without a DOM click.
     onClick(event) {
       if (!targets.length || dragged || stop || event.target || !targets.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
-      clearSelection();
+      deferClick(clearSelection);
     },
   };
 }
@@ -681,7 +690,9 @@ function mountChart(tile, handle) {
       const values = dims.map((dim, i) => asOption(dim, p.data?.[preset.click[i]]));
       if (!dims.length || values.some(v => v == null)) return;
       const mouse = p.event?.event;
-      pick(dims, values, Boolean(mouse?.ctrlKey || mouse?.metaKey));
+      const apply = () => pick(dims, values, Boolean(mouse?.ctrlKey || mouse?.metaKey));
+      if (zoomable(tile)) tools.deferClick(apply);
+      else apply();
     });
     if (tools) chart.getZr().on("click", tools.onClick);
     if (zoomable(tile)) chart.getZr().on("dblclick", tools.resetZoom);

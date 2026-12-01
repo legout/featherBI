@@ -36,6 +36,17 @@ tiles:
   - { type: kpi, title: Reading, sql: "SELECT SUM(reading) AS value FROM t WHERE {{filters:t}}" }
   - { type: echarts, preset: line, title: Upper counter, brush: counter, sql: "SELECT counter AS x, reading AS y FROM t WHERE {{filters:t}} AND counter > 9007199254740992" }
 `);
+  fs.writeFileSync(path.join(tmp, "float-brush.yaml"), `title: Float brush
+name: float-brush
+sources:
+  t: { read: "(SELECT 1000000000000000128::DOUBLE AS tick)" }
+ranges:
+  tick: {col: tick}
+explore: false
+tiles:
+  - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}" }
+  - { type: echarts, preset: line, title: Tick, brush: tick, sql: "SELECT tick AS x, 10 AS y FROM t WHERE {{filters:t}}" }
+`);
   // The hand data in German: a line with one series per region and a scatter over days.
   fs.writeFileSync(path.join(tmp, "hand-de.yaml"), `title: Hand brush, German
 name: hand-de
@@ -213,6 +224,42 @@ test("drag gestures: out and back to the start changes nothing; only the pointer
   await shows(page, "Revenue", "$790.00");
   expect(hash(page)).toBe("#date=2025-02-01..2025-02-28");
   expect(errors).toEqual([]);
+});
+
+test("vertical out-and-back mouse drag preserves February; a plain click clears it", async ({ page }) => {
+  await open(page, "hand", "#date=2025-02-01..2025-02-28");
+  await shows(page, "Revenue", "$790.00");
+  const p = await chartPoint(page, "Daily revenue", ["2025-03-10", 137]);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(p.x, p.y + 40, { steps: 8 });
+  await page.mouse.move(p.x, p.y, { steps: 8 });
+  await page.mouse.up();
+  await shows(page, "Revenue", "$790.00");
+  expect(hash(page)).toBe("#date=2025-02-01..2025-02-28");
+  await page.mouse.click(p.x, p.y);
+  await shows(page, "Revenue", "$2,260.50");
+  expect(hash(page)).toBe("");
+});
+
+test.describe("touch brush", () => {
+  test.use({ hasTouch: true });
+test("one-finger out-and-back touch preserves February", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "CDP touch emulation is Chromium-only");
+  await open(page, "hand", "#date=2025-02-01..2025-02-28");
+  await shows(page, "Revenue", "$790.00");
+  const p = await chartPoint(page, "Daily revenue", ["2025-03-10", 137]);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: p.x, y: p.y }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: p.x - 40, y: p.y }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: p.x, y: p.y }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  // Allow the browser's delayed compatibility click to be delivered.
+  await page.waitForTimeout(600);
+  await shows(page, "Revenue", "$790.00");
+  expect(hash(page)).toBe("#date=2025-02-01..2025-02-28");
+});
 });
 
 // §4: the toolbar's buttons by keyboard. Select range is the drag tool; switched off, a drag selects nothing.
@@ -422,6 +469,22 @@ test("category brush on a BIGINT range: the brushed counter keeps every digit an
   await expect(chips(page)).toHaveText([`counter: ${high} – ${high}×`]);
   await marked(page, line, [0, 7.3]).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("category brush on an exactly stored DOUBLE marks the linked value", async ({ page }) => {
+  const value = "1000000000000000128";
+  await open(page, "float-brush", `#tick=${value}..${value}`);
+  await shows(page, "Rows", "1");
+  await marked(page, "Tick", [0, 7.3]).toBe(true);
+});
+
+test("category brush on an exactly stored DOUBLE selects its row", async ({ page }) => {
+  const value = "1000000000000000128";
+  await open(page, "float-brush");
+  await shows(page, "Rows", "1");
+  await drag(page, "Tick", [0, 7.3], [0, 7.3], { pad: 40 });
+  await expect.poll(() => hash(page)).toBe(`#tick=${value}..${value}`);
+  await shows(page, "Rows", "1");
 });
 
 // The chart library itself, for what a canvas does not expose: a legend click, the labels an axis shows.

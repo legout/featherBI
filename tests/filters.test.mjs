@@ -86,6 +86,28 @@ test("a range combines with dimensions and the date by AND, per table and alias,
   assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, dims: { channel: ["Online"] }, ranges: { revenue: { min: null, max: 20 } } }, ["channel"]), { sql: 'WHERE "revenue" <= $1', params: [20] });
 });
 
+// Spec 0008 revision 3: an integer beyond a double is an endpoint as its exact digits (a string), bound as text and cast.
+test("an exact integer endpoint is bound as its digits and cast, next to plain numbers", () => {
+  const big = "9007199254740993";
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: big, max: big } } }), { sql: 'WHERE "revenue" BETWEEN CAST($1 AS HUGEINT) AND CAST($2 AS HUGEINT)', params: [big, big] });
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: 10, max: big } } }), { sql: 'WHERE "revenue" BETWEEN $1 AND CAST($2 AS HUGEINT)', params: [10, big] });
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: "-9007199254740993", max: null } } }), { sql: 'WHERE "revenue" >= CAST($1 AS HUGEINT)', params: ["-9007199254740993"] });
+  assert.deepEqual(ranged("WHERE {{filters:sales}}", { ...none, ranges: { revenue: { min: null, max: big } } }), { sql: 'WHERE "revenue" <= CAST($1 AS HUGEINT)', params: [big] });
+});
+
+// A range may be named like a member of every object; `JSON.parse` gives the own key a YAML mapping gives.
+test("a range named __proto__ filters, parses and serializes like any other", () => {
+  const proto = JSON.parse('{"__proto__": {"col": "revenue"}}');
+  const chosen = JSON.parse('{"__proto__": {"min": 2, "max": null}}');
+  assert.deepEqual(expand("WHERE {{filters:sales}}", { ...none, ranges: chosen }, dims, date, tableColumns, [], proto), { sql: 'WHERE "revenue" >= $1', params: [2] });
+  const page = { ...model, ranges: proto };
+  const parsed = parseHash("#__proto__=2..", page);
+  assert.equal(Object.hasOwn(parsed.ranges, "__proto__"), true);
+  assert.deepEqual(parsed.ranges, chosen);
+  assert.equal(serializeHash(parsed, page), "#__proto__=2..");
+  assert.equal(serializeHash({ ...state(), ranges: {} }, page), "");
+});
+
 test("an unknown table or placeholder is an error", () => {
   assert.throws(() => run("{{filters:ghost}}", none), /ghost/);
   assert.throws(() => run("{{nope}}", none), /nope/);
@@ -189,6 +211,26 @@ test("hash: an invalid range part is dropped and the valid parts still apply", (
   assert.deepEqual(parseHash("#revenue=1..2&revenue=9..3", withRanges), rstate({ revenue: { min: 1, max: 2 } })); // the invalid one is ignored, not the valid one
   assert.deepEqual(parseHash("#revenue=%E0%A4%A..2&net%20margin=..3", withRanges), rstate({ "net margin": { min: null, max: 3 } })); // malformed encoding
   assert.deepEqual(parseHash("#revenue=1..2&region=EU", model), state({ region: ["EU"] })); // a page without ranges
+});
+
+// Spec 0008 revision 3 and acceptance 11: 9007199254740992 and 9007199254740993 are one double but two endpoints.
+test("hash: an integer beyond a double keeps its digits, compares by its exact value, and a safe one is a number", () => {
+  const [low, high] = ["9007199254740992", "9007199254740993"];
+  assert.equal(serializeHash(rstate({ revenue: { min: high, max: high } }), withRanges), "#revenue=9007199254740993..9007199254740993");
+  assert.deepEqual(parseHash("#revenue=9007199254740993..9007199254740993", withRanges), rstate({ revenue: { min: high, max: high } }));
+  assert.deepEqual(parseHash("#revenue=9007199254740992..9007199254740993", withRanges), rstate({ revenue: { min: low, max: high } }));
+  assert.deepEqual(parseHash("#revenue=9007199254740993..9007199254740992", withRanges), rstate({})); // min above max, though equal as doubles
+  assert.deepEqual(parseHash("#revenue=-9007199254740993..", withRanges), rstate({ revenue: { min: "-9007199254740993", max: null } }));
+  assert.deepEqual(parseHash("#revenue=1.5..9007199254740993", withRanges), rstate({ revenue: { min: 1.5, max: high } }));
+  assert.deepEqual(parseHash("#revenue=9007199254740993..1e%2B21", withRanges), rstate({ revenue: { min: high, max: 1e21 } }));
+  assert.deepEqual(parseHash("#revenue=1e%2B21..9007199254740993", withRanges), rstate({})); // a number above an exact integer
+  // The largest safe integer and anything below it stay numbers, in one written form.
+  assert.deepEqual(parseHash("#revenue=9007199254740991..", withRanges), rstate({ revenue: { min: 9007199254740991, max: null } }));
+  assert.deepEqual(parseHash("#revenue=007..0009007199254740993", withRanges), rstate({ revenue: { min: 7, max: high } }));
+  // The widest integer the engine compares exactly is a HUGEINT; digits beyond it are no endpoint.
+  assert.deepEqual(parseHash("#revenue=..170141183460469231731687303715884105727", withRanges), rstate({ revenue: { min: null, max: "170141183460469231731687303715884105727" } }));
+  assert.deepEqual(parseHash("#revenue=-170141183460469231731687303715884105728..", withRanges), rstate({ revenue: { min: "-170141183460469231731687303715884105728", max: null } }));
+  for (const value of ["..170141183460469231731687303715884105728", "-170141183460469231731687303715884105729..", `..${"9".repeat(400)}`]) assert.deepEqual(parseHash(`#region=EU&revenue=${value}`, withRanges), rstate({}, { region: ["EU"] }), value.slice(0, 50));
 });
 
 // Spec 0005 §5: with `layout: tabs` the model carries the number of tabs; the open tab is `tab=<n>` (1-based) when it is not the first.

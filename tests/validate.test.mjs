@@ -95,6 +95,9 @@ const cases = [
   ["a non-numeric range column", c => (c.ranges = { amount: { col: "channel" } }), [], /ranges.*amount.*channel.*not numeric/is],
   ["a date range column", c => (c.ranges = { amount: { col: "order_date" } }), [], /ranges.*amount.*order_date.*not numeric/is],
   ["a range that is numeric in one table only", c => (c.ranges = { amount: { col: "revenue", cols: { targets: "region_code" } } }), [], /ranges.*amount.*region_code.*not numeric/is],
+  // A list of numbers is not a number, also when it has no value to trip over.
+  ["a range over a list column", c => ((c.sources.lists = { read: "(SELECT [1, 2] AS samples)" }), (c.ranges = { band: { col: "samples" } })), [], /ranges.*band.*samples.*INTEGER\[\].*not numeric/is],
+  ["a range over an all-null list column", c => ((c.sources.lists = { read: "(SELECT NULL::INTEGER[] AS samples)" }), (c.ranges = { band: { col: "samples" } })), [], /ranges.*band.*samples.*INTEGER\[\].*not numeric/is],
   ["a range without a column", c => (c.ranges = { amount: {} }), [], /ranges\.amount/is],
   ["a range with an unknown key", c => (c.ranges = { amount: { col: "revenue", min: 0 } }), [], /ranges\.amount.*unknown key.*min/is],
   ["--offline with --split", () => {}, ["--offline", "--split"], /--offline.*--split|--split.*--offline/is],

@@ -18,6 +18,20 @@ test.beforeAll(() => {
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/weather/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   const yaml = fs.readFileSync(`${root}examples/weather/dashboard.yaml`, "utf8");
   for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${yaml}`);
+  // Two counters a double cannot tell apart, one row each: the lower has amount 10, the upper 20, together 30. `step` is 1
+  // and 2. A range may be named like a member of every object.
+  fs.writeFileSync(path.join(tmp, "counters.yaml"), `title: Counters
+name: counters
+sources:
+  t:
+    read: "(VALUES (9007199254740992::BIGINT, 1, 10), (9007199254740993::BIGINT, 2, 20)) v(tick, step, amount)"
+ranges:
+  tick: {col: tick}
+  __proto__: {col: step}
+explore: false
+tiles:
+  - { type: kpi, title: Amount, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}" }
+`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -141,6 +155,79 @@ test("untrusted link: reversed and non-numeric range parts are dropped, the date
   await expect(most(page)).toHaveValue("");
   await expect(chips(page)).toHaveCount(0);
   await expect(page.getByLabel("From")).toHaveValue("2025-02-01");
+  expect(errors).toEqual([]);
+});
+
+// Spec 0008 revision 3, acceptance 11.
+test("exact large integers: bounds, link, inputs, chip and hash keep every digit and select the right row", async ({ page }) => {
+  const errors = watch(page);
+  const [low, high] = ["9007199254740992", "9007199254740993"];
+  const tickMin = page.getByRole("spinbutton", { name: "tick minimum" });
+  const tickMax = page.getByRole("spinbutton", { name: "tick maximum" });
+  const url = built("counters");
+  await page.goto(`${url}#tick=${high}..${high}`);
+  await shows(page, "Amount", "20"); // the upper counter's row only
+  await expect(tickMin).toHaveAttribute("min", low);
+  await expect(tickMax).toHaveAttribute("max", high);
+  await expect(tickMin).toHaveValue(high);
+  await expect(tickMax).toHaveValue(high);
+  await expect(chips(page)).toHaveText([`tick: ${high} – ${high}×`]);
+  expect(hash(page)).toBe(`#tick=${high}..${high}`);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await shows(page, "Amount", "30");
+  await enter(tickMax, low);
+  await shows(page, "Amount", "10"); // the lower counter's row only
+  await expect(chips(page)).toHaveText([`tick: ≤ ${low}×`]);
+  expect(hash(page)).toBe(`#tick=..${low}`);
+  // One above the maximum, though the same double: not a range.
+  await enter(tickMin, high);
+  await expect(page.getByRole("alert")).toHaveText("The minimum is above the maximum. Lower the minimum, or raise the maximum.");
+  await shows(page, "Amount", "10");
+  expect(hash(page)).toBe(`#tick=..${low}`);
+  // A range named like a member of every object has its bounds and filters.
+  await page.goto(`${url}#__proto__=2..`);
+  await page.reload();
+  await shows(page, "Amount", "20");
+  await expect(page.getByRole("spinbutton", { name: "__proto__ minimum" })).toHaveValue("2");
+  await expect(page.getByRole("spinbutton", { name: "__proto__ minimum" })).toHaveAttribute("min", "1");
+  await expect(chips(page)).toHaveText(["__proto__: ≥ 2×"]);
+  expect(hash(page)).toBe("#__proto__=2..");
+  // Another shell passes the same exact digits through the action.
+  const shell = path.join(tmp, "plain-shell.js");
+  fs.copyFileSync(`${root}tests/fixtures/plain-shell.js`, shell);
+  await page.goto(built("counters", "--shell", shell));
+  await shows(page, "Amount", "30");
+  await enter(tickMin, high);
+  await shows(page, "Amount", "20");
+  expect(hash(page)).toBe(`#tick=${high}..`);
+  expect(errors).toEqual([]);
+});
+
+// Spec 0008 revision 3, acceptance 12: only an empty field opens an endpoint.
+test("an invalid edit keeps the selection: text that is no number, and a value outside the bounds", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(`${built("classic-bi")}#temperature=10..20`);
+  await shows(page, "Observations", "171");
+  const kept = async message => {
+    await expect(least(page)).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByRole("alert")).toHaveText(message);
+    await shows(page, "Observations", "171");
+    await expect(chips(page)).toHaveText(["temperature: 10 – 20×"]);
+    expect(hash(page)).toBe("#temperature=10..20");
+  };
+  await least(page).focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("-"); // typed, as `fill` refuses text that is no number
+  await least(page).blur();
+  await kept("Enter a number, or leave the field empty.");
+  await enter(least(page), "-50"); // below the snapshot's smallest value, 2
+  await kept("Enter a value from 2 to 23.");
+  await enter(least(page), "12");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await shows(page, "Observations", "153"); // 171 less Coast's and Peak's readings of 10 and 11: 4 · 9
+  await enter(least(page), "");
+  await shows(page, "Observations", "243"); // an empty field does open the endpoint
+  await expect(chips(page)).toHaveText(["temperature: ≤ 20×"]);
   expect(errors).toEqual([]);
 });
 

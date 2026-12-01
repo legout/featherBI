@@ -445,7 +445,7 @@ function applyBrush(selection) {
   for (const [target, value] of selection) {
     if (brushKind(target) === "date") Object.assign(state, value);
     else if (brushKind(target) === "dim") setDim(target, value);
-    else put(state.ranges, target, value);
+    else put(state.ranges, target, { min: numeral(String(value.min)), max: numeral(String(value.max)) }); // exact digits beyond 2^53 (revision 3)
   }
   drawFilters();
   refresh();
@@ -512,7 +512,7 @@ function mountBrush(tile, host, getChart) {
   };
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
-  const MIN_DRAG = 4; // pixels; below it the gesture is a click (the chart library's own threshold)
+  const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
   plot.addEventListener("pointerdown", event => {
     const rect = area();
     const start = local(event);
@@ -534,7 +534,7 @@ function mountBrush(tile, host, getChart) {
       band.hidden = true;
       const box = boxTo(clamp(local(e)));
       // A brush that ends with zero width is ignored.
-      if (e.type !== "pointerup" || box.slice(0, targets.length).some(([low, high]) => high - low < MIN_DRAG) || !area()) return;
+      if (e.type !== "pointerup" || box.slice(0, targets.length).some(([low, high]) => high - low <= MIN_DRAG) || !area()) return;
       const selection = brushSelection(getChart(), targets, box);
       if (selection) applyBrush(selection);
     };

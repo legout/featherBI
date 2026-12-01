@@ -44,6 +44,30 @@ Rows are drawn in the order the SQL returns them, so add an `ORDER BY`.
 
 **Dates on a category axis.** The click key column of a preset (`x`, `name`, ...) is its category. A `DATE` there is shown as `2025-01-05` and a `TIMESTAMP` as `2025-01-05 14:30:00` (the fraction of the second is kept to the column's precision, as in `14:30:00.25`; a `TIMESTAMP WITH TIME ZONE` is shown in UTC as `14:30:00+00`), one category per distinct value, so `SELECT order_date AS x, SUM(revenue) AS y ... GROUP BY 1 ORDER BY 1` works as written, and a click sets a dimension on that column to the same value as its select. Use `strftime` only to change the grain or the label: `strftime(order_date, '%Y-%m') AS x` for one point per month, `strftime(ts, '%Y-%m-%d %H:00') AS x` per hour. Raw timestamps give one category per distinct instant, so aggregate them first. The axis has no gaps for missing days: it shows the categories the SQL returns.
 
+**Brush.** A `line`, `area` or `scatter` tile may set `brush`, and the viewer then selects by dragging over the plot; the selection applies when the mouse button is released.
+
+```yaml
+- type: echarts
+  preset: line
+  title: Daily revenue
+  brush: date                 # or a range filter, or a dimension
+  sql: >
+    SELECT order_date AS x, SUM(revenue) AS y
+    FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1
+```
+
+| `brush` | `x` must be | A drag sets |
+|---|---|---|
+| `date` | a `DATE` or `TIMESTAMP` (the config needs `date`) | the global date range, in whole days, both ends included |
+| a range filter (`ranges`) | a number | that range filter's minimum and maximum |
+| a dimension (`dims`), `line` and `area` only | any category | the dimension's set: the `x` values inside the span, replacing the set |
+| `[<x target>, <y target>]`, `scatter` only | as above for `x`; `y` a number | both targets from one rectangle; the x target is `date` or a range filter, the y target a range filter |
+
+- The brushing tile is **not filtered by its own target(s)** (no `exclude` needed): it keeps every point and marks the selection. Every other tile filters. A span follows the filter wherever it is changed (inputs, chip, link, Reset).
+- On `line` and `area` a drag selects the `x` values the SQL returns inside the span, so for `brush: date` return one row per day (also for days without data) when a drag should be able to end on any day. On a `scatter` a drag selects the dragged interval itself, rounded to the precision of the drag.
+- The tile gets a small toolbar: **Select range** (the drag tool, on by default) and **Clear selection**. The selection is also cleared by its filter chip, by Reset and by a plain click on an empty place of the plot. A drag of a few pixels is a click, not a selection.
+- The build stops, naming the tile, for `brush` on another preset or tile type, an undeclared target, `brush: date` without `date` in the config or with an `x` that is no date, a range filter with an `x` (or `y`) that is no number, two targets outside `scatter`, a dimension on a `scatter`, and `brush` together with `click`.
+
 ### The 21 presets
 
 | Preset | Required columns | Optional | Click key columns | Notes |
@@ -55,7 +79,7 @@ Rows are drawn in the order the SQL returns them, so add an `ORDER BY`.
 | `hbar` | `x, y` | `series` | `x` | Horizontal bars; `x` is the category, `y` the length. First row on top. |
 | `pie` | `name, value` | | `name` | |
 | `donut` | `name, value` | | `name` | |
-| `scatter` | `x, y` | | none | Both columns numeric. |
+| `scatter` | `x, y` | | none | Both columns numeric; `x` may be a `DATE` or `TIMESTAMP` with `brush: date`. |
 | `heatmap` | `x, y, value` | | `x, y` | One cell per row. Takes two click dimensions. |
 | `treemap` | `name, value` | | `name` | Flat: one rectangle per row. |
 | `sunburst` | `name, value` | | `name` | Flat: one ring. |

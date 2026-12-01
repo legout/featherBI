@@ -212,7 +212,7 @@ export function validate(config, snapshots) {
         brush.forEach((target, i) => {
           const axis = "xy"[i];
           const type = r.rows[0][axis];
-          if (target === "date" && !/^(DATE|TIMESTAMP)/.test(type)) fail(`brush on \`date\`: ${axis} is ${type}, not a DATE or TIMESTAMP`);
+          if (target === "date" && !/^(DATE|TIMESTAMP(_S|_MS|_NS| WITH TIME ZONE)?)$/.test(type)) fail(`brush on \`date\`: ${axis} is ${type}, not a DATE or TIMESTAMP`);
           if (isRange(target) && !NUMERIC.test(type)) fail(`brush on the range filter "${target}": ${axis} is ${type}, not numeric`);
         });
       }

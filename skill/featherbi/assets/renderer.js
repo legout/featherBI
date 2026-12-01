@@ -150,7 +150,8 @@ const asOption = (dim, value) => {
 // One tile query: the tile's SQL with the active filters expanded and bound.
 function run(engine, tile, sql) {
   const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
-  return engine.query(x.sql, x.params);
+  // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
+  return engine.query(x.sql, x.params, tile.brush !== undefined);
 }
 
 const NO_DATA = "No data for the current filters.";
@@ -300,6 +301,12 @@ function chartOption(tile, preset, rows) {
     }),
   );
   if (Object.keys(text).length) rows = rows.map((r, i) => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r, i)])) }));
+  // A brushing chart's rows carry an integer beyond a double as a BigInt (`run`): as a category it is named by its exact
+  // digits; anywhere else it is the number every other chart gets.
+  if (tile.brush !== undefined) {
+    const named = preset.option.xAxis?.type === "category";
+    rows = rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v !== "bigint" ? v : k === "x" && named ? String(v) : Number(v)])));
+  }
   // A chart that excludes its click dimension keeps every element: dim those outside the selected set (spec 0007 §4).
   const highlighted = [].concat(tile.click ?? []).flatMap((dim, i) =>
     tile.exclude?.includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
@@ -309,6 +316,13 @@ function chartOption(tile, preset, rows) {
   // A preset's `with.<column>` part joins its option only when the rows have that optional column (candlestick volume).
   const template = Object.entries(preset.with ?? {}).reduce((o, [column, part]) => (rows[0][column] === undefined ? o : restyle(o, part, [])), preset.option);
   const bound = bind(template, rows, format);
+  // A scatter over days has a time axis in UTC, as its values are; with a `locale` its labels are that locale's dates.
+  // Before the value axes get their number labels below.
+  const [onX, onY] = [].concat(tile.brush ?? []);
+  if (onX === "date" && bound.xAxis.type === "value") {
+    bound.useUTC = true;
+    bound.xAxis = { ...bound.xAxis, type: "time", ...(config.locale ? { axisLabel: { ...bound.xAxis.axisLabel, hideOverlap: true, formatter: v => DAY.format(new Date(v)) } } : {}) };
+  }
   // With a `locale`, the preset's value-axis labels take its form (the chart library writes en-US separators, the Pareto
   // preset a fixed "{value} %" over 0–100). Before the tile's `option`, so an author's own label format replaces it.
   if (config.locale) {
@@ -348,7 +362,6 @@ function chartOption(tile, preset, rows) {
     }
   }
   // Brush (spec 0008 §2): the tile leaves out its own targets, so the selection is marked on the full data instead.
-  const [onX, onY] = [].concat(tile.brush ?? []);
   if (onX) {
     const areas = [];
     if (option.xAxis.type === "category") {
@@ -356,9 +369,8 @@ function chartOption(tile, preset, rows) {
       const inside = isBrushed(onX) ? option.xAxis.data.map(x => inBrush(onX, x)) : [];
       inside.forEach((on, i) => on && (inside[i - 1] ? (areas.at(-1)[1].xAxis = i) : areas.push([{ xAxis: i }, { xAxis: i }])));
     } else {
-      // A scatter over days has a time axis; its tooltip is a text node, like every tooltip made here.
+      // A scatter over days: its tooltip is a text node, like every tooltip made here.
       if (onX === "date") {
-        option.xAxis = { ...option.xAxis, type: "time" };
         const stamp = v => new Date(v).toISOString().slice(0, 16).replace("T", " ").replace(/ 00:00$/, "");
         option.tooltip = { ...option.tooltip, formatter: p => el("span", "", `${stamp(p.data.x)}: ${format.format(p.data.y)}`) };
       }
@@ -368,8 +380,9 @@ function chartOption(tile, preset, rows) {
       if (isBrushed(onX) || (onY && isBrushed(onY))) areas.push([from, to]);
     }
     const primary = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
+    // On a series of its own, without data or a name: the legend cannot hide it with one of the tile's series.
     // Silent: a click inside the marked span still reaches the plot.
-    if (areas.length) option.series[0].markArea = { silent: true, animation: false, itemStyle: { color: primary.replace("rgb(", "rgba(").replace(")", ", 0.18)"), borderColor: primary, borderWidth: 1 }, data: areas };
+    if (areas.length) option.series.push({ type: option.series[0].type, data: [], silent: true, tooltip: { show: false }, markArea: { silent: true, animation: false, itemStyle: { color: primary.replace("rgb(", "rgba(").replace(")", ", 0.18)"), borderColor: primary, borderWidth: 1 }, data: areas } });
   }
   return option;
 }
@@ -383,15 +396,16 @@ const isBrushed = target => {
   const { min, max } = rangeOf(state.ranges, target);
   return min != null || max != null;
 };
-// Whether a category of a brushing chart lies in its target's selection.
-// shortcut: a range endpoint beyond 2^53 is compared as a double, as a chart's rows carry it; upgrade when chart rows keep BigInt.
+// Whether a category of a brushing chart lies in its target's selection; a range compares by exact value (spec 0008 r3).
 const inBrush = (target, x) => {
   if (brushKind(target) === "date") return String(x).slice(0, 10) >= state.from && String(x).slice(0, 10) <= state.to;
   if (brushKind(target) === "dim") return selected(state.dims, target).includes(optionOf(target, asOption(target, x)));
   const { min, max } = rangeOf(state.ranges, target);
-  return x != null && (min == null || Number(x) >= Number(min)) && (max == null || Number(x) <= Number(max));
+  const at = x == null ? NaN : numeral(String(x));
+  return (typeof at === "string" || Number.isFinite(at)) && (min == null || exact(at) >= exact(min)) && (max == null || exact(at) <= exact(max));
 };
 // A target's selection on a value or time axis; an open end reaches the edge of the plot.
+// shortcut: a range endpoint beyond 2^53 is placed as a double, as a value axis holds it; upgrade when a scatter needs such an axis.
 const DAY_MS = 86400000;
 const brushSpan = target => {
   if (brushKind(target) === "date") return [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1];
@@ -434,9 +448,10 @@ function brushSelection(chart, targets, box) {
       if (!days.length || (ends && days.length < 2)) return null;
       out.push([target, { from: days[0], to: days.at(-1) }]);
     } else {
-      const numbers = (inside ?? ends.map(v => snapped(v, (ends[1] - ends[0]) / (high - low)))).filter(x => x != null && x !== "").map(Number).filter(Number.isFinite);
+      // Each as an endpoint: a number, or the exact digits of an integer beyond a double (a category of a BIGINT column).
+      const numbers = (inside ?? ends.map(v => snapped(v, (ends[1] - ends[0]) / (high - low)))).filter(x => x != null).map(x => numeral(String(x))).filter(v => typeof v === "string" || Number.isFinite(v));
       if (!numbers.length || (ends && numbers.length < 2)) return null;
-      out.push([target, { min: Math.min(...numbers), max: Math.max(...numbers) }]);
+      out.push([target, { min: numbers.reduce((a, b) => (exact(b) < exact(a) ? b : a)), max: numbers.reduce((a, b) => (exact(b) > exact(a) ? b : a)) }]);
     }
   }
   return out;
@@ -513,30 +528,44 @@ function mountBrush(tile, host, getChart) {
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
   const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
+  // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
+  // that clears the selection either.
+  let dragged = false;
+  plot.addEventListener("click", event => dragged && event.stopPropagation(), true);
+  let stop = null; // ends the listening of the gesture in progress
   plot.addEventListener("pointerdown", event => {
+    if (event.isPrimary) dragged = false; // a second finger leaves the first one's drag as it is
     const rect = area();
     const start = local(event);
     if (!active || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...start)) return;
+    stop?.(); // a press whose release never arrived
     const clamp = ([x, y]) => [Math.min(Math.max(x, rect.x), rect.x + rect.width), Math.min(Math.max(y, rect.y), rect.y + rect.height)];
     // The dragged rectangle; a single target spans the plot's height.
     const boxTo = end => [[start[0], end[0]], targets.length > 1 ? [start[1], end[1]] : [rect.y, rect.y + rect.height]].map(pair => pair.sort((a, b) => a - b));
     const noSelect = e => e.preventDefault();
     const move = e => {
+      if (e.pointerId !== event.pointerId) return;
       const [[x0, x1], [y0, y1]] = boxTo(clamp(local(e)));
+      dragged ||= x1 - x0 > MIN_DRAG || (targets.length > 1 && y1 - y0 > MIN_DRAG);
       Object.assign(band.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
       band.hidden = false;
     };
     const end = e => {
-      removeEventListener("pointermove", move);
-      removeEventListener("pointerup", end);
-      removeEventListener("pointercancel", end);
-      document.removeEventListener("selectstart", noSelect);
-      band.hidden = true;
+      if (e.pointerId !== event.pointerId) return; // another finger neither applies nor ends this drag
+      stop();
       const box = boxTo(clamp(local(e)));
       // A brush that ends with zero width is ignored.
       if (e.type !== "pointerup" || box.slice(0, targets.length).some(([low, high]) => high - low <= MIN_DRAG) || !area()) return;
       const selection = brushSelection(getChart(), targets, box);
       if (selection) applyBrush(selection);
+    };
+    stop = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", end);
+      removeEventListener("pointercancel", end);
+      document.removeEventListener("selectstart", noSelect);
+      band.hidden = true;
+      stop = null;
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", end);
@@ -919,6 +948,7 @@ const page = {
   headerLine,
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
+  defaultDates: filters.date ? { ...filters.range } : null,
   exploreTable: config.explore?.table ?? null,
   dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
   ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),

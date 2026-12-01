@@ -25,6 +25,14 @@ test.beforeAll(() => {
   const off = brush.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    zoom: false\n");
   if (!off.includes("zoom: false")) throw new Error("the hand brush fixture no longer has the line this test configures");
   fs.writeFileSync(path.join(tmp, "off.yaml"), off);
+  fs.writeFileSync(path.join(tmp, "numeric.yaml"), `title: Numeric categories
+name: numeric-categories
+sources:
+  t: { read: "(VALUES (1, 8), (2, 16), (3, 24), (4, 32), (5, 40)) v(x, y)" }
+explore: false
+tiles:
+  - { type: echarts, preset: line, title: Numeric categories, sql: "SELECT x, y FROM t ORDER BY x" }
+`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -279,6 +287,16 @@ test.describe("touch zoom", () => {
     expect(page.url()).toBe(url);
     expect(errors).toEqual([]);
   });
+});
+
+test("box zoom selects numeric categories 2 through 4, not their zero-based positions", async ({ page }) => {
+  const errors = await open(page, "numeric");
+  const title = "Numeric categories";
+  await expect.poll(() => zoomCategories(page, title)).toEqual([1, 2, 3, 4, 5]);
+  // On a category axis these conversion inputs are ordinals 1..3, hence the displayed labels 2..4; y is 8*x.
+  await boxZoom(page, title, [1, 16], [3, 32]);
+  await expect.poll(() => zoomCategories(page, title)).toEqual([2, 3, 4]);
+  expect(errors).toEqual([]);
 });
 
 test("an overlapping data refresh preserves domain endpoint identities, and page Reset restores the full view", async ({ page }) => {

@@ -635,7 +635,7 @@ function mountTools(tile, host, getChart) {
           const model = chart.getOption()[name][0];
           const values = pixels.map(pixel => chart.convertFromPixel({ [`${name}Index`]: 0 }, pixel));
           if (model.type !== "category") return values.sort((a, b) => a - b);
-          return values.map(Math.round).sort((a, b) => a - b).map(i => model.data[Math.max(0, Math.min(model.data.length - 1, i))]);
+          return values.map(Math.round).sort((a, b) => a - b).map(i => Math.max(0, Math.min(model.data.length - 1, i)));
         };
         const [x0, x1] = endpoints("x", box[0]);
         const [y0, y1] = endpoints("y", box[1]);

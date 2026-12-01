@@ -534,21 +534,32 @@ function mountTools(tile, host, getChart) {
   };
   if (select) select.onclick = () => choose("select");
   if (box) box.onclick = () => choose("box");
-  let clickTimer;
-  const deferClick = callback => {
+  const pendingClicks = new Map();
+  let firstClick, lastClick;
+  // Observe both constituent clicks even when one has no ZRender filter action.
+  if (zoom) plot.addEventListener("click", event => {
+    firstClick = lastClick;
+    lastClick = event;
+  }, { capture: true });
+  const deferClick = (event, callback) => {
     if (!zoom) return callback();
-    clearTimeout(clickTimer);
-    // A single click acts after the usual double-click window; a zoom reset cancels the pending filter action.
-    clickTimer = setTimeout(callback, 500);
+    // shortcut: the browser doesn't expose its double-click interval; keep the existing 500 ms wait unless this gesture changes.
+    pendingClicks.set(event, setTimeout(() => {
+      pendingClicks.delete(event);
+      callback();
+    }, 500));
   };
   const resetZoom = () => {
-    clearTimeout(clickTimer);
     const chart = getChart();
     if (!chart) return;
     for (const [dataZoomIndex] of (chart.getOption()?.dataZoom ?? []).entries()) chart.dispatchAction({ type: "dataZoom", dataZoomIndex, start: 0, end: 100 });
   };
   if (reset) reset.onclick = resetZoom;
-  if (zoom) zoomResets.push(resetZoom);
+  if (zoom) zoomResets.push(() => {
+    for (const timer of pendingClicks.values()) clearTimeout(timer);
+    pendingClicks.clear();
+    resetZoom();
+  });
   const clearSelection = () => {
     targets.forEach(clearBrush);
     drawFilters();
@@ -660,12 +671,18 @@ function mountTools(tile, host, getChart) {
   });
   return {
     plot,
-    resetZoom,
     deferClick,
+    onDoubleClick() {
+      for (const event of [firstClick, lastClick]) {
+        clearTimeout(pendingClicks.get(event));
+        pendingClicks.delete(event);
+      }
+      resetZoom();
+    },
     // ZRender can synthesize a click from touchend without a DOM click.
     onClick(event) {
       if (!targets.length || dragged || stop || event.target || !targets.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
-      deferClick(clearSelection);
+      deferClick(event.event, clearSelection);
     },
   };
 }
@@ -690,12 +707,13 @@ function mountChart(tile, handle) {
       const values = dims.map((dim, i) => asOption(dim, p.data?.[preset.click[i]]));
       if (!dims.length || values.some(v => v == null)) return;
       const mouse = p.event?.event;
-      const apply = () => pick(dims, values, Boolean(mouse?.ctrlKey || mouse?.metaKey));
-      if (zoomable(tile)) tools.deferClick(apply);
+      const toggle = Boolean(mouse?.ctrlKey || mouse?.metaKey);
+      const apply = () => pick(dims, values, toggle);
+      if (zoomable(tile)) tools.deferClick(mouse, apply);
       else apply();
     });
     if (tools) chart.getZr().on("click", tools.onClick);
-    if (zoomable(tile)) chart.getZr().on("dblclick", tools.resetZoom);
+    if (zoomable(tile)) chart.getZr().on("dblclick", tools.onDoubleClick);
   };
   return async (engine, current) => {
     try {

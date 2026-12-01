@@ -287,6 +287,31 @@ test.describe("touch zoom", () => {
     expect(page.url()).toBe(url);
     expect(errors).toEqual([]);
   });
+  test("zoom false lets the primary brush finish after a secondary pointerdown", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP touch emulation is Chromium-only");
+    const errors = await open(page, "off");
+    const title = "Daily revenue";
+    await shows(page, "Revenue", "$2,260.50");
+    const first = await chartPoint(page, title, ["2025-02-01", 137]);
+    const middle = await chartPoint(page, title, ["2025-02-15", 137]);
+    const last = await chartPoint(page, title, ["2025-02-28", 137]);
+    const other = await chartPoint(page, title, ["2025-01-05", 137]);
+    const primary = (point, x = point.x) => ({ x, y: point.y, id: 1 });
+    const secondary = { x: other.x, y: other.y, id: 2 };
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [primary(first, first.x - 3)] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [primary(middle)] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [primary(middle), secondary] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [primary(last, last.x + 3), secondary] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [secondary] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await shows(page, "Revenue", "$790.00");
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+    await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+    expect(new URL(page.url()).hash).toBe("#date=2025-02-01..2025-02-28");
+    expect(errors).toEqual([]);
+  });
 });
 
 test("box zoom selects numeric categories 2 through 4, not their zero-based positions", async ({ page }) => {

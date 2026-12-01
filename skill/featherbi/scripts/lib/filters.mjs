@@ -13,9 +13,22 @@ export const inOptionOrder = (values, options = []) => {
 // A dimension's set in a `dims` state object: its own entry only, as a dimension may be named `constructor`.
 export const selected = (dims, name) => (dims && Object.hasOwn(dims, name) ? dims[name] : []);
 
-// A range filter's endpoints (spec 0008 §1): each null (open) or a finite number, the minimum not above the maximum.
-const endpoint = v => v === null || (typeof v === "number" && Number.isFinite(v));
-export const isRange = (min, max) => endpoint(min) && endpoint(max) && (min === null || max === null || min <= max);
+// A range filter's endpoints (spec 0008 §1, revision 3): each null (open), a finite number, or the decimal digits of an
+// integer a double cannot hold (a string), the minimum not above the maximum by their exact values.
+const INTEGER = /^-?\d+$/;
+const HUGE = 2n ** 127n; // shortcut: exact endpoints span HUGEINT, so a UHUGEINT value from 2^127 cannot be one; widen the cast in `expand` when a range needs it
+// Integer digits as an endpoint: a number while a double holds it exactly, else its digits without leading zeros; NaN beyond HUGEINT.
+const integer = text => {
+  if (text.length > 64) return NaN; // untrusted: no arithmetic on a text of any length
+  const big = BigInt(text);
+  return Number.isSafeInteger(Number(big)) ? Number(big) : big >= -HUGE && big < HUGE ? String(big) : NaN;
+};
+// A value from a shell or the build as an endpoint; NaN when it is none.
+export const asEndpoint = v => (v === null ? null : typeof v === "number" ? v : typeof v === "string" && INTEGER.test(v) ? integer(v) : NaN);
+const exact = v => (typeof v === "string" ? BigInt(v) : v); // a BigInt and a number compare by value
+export const isRange = (min, max) => [min, max].every(v => v === null || typeof v === "string" || Number.isFinite(v)) && (min === null || max === null || exact(min) <= exact(max));
+// Sets an own entry, also under a name every object has (`__proto__`).
+export const put = (object, name, value) => Object.defineProperty(object, name, { value, enumerable: true, writable: true, configurable: true });
 // A range's {min, max} in a `ranges` state object: its own entry only; no entry is open at both ends.
 export const rangeOf = (ranges, name) => (ranges && Object.hasOwn(ranges, name) ? ranges[name] : { min: null, max: null });
 
@@ -23,7 +36,8 @@ export const rangeOf = (ranges, name) => (ranges && Object.hasOwn(ranges, name) 
 // a dimension holds a set of values, and an empty or missing set is All (spec 0007 §1).
 // Every value is a numbered parameter ($1, $2, ...) in text order: one value is `col = $n`, several are `col IN ($n, $m, …)`.
 // state.ranges = {name: {min, max}} (spec 0008 §1): both endpoints are `col BETWEEN $n AND $m`, a minimum alone is
-// `col >= $n`, a maximum alone `col <= $n`; `exclude` drops a range by its name, as it drops a dimension.
+// `col >= $n`, a maximum alone `col <= $n`; `exclude` drops a range by its name, as it drops a dimension. An exact integer
+// endpoint is bound as its digits and cast, so the engine compares integers, not doubles.
 export function expand(sql, state, dims, date, tableColumns, exclude = [], ranges = {}) {
   const params = [];
   const bind = v => `$${params.push(v)}`;
@@ -48,7 +62,8 @@ export function expand(sql, state, dims, date, tableColumns, exclude = [], range
       const { min, max } = rangeOf(state.ranges, name);
       if ((min == null && max == null) || exclude.includes(name) || !has(colOf(spec, table))) continue;
       const col = `${q}${ident(colOf(spec, table))}`;
-      preds.push(min != null && max != null ? `${col} BETWEEN ${bind(min)} AND ${bind(max)}` : min != null ? `${col} >= ${bind(min)}` : `${col} <= ${bind(max)}`);
+      const end = v => (typeof v === "string" ? `CAST(${bind(v)} AS HUGEINT)` : bind(v));
+      preds.push(min != null && max != null ? `${col} BETWEEN ${end(min)} AND ${end(max)}` : min != null ? `${col} >= ${end(min)}` : `${col} <= ${end(max)}`);
     }
     return preds.length ? preds.join(" AND ") : "TRUE";
   });
@@ -87,13 +102,22 @@ export function buildModel(config, tableColumns, query) {
     if (row.min) bounds.push(row);
   }
   // Each range filter's smallest and largest finite value over its tables, for its inputs' bounds (spec 0008 §1); null
-  // without a value. shortcut: read as doubles, so a bound beyond 2^53 is rounded; upgrade when a range needs exact BIGINT.
-  const limits = {};
-  for (const [name, spec] of Object.entries(config.ranges ?? {})) {
-    const parts = Object.keys(tableColumns).filter(t => tableColumns[t].includes(colOf(spec, t))).map(t => `SELECT CAST(${ident(colOf(spec, t))} AS DOUBLE) AS v FROM ${ident(t)}`);
-    const [row] = parts.length ? query(`SELECT min(v) AS min, max(v) AS max FROM (${parts.join(" UNION ALL ")}) WHERE isfinite(v)`) : [];
-    limits[name] = { min: row?.min ?? null, max: row?.max ?? null };
-  }
+  // without a value. Read table by table as text, in the column's own type, so an integer keeps every digit.
+  // shortcut: a value with a fraction beyond 2^53 (a wide DECIMAL) is rounded to a double; upgrade when one needs exact decimals.
+  const bound = text => {
+    const digits = text.replace(/^(-?\d+)\.0+$/, "$1"); // `7.00` of a DECIMAL is the integer 7
+    const value = INTEGER.test(digits) ? integer(digits) : Number(text);
+    return Number.isNaN(value) ? Number(text) : value; // an integer beyond HUGEINT: the nearest double
+  };
+  const limits = Object.fromEntries(Object.entries(config.ranges ?? {}).map(([name, spec]) => {
+    const found = Object.keys(tableColumns).filter(t => tableColumns[t].includes(colOf(spec, t))).flatMap(t => {
+      const c = ident(colOf(spec, t));
+      const [row] = query(`SELECT min(${c})::VARCHAR AS min, max(${c})::VARCHAR AS max FROM ${ident(t)} WHERE isfinite(CAST(${c} AS DOUBLE))`);
+      return row?.min == null ? [] : [{ min: bound(row.min), max: bound(row.max) }];
+    });
+    const pick = (key, wins) => found.map(b => b[key]).reduce((a, b) => (a === null || wins(exact(b), exact(a)) ? b : a), null);
+    return [name, { min: pick("min", (b, a) => b < a), max: pick("max", (b, a) => b > a) }];
+  }));
   // `ranges` and `limits` only with range filters: a config without them embeds the model it always did.
   const model = { dims: config.dims ?? {}, date: config.date ?? null, tableColumns, options, range: defaultRange(config.date, bounds), ...(config.layout === "tabs" && { tabs: config.sections.length }), ...(config.ranges && { ranges: config.ranges, limits }) };
   // The first and last real date of all dated tables, for the header line (spec 0005 §4). Not enumerable: the model is
@@ -123,9 +147,10 @@ const isoDate = s => {
   return Number.isFinite(time) && new Date(time).toISOString().startsWith(s);
 };
 
-// A range endpoint in the hash: empty (open), or a plain decimal number as the state writes it (`10`, `-2.5`, `1e+21`).
+// A range endpoint in the hash: empty (open), or a plain decimal number as the state writes it (`10`, `-2.5`, `1e+21`); an
+// integer keeps its exact digits.
 const NUMBER = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
-const endpointOf = text => (text === "" ? null : NUMBER.test(text) ? Number(text) : NaN);
+const endpointOf = text => (text === "" ? null : INTEGER.test(text) ? integer(text) : NUMBER.test(text) ? Number(text) : NaN);
 
 // The hash is untrusted: a dimension must be declared and its value one of the embedded options; date needs two valid ISO dates, from <= to;
 // tab needs the plain digits of one of the page's tab numbers; a range must be declared and have at least one endpoint, every
@@ -157,7 +182,7 @@ export function parseHash(hash, model) {
         if (byText.has(value)) chosen.push(byText.get(value));
       } else if (model.ranges && Object.hasOwn(model.ranges, name)) {
         const [min, max, ...rest] = value.split("..").map(endpointOf);
-        if (max !== undefined && !rest.length && (min !== null || max !== null) && isRange(min, max)) out.ranges[name] = { min, max };
+        if (max !== undefined && !rest.length && (min !== null || max !== null) && isRange(min, max)) put(out.ranges, name, { min, max });
       }
     } catch {} // malformed %-encoding: this part is ignored
   }

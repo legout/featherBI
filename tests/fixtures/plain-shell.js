@@ -34,7 +34,8 @@ export function mount(root, page, actions) {
       const input = el('input', bar); input.type = 'number'; input.step = 'any'; input.setAttribute('aria-label', `${range.name} ${end}`);
       if (range.min != null) input.min = range.min;
       if (range.max != null) input.max = range.max;
-      input.onchange = () => actions.range(range.name, ...inputs.map(i => (i.value === '' ? null : Number(i.value))));
+      // An integer a number cannot hold is passed as its digits.
+      input.onchange = () => actions.range(range.name, ...inputs.map(i => (i.value === '' ? null : /^-?\d+$/.test(i.value) && !Number.isSafeInteger(Number(i.value)) ? i.value : Number(i.value))));
       return input;
     });
     bands.set(range.name, inputs);

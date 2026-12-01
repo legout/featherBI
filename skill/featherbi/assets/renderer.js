@@ -662,7 +662,8 @@ async function download(remote, until) {
 // default range is anchored on the snapshot (spec 0007 §1).
 const filters = config.filters;
 // `tab` is the open tab of a page with tabs, 1-based (spec 0005 §5).
-// `ranges` holds an entry per range filter that has an endpoint: {min, max}, each a number or null (spec 0008 §1).
+// `ranges` holds an entry per range filter that has an endpoint: {min, max}, each a number, the digits of an integer beyond
+// a double (a string), or null (spec 0008 §1, revision 3).
 const state = { dims: {}, ranges: {}, ...filters.range, tab: 1 };
 // A change of the state goes to the URL at once (no history entry per change); until the engine is up that is all `refresh` does.
 const sync = () => history.replaceState(null, "", serializeHash(state, filters) || location.pathname + location.search);
@@ -754,11 +755,13 @@ const actions = Object.freeze({
     drawFilters();
     refresh();
   },
-  // Sets a range filter's endpoints, each a finite number or null (open); both null clears it. Inclusive (spec 0008 §1).
-  range(name, min, max) {
+  // Sets a range filter's endpoints, each a finite number, exact integer digits or null (open); both null clears it.
+  // Inclusive (spec 0008 §1).
+  range(name, low, high) {
+    const [min, max] = [low, high].map(asEndpoint);
     if (!Object.hasOwn(filters.ranges ?? {}, name) || !isRange(min, max)) return;
     if (min === null && max === null) delete state.ranges[name];
-    else state.ranges[name] = { min, max };
+    else put(state.ranges, name, { min, max });
     drawFilters();
     refresh();
   },

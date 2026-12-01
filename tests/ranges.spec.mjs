@@ -224,7 +224,7 @@ test("an invalid edit keeps the selection: text that is no number, and a value o
   await kept("Enter a value from 2 to 23.");
   await enter(least(page), "12");
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await shows(page, "Observations", "153"); // 171 less Coast's and Peak's readings of 10 and 11: 4 · 9
+  await shows(page, "Observations", "135"); // 171 less Coast's and Peak's readings of 10 and 11: 171 − 4 · 9
   await enter(least(page), "");
   await shows(page, "Observations", "243"); // an empty field does open the endpoint
   await expect(chips(page)).toHaveText(["temperature: ≤ 20×"]);

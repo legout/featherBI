@@ -126,13 +126,14 @@ export function validate(config, snapshots) {
     const columns = {};
     for (const { table_name: t, column_name: c } of must(q("SELECT table_name, column_name FROM information_schema.columns ORDER BY ordinal_position", { sandbox: false }))) (columns[t] ??= []).push(c);
 
-    // Spec 0008 §1: a range filter's column is in at least one source, and numeric wherever it is.
+    // Spec 0008 §1: a range filter's column is in at least one source, and numeric wherever it is: the whole type is a
+    // scalar number type, so `INTEGER[]` is not one.
     const types = {};
     for (const { table_name: t, column_name: c, data_type: type } of must(q("SELECT table_name, column_name, data_type FROM information_schema.columns", { sandbox: false }))) (types[t] ??= {})[c] = type;
     for (const [name, spec] of Object.entries(config.ranges ?? {})) {
       const found = Object.keys(columns).map(t => [t, spec.cols?.[t] ?? spec.col]).filter(([t, c]) => columns[t].includes(c));
       if (!found.length) throw new Error(`ranges: \`${name}\`: column ${[...new Set([spec.col, ...Object.values(spec.cols ?? {})].filter(c => c !== undefined))].map(c => `"${c}"`).join(", ")} is not in any source`);
-      for (const [t, c] of found) if (!/^(U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL)\b/.test(types[t][c])) throw new Error(`ranges: \`${name}\`: column "${c}" of source "${t}" is ${types[t][c]}, not numeric; a range filter needs a number column`);
+      for (const [t, c] of found) if (!/^(U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL\(\d+,\d+\))$/.test(types[t][c])) throw new Error(`ranges: \`${name}\`: column "${c}" of source "${t}" is ${types[t][c]}, not numeric; a range filter needs a number column`);
     }
 
     // Select options and the default date range, computed once; the first option of each dimension is the sample value.

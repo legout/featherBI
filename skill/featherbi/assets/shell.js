@@ -553,6 +553,8 @@ export function mount(root, page, actions) {
     };
   };
   // A range filter's control (spec 0008 §5): a minimum and a maximum number input with the build's bounds; empty is open.
+  // A bound or an endpoint is a number, or the digits of an integer a number cannot hold (a string): `exact` compares both.
+  const exact = value => (typeof value === "string" ? BigInt(value) : value);
   const rangeControl = ({ name, min, max }, i) => {
     const wrap = el("div", D.field);
     wrap.setAttribute("role", "group");
@@ -569,42 +571,56 @@ export function mount(root, page, actions) {
       input.setAttribute("aria-label", `${name} ${end}`);
       return input;
     });
-    // Why a crossed pair did not filter, and what to change; announced, and tied to the input that was edited. In the
-    // text colour: the themes' error colour does not reach 4.5:1 on the panel, so the input's border carries it.
-    const problem = wrap.appendChild(el("p", "text-base-content", "The minimum is above the maximum. Lower the minimum, or raise the maximum."));
+    // Why an edit did not filter, and what to change; announced, and tied to the input that was edited. In the text
+    // colour: the themes' error colour does not reach 4.5:1 on the panel, so the input's border carries it.
+    const problem = wrap.appendChild(el("p", "text-base-content"));
     problem.id = `range-${i}-problem`;
     problem.setAttribute("role", "alert");
-    const settle = (input, crossed) => {
+    const settle = (input, message) => {
       for (const other of inputs) {
-        const bad = crossed && other === input;
+        const bad = message != null && other === input;
         other.classList.toggle("input-error", bad);
         for (const attribute of ["aria-invalid", "aria-describedby"]) other.removeAttribute(attribute);
         if (!bad) continue;
         other.setAttribute("aria-invalid", "true");
         other.setAttribute("aria-describedby", problem.id);
       }
-      problem.hidden = !crossed;
+      problem.textContent = message ?? "";
+      problem.hidden = message == null;
     };
-    settle(null, false);
-    const read = input => (input.value === "" || Number.isNaN(input.valueAsNumber) ? null : input.valueAsNumber);
-    for (const input of inputs) {
+    settle(null, null);
+    let painted = { min: null, max: null };
+    for (const [k, input] of inputs.entries()) {
+      // An edit sets its own endpoint; the other is the one last painted. Only an empty field opens an endpoint: text that
+      // is no number, a value outside the bounds and a minimum above the maximum say so at the input, and the filter stays.
       input.onchange = () => {
-        const [low, high] = inputs.map(read);
-        // A minimum above the maximum is no range: the edited input says so, and the filter stays as it is.
-        const crossed = low !== null && high !== null && low > high;
-        settle(input, crossed);
-        if (!crossed) actions.range(name, low, high);
+        const text = input.value.trim();
+        let value = null;
+        let message = null;
+        if (text === "") {
+          if (input.validity.badInput) message = "Enter a number, or leave the field empty.";
+        } else {
+          // An integer a number cannot hold keeps its digits (the input's own number would round them).
+          value = /^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text)) ? String(BigInt(text)) : Number(text);
+          const [low, high] = k ? [painted.min, value] : [value, painted.max];
+          if (!Number.isFinite(Number(value))) message = "Enter a number, or leave the field empty.";
+          else if (min != null && (exact(value) < exact(min) || exact(value) > exact(max))) message = `Enter a value from ${min} to ${max}.`;
+          else if (low !== null && high !== null && exact(low) > exact(high)) message = "The minimum is above the maximum. Lower the minimum, or raise the maximum.";
+        }
+        settle(input, message);
+        if (message == null) actions.range(name, ...(k ? [painted.min, value] : [value, painted.max]));
       };
     }
     return {
       wrap,
       paint(range) {
+        painted = range;
         for (const [i, input] of inputs.entries()) {
           const value = i ? range.max : range.min;
           input.value = value ?? "";
           input.className = `input input-sm w-full min-w-0 tabular-nums placeholder:text-base-content/80${value == null ? "" : D.on}`;
         }
-        settle(null, false);
+        settle(null, null);
       },
     };
   };

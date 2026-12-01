@@ -18,8 +18,30 @@ test.beforeAll(() => {
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/weather/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   const yaml = fs.readFileSync(`${root}examples/weather/dashboard.yaml`, "utf8");
   for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${yaml}`);
-  // Two counters a double cannot tell apart, one row each: the lower has amount 10, the upper 20, together 30. `step` is 1
-  // and 2. A range may be named like a member of every object.
+  fs.writeFileSync(path.join(tmp, "precision.yaml"), `title: Precision
+name: precision
+sources:
+  t:
+    read: "(VALUES (1::BIGINT, 5), (9007199254740992::BIGINT, 10), (9007199254740993::BIGINT, 20), (NULL::BIGINT, 1000)) v(tick, amount)"
+ranges:
+  tick: {col: tick}
+explore: false
+tiles:
+  - { type: kpi, title: Amount, sql: "SELECT COALESCE(SUM(amount), 0) AS value FROM t WHERE {{filters:t}}" }
+`);
+  fs.writeFileSync(path.join(tmp, "mixed.yaml"), `title: Mixed
+name: mixed
+sources:
+  actuals: { read: "(SELECT 1.25::DECIMAL(38,20) AS amount)" }
+  limits: { read: "(SELECT 9223372036854775807::BIGINT AS amount)" }
+ranges:
+  amount: {col: amount}
+explore: false
+tiles:
+  - { type: kpi, title: Actuals, sql: "SELECT COUNT(*) AS value FROM actuals WHERE {{filters:actuals}}" }
+  - { type: kpi, title: Limits, sql: "SELECT COUNT(*) AS value FROM limits WHERE {{filters:limits}}" }
+`);
+  // Two counters a double cannot tell apart; step also exercises a range named like an object member.
   fs.writeFileSync(path.join(tmp, "counters.yaml"), `title: Counters
 name: counters
 sources:
@@ -201,6 +223,59 @@ test("exact large integers: bounds, link, inputs, chip and hash keep every digit
   await shows(page, "Amount", "20");
   expect(hash(page)).toBe(`#tick=${high}..`);
   expect(errors).toEqual([]);
+});
+
+const precisionExpect = expect.configure({ timeout: 8000 });
+const precisionShows = (page, title, text) => precisionExpect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
+
+test("mixed endpoints select BIGINT rows without rounding", async ({ page }) => {
+  const url = built("precision");
+  await page.goto(`${url}#tick=1..9007199254740992`);
+  await precisionShows(page, "Amount", "15"); // 5 + 10, not the next BIGINT
+  await page.goto(`${url}#tick=1.5..9007199254740992`);
+  await precisionShows(page, "Amount", "10"); // integer column: 1 is below 1.5
+});
+
+test("integer decimal and exponent spellings retain exact digits in links and inputs", async ({ page }) => {
+  const url = built("precision");
+  const input = page.getByRole("spinbutton", { name: "tick minimum" });
+  const high = "9007199254740993";
+  for (const spelling of ["9007199254740993.0", "9.007199254740993e15"]) {
+    await page.goto(`${url}#tick=${spelling}..`);
+    await precisionShows(page, "Amount", "20");
+    await expect(input).toHaveValue(high);
+    await expect(chips(page)).toHaveText([`tick: ≥ ${high}×`]);
+    expect(hash(page)).toBe(`#tick=${high}..`);
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await enter(input, spelling);
+    await precisionShows(page, "Amount", "20");
+    await expect(input).toHaveValue(high);
+    expect(hash(page)).toBe(`#tick=${high}..`);
+  }
+});
+
+test("out-of-domain endpoints remain active and exclude NULL", async ({ page }) => {
+  const url = built("precision");
+  const k = "170141183460469231731687303715884105728";
+  for (const [part, result, chip] of [[`${k}..`, "0", `≥ ${k}`], [`..${k}`, "35", `≤ ${k}`], [`-${k}..`, "35", `≥ -${k}`], [`..-${k}`, "0", `≤ -${k}`]]) {
+    await page.goto(`${url}#tick=${part}`);
+    await precisionExpect(chips(page)).toHaveText([`tick: ${chip}×`]);
+    await precisionShows(page, "Amount", result);
+    expect(hash(page)).toBe(`#tick=${part}`);
+  }
+});
+
+test("mixed fixed-point table types share overall range bounds", async ({ page }) => {
+  const url = built("mixed");
+  const high = "9223372036854775807";
+  await page.goto(`${url}#amount=1.25..${high}`);
+  await shows(page, "Actuals", "1");
+  await shows(page, "Limits", "1");
+  await expect(page.getByRole("spinbutton", { name: "amount minimum" })).toHaveAttribute("min", "1.25");
+  await expect(page.getByRole("spinbutton", { name: "amount maximum" })).toHaveAttribute("max", high);
+  await page.goto(`${url}#amount=${high}..`);
+  await shows(page, "Actuals", "0");
+  await shows(page, "Limits", "1");
 });
 
 // Spec 0008 revision 3, acceptance 12: only an empty field opens an endpoint.

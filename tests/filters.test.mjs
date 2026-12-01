@@ -199,7 +199,7 @@ test("hash: a range is `name=min..max`, an open endpoint is empty, and each form
   assert.deepEqual(parseHash("#region=EU&revenue=..20&net%20margin=0.25..&date=2025-01-01..2025-02-28", withRanges), rstate({ revenue: { min: null, max: 20 }, "net margin": { min: 0.25, max: null } }, { region: ["EU"] }, "2025-01-01", "2025-02-28"));
   assert.deepEqual(parseHash("", withRanges), rstate({}));
   // A number as the state writes it, however large or small.
-  for (const n of [1e21, 1e-7, -2.5e-9, 123456789.125]) assert.deepEqual(parseHash(serializeHash(rstate({ revenue: { min: n, max: null } }), withRanges), withRanges), rstate({ revenue: { min: n, max: null } }), String(n));
+  for (const n of [1e-7, -2.5e-9, 123456789.125]) assert.deepEqual(parseHash(serializeHash(rstate({ revenue: { min: n, max: null } }), withRanges), withRanges), rstate({ revenue: { min: n, max: null } }), String(n));
 });
 
 // Spec 0008 §5 and acceptance 8: a declared name, at least one endpoint, each supplied endpoint a finite number, min <= max.
@@ -222,15 +222,20 @@ test("hash: an integer beyond a double keeps its digits, compares by its exact v
   assert.deepEqual(parseHash("#revenue=9007199254740993..9007199254740992", withRanges), rstate({})); // min above max, though equal as doubles
   assert.deepEqual(parseHash("#revenue=-9007199254740993..", withRanges), rstate({ revenue: { min: "-9007199254740993", max: null } }));
   assert.deepEqual(parseHash("#revenue=1.5..9007199254740993", withRanges), rstate({ revenue: { min: 1.5, max: high } }));
-  assert.deepEqual(parseHash("#revenue=9007199254740993..1e%2B21", withRanges), rstate({ revenue: { min: high, max: 1e21 } }));
+  assert.deepEqual(parseHash("#revenue=9007199254740993..1e%2B21", withRanges), rstate({ revenue: { min: high, max: "1000000000000000000000" } }));
   assert.deepEqual(parseHash("#revenue=1e%2B21..9007199254740993", withRanges), rstate({})); // a number above an exact integer
   // The largest safe integer and anything below it stay numbers, in one written form.
   assert.deepEqual(parseHash("#revenue=9007199254740991..", withRanges), rstate({ revenue: { min: 9007199254740991, max: null } }));
   assert.deepEqual(parseHash("#revenue=007..0009007199254740993", withRanges), rstate({ revenue: { min: 7, max: high } }));
-  // The widest integer the engine compares exactly is a HUGEINT; digits beyond it are no endpoint.
+  // Finite endpoints outside HUGEINT remain active; the column's domain must not remove them.
   assert.deepEqual(parseHash("#revenue=..170141183460469231731687303715884105727", withRanges), rstate({ revenue: { min: null, max: "170141183460469231731687303715884105727" } }));
   assert.deepEqual(parseHash("#revenue=-170141183460469231731687303715884105728..", withRanges), rstate({ revenue: { min: "-170141183460469231731687303715884105728", max: null } }));
-  for (const value of ["..170141183460469231731687303715884105728", "-170141183460469231731687303715884105729..", `..${"9".repeat(400)}`]) assert.deepEqual(parseHash(`#region=EU&revenue=${value}`, withRanges), rstate({}, { region: ["EU"] }), value.slice(0, 50));
+  for (const spelling of ["9007199254740993.0", "9.007199254740993e15"]) assert.deepEqual(parseHash(`#revenue=${spelling}..`, withRanges), rstate({ revenue: { min: high, max: null } }));
+  for (const value of ["170141183460469231731687303715884105728", "-170141183460469231731687303715884105729"]) {
+    assert.deepEqual(parseHash(`#region=EU&revenue=..${value}`, withRanges), rstate({ revenue: { min: null, max: value } }, { region: ["EU"] }));
+    assert.deepEqual(parseHash(`#region=EU&revenue=${value}..`, withRanges), rstate({ revenue: { min: value, max: null } }, { region: ["EU"] }));
+  }
+  assert.deepEqual(parseHash(`#region=EU&revenue=..${"9".repeat(400)}`, withRanges), rstate({}, { region: ["EU"] }));
 });
 
 // Spec 0005 §5: with `layout: tabs` the model carries the number of tabs; the open tab is `tab=<n>` (1-based) when it is not the first.

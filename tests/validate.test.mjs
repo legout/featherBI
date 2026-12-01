@@ -164,6 +164,30 @@ test("a valid config with filters, an alias and a join builds", () => {
   }
 });
 
+test("a range over DECIMAL and BIGINT tables builds with overall bounds", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "validate-test-"));
+  try {
+    const config = {
+      title: "Mixed", name: "mixed",
+      sources: {
+        actuals: { read: "(SELECT 1.25::DECIMAL(38,20) AS amount)" },
+        limits: { read: "(SELECT 9223372036854775807::BIGINT AS amount)" },
+      },
+      ranges: { amount: { col: "amount" } },
+      tiles: [
+        { type: "kpi", title: "Actuals", sql: "SELECT COUNT(*) AS value FROM actuals WHERE {{filters:actuals}}" },
+        { type: "kpi", title: "Limits", sql: "SELECT COUNT(*) AS value FROM limits WHERE {{filters:limits}}" },
+      ],
+    };
+    fs.writeFileSync(path.join(tmp, "mixed.yaml"), JSON.stringify(config));
+    const r = spawnSync("node", [cli, "build", "mixed.yaml"], { cwd: tmp, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.existsSync(path.join(tmp, "dist", "mixed.html")), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("a styling-only option still builds", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "validate-test-"));
   try {

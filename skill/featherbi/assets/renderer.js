@@ -301,11 +301,15 @@ function chartOption(tile, preset, rows) {
     }),
   );
   if (Object.keys(text).length) rows = rows.map((r, i) => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r, i)])) }));
-  // A brushing chart's rows carry an integer beyond a double as a BigInt (`run`): as a category it is named by its exact
-  // digits; anywhere else it is the number every other chart gets.
-  if (tile.brush !== undefined) {
+  // Name large integer categories by their exact digits. A DOUBLE's shortest spelling may not be the integer it stores.
+  const [onX, onY] = [].concat(tile.brush ?? []);
+  if (onX) {
     const named = preset.option.xAxis?.type === "category";
-    rows = rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v !== "bigint" ? v : k === "x" && named ? String(v) : Number(v)])));
+    const exactRange = named && brushKind(onX) === "range" && rows.numbers?.x === null;
+    rows = rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => {
+      if (k === "x" && named && (typeof v === "bigint" || (exactRange && Number.isInteger(v) && !Number.isSafeInteger(v)))) return [k, String(BigInt(v))];
+      return [k, typeof v === "bigint" ? Number(v) : v];
+    })));
   }
   // A chart that excludes its click dimension keeps every element: dim those outside the selected set (spec 0007 §4).
   const highlighted = [].concat(tile.click ?? []).flatMap((dim, i) =>
@@ -318,7 +322,6 @@ function chartOption(tile, preset, rows) {
   const bound = bind(template, rows, format);
   // A scatter over days has a time axis in UTC, as its values are; with a `locale` its labels are that locale's dates.
   // Before the value axes get their number labels below.
-  const [onX, onY] = [].concat(tile.brush ?? []);
   if (onX === "date" && bound.xAxis.type === "value") {
     bound.useUTC = true;
     bound.xAxis = { ...bound.xAxis, type: "time", ...(config.locale ? { axisLabel: { ...bound.xAxis.axisLabel, hideOverlap: true, formatter: v => DAY.format(new Date(v)) } } : {}) };
@@ -509,11 +512,12 @@ function mountBrush(tile, host, getChart) {
     active = !active;
     sync();
   };
-  clear.onclick = () => {
+  const clearSelection = () => {
     targets.forEach(clearBrush);
     drawFilters();
     refresh();
   };
+  clear.onclick = clearSelection;
   brushTools.push(sync);
   sync();
 
@@ -531,7 +535,6 @@ function mountBrush(tile, host, getChart) {
   // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
   // that clears the selection either.
   let dragged = false;
-  plot.addEventListener("click", event => dragged && event.stopPropagation(), true);
   let stop = null; // ends the listening of the gesture in progress
   plot.addEventListener("pointerdown", event => {
     if (event.isPrimary) dragged = false; // a second finger leaves the first one's drag as it is
@@ -545,8 +548,9 @@ function mountBrush(tile, host, getChart) {
     const noSelect = e => e.preventDefault();
     const move = e => {
       if (e.pointerId !== event.pointerId) return;
-      const [[x0, x1], [y0, y1]] = boxTo(clamp(local(e)));
-      dragged ||= x1 - x0 > MIN_DRAG || (targets.length > 1 && y1 - y0 > MIN_DRAG);
+      const point = local(e);
+      dragged ||= Math.hypot(point[0] - start[0], point[1] - start[1]) > MIN_DRAG;
+      const [[x0, x1], [y0, y1]] = boxTo(clamp(point));
       Object.assign(band.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
       band.hidden = false;
     };
@@ -572,7 +576,14 @@ function mountBrush(tile, host, getChart) {
     addEventListener("pointercancel", end);
     document.addEventListener("selectstart", noSelect);
   });
-  return plot;
+  return {
+    plot,
+    // ZRender can synthesize a click from touchend without a DOM click.
+    onClick(event) {
+      if (dragged || stop || event.target || !targets.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
+      clearSelection();
+    },
+  };
 }
 
 let echarts; // the chart library, loaded once when the dashboard has a chart tile
@@ -583,9 +594,9 @@ function mountChart(tile, handle) {
   const preset = config.presets[tile.preset];
   let chart;
   // A tile with `brush` has its toolbar above the plot, both in the tile's host.
-  const plot = tile.brush === undefined ? null : mountBrush(tile, handle.host, () => chart);
+  const brush = tile.brush === undefined ? null : mountBrush(tile, handle.host, () => chart);
   const start = () => {
-    const node = plot ?? handle.host;
+    const node = brush?.plot ?? handle.host;
     chart = echarts.init(node, chartTheme());
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(node);
@@ -597,16 +608,7 @@ function mountChart(tile, handle) {
       const mouse = p.event?.event;
       pick(dims, values, Boolean(mouse?.ctrlKey || mouse?.metaKey));
     });
-    // A plain click on an empty place of a brushing chart's plot clears its selection (spec 0008 §2).
-    if (plot) {
-      chart.getZr().on("click", event => {
-        const targets = [].concat(tile.brush);
-        if (event.target || !targets.some(isBrushed) || !chart.containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
-        targets.forEach(clearBrush);
-        drawFilters();
-        refresh();
-      });
-    }
+    if (brush) chart.getZr().on("click", brush.onClick);
   };
   return async (engine, current) => {
     try {
@@ -994,7 +996,9 @@ const actions = Object.freeze({
     refresh();
   },
   date(key, value) {
-    if (!filters.date || (key !== "from" && key !== "to") || (value !== null && !(typeof value === "string" && isoDate(value)))) return;
+    if (!filters.date || (key !== "from" && key !== "to")) return;
+    // Only the build's own default can bypass ISO-day validation (for example DuckDB's infinity).
+    if (value !== filters.range[key] && value !== null && !(typeof value === "string" && isoDate(value))) return;
     state[key] = value;
     drawFilters();
     refresh();

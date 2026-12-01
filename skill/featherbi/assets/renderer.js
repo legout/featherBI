@@ -725,21 +725,21 @@ function mountChart(tile, handle) {
       if (rows.length) {
         // notMerge replaces the data, but an overlapping local view survives with its domain endpoint identities.
         const previous = zoomable(tile) ? chart.getOption() : null;
-        const kept = previous?.dataZoom?.map(({ start, end, startValue, endValue }) => ({ start, end, startValue, endValue }));
         const option = chartOption(tile, preset, rows);
-        if (kept?.some(zoom => zoom.start !== 0 || zoom.end !== 100)) option.dataZoom = option.dataZoom.map((zoom, i) => {
-          const before = kept[i];
-          if (i < 2 && previous.xAxis?.[0]?.type === "category") {
+        if (previous?.dataZoom) option.dataZoom = option.dataZoom.map((zoom, i) => {
+          const { start, end, startValue, endValue } = previous.dataZoom[i];
+          if (start === 0 && end === 100) return zoom; // an untouched axis still autosizes to the refreshed data
+          if (i < 2 && previous.xAxis[0].type === "category") {
             const oldData = previous.xAxis[0].data;
+            const index = value => typeof value === "number" ? value : oldData.indexOf(value);
+            const visible = new Set(oldData.slice(index(startValue), index(endValue) + 1));
             const newData = option.xAxis.data;
-            const identity = value => oldData[typeof value === "number" ? value : oldData.indexOf(value)];
-            const startValue = newData.indexOf(identity(before.startValue));
-            const endValue = newData.indexOf(identity(before.endValue));
-            // Numeric category labels are values to preserve, but ordinals to pass back to ECharts.
-            if (startValue >= 0 && endValue >= 0) return { ...zoom, startValue, endValue };
-            return { ...zoom, ...before }; // an endpoint left the domain: retain the previous overlapping-window behavior
+            // Keep the span of surviving identities, passing ordinals (even for numeric labels) to ECharts.
+            const first = newData.findIndex(value => visible.has(value));
+            if (first === -1) return zoom;
+            return { ...zoom, startValue: first, endValue: newData.findLastIndex(value => visible.has(value)) };
           }
-          return { ...zoom, startValue: before.startValue, endValue: before.endValue };
+          return { ...zoom, startValue, endValue };
         });
         chart.setOption(option, true);
       } else chart.clear();

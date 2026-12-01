@@ -1,6 +1,6 @@
 # ADR 0002: The repository is the skill
 
-Status: accepted (owner, 2026-11-24).
+Status: accepted (owner, 2026-11-24). [ADR 0006](0006-standalone-python-builder.md) supersedes this decision at the standalone CLI cutover; until then this record describes the shipped layout.
 
 ## Context
 

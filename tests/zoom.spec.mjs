@@ -396,7 +396,7 @@ test("an overlapping data refresh preserves domain endpoint identities, and page
   const title = "Revenue by sales day";
   await shows(page, "Revenue", "$2,260.50");
   await zoomBox(page, title).click();
-  await boxZoom(page, title, ["2025-02-05", 0], ["2025-03-05", 380]);
+  await boxZoom(page, title, ["2025-02-05", 0], ["2025-03-05", 240]);
   const categories = ["2025-02-05", "2025-02-15", "2025-02-25", "2025-03-05"];
   await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
 
@@ -404,6 +404,17 @@ test("an overlapping data refresh preserves domain endpoint identities, and page
   await page.getByLabel("From", { exact: true }).fill("2025-02-05");
   await shows(page, "Revenue", "$1,560.50"); // hand README: total 2,260.50 less January's 700.00
   await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
+
+  // The domain now equals the box. Widening it again must not restore automatic x sizing.
+  await page.getByLabel("To", { exact: true }).fill("2025-03-05");
+  await shows(page, "Revenue", "$1,170.00"); // February's 790 plus Mar 5's 380
+  await expect.poll(() => zoomWindow(page, title)).toEqual({ start: 0, end: 100 });
+  await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
+  await page.getByLabel("From", { exact: true }).fill("2025-01-01");
+  await shows(page, "Revenue", "$1,870.00"); // the boxed dates plus January's 700
+  await expect(tile(page, title)).not.toHaveAttribute("aria-busy", "true");
+  await expect.poll(() => zoomCategories(page, title)).toEqual(categories);
+
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await shows(page, "Revenue", "$2,260.50");
   await expect.poll(() => zoomWindow(page, title)).toEqual({ start: 0, end: 100 });

@@ -693,6 +693,7 @@ const charts = [];
 // Mounts a chart tile in its loading state and returns the function that draws it from its rows.
 function mountChart(tile, handle) {
   const preset = config.presets[tile.preset];
+  const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
   let chart;
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
   const tools = tile.brush === undefined && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
@@ -713,7 +714,19 @@ function mountChart(tile, handle) {
       else apply();
     });
     if (tools) chart.getZr().on("click", tools.onClick);
-    if (zoomable(tile)) chart.getZr().on("dblclick", tools.onDoubleClick);
+    if (zoomable(tile)) {
+      chart.getZr().on("dblclick", tools.onDoubleClick);
+      chart.on("datazoom", event => {
+        // Gestures and resets replace carried ranges on the axes they touch. ECharts' slider and pinch only touch x.
+        for (const { dataZoomIndex } of event.batch ?? [event]) {
+          if (dataZoomIndex === 2) carriedZoom.delete(2);
+          else {
+            carriedZoom.delete(0);
+            carriedZoom.delete(1);
+          }
+        }
+      });
+    }
   };
   return async (engine, current) => {
     try {
@@ -727,8 +740,10 @@ function mountChart(tile, handle) {
         const previous = zoomable(tile) ? chart.getOption() : null;
         const option = chartOption(tile, preset, rows);
         if (previous?.dataZoom) option.dataZoom = option.dataZoom.map((zoom, i) => {
-          const { start, end, startValue, endValue } = previous.dataZoom[i];
-          if (start === 0 && end === 100) return zoom; // an untouched axis still autosizes to the refreshed data
+          const { start, end } = previous.dataZoom[i];
+          let { startValue, endValue } = previous.dataZoom[i];
+          const carried = carriedZoom.delete(i);
+          if (!carried && start === 0 && end === 100) return zoom; // an untouched axis still autosizes to the refreshed data
           if (i < 2 && previous.xAxis[0].type === "category") {
             const oldData = previous.xAxis[0].data;
             const index = value => typeof value === "number" ? value : oldData.indexOf(value);
@@ -737,12 +752,17 @@ function mountChart(tile, handle) {
             // Keep the span of surviving identities, passing ordinals (even for numeric labels) to ECharts.
             const first = newData.findIndex(value => visible.has(value));
             if (first === -1) return zoom;
-            return { ...zoom, startValue: first, endValue: newData.findLastIndex(value => visible.has(value)) };
+            startValue = first;
+            endValue = newData.findLastIndex(value => visible.has(value));
           }
+          carriedZoom.add(i);
           return { ...zoom, startValue, endValue };
         });
         chart.setOption(option, true);
-      } else chart.clear();
+      } else {
+        carriedZoom.clear();
+        chart.clear();
+      }
     } finally {
       if (current()) handle.update({ busy: false });
     }

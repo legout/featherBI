@@ -16,21 +16,60 @@ export const selected = (dims, name) => (dims && Object.hasOwn(dims, name) ? dim
 // A range filter's endpoints (spec 0008 §1, revision 3): each null (open), a finite number, or the decimal digits of an
 // integer a double cannot hold (a string), the minimum not above the maximum by their exact values.
 const INTEGER = /^-?\d+$/;
-const HUGE = 2n ** 127n; // shortcut: exact endpoints span HUGEINT, so a UHUGEINT value from 2^127 cannot be one; widen the cast in `expand` when a range needs it
-// Integer digits as an endpoint: a number while a double holds it exactly, else its digits without leading zeros; NaN beyond HUGEINT.
-const integer = text => {
-  if (text.length > 64) return NaN; // untrusted: no arithmetic on a text of any length
-  const big = BigInt(text);
-  return Number.isSafeInteger(Number(big)) ? Number(big) : big >= -HUGE && big < HUGE ? String(big) : NaN;
+const NUMBER = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i;
+// A number's text as an endpoint: an integer a double cannot hold keeps its exact digits however it is written
+// (`9007199254740993.0`, `9.007199254740993e15`); any other finite value is a number; NaN when it is none. Parsed from the
+// text, before a double rounds it. Text work only: a finite double beyond 2^53 has 16 to 309 integer digits.
+export const numeral = text => {
+  const m = NUMBER.exec(text);
+  const n = Number(text);
+  if (!m || !Number.isFinite(n)) return NaN;
+  if (Math.abs(n) < 2 ** 53) return n; // spec 0008 r3: a non-integer stays a number
+  const [, sign, int, frac = "", exp = "0"] = m;
+  const digits = (int + frac).replace(/^0+/, "");
+  const point = digits.length - frac.length + Number(exp); // integer digits
+  return /^0*$/.test(digits.slice(point)) ? `${sign}${digits.slice(0, point).padEnd(point, "0")}` : n;
 };
 // A value from a shell or the build as an endpoint; NaN when it is none.
-export const asEndpoint = v => (v === null ? null : typeof v === "number" ? v : typeof v === "string" && INTEGER.test(v) ? integer(v) : NaN);
+export const asEndpoint = v => (v === null ? null : typeof v === "number" ? v : typeof v === "string" && INTEGER.test(v) ? numeral(v) : NaN);
 const exact = v => (typeof v === "string" ? BigInt(v) : v); // a BigInt and a number compare by value
 export const isRange = (min, max) => [min, max].every(v => v === null || typeof v === "string" || Number.isFinite(v)) && (min === null || max === null || exact(min) <= exact(max));
 // Sets an own entry, also under a name every object has (`__proto__`).
 export const put = (object, name, value) => Object.defineProperty(object, name, { value, enumerable: true, writable: true, configurable: true });
 // A range's {min, max} in a `ranges` state object: its own entry only; no entry is open at both ends.
 export const rangeOf = (ranges, name) => (ranges && Object.hasOwn(ranges, name) ? ranges[name] : { min: null, max: null });
+
+// A range column's type as the build read it: an integer or DECIMAL compares on its own grid, a float as a double.
+const FIXED = /^(?:U?(?:TINY|SMALL|BIG|HUGE)INT|U?INTEGER|DECIMAL\(\d+,(\d+)\))$/;
+// An endpoint on a fixed-point column's grid (scale digits after the point): the minimum rounds up, the maximum down, in
+// decimal digits, not doubles. Returns its text and its sign.
+const onGrid = (v, scale, lower) => {
+  const [, sign, int, frac = "", exp = "0"] = NUMBER.exec(String(v));
+  let q = BigInt(int + frac) * (sign ? -1n : 1n);
+  const shift = Number(exp) - frac.length + scale;
+  if (shift >= 0) q *= 10n ** BigInt(shift);
+  else {
+    const p = 10n ** BigInt(-shift);
+    const rest = q % p;
+    q = q / p + (lower && rest > 0n ? 1n : !lower && rest < 0n ? -1n : 0n);
+  }
+  const digits = String(q < 0n ? -q : q).padStart(scale + 1, "0");
+  return { text: `${q < 0n ? "-" : ""}${scale ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}` : digits}`, negative: q < 0n };
+};
+// The next double towards +infinity (up) or -infinity; d is a nonzero finite double.
+const nextDouble = (d, up) => {
+  const b = new DataView(new ArrayBuffer(8));
+  b.setFloat64(0, d);
+  b.setBigUint64(0, b.getBigUint64(0) + (d > 0 === up ? 1n : -1n));
+  return b.getFloat64(0);
+};
+// An exact integer endpoint on a float column: the nearest double, moved one step inwards when it rounded outwards.
+const toDouble = (v, lower) => {
+  if (typeof v === "number") return v;
+  const d = Number(v); // finite: `numeral` takes no integer beyond a double's range
+  const off = BigInt(d) - BigInt(v);
+  return (lower ? off < 0n : off > 0n) ? nextDouble(d, lower) : d;
+};
 
 // Pure: (sql, state, dims, date, tableColumns, exclude, ranges) -> {sql, params}. state = {dims: {name: [value, …]}, from, to}:
 // a dimension holds a set of values, and an empty or missing set is All (spec 0007 §1).
@@ -62,8 +101,17 @@ export function expand(sql, state, dims, date, tableColumns, exclude = [], range
       const { min, max } = rangeOf(state.ranges, name);
       if ((min == null && max == null) || exclude.includes(name) || !has(colOf(spec, table))) continue;
       const col = `${q}${ident(colOf(spec, table))}`;
-      const end = v => (typeof v === "string" ? `CAST(${bind(v)} AS HUGEINT)` : bind(v));
-      preds.push(min != null && max != null ? `${col} BETWEEN ${end(min)} AND ${end(max)}` : min != null ? `${col} >= ${end(min)}` : `${col} <= ${end(max)}`);
+      const type = spec.types?.[table];
+      const fixed = FIXED.exec(type ?? "");
+      // An integer or DECIMAL column: each endpoint on the column's grid, as text cast to the column's type, so both sides
+      // of the comparison are that type. An endpoint the type cannot hold is NULL (no row), or on its open side the column itself (every row).
+      const grid = (v, lower) => {
+        const { text, negative } = onGrid(v, Number(fixed[1] ?? 0), lower);
+        const b = `TRY_CAST(${bind(text)} AS ${type})`;
+        return negative === lower ? `COALESCE(${b}, ${col})` : b;
+      };
+      const end = (v, lower) => (fixed ? grid(v, lower) : type ? bind(toDouble(v, lower)) : typeof v === "string" ? `CAST(${bind(v)} AS HUGEINT)` : bind(v));
+      preds.push(min != null && max != null ? `${col} BETWEEN ${end(min, true)} AND ${end(max, false)}` : min != null ? `${col} >= ${end(min, true)}` : `${col} <= ${end(max, false)}`);
     }
     return preds.length ? preds.join(" AND ") : "TRUE";
   });
@@ -85,8 +133,12 @@ export function defaultRange(date, bounds) {
   return { from: first.toISOString().slice(0, 10), to: max };
 }
 
+// Each range with the type of its column per table, for `expand`; own entries, as a range may be named `__proto__`.
+const typed = (ranges, tableColumns, types) =>
+  Object.fromEntries(Object.entries(ranges).map(([name, spec]) => [name, { ...spec, types: Object.fromEntries(Object.keys(tableColumns).filter(t => types[t]?.[colOf(spec, t)]).map(t => [t, types[t][colOf(spec, t)]])) }]));
+
 // Build side: select options and the default range. query(sql) -> rows; the snapshot is only read.
-export function buildModel(config, tableColumns, query) {
+export function buildModel(config, tableColumns, query, types = {}) {
   const options = {};
   for (const [name, spec] of Object.entries(config.dims ?? {})) {
     const parts = Object.keys(tableColumns).filter(t => tableColumns[t].includes(colOf(spec, t))).map(t => `SELECT ${ident(colOf(spec, t))} AS v FROM ${ident(t)}`);
@@ -104,11 +156,7 @@ export function buildModel(config, tableColumns, query) {
   // Each range filter's smallest and largest finite value over its tables, for its inputs' bounds (spec 0008 §1); null
   // without a value. Read table by table as text, in the column's own type, so an integer keeps every digit.
   // shortcut: a value with a fraction beyond 2^53 (a wide DECIMAL) is rounded to a double; upgrade when one needs exact decimals.
-  const bound = text => {
-    const digits = text.replace(/^(-?\d+)\.0+$/, "$1"); // `7.00` of a DECIMAL is the integer 7
-    const value = INTEGER.test(digits) ? integer(digits) : Number(text);
-    return Number.isNaN(value) ? Number(text) : value; // an integer beyond HUGEINT: the nearest double
-  };
+  const bound = text => numeral(text);
   const limits = Object.fromEntries(Object.entries(config.ranges ?? {}).map(([name, spec]) => {
     const found = Object.keys(tableColumns).filter(t => tableColumns[t].includes(colOf(spec, t))).flatMap(t => {
       const c = ident(colOf(spec, t));
@@ -119,7 +167,7 @@ export function buildModel(config, tableColumns, query) {
     return [name, { min: pick("min", (b, a) => b < a), max: pick("max", (b, a) => b > a) }];
   }));
   // `ranges` and `limits` only with range filters: a config without them embeds the model it always did.
-  const model = { dims: config.dims ?? {}, date: config.date ?? null, tableColumns, options, range: defaultRange(config.date, bounds), ...(config.layout === "tabs" && { tabs: config.sections.length }), ...(config.ranges && { ranges: config.ranges, limits }) };
+  const model = { dims: config.dims ?? {}, date: config.date ?? null, tableColumns, options, range: defaultRange(config.date, bounds), ...(config.layout === "tabs" && { tabs: config.sections.length }), ...(config.ranges && { ranges: typed(config.ranges, tableColumns, types), limits }) };
   // The first and last real date of all dated tables, for the header line (spec 0005 §4). Not enumerable: the model is
   // embedded in the page as written, and the header line gets its dates from the template.
   const real = bounds.filter(b => b.first);
@@ -149,8 +197,7 @@ const isoDate = s => {
 
 // A range endpoint in the hash: empty (open), or a plain decimal number as the state writes it (`10`, `-2.5`, `1e+21`); an
 // integer keeps its exact digits.
-const NUMBER = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
-const endpointOf = text => (text === "" ? null : INTEGER.test(text) ? integer(text) : NUMBER.test(text) ? Number(text) : NaN);
+const endpointOf = text => (text === "" ? null : numeral(text));
 
 // The hash is untrusted: a dimension must be declared and its value one of the embedded options; date needs two valid ISO dates, from <= to;
 // tab needs the plain digits of one of the page's tab numbers; a range must be declared and have at least one endpoint, every

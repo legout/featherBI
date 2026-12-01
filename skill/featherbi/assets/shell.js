@@ -555,6 +555,17 @@ export function mount(root, page, actions) {
   // A range filter's control (spec 0008 §5): a minimum and a maximum number input with the build's bounds; empty is open.
   // A bound or an endpoint is a number, or the digits of an integer a number cannot hold (a string): `exact` compares both.
   const exact = value => (typeof value === "string" ? BigInt(value) : value);
+  // Typed text as a range value: an integer a number cannot hold keeps its exact digits however it is written
+  // (`9007199254740993.0`, `9.007199254740993e15`), as the input's own number would round them; otherwise a number.
+  const numeral = text => {
+    const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text);
+    const n = Number(text);
+    if (!m || !Number.isFinite(n) || Math.abs(n) < 2 ** 53) return n;
+    const [, sign, int, frac = "", exp = "0"] = m;
+    const digits = (int + frac).replace(/^0+/, "");
+    const point = digits.length - frac.length + Number(exp);
+    return /^0*$/.test(digits.slice(point)) ? `${sign}${digits.slice(0, point).padEnd(point, "0")}` : n;
+  };
   const rangeControl = ({ name, min, max }, i) => {
     const wrap = el("div", D.field);
     wrap.setAttribute("role", "group");
@@ -600,8 +611,7 @@ export function mount(root, page, actions) {
         if (text === "") {
           if (input.validity.badInput) message = "Enter a number, or leave the field empty.";
         } else {
-          // An integer a number cannot hold keeps its digits (the input's own number would round them).
-          value = /^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text)) ? String(BigInt(text)) : Number(text);
+          value = numeral(text);
           const [low, high] = k ? [painted.min, value] : [value, painted.max];
           if (!Number.isFinite(Number(value))) message = "Enter a number, or leave the field empty.";
           else if (min != null && (exact(value) < exact(min) || exact(value) > exact(max))) message = `Enter a value from ${min} to ${max}.`;

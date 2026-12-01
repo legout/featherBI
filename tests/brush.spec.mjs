@@ -88,7 +88,7 @@ test("date brush: a drag across February sets the date range, marks the span and
   const errors = await open(page, "hand");
   const line = "Daily revenue";
   await shows(page, "Revenue", "$2,260.50");
-  await expect(page.getByLabel("From")).toHaveValue("2025-01-05");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-01-05");
   await expect(select(page, line)).toHaveAttribute("aria-pressed", "true");
   await expect(clear(page, line)).toBeDisabled();
   await marked(page, line, ["2025-02-20", 137]).toBe(false);
@@ -96,13 +96,13 @@ test("date brush: a drag across February sets the date range, marks the span and
   // Nothing is applied before the button is released.
   await drag(page, line, ["2025-02-01", 137], ["2025-02-28", 137], { pad: 3, release: false });
   expect(hash(page)).toBe("");
-  await expect(page.getByLabel("From")).toHaveValue("2025-01-05");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-01-05");
   await page.mouse.up();
 
   await shows(page, "Revenue", "$790.00");
   await shows(page, "Orders", "4");
-  await expect(page.getByLabel("From")).toHaveValue("2025-02-01");
-  await expect(page.getByLabel("To")).toHaveValue("2025-02-28");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
   expect(hash(page)).toBe("#date=2025-02-01..2025-02-28");
   // The brushed line is not filtered by its own target: 300 on 2025-01-05 and 230.50 on 2025-03-25 are still drawn.
   await marked(page, line, ["2025-01-05", 300]).toBe(true);
@@ -116,8 +116,8 @@ test("date brush: a drag across February sets the date range, marks the span and
   await expect(clear(page, line)).toBeEnabled();
   await clear(page, line).click();
   await shows(page, "Revenue", "$2,260.50");
-  await expect(page.getByLabel("From")).toHaveValue("2025-01-05");
-  await expect(page.getByLabel("To")).toHaveValue("2025-03-25");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-01-05");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-03-25");
   expect(hash(page)).toBe("");
   await marked(page, line, ["2025-02-20", 137]).toBe(false);
   await expect(clear(page, line)).toBeDisabled();
@@ -131,7 +131,7 @@ test("date brush: the marked span follows the date inputs, a link and Reset; a s
   await marked(page, line, ["2025-02-20", 137]).toBe(true);
   await marked(page, line, ["2025-03-10", 137]).toBe(false);
   // The To input moves the span's end into March: 790.00 + 140 + 240 + 160 = 1,330.00 up to 2025-03-15.
-  await page.getByLabel("To").fill("2025-03-15");
+  await page.getByLabel("To", { exact: true }).fill("2025-03-15");
   await shows(page, "Revenue", "$1,330.00");
   await marked(page, line, ["2025-03-10", 137]).toBe(true);
   await marked(page, line, ["2025-03-20", 137]).toBe(false);
@@ -189,20 +189,21 @@ test("category brush: a drag across three days selects exactly those three as th
   await shows(page, "Revenue", "$740.00");
   await shows(page, "Orders", "4");
   expect(hash(page)).toBe("#day=2025-01-15&day=2025-01-25&day=2025-02-05");
-  // The brushed chart keeps the days outside the set (230.50 on 2025-03-25) and marks the three.
+  // The brushed chart keeps the days outside the set (230.50 on 2025-03-25) and marks the three. 350 is a height without
+  // a gridline, above the line on the probed days (250, 150 and 160).
   await marked(page, area, ["2025-03-25", 230.5]).toBe(true);
-  await marked(page, area, ["2025-01-25", 400]).toBe(true);
-  await marked(page, area, ["2025-03-05", 400]).toBe(false);
+  await marked(page, area, ["2025-01-25", 350]).toBe(true);
+  await marked(page, area, ["2025-03-15", 350]).toBe(false);
   // A chip removes one day: 250 + 340 = 590.00 over 3 orders.
   await page.getByRole("button", { name: "Remove day: 2025-01-15" }).click();
   await shows(page, "Revenue", "$590.00");
   await shows(page, "Orders", "3");
-  await marked(page, area, ["2025-01-25", 400]).toBe(true);
-  await marked(page, area, ["2025-01-15", 400]).toBe(false);
+  await marked(page, area, ["2025-01-25", 350]).toBe(true);
+  await marked(page, area, ["2025-01-15", 350]).toBe(false);
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await shows(page, "Revenue", "$2,260.50");
   await expect(chips(page)).toHaveCount(0);
-  await marked(page, area, ["2025-01-25", 400]).toBe(false);
+  await marked(page, area, ["2025-01-25", 350]).toBe(false);
   await expect(clear(page, area)).toBeDisabled();
   expect(errors).toEqual([]);
 });
@@ -216,8 +217,8 @@ test("two-target brush with a date x: a rectangle sets the date range and the ra
   await drag(page, scatter, [noon("2025-01-10"), 110], [noon("2025-02-10"), 230]);
   await shows(page, "Revenue", "$490.00");
   await shows(page, "Orders", "3");
-  await expect(page.getByLabel("From")).toHaveValue("2025-01-10");
-  await expect(page.getByLabel("To")).toHaveValue("2025-02-10");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-01-10");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-10");
   await expect(chips(page)).toHaveText(["amount: 110 – 230×"]);
   expect(hash(page)).toBe("#amount=110..230&date=2025-01-10..2025-02-10");
   // The scatter keeps the orders outside the rectangle: 230.50 on 2025-03-25.
@@ -265,6 +266,16 @@ test("range brush on scatter: a drag from 10 to 20 °C sets the band, its chip a
   await shows(page, "Observations", "171");
   await marked(page, scatter, [18.4, 4.6]).toBe(true);
   await marked(page, scatter, [21.6, 4.6]).toBe(false);
+
+  // An open maximum is marked to the right edge of the plot, and not below the minimum (≥ 10 °C has 198 observations).
+  await page.goto("about:blank");
+  await page.goto(`${built("weather")}#temperature=10..`);
+  await shows(page, "Observations", "198");
+  await marked(page, scatter, [21.6, 4.6]).toBe(true);
+  await marked(page, scatter, [6.4, 4.6]).toBe(false);
+  await page.goto("about:blank");
+  await page.goto(`${built("weather")}#temperature=10..20`);
+  await shows(page, "Observations", "171");
 
   // The maximum input moves the span's end: 10 – 15 no longer covers 18.4.
   await page.getByRole("spinbutton", { name: "temperature maximum" }).fill("15");

@@ -13,6 +13,10 @@ export const inOptionOrder = (values, options = []) => {
 // A dimension's set in a `dims` state object: its own entry only, as a dimension may be named `constructor`.
 export const selected = (dims, name) => (dims && Object.hasOwn(dims, name) ? dims[name] : []);
 
+// What a tile's placeholders leave out: its `exclude`, and its own brush targets, so a brushing chart keeps the full
+// context around the span it marks (spec 0008 §2). A brush on `date` leaves out the date range; `exclude` never does.
+export const excluded = tile => [...(tile.exclude ?? []).filter(name => name !== "date"), ...[].concat(tile.brush ?? [])];
+
 // A range filter's endpoints (spec 0008 §1, revision 3): each null (open), a finite number, or the decimal digits of an
 // integer a double cannot hold (a string), the minimum not above the maximum by their exact values.
 const INTEGER = /^-?\d+$/;
@@ -94,7 +98,7 @@ export function expand(sql, state, dims, date, tableColumns, exclude = [], range
       const text = values.some(v => typeof v === "string") && values.some(v => typeof v === "number");
       preds.push(values.length === 1 ? `${col} = ${bind(values[0])}` : `${col} IN (${values.map(v => bind(text ? String(v) : v)).join(", ")})`);
     }
-    if (date && state.from && state.to && has(colOf(date, table))) {
+    if (date && state.from && state.to && !exclude.includes("date") && has(colOf(date, table))) {
       preds.push(`CAST(${q}${ident(colOf(date, table))} AS DATE) BETWEEN CAST(${bind(state.from)} AS DATE) AND CAST(${bind(state.to)} AS DATE)`);
     }
     for (const [name, spec] of Object.entries(ranges ?? {})) {

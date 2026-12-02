@@ -31,11 +31,18 @@ Exactly 3 ideas. Each has:
 - 4–8 tiles; each tile names the question it answers, its tile type or preset (`references/presets.md`) and the columns it uses;
 - a list of assumptions (a unit, a limit, a currency, a time zone).
 
+Rules for the tiles:
+
+- A KPI measured over time gets `spark`.
+- A KPI gets `compare` when the data holds a target or a prior period of the same length.
+- Each idea names its lead tile and keeps its KPI tiles to the figures the decision needs: at most four unless the user asks for more.
+- Pick each chart with the use-when, avoid-when and fallback rules in `references/presets.md` ("Choosing a preset").
+
 Every column named must exist in the profile. Anything not in the data is an assumption, marked as one.
 
 ## Tile size
 
-Use `size` to express priority, not equal sizes: the tile that answers the main question is `large` or `wide`, supporting tiles `medium`, minor facts `small` (KPIs default to `small`). Say in each idea which tile is the lead.
+Use `size` to express priority, not equal sizes: the tile that answers the main question is `large` or `wide`, supporting tiles `medium`, minor facts `small` (KPIs default to `small`). Say in each idea which tile is the lead. `size` keeps meaning priority: closing a lone last row is the shell's job (spec 0011 §2), not a reason to set `wide`.
 
 ## Never invent data
 

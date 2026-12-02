@@ -96,6 +96,34 @@ Rows are drawn in the order the SQL returns them, so add an `ORDER BY`.
 | `candlestick` | `x, open, high, low, close` | `volume` | `x` | `x` is text or a DATE, one candle per row. A rising row (`close` > `open`) has the theme's success colour, a falling one its error colour. `volume` adds bars in a second panel below. |
 | `timeline` | `name, start, end` | `state` | `name` | One line per `name`, one bar per row from `start` to `end` (TIMESTAMP or DATE), coloured by `state`. For downtime, machine states, sessions. Times are shown in UTC. |
 
+### Choosing a preset
+
+Pick the preset by these rules (spec 0011 §1), not by habit. Every Fallback is a tile the builder has: `kpi`, `table` or `pivot`.
+
+| Preset | Use when | Avoid when | Fallback |
+|---|---|---|---|
+| `line` | A trend over an ordered `x` with at least 4 points and at most 6 series. | Fewer than 4 points, or more than 6 series. | Fewer points: `kpi`. More series: split into tiles, or a `table`. |
+| `area` | A trend over an ordered `x` with at least 4 points and at most 6 series, where the filled volume helps. | Fewer than 4 points, or more than 6 series. | Fewer points: `kpi`. More series: split into tiles, or a `table`. |
+| `bar` | Comparing at most 15 categories with short names. | More than 15 categories, or long names. | `hbar` for long names or 16 to 50 categories; a `table` of the top rows beyond about 50. |
+| `stacked-bar` | A total split into parts by `series` across a few categories. | Exact values per part matter, or there is no `series` split. | `pivot` (or a `table`). |
+| `hbar` | Long names, or 16 to 50 categories. | Beyond about 50 categories. | A `table` of the top rows. |
+| `pie` | At most 5 slices and one dominant share. | More than 5 slices, slices within 5 percentage points of each other, or exact values matter. | `hbar`, or a `table`. |
+| `donut` | At most 5 slices and one dominant share. | More than 5 slices, slices within 5 percentage points of each other, or exact values matter. | `hbar`, or a `table`. |
+| `scatter` | The relation of two numbers over at least 20 points. | Fewer than 20 points. | `table`. |
+| `heatmap` | Two dimensions against a value, at least 20 cells. | Fewer than 20 cells. | `pivot`. |
+| `treemap` | Part-to-whole of many items, always beside a `table` of the same rows. | Standing alone, without the `table`. | `table` of the same rows. |
+| `sunburst` | Part-to-whole of many items, always beside a `table` of the same rows. | Standing alone, without the `table`. | `table` of the same rows. |
+| `funnel` | 3 to 8 ordered stages. | Fewer than 3 or more than 8 stages. | Fewer stages: `kpi`. More stages: `table`. |
+| `gauge` | One value against a stated target or threshold. | Several gauges where KPI tiles with `compare` would do. | `kpi` with `compare`. |
+| `sankey` | Flows between nodes, always beside a `table` of the same rows. | Standing alone, without the `table`. | `table` of the same rows. |
+| `waterfall` | At most 12 steps that add up to a change. | More than 12 steps. | `table`. |
+| `boxplot` | A distribution per group with at least 20 values per group. | Fewer than 20 values in a group. | `table` of the quantiles. |
+| `calendar` | One value per day over a date range. | A few days only. | `table`, or `kpi` for a single day. |
+| `pareto` | At least 5 categories ranked by `y`, with their cumulative share. | Fewer than 5 categories. | `table`. |
+| `histogram` | The distribution of one number in bins. | Too few rows to fill several bins. | `table`, or `kpi` for a single figure. |
+| `candlestick` | Open, high, low and close per period. | Data without all four prices. | `table`. |
+| `timeline` | States or sessions as bars from `start` to `end`. | Exact start and end times are what matters. | `table`. |
+
 Each preset file (`featherbi/assets/presets/<name>.json` in the CLI package) holds `columns`, `optional`, `click` (the click key columns) and `option` (the ECharts option template). In the template, a string starting with `@` binds data from the tile's rows: `@rows`, `@uniq:<column>`, `@min:<column>`, `@max:<column>`, `@names:<column>,<column>` (sankey nodes), `@steps` (waterfall running totals), `@pareto` (rows sorted by `y` with their cumulative `share`), `@days` (the rows, for candlestick), `@bins` and `@spans` (the histogram and timeline bars) and `@bin` and `@span` (their tooltips). Two optional keys: `with: {<column>: <option part>}` merges a part into `option` only when the rows have that optional column (candlestick `volume`), and `split: <column>` names the column that splits the series when it is not `series` (timeline `state`).
 
 ### Histogram bins

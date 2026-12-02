@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,10 +8,10 @@ import { expect, test } from "@playwright/test";
 import { setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
+
 
 function build(config, output) {
-  execFileSync(process.execPath, [cli, "build", config, "--out", output], { cwd: root, stdio: "pipe" });
+  execFileSync(cliCommand, cliArgs(["build", config, "--out", output]), { cwd: root, stdio: "pipe" });
 }
 
 test("Explore loads on demand and opens with the EU rows on file://", async ({ page }) => {

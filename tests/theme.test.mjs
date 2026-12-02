@@ -1,6 +1,7 @@
 // Themes at the CLI (spec 0003 r3): the default page is unchanged except its contrast-corrected colour, every validation case stops
 // the build, the contrast warning, and the built-in themes and the Acme example build without one.
 import assert from "node:assert/strict";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -9,11 +10,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
-import { parse } from "../skill/featherbi/scripts/lib/vendor/yaml/index.js";
+import { parse } from "./vendor/yaml/index.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
-const build = (args, cwd) => spawnSync(process.env.FEATHERBI_PYTHON_CANDIDATE ? "uv" : process.execPath, process.env.FEATHERBI_PYTHON_CANDIDATE ? ["run", "--locked", "--project", root, "featherbi", "build", ...args] : [cli, "build", ...args], { cwd, encoding: "utf8" });
+
+const build = (args, cwd) => spawnSync(cliCommand, cliArgs(["build", ...args]), { cwd, encoding: "utf8" });
 const sha256 = text => crypto.createHash("sha256").update(text).digest("hex");
 
 // A dashboard with `theme: <theme>` in a new folder; `files` are written next to it (null content: a folder). Without `data` its source does not
@@ -185,7 +186,7 @@ const SCHEMES = ["light", "dark"];
 // Plan 0003 TH2: every file in themes/ builds the hand fixture (its dashboard.yaml, with `theme` added) without a contrast warning. The three that TH2 adds
 // write their colours as hex, so the ratios are computed here from the file: base and primary pairs >= 4.5:1 in both
 // schemes; high-contrast >= 7:1 for base-content on base-100 and >= 4.5:1 for every *-content pair.
-const themes = path.join(root, "skill/featherbi/themes");
+const themes = path.join(root, "src/featherbi/themes");
 test("the built-in themes are default, corporate, minimal and high-contrast", () => {
   assert.deepEqual(fs.readdirSync(themes).sort(), ["corporate.yaml", "default.yaml", "high-contrast.yaml", "minimal.yaml"]);
 });

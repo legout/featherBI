@@ -1,6 +1,7 @@
 // Output-mode journeys (spec 0001 §Outputs): an --offline file over file:// with the network blocked, and a --split
 // folder served by python3 -m http.server. Expected values are hand-computed in fixtures/hand/README.md.
 import { execFileSync, spawn } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -10,10 +11,10 @@ import { expect, test } from "@playwright/test";
 import { setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
+
 
 function build(args, cwd = root) {
-  return execFileSync(process.execPath, [cli, "build", ...args], { cwd, encoding: "utf8", stdio: "pipe" });
+  return execFileSync(cliCommand, cliArgs(["build", ...args]), { cwd, encoding: "utf8", stdio: "pipe" });
 }
 
 async function open(page, url) {

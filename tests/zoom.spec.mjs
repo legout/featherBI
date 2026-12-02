@@ -1,6 +1,7 @@
 // Spec 0008 §3, §4 and acceptance 5–6: real CLI builds over file://, driven through the chart toolbar and pointer gestures.
 // Zoom is local to the chart: the hand fixture's $2,260.50 KPI and the URL hash are independent oracles.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const cli = `${root}skill/featherbi/scripts/featherbi.mjs`;
+
 let tmp;
 
 test.beforeAll(() => {
@@ -38,7 +39,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync("node", [cli, "build", `${config}.yaml`, "--out", out], { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {

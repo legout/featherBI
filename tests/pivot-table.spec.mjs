@@ -1,6 +1,7 @@
 // Pivot and table journeys over the real file:// dashboard.
 // Expected values are hand-computed in fixtures/hand/README.md.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 
@@ -9,8 +10,8 @@ const output = "fixtures/hand/dist/hand-pivot-table.html";
 
 test.beforeAll(() => {
   execFileSync(
-    "node",
-    ["skill/featherbi/scripts/featherbi.mjs", "build", "fixtures/hand/pivot-table.yaml"],
+    cliCommand,
+    cliArgs(["build", "fixtures/hand/pivot-table.yaml"]),
     { cwd: root, stdio: "pipe" },
   );
 });

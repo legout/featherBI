@@ -1,5 +1,6 @@
 // Presets journey: every preset on the hand data, opened over file://. Expected values are hand-computed in fixtures/hand/README.md.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { filterButton, filterOptions } from "./filter-control.mjs";
@@ -10,7 +11,7 @@ const PRESETS = ["pareto", "histogram", "candlestick", "timeline", "line", "area
 
 test.beforeAll(() => {
   // Built as on a machine in Berlin, so the options of a TIMESTAMP WITH TIME ZONE dimension carry +01 and +02, not +00.
-  for (const config of ["presets", "timestamps"]) execFileSync("node", ["skill/featherbi/scripts/featherbi.mjs", "build", `fixtures/hand/${config}.yaml`], { cwd: root, stdio: "pipe", env: { ...process.env, TZ: "Europe/Berlin" } });
+  for (const config of ["presets", "timestamps"]) execFileSync(cliCommand, cliArgs(["build", `fixtures/hand/${config}.yaml`]), { cwd: root, stdio: "pipe", env: { ...process.env, TZ: "Europe/Berlin" } });
 });
 
 async function open(page, name = "hand-presets") {

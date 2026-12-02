@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { snapshot } from "../skill/featherbi/scripts/lib/sources.mjs";
+import { cliArgs, cliCommand } from "./cli.mjs";
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "formats");
 const readme = fs.readFileSync(path.join(dir, "README.md"), "utf8");
@@ -24,25 +24,8 @@ const sources = {
   sql: { attach: "sqlite:items.sqlite", sql: "SELECT * FROM items WHERE id > 0" },
 };
 
-test("every format fixture reaches its snapshot with the README count and sum", () => {
-  const tables = snapshot(sources, dir);
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sources-test-"));
-  try {
-    for (const name of Object.keys(sources)) {
-      const file = path.join(tmp, `${name}.parquet`);
-      fs.writeFileSync(file, tables[name]);
-      const q = `SELECT count(*)::INT AS n, sum(amount::DOUBLE) AS s, list(__row ORDER BY id) AS r, list(id) = list(id ORDER BY id) AS sorted FROM '${file}'`;
-      const [got] = JSON.parse(execFileSync("duckdb", ["-json", "-c", q], { encoding: "utf8" }));
-      assert.deepEqual([got.n, got.s], [rows, sum], name);
-      assert.deepEqual(got.r, [1, 2, 3, 4, 5], `${name}: __row follows ORDER BY ALL`);
-    }
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-});
-
-// Exercise the public build output as well as the Node snapshot seam above.
-for (const name of ["json", "parquet", "sqlite", "sql", "delta", "iceberg", "ducklake"]) {
+// The public build output carries the snapshots formerly checked through the Node snapshot helper.
+for (const name of Object.keys(sources)) {
   test(`build snapshots the ${name} fixture with the README count, sum and order`, () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sources-cli-"));
     try {
@@ -52,10 +35,7 @@ for (const name of ["json", "parquet", "sqlite", "sql", "delta", "iceberg", "duc
         tiles: [{ type: "kpi", title: "Total", sql: "SELECT SUM(amount::DOUBLE) AS value FROM items" }],
       };
       fs.writeFileSync(path.join(tmp, "config.yaml"), JSON.stringify(config));
-      const candidate = process.env.FEATHERBI_PYTHON_CANDIDATE;
-      const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skill/featherbi/scripts/featherbi.mjs");
-      const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-      execFileSync(candidate ? "uv" : process.execPath, candidate ? ["run", "--locked", "--project", root, "featherbi", "build", "config.yaml", "--out", "out.html"] : [cli, "build", "config.yaml", "--out", "out.html"], { cwd: tmp, stdio: "pipe" });
+      execFileSync(cliCommand, cliArgs(["build", "config.yaml", "--out", "out.html"]), { cwd: tmp, stdio: "pipe" });
       const html = fs.readFileSync(path.join(tmp, "out.html"), "utf8");
       const payload = JSON.parse(html.match(/<script type="application\/json" id="dashboard">([\s\S]*?)<\/script>/)[1]);
       const parquet = path.join(tmp, "snapshot.parquet");
@@ -77,10 +57,7 @@ test("a config key that looks like a credential is refused", () => {
         file,
         `title: T\nsources:\n  a:\n    read: "read_csv('x.csv')"\n    ${key}: hunter2\ntiles:\n  - {type: kpi, title: K, sql: "SELECT 1 AS value"}\n`,
       );
-      const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-      const candidate = process.env.FEATHERBI_PYTHON_CANDIDATE;
-      const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
-      const r = spawnSync(candidate ? "uv" : process.execPath, candidate ? ["run", "--locked", "--project", root, "featherbi", "build", file] : [cli, "build", file], { cwd: tmp, encoding: "utf8" });
+      const r = spawnSync(cliCommand, cliArgs(["build", file]), { cwd: tmp, encoding: "utf8" });
       assert.notEqual(r.status, 0);
       assert.match(r.stderr, new RegExp(`credential.*${key}|${key}.*credential`, "i"), key);
       assert.equal(fs.existsSync(path.join(tmp, "dist")), false);
@@ -91,10 +68,7 @@ test("a config key that looks like a credential is refused", () => {
 });
 
 test("profile prints schema, count and 5 samples per column as JSON", () => {
-  const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skill", "featherbi", "scripts", "featherbi.mjs");
-  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const candidate = process.env.FEATHERBI_PYTHON_CANDIDATE;
-  const out = execFileSync(candidate ? "uv" : process.execPath, candidate ? ["run", "--locked", "--project", root, "featherbi", "profile", "items.parquet", "read_csv('items.csv')"] : [cli, "profile", "items.parquet", "read_csv('items.csv')"], { cwd: dir, encoding: "utf8" });
+  const out = execFileSync(cliCommand, cliArgs(["profile", "items.parquet", "read_csv('items.csv')"]), { cwd: dir, encoding: "utf8" });
   const [a, b] = JSON.parse(out);
   assert.equal(a.source, "items.parquet");
   assert.equal(b.count, rows);
@@ -103,7 +77,6 @@ test("profile prints schema, count and 5 samples per column as JSON", () => {
   assert.deepEqual([...a.samples.id].sort(), [1, 2, 3, 4, 5]);
 });
 
-const cliPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skill", "featherbi", "scripts", "featherbi.mjs");
 const handDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "hand");
 
 test("profile reports nulls, distinct, min/max, top values and date step (spec 0004 acceptance 1)", () => {
@@ -125,9 +98,7 @@ test("profile samples sources above 5 M rows but keeps the exact count", () => {
 });
 
 const profileOf = (expr, env = {}) => {
-  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const candidate = process.env.FEATHERBI_PYTHON_CANDIDATE;
-  return JSON.parse(execFileSync(candidate ? "uv" : process.execPath, candidate ? ["run", "--locked", "--project", root, "featherbi", "profile", expr] : [cliPath, "profile", expr], { encoding: "utf8", env: { ...process.env, ...env } }))[0];
+  return JSON.parse(execFileSync(cliCommand, cliArgs(["profile", expr]), { encoding: "utf8", env: { ...process.env, ...env } }))[0];
 };
 const colOf = (p, n) => p.schema.find(c => c.name === n);
 
@@ -139,10 +110,8 @@ test("profile classifies by scalar type: DATE[], INTERVAL and BIGNUM", () => {
 });
 
 test("profile rejects nonfinite DOUBLE values instead of emitting invalid JSON", () => {
-  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const candidate = process.env.FEATHERBI_PYTHON_CANDIDATE;
   const expr = "(SELECT 'NaN'::DOUBLE AS nan, 'Infinity'::DOUBLE AS inf, '-Infinity'::DOUBLE AS neg)";
-  const r = spawnSync(candidate ? "uv" : process.execPath, candidate ? ["run", "--locked", "--project", root, "featherbi", "profile", expr] : [cliPath, "profile", expr], { encoding: "utf8" });
+  const r = spawnSync(cliCommand, cliArgs(["profile", expr]), { encoding: "utf8" });
   assert.equal(r.error, undefined);
   assert.notEqual(r.status, null);
   assert.notEqual(r.status, 0, "nonfinite profile must fail, not emit invalid JSON successfully");

@@ -1,5 +1,6 @@
 // Spec 0005 r3 acceptance 9 and spec 0007 acceptance 9 (contract v2): an independent shell, exercised through its controls and real charts.
 import { execFileSync, spawnSync } from 'node:child_process';
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,9 +9,9 @@ import { expect, test } from '@playwright/test';
 import { filterButton } from './filter-control.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const cli = path.join(root, 'skill/featherbi/scripts/featherbi.mjs');
-const command = process.env.FEATHERBI_PYTHON_CANDIDATE ? 'uv' : process.execPath;
-const buildArgs = args => process.env.FEATHERBI_PYTHON_CANDIDATE ? ['run', '--locked', '--project', root, 'featherbi', 'build', ...args] : [cli, 'build', ...args];
+
+const command = cliCommand;
+const buildArgs = args => cliArgs(['build', ...args]);
 const config = path.join(root, 'fixtures/hand/acceptance.yaml');
 const fixture = path.join(root, 'tests/fixtures/plain-shell.js');
 const tile = (page, name) => page.getByRole('group', { name, exact: true });
@@ -140,7 +141,7 @@ for (const [name, contents] of [
 function variant(dir, edit, { configFile = config, extra = [] } = {}) {
   const shell = path.join(dir, 'shell.js'), html = path.join(dir, 'dashboard.html');
   fs.writeFileSync(shell, edit(fs.readFileSync(fixture, 'utf8')));
-  execFileSync(process.execPath, [cli, 'build', configFile, '--shell', shell, '--out', html, ...extra], { cwd: root, stdio: 'pipe' });
+  execFileSync(cliCommand, cliArgs(['build', configFile, '--shell', shell, '--out', html, ...extra]), { cwd: root, stdio: 'pipe' });
   return pathToFileURL(html).href;
 }
 const revenueIs = (page, amount) => expect(tile(page, 'Revenue').getByText(amount, { exact: true })).toBeVisible();
@@ -164,7 +165,7 @@ explore: false
 tiles:
   - { type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}" }
 `);
-    execFileSync(process.execPath, [cli, 'build', yaml, '--out', html, '--offline', ...(shell === 'plain' ? ['--shell', fixture] : [])], { cwd: root, stdio: 'pipe' });
+    execFileSync(cliCommand, cliArgs(['build', yaml, '--out', html, '--offline', ...(shell === 'plain' ? ['--shell', fixture] : [])]), { cwd: root, stdio: 'pipe' });
     await page.goto(pathToFileURL(html).href + '#region=EU&date=2025-02-01..2025-02-28');
     await expect(tile(page, 'Total').getByText('11', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Remove date: 2025-02-01 – 2025-02-28' }).click();
@@ -221,7 +222,7 @@ explore: false
 tiles:
   - { type: kpi, title: Revenue, sql: "SELECT SUM(revenue) AS value FROM t WHERE {{filters:t}}" }
 `);
-  execFileSync(process.execPath, [cli, 'build', yaml, '--out', html], { cwd: root, stdio: 'pipe' });
+  execFileSync(cliCommand, cliArgs(['build', yaml, '--out', html]), { cwd: root, stdio: 'pipe' });
   await page.goto(pathToFileURL(html).href);
   await revenueIs(page, '3');
   const region = filterButton(page, 'region');

@@ -3,6 +3,7 @@
 // (README: 12 rows), built with the real CLI and opened over file://. Values: fixtures/hand/README.md. Tabs of the
 // default design (acceptance 4): sections.spec.mjs.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -58,7 +59,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 // Built once per worker. -> the page's URL
 function built(config, ...args) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync("node", [`${root}skill/featherbi/scripts/featherbi.mjs`, "build", config, "--out", out, ...args], { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", config, "--out", out, ...args]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 function watch(page) {

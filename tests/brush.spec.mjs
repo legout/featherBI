@@ -2,6 +2,7 @@
 // real mouse drags. Expected figures are worked on paper in fixtures/hand/README.md ("Brush") and examples/weather/README.md
 // ("Temperature band", "Brush"): February is 790.00 over 4 orders, 10–20 °C has 171 observations.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const cli = `${root}skill/featherbi/scripts/featherbi.mjs`;
+
 
 let tmp;
 test.beforeAll(() => {
@@ -69,7 +70,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 // Built once per worker. -> the page's URL
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(process.env.FEATHERBI_PYTHON_CANDIDATE ? "uv" : "node", process.env.FEATHERBI_PYTHON_CANDIDATE ? ["run", "--locked", "--project", root, "featherbi", "build", `${config}.yaml`, "--out", out] : [cli, "build", `${config}.yaml`, "--out", out], { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {

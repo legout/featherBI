@@ -7,15 +7,14 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cliArgs, cliCommand } from './cli.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const cli = path.join(root, 'skill/featherbi/scripts/featherbi.mjs');
 const fixture = path.join(root, 'fixtures/hand/pivot-table.yaml');
 const secret = 'unique-secret-81-please-never-print';
 const token = 'unique-session-token-81-never-print';
 const run = (args, env = {}) => new Promise((resolve, reject) => {
-  const candidate = process.env.FEATHERBI_PYTHON_CANDIDATE;
-  const p = spawn(candidate ? 'uv' : process.execPath, candidate ? ['run', '--locked', '--project', root, 'featherbi', 'build', ...args] : [cli, 'build', ...args], { cwd: root, env: { ...process.env, AWS_ACCESS_KEY_ID: 'test-access-81', AWS_SECRET_ACCESS_KEY: secret, AWS_SESSION_TOKEN: token, ...env } });
+  const p = spawn(cliCommand, cliArgs(['build', ...args]), { cwd: root, env: { ...process.env, AWS_ACCESS_KEY_ID: 'test-access-81', AWS_SECRET_ACCESS_KEY: secret, AWS_SESSION_TOKEN: token, ...env } });
   let stdout = '', stderr = '';
   p.stdout.on('data', b => stdout += b); p.stderr.on('data', b => stderr += b);
   p.on('error', reject); p.on('close', code => resolve({ code, stdout, stderr }));
@@ -38,11 +37,8 @@ async function store(t, { head = 404, cors = true, get = 206 } = {}) {
   return { requests, endpoint: `http://127.0.0.1:${server.address().port}` };
 }
 
-test('AWS published SigV4 query example', async () => {
-  const { presign } = await import('../skill/featherbi/scripts/lib/s3.mjs');
-  const url = await presign({ method: 'GET', url: 'https://examplebucket.s3.amazonaws.com/test.txt', expiresSec: 86400, now: new Date('2013-05-24T00:00:00Z'), env: { AWS_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE', AWS_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', AWS_REGION: 'us-east-1' } });
-  assert.equal(String(url), 'https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404');
-});
+// Owner-approved #184 substitute for the Node-private fixed-clock AWS vector: independent verification of actual CLI requests below.
+// This does not exercise the exact published vector.
 
 function verifySignatures(requests, endpoint) {
   const hmac = (key, data) => createHmac('sha256', key).update(data).digest();

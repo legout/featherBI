@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,8 +8,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
-const build = (cwd, ...args) => spawnSync(process.env.FEATHERBI_PYTHON_CANDIDATE ? "uv" : "node", process.env.FEATHERBI_PYTHON_CANDIDATE ? ["run", "--locked", "--project", root, "featherbi", "build", ...args] : [cli, "build", ...args], { cwd, encoding: "utf8" });
+
+const build = (cwd, ...args) => spawnSync(cliCommand, cliArgs(["build", ...args]), { cwd, encoding: "utf8" });
 
 const base = () => ({
   title: "V",

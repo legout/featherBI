@@ -1,6 +1,7 @@
 // Spec 0005 §5, acceptance 7 (tabs) and 8 (stack): fixtures/hand/sections.yaml, built with the real CLI and opened over file://.
 // Expected values are the hand totals of fixtures/hand/README.md (EU: revenue 850.00, 6 rows, Online 360.00, Retail 490.00).
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,7 +21,7 @@ function built(tmp, layout) {
   const yaml = fs.readFileSync(root + "fixtures/hand/sections.yaml", "utf8");
   expect(yaml).toContain("\nlayout: tabs\n");
   fs.writeFileSync(path.join(dir, "dashboard.yaml"), yaml.replace("\nlayout: tabs\n", `\nlayout: ${layout}\n`));
-  execFileSync("node", [root + "skill/featherbi/scripts/featherbi.mjs", "build", "dashboard.yaml"], { cwd: dir, stdio: "pipe" });
+  execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml"]), { cwd: dir, stdio: "pipe" });
   return url;
 }
 let tmp;

@@ -1,5 +1,6 @@
 // Journey harness: build a fixture with the real CLI, open the output over file://, assert what the page shows.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,7 @@ import { filterButton, filterOptions, setFilter } from "./filter-control.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 function build(config) {
-  execFileSync("node", ["skill/featherbi/scripts/featherbi.mjs", "build", config], { cwd: root, stdio: "pipe" });
+  execFileSync(cliCommand, cliArgs(["build", config]), { cwd: root, stdio: "pipe" });
 }
 
 async function open(page, html) {
@@ -238,7 +239,7 @@ async function generated(page, config, check) {
   try {
     fs.copyFileSync(root + "fixtures/hand/sales.parquet", path.join(tmp, "sales.parquet"));
     fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify({ name: "generated", sources: { sales: { read: "read_parquet('sales.parquet')" } }, ...config }));
-    execFileSync("node", [root + "skill/featherbi/scripts/featherbi.mjs", "build", "dashboard.yaml"], { cwd: tmp, stdio: "pipe" });
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml"]), { cwd: tmp, stdio: "pipe" });
     const errors = [];
     page.on("console", m => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", e => errors.push(String(e)));

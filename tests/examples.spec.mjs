@@ -2,15 +2,15 @@
 // "Figures" table lists hand-derived values: | Tile | Shown | Derivation |. The page must show every one over file://, with 0 console errors.
 // The playbook references/domains/<domain>.md must have its five sections, an index row, and SQL recipes that run on the example's data.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { parse } from "../skill/featherbi/scripts/lib/vendor/yaml/index.js";
+import { parse } from "./vendor/yaml/index.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
 const refs = path.join(root, "skill/featherbi/references");
 const duckdb = (cwd, input) => execFileSync("duckdb", ["-no-agent"], { cwd, input, stdio: ["pipe", "pipe", "pipe"], encoding: "utf8" });
 const SECTIONS = ["Detection signals", "Interview questions", "Figures", "Tile ideas", "Traps"];
@@ -47,7 +47,7 @@ for (const d of domains) {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "example-"));
     try {
       const file = path.join(out, `${d}.html`);
-      execFileSync(process.execPath, [cli, "build", "dashboard.yaml", "--out", file], { cwd: dir, stdio: "pipe" });
+      execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", file]), { cwd: dir, stdio: "pipe" });
       const built = Date.now();
       const errors = [];
       page.on("console", m => m.type() === "error" && errors.push(m.text()));
@@ -100,7 +100,7 @@ test("sensor and SPC charts: a line click filters nothing, the SPC centre series
     duckdb(dir, fs.readFileSync(path.join(dir, "make.sql"), "utf8"));
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "example-"));
     const file = path.join(out, `${d}.html`);
-    execFileSync(process.execPath, [cli, "build", "dashboard.yaml", "--out", file], { cwd: dir, stdio: "pipe" });
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", file]), { cwd: dir, stdio: "pipe" });
     return { out, url: pathToFileURL(file).href };
   };
   const sensor = await build("sensor-time-series");

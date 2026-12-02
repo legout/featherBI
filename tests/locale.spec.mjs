@@ -1,6 +1,7 @@
 // Spec 0005 §2 and acceptance 4: `locale` and the richer `format` on KPIs, a chart tooltip, the pivot, table cells and dates.
 // Expected strings are hand-derived from the spec and fixtures/hand/README.md; \u00a0 is the non-breaking space Intl writes.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +17,7 @@ async function generated(page, config, check) {
   try {
     fs.copyFileSync(root + "fixtures/hand/sales.parquet", path.join(tmp, "sales.parquet"));
     fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify({ title: "Locale", name: "generated", sources: { sales: { read: "read_parquet('sales.parquet')" } }, date: { col: "order_date", default: "all" }, ...config }));
-    execFileSync("node", [root + "skill/featherbi/scripts/featherbi.mjs", "build", "dashboard.yaml"], { cwd: tmp, stdio: "pipe" });
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml"]), { cwd: tmp, stdio: "pipe" });
     const html = fs.readFileSync(path.join(tmp, "dist/generated.html"), "utf8");
     const errors = [];
     page.on("console", m => m.type() === "error" && errors.push(m.text()));
@@ -176,7 +177,7 @@ test("the build rejects a note, subtitle or source label over 200 characters, co
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "locale-"));
   try {
     fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify({ title: "Locale", sources: hand, subtitle: "x".repeat(198) + "📈!", tiles }));
-    execFileSync("node", [root + "skill/featherbi/scripts/featherbi.mjs", "build", "dashboard.yaml"], { cwd: tmp, stdio: "pipe" });
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml"]), { cwd: tmp, stdio: "pipe" });
     expect(fs.existsSync(path.join(tmp, "dist/locale.html"))).toBe(true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -185,7 +186,7 @@ test("the build rejects a note, subtitle or source label over 200 characters, co
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "locale-"));
     try {
       fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify({ title: "Locale", sources: hand, ...config }));
-      expect(() => execFileSync("node", [root + "skill/featherbi/scripts/featherbi.mjs", "build", "dashboard.yaml"], { cwd: tmp, stdio: "pipe" })).toThrow(named);
+      expect(() => execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml"]), { cwd: tmp, stdio: "pipe" })).toThrow(named);
       expect(fs.existsSync(path.join(tmp, "dist"))).toBe(false);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

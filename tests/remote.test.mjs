@@ -14,7 +14,8 @@ const fixture = path.join(root, 'fixtures/hand/pivot-table.yaml');
 const secret = 'unique-secret-81-please-never-print';
 const token = 'unique-session-token-81-never-print';
 const run = (args, env = {}) => new Promise((resolve, reject) => {
-  const p = spawn(process.execPath, [cli, 'build', ...args], { cwd: root, env: { ...process.env, AWS_ACCESS_KEY_ID: 'test-access-81', AWS_SECRET_ACCESS_KEY: secret, AWS_SESSION_TOKEN: token, ...env } });
+  const candidate = process.env.FEATHERBI_PYTHON_CANDIDATE;
+  const p = spawn(candidate ? 'uv' : process.execPath, candidate ? ['run', '--locked', '--project', root, 'featherbi', 'build', ...args] : [cli, 'build', ...args], { cwd: root, env: { ...process.env, AWS_ACCESS_KEY_ID: 'test-access-81', AWS_SECRET_ACCESS_KEY: secret, AWS_SESSION_TOKEN: token, ...env } });
   let stdout = '', stderr = '';
   p.stdout.on('data', b => stdout += b); p.stderr.on('data', b => stderr += b);
   p.on('error', reject); p.on('close', code => resolve({ code, stdout, stderr }));
@@ -48,7 +49,7 @@ test('uploads exact snapshot once and preflights; credentials remain secret', as
   const split = path.join(dir, 'split');
   const baseline = await run([fixture, '--split', '--out', split]); assert.equal(baseline.code, 0, baseline.stderr);
   const bytes = await readFile(path.join(split, 'sales.parquet'));
-  const args = [fixture, '--remote', 's3://bucket/prefix', '--out', out];
+  const args = [fixture, '--remote', 's3://bucket/prefix', '--expires', '1h', '--out', out];
   for (let i = 0; i < 2; i++) {
     const r = await run(args, { AWS_ENDPOINT_URL: s.endpoint });
     assert.equal(r.code, 0, r.stderr);
@@ -58,7 +59,10 @@ test('uploads exact snapshot once and preflights; credentials remain secret', as
     const data = JSON.parse(html.match(/<script type="application\/json" id="dashboard">(.*?)<\/script>/s)[1]);
     const urls = Object.values(data.remote.tables).map(table => new URL(table.url));
     assert.ok(urls.length > 0);
-    for (const url of urls) assert.equal(url.searchParams.get('X-Amz-Security-Token'), token);
+    for (const url of urls) {
+      assert.equal(url.searchParams.get('X-Amz-Security-Token'), token);
+      assert.equal(url.searchParams.get('X-Amz-Expires'), '3600');
+    }
   }
   const puts = s.requests.filter(r => r.method === 'PUT');
   assert.equal(puts.length, 1); assert.deepEqual(puts[0].body, bytes);
@@ -97,7 +101,7 @@ for (const [name, args] of [
 ]) test(`rejects ${name}`, async t => {
   const dir = await clean(t), out = path.join(dir, 'dash.html');
   const r = await run([fixture, ...args, '--out', out]); assert.notEqual(r.code, 0); await absent(out);
-  assert.doesNotMatch(r.stderr, /Unknown option '--remote'/);
+  assert.doesNotMatch(r.stderr, /Unknown option '--remote'|unrecognized arguments/i);
 });
 
 test('reports remote size, warns above 200 MB, and skips embedded warning', async t => {

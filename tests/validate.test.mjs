@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
+const build = (cwd, ...args) => spawnSync(process.env.FEATHERBI_PYTHON_CANDIDATE ? "uv" : "node", process.env.FEATHERBI_PYTHON_CANDIDATE ? ["run", "--locked", "--project", root, "featherbi", "build", ...args] : [cli, "build", ...args], { cwd, encoding: "utf8" });
 
 const base = () => ({
   title: "V",
@@ -135,7 +136,7 @@ for (const [name, change, args, expected] of cases) {
       const config = base();
       change(config);
       fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
-      const r = spawnSync("node", [cli, "build", "dashboard.yaml", ...args], { cwd: tmp, encoding: "utf8" });
+      const r = build(tmp, "dashboard.yaml", ...args);
       assert.equal(r.status, 1, r.stdout + r.stderr);
       assert.match(r.stderr, expected);
       assert.equal(fs.existsSync(path.join(tmp, "dist")), false, "no dist output");
@@ -201,7 +202,7 @@ test("a range over DECIMAL and BIGINT tables builds with overall bounds", () => 
       ],
     };
     fs.writeFileSync(path.join(tmp, "mixed.yaml"), JSON.stringify(config));
-    const r = spawnSync("node", [cli, "build", "mixed.yaml"], { cwd: tmp, encoding: "utf8" });
+    const r = build(tmp, "mixed.yaml");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.existsSync(path.join(tmp, "dist", "mixed.html")), true);
   } finally {

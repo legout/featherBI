@@ -71,6 +71,24 @@ test("profile returns the known CSV and Excel schemas, count and samples", () =>
   ]);
 });
 
+test("profile preserves documented statistics and BIGINT JSON values", () => {
+  const hand = run(path.join(root, "fixtures/hand"), "profile", "sales.parquet");
+  ok(hand);
+  const [p] = JSON.parse(hand.stdout);
+  const col = name => p.schema.find(c => c.name === name);
+  assert.equal(p.count, 12);
+  assert.deepEqual([col("revenue").min, col("revenue").max, col("revenue").nulls, col("revenue").distinct], ["100.00", "270.00", 0, 12]);
+  assert.deepEqual(col("region").top, [{ value: "EU", count: 6 }, { value: "US", count: 6 }]);
+  assert.deepEqual([col("order_date").min, col("order_date").max, col("order_date").step], ["2025-01-05", "2025-03-25", "10 days"]);
+});
+
+test("profile preserves unsafe BIGINT bounds", () => {
+  const big = run(os.tmpdir(), "profile", "(SELECT 9007199254740993::BIGINT AS b UNION ALL SELECT 9007199254740995::BIGINT)");
+  ok(big);
+  const b = JSON.parse(big.stdout)[0].schema[0];
+  assert.deepEqual([b.min, b.max].map(String), ["9007199254740993", "9007199254740995"]);
+});
+
 test("snapshot SQL succeeds but a readable external CSV is denied before output", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-validation-"));
   try {
@@ -97,6 +115,11 @@ test("snapshot SQL succeeds but a readable external CSV is denied before output"
     assert.match(rejected.stderr, /tile.*t1/is);
     assert.match(rejected.stderr, /disabled|permission|external/i);
     assert.equal(fs.existsSync(path.join(tmp, "rejected.html")), false);
+    const before = fs.readFileSync(path.join(tmp, "valid.html"));
+    const overwrite = run(tmp, "build", file, "--out", "valid.html");
+    assert.equal(overwrite.status, 1, `${overwrite.stdout}\n${overwrite.stderr}`);
+    assert.match(overwrite.stderr, /tile.*t1/is);
+    assert.deepEqual(fs.readFileSync(path.join(tmp, "valid.html")), before);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

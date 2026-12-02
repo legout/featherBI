@@ -71,7 +71,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 // Built once per worker. -> the page's URL
 function built(config, ...args) {
   const out = path.join(tmp, `${config}${args.length ? "-shell" : ""}.html`);
-  if (!fs.existsSync(out)) execFileSync("node", [cli, "build", `${config}.yaml`, "--out", out, ...args], { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(process.env.FEATHERBI_PYTHON_CANDIDATE ? "uv" : "node", process.env.FEATHERBI_PYTHON_CANDIDATE ? ["run", "--locked", "--project", root, "featherbi", "build", `${config}.yaml`, "--out", out, ...args] : [cli, "build", `${config}.yaml`, "--out", out, ...args], { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 function watch(page) {

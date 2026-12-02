@@ -13,7 +13,7 @@ import { parse } from "../skill/featherbi/scripts/lib/vendor/yaml/index.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
-const build = (args, cwd) => spawnSync(process.execPath, [cli, "build", ...args], { cwd, encoding: "utf8" });
+const build = (args, cwd) => spawnSync(process.env.FEATHERBI_PYTHON_CANDIDATE ? "uv" : process.execPath, process.env.FEATHERBI_PYTHON_CANDIDATE ? ["run", "--locked", "--project", root, "featherbi", "build", ...args] : [cli, "build", ...args], { cwd, encoding: "utf8" });
 const sha256 = text => crypto.createHash("sha256").update(text).digest("hex");
 
 // A dashboard with `theme: <theme>` in a new folder; `files` are written next to it (null content: a folder). Without `data` its source does not

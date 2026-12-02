@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import decimal
+import json
 import re
 import tempfile
 import uuid
@@ -33,37 +34,42 @@ def ident(s):
     return '"' + str(s).replace('"', '""') + '"'
 
 
-def jsonable(v) -> Any:
-    """A DuckDB value as the DuckDB CLI's JSON writes it; an integer a double cannot hold keeps its digits as text."""
+def jsonable(v, exact=True) -> Any:
+    """A DuckDB value as the DuckDB CLI's JSON writes it; with `exact`, an integer a double cannot hold keeps its digits
+    as text (the Node builder's validate reviver), otherwise it is the double plain JSON.parse makes of it (its profile)."""
     if isinstance(v, float) and v.is_integer() and abs(v) < 2**53:
         return int(v)  # as JS writes it: 0.0 is 0
     if isinstance(v, bool) or v is None or isinstance(v, (str, float)):
         return v
     if isinstance(v, int):
-        return v if abs(v) <= 2**53 else str(v)
+        return v if abs(v) <= 2**53 else str(v) if exact else float(v)
     if isinstance(v, decimal.Decimal):
         return int(v) if v == v.to_integral_value() and abs(v) <= 2**53 else float(v)
     if isinstance(v, (datetime.date, datetime.time, datetime.timedelta, uuid.UUID)):
         return str(v)
     if isinstance(v, (list, tuple)):
-        return [jsonable(x) for x in v]
+        return [jsonable(x, exact) for x in v]
     if isinstance(v, dict):
-        return {str(k): jsonable(x) for k, x in v.items()}
+        return {str(k): jsonable(x, exact) for k, x in v.items()}
     return str(v)
 
 
 # The DuckDB CLI's JSON writes a top-level value of these types as DuckDB's own text ("100.00", "1 day",
 # "2025-03-30 00:00:00+00"), which the Node builder kept: DuckDB casts them, not Python.
-AS_TEXT = re.compile(r"DECIMAL\(\d+,\d+\)|U?HUGEINT|UBIGINT|BIGNUM|INTERVAL|UUID|DATE|TIME.*|TIMESTAMP.*")
+AS_TEXT = re.compile(r"DECIMAL\(\d+,\d+\)|U?HUGEINT|UBIGINT|BIGNUM|INTERVAL|UUID|(DATE|TIME)[A-Z_ ]*")  # scalar only: TIMESTAMP[] is nested
+# A nested value (TIMESTAMP[], STRUCT, ...) is DuckDB's own JSON of it, as the CLI writes it.
+NESTED = {"list", "struct", "map", "array", "union"}
 
 
-def rows(con, sql) -> list[dict[str, Any]]:
+def rows(con, sql, exact=True) -> list[dict[str, Any]]:
     rel = con.sql(sql)
-    text = [bool(AS_TEXT.fullmatch(str(t))) for t in rel.types]
-    if any(text):
-        rel = rel.project(", ".join(f"{ident(c)}::VARCHAR AS {ident(c)}" if t else ident(c) for c, t in zip(rel.columns, text, strict=True)))
+    kind = ["text" if AS_TEXT.fullmatch(str(t)) else "json" if t.id in NESTED else None for t in rel.types]
+    if any(kind):
+        cast = {"text": "{}::VARCHAR", "json": "to_json({})::VARCHAR", None: "{}"}
+        rel = rel.project(", ".join(f"{cast[k].format(ident(c))} AS {ident(c)}" for c, k in zip(rel.columns, kind, strict=True)))
     names = rel.columns
-    return [{n: jsonable(v) for n, v in zip(names, r, strict=True)} for r in rel.fetchall()]
+    load = [k == "json" for k in kind]
+    return [{n: jsonable(json.loads(v) if j and v is not None else v, exact) for n, v, j in zip(names, r, load, strict=True)} for r in rel.fetchall()]
 
 
 def plan(spec):
@@ -131,7 +137,7 @@ def profile(exprs, cwd):
 
 
 def _profile(con, expr, query):
-    q = lambda sql: rows(con, sql)
+    q = lambda sql: rows(con, sql, exact=False)
     schema = q(f"SELECT column_name AS name, column_type AS type FROM (DESCRIBE {query})")
     n = int(q(f"SELECT count(*)::BIGINT AS n FROM ({query})")[0]["n"])
     # Above 5 M rows the per-column statistics use a fixed-seed 1 M-row sample; count stays exact.

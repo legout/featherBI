@@ -41,10 +41,12 @@ def presign(method, url, expires, now, env):
     params["X-Amz-SignedHeaders"] = "host"
     query = "&".join(f"{enc(k)}={enc(params[k])}" for k in sorted(params))
     path = "/".join(enc(unquote(s)) for s in u.path.split("/"))
-    request = "\n".join([method, path, query, f"host:{u.netloc}\n", "host", "UNSIGNED-PAYLOAD"])
+    # As WHATWG URL.host: the scheme's default port is dropped, so the signed Host is the one a browser sends.
+    host = (f"[{u.hostname}]" if ":" in u.hostname else u.hostname) + (f":{u.port}" if u.port and u.port != {"http": 80, "https": 443}[u.scheme] else "")
+    request = "\n".join([method, path, query, f"host:{host}\n", "host", "UNSIGNED-PAYLOAD"])
     key = _hmac(_hmac(_hmac(_hmac(f"AWS4{secret}".encode(), date[:8]), region), "s3"), "aws4_request")
     signature = hmac.new(key, "\n".join(["AWS4-HMAC-SHA256", date, scope, sha256(request.encode())]).encode(), hashlib.sha256).hexdigest()
-    return f"{u.scheme}://{u.netloc}{path}?{query}&X-Amz-Signature={signature}"
+    return f"{u.scheme}://{host}{path}?{query}&X-Amz-Signature={signature}"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -92,13 +94,23 @@ def remote(snapshots, target, expires, env, now=None):
     region = credentials(env)[3]
     # With an endpoint (SeaweedFS and other non-AWS stores) path-style, otherwise AWS virtual-hosted style.
     endpoint = env.get("AWS_ENDPOINT_URL")
+    if endpoint:
+        try:
+            e = urlsplit(endpoint)
+            _ = e.port  # raises on a malformed port
+            ok = e.scheme in ("http", "https") and e.hostname and not e.username and not e.password and not e.query and not e.fragment
+        except ValueError:  # a malformed port
+            ok = False
+        # Named only by its rule, never echoed: an endpoint is configuration that may sit next to credentials in a log.
+        if not ok:
+            raise ValueError("AWS_ENDPOINT_URL must be an http:// or https:// URL with a host (and optional port and path)")
     base = f"{endpoint.rstrip('/')}/{bucket}" if endpoint else f"https://{bucket}.s3.{region}.amazonaws.com"
 
     def call(what, method, key, data=None):
         url = presign(method, f"{base}/{key}", expires if method == "GET" else 900, now, env)
         try:
             return _fetch(url, method, data)[0]
-        except OSError as e:
+        except (OSError, ValueError) as e:  # urllib puts the full signed URL in a ValueError: report only its class
             raise ValueError(f"{what}: {method} s3://{bucket}/{key} failed ({_why(e)})") from None
 
     tables = {}
@@ -120,7 +132,7 @@ def remote(snapshots, target, expires, env, now=None):
         what = f'table "{name}"'
         try:
             status, headers = _fetch(table["url"], "GET", headers={"Range": "bytes=0-0", "Origin": "null"})
-        except OSError as e:
+        except (OSError, ValueError) as e:
             raise ValueError(f"{what}: the preflight GET to bucket {bucket} failed ({_why(e)})") from None
         if status != 206:
             raise ValueError(f"{what}: the preflight range GET to bucket {bucket} returned {status}, not 206; check the bucket CORS rule: {hint}")

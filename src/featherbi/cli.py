@@ -73,7 +73,7 @@ def build(args):
         raise ValueError("--expires needs --remote")
     if args.remote is not None and not re.match(r"s3://[^/]+", args.remote):
         raise ValueError("--remote must be an s3://<bucket>/<prefix> URL")
-    duration = re.fullmatch(r"(\d+)([hd])", args.expires or "7d")
+    duration = re.fullmatch(r"(\d+)([hd])", "7d" if args.expires is None else args.expires)
     expires = duration and int(duration[1]) * (3600 if duration[2] == "h" else 86400)
     # 7 days is the SigV4 maximum.
     if not expires or expires < 3600 or expires > 7 * 86400:
@@ -136,7 +136,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "profile":
-            print(json.dumps(profile(args.sources, Path.cwd()), indent=2, ensure_ascii=False))
+            print(json.dumps(profile(args.sources, Path.cwd()), indent=2, ensure_ascii=False, allow_nan=False))
         else:
             build(args)
     except (ValueError, OSError, duckdb.Error) as e:

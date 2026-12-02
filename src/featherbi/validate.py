@@ -72,8 +72,6 @@ def check(value, schema, at, errors, root=None):
                 errors.append(f"{at}: unknown key `{k}`")
 
 
-# A BCP 47 tag (language, script, region, variants).
-LOCALE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z]{4})?(-([A-Za-z]{2}|\d{3}))?(-[A-Za-z0-9]{5,8}|-\d[A-Za-z0-9]{3})*$")
 # The language subtags the Node builder's Intl (Node 26, full ICU) supports, enumerated over every 2- and 3-letter code:
 # the page formats with the viewer's Intl, and the build's stood in for it. Region and script subtags fall back to these.
 INTL_LANGUAGES = frozenset(
@@ -104,6 +102,78 @@ INTL_LANGUAGES = frozenset(
 )
 
 
+def _alpha(x, lo, hi):
+    return lo <= len(x) <= hi and x.isascii() and x.isalpha()
+
+
+def _alnum(x, lo, hi):
+    return lo <= len(x) <= hi and x.isascii() and x.isalnum()
+
+
+def _language_id(s, i):
+    """Index after the unicode_language_id at s[i] (language, script, region, distinct variants), or None."""
+    if not (i < len(s) and (_alpha(s[i], 2, 3) or _alpha(s[i], 5, 8))):
+        return None
+    i += 1
+    if i < len(s) and _alpha(s[i], 4, 4):
+        i += 1
+    if i < len(s) and (_alpha(s[i], 2, 2) or (len(s[i]) == 3 and s[i].isascii() and s[i].isdigit())):
+        i += 1
+    seen = set()
+    while i < len(s) and (_alnum(s[i], 5, 8) or (_alnum(s[i], 4, 4) and s[i][0].isdigit())):
+        if s[i] in seen:
+            return None  # Intl throws on a repeated variant
+        seen.add(s[i])
+        i += 1
+    return i
+
+
+def locale_supported(tag):
+    """Whether the Node builder's Intl.NumberFormat.supportedLocalesOf(tag) is non-empty: the whole tag is a structurally
+    valid Unicode BCP 47 locale id (ECMA-402) and its language is one Intl supports."""
+    s = tag.lower().split("-")
+    i = _language_id(s, 0)
+    if i is None or s[0] not in INTL_LANGUAGES:
+        return False
+    singletons = set()
+    while i < len(s):
+        x = s[i]
+        if not _alnum(x, 1, 1) or x in singletons:
+            return False
+        singletons.add(x)
+        i += 1
+        start = i
+        if x == "x":  # private use runs to the end
+            while i < len(s) and _alnum(s[i], 1, 8):
+                i += 1
+            return start < i == len(s)
+        if x == "u":  # attributes, then keywords (key, types)
+            while i < len(s) and _alnum(s[i], 3, 8):
+                i += 1
+            while i < len(s) and _alnum(s[i], 2, 2) and s[i][1].isalpha():
+                i += 1
+                while i < len(s) and _alnum(s[i], 3, 8):
+                    i += 1
+        elif x == "t":  # an optional language id, then fields (key, one or more values)
+            if i < len(s) and _alpha(s[i], 2, 8) and len(s[i]) != 4:
+                i = _language_id(s, i)
+                if i is None:
+                    return False
+            while i < len(s) and _alnum(s[i], 2, 2) and s[i][0].isalpha() and s[i][1].isdigit():
+                i += 1
+                values = i
+                while i < len(s) and _alnum(s[i], 3, 8):
+                    i += 1
+                if i == values:
+                    return False
+        else:
+            while i < len(s) and _alnum(s[i], 2, 8):
+                i += 1
+        if i == start:
+            return False
+    return True
+
+
 def lit(v):
     return str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else quote(v)
 
@@ -126,7 +196,7 @@ def check_config(config):
         errors.append("give either `tiles` or `sections`, not both" if "tiles" in config else "give `tiles` or `sections`")
     if "layout" in config and "sections" not in config:
         errors.append("`layout` is only allowed with `sections`")
-    if isinstance(config.get("locale"), str) and not (LOCALE.match(config["locale"]) and config["locale"].split("-")[0].lower() in INTL_LANGUAGES):
+    if isinstance(config.get("locale"), str) and not locale_supported(config["locale"]):
         errors.append(f'locale: "{config["locale"]}" is not a locale this build supports (a BCP 47 tag such as de-DE)')
     return errors
 

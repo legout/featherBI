@@ -31,7 +31,7 @@ tiles:
 
 ```sh
 uvx featherbi@0.1.0 profile sales.parquet       # schema, row count and samples as JSON
-uvx featherbi@0.1.0 build dashboard.yaml [--out <path>] [--offline | --split]
+uvx featherbi@0.1.0 build dashboard.yaml
 uvx featherbi@0.1.0 --help
 ```
 

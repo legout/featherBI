@@ -5,7 +5,9 @@ import re
 
 from .sources import ident
 
-PLACEHOLDER = re.compile(r"\{\{\s*filters:\s*([A-Za-z_]\w*)(?:\s+AS\s+([A-Za-z_]\w*))?\s*\}\}", re.IGNORECASE | re.ASCII)
+# JS `\s` (Unicode spaces), but ASCII-only identifiers and case folding like JS `\w` with `/i`.
+_S = "[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+PLACEHOLDER = re.compile(rf"\{{\{{{_S}*filters:{_S}*([A-Za-z_]\w*)(?:{_S}+AS{_S}+([A-Za-z_]\w*))?{_S}*\}}\}}", re.IGNORECASE | re.ASCII)
 # Tile `option` keys that bind chart data; rejected at build time and ignored at render time.
 DATA_KEYS = ["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"]
 
@@ -80,7 +82,8 @@ def build_model(config, table_columns, query):
     for name, spec in dims.items():
         parts = [f"SELECT {ident(col_of(spec, t))} AS v FROM {ident(t)}" for t in table_columns if col_of(spec, t) in table_columns[t]]
         # Times keep DuckDB's own text: a Python datetime would drop nanoseconds and reformat the value.
-        sql = f"SELECT DISTINCT v, v::VARCHAR AS s, typeof(v) AS t FROM ({' UNION ALL '.join(parts)}) WHERE v IS NOT NULL ORDER BY v"
+        # Distinct on the typed value first, so -0.0 and 0.0 stay one option.
+        sql = f"SELECT v, v::VARCHAR AS s, typeof(v) AS t FROM (SELECT DISTINCT v FROM ({' UNION ALL '.join(parts)}) WHERE v IS NOT NULL) ORDER BY v"
         options[name] = [r["s"] if r["t"].startswith("TIME") else r["v"] for r in query(sql)] if parts else []
     bounds = []
     for t in table_columns if config.get("date") else []:

@@ -56,7 +56,7 @@ test("CSV and Excel snapshots show the hand-counted rows and sum", async () => {
     for (const source of ["csv", "excel"]) {
       await expect(page.getByRole("group", { name: `${source} rows`, exact: true }).getByText("5", { exact: true })).toBeVisible();
       await expect(page.getByRole("group", { name: `${source} total`, exact: true }).getByText("$150.75", { exact: true })).toBeVisible();
-      const cells = page.getByRole("group", { name: `${source} ordered`, exact: true }).getByRole("gridcell");
+      const cells = page.getByRole("group", { name: `${source} ordered · 5 rows`, exact: true }).getByRole("gridcell");
       await expect(cells).toHaveText(["1", "a", "1", "2", "b", "2", "3", "c", "3", "4", "d", "4", "5", "e", "5"]);
     }
   } finally {

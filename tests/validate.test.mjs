@@ -62,6 +62,7 @@ const cases = [
   // Spec 0005 §2: `locale` and the `format` object.
   ["a locale Intl does not support", c => (c.locale = "xx-XX"), [], /locale.*xx-XX/is],
   ["a malformed locale tag", c => (c.locale = "de_DE"), [], /locale.*de_DE/is],
+  ["a duplicate locale variant", c => (c.locale = "de-1901-1901"), [], /locale.*de-1901-1901/is],
   ["an unknown format style", tile({ type: "kpi", sql: "SELECT 1 AS value", format: { style: "money" } }), [], /tile "?t1"?.*format.*style/is],
   ["an unknown format style on a tile without an id", c => (c.tiles = [c.tiles[0], { type: "kpi", sql: "SELECT 1 AS value", format: { style: "money" } }]), [], /tile "?tile 2"?.*format.*style/is],
   ["an unknown format name", tile({ type: "kpi", sql: "SELECT 1 AS value", format: "money" }), [], /tile "?t1"?.*format.*money/is],
@@ -216,6 +217,7 @@ test("a styling-only option still builds", () => {
     fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(tmp, "sales.parquet"));
     execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT 'EU' AS region, 'EU' AS region_code, 100 AS target) TO 'targets.parquet'"], { cwd: tmp });
     const config = base();
+    config.locale = "en-US-u-nu-latn";
     config.tiles.push({ id: "styled", type: "echarts", preset: "bar", title: "Styled", sql: "SELECT region AS x, 1 AS y FROM sales", option: { series: [{ name: "Revenue", itemStyle: { color: "#c0392b" } }] } });
     fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
     const r = build(tmp, "dashboard.yaml");

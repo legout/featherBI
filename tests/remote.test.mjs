@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,7 +27,7 @@ async function store(t, { head = 404, cors = true, get = 206 } = {}) {
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks); const key = new URL(req.url, 'http://localhost').pathname;
-    requests.push({ method: req.method, key, headers: req.headers, body });
+    requests.push({ method: req.method, key, url: req.url, headers: req.headers, body });
     if (req.method === 'HEAD' && head === 301) res.writeHead(key === '/moved' ? 200 : 301, { Location: '/moved' }).end();
     else if (req.method === 'HEAD') res.writeHead(head === 403 ? 403 : objects.has(key) ? 200 : head).end();
     else if (req.method === 'PUT') { objects.set(key, body); res.writeHead(200).end(); }
@@ -70,6 +70,23 @@ test('uploads exact snapshot once and preflights; credentials remain secret', as
   assert.equal(s.requests.filter(r => r.method === 'HEAD').length, 2);
   const gets = s.requests.filter(r => r.method === 'GET'); assert.equal(gets.length, 2);
   for (const get of gets) { assert.equal(get.headers.range, 'bytes=0-0'); assert.equal(get.headers.origin, 'null'); }
+  // Verify the actual requests using the AWS SigV4 canonical request protocol, not the builder's signer.
+  const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
+  for (const req of s.requests) {
+    const u = new URL(req.url, s.endpoint), signature = u.searchParams.get('X-Amz-Signature');
+    u.searchParams.delete('X-Amz-Signature');
+    const encode = s => encodeURIComponent(s).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    const query = [...u.searchParams].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([k, v]) => `${encode(k)}=${encode(v)}`).join('&');
+    const date = u.searchParams.get('X-Amz-Date'), scope = `${date.slice(0, 8)}/us-east-1/s3/aws4_request`;
+    const canonical = [req.method, u.pathname, query, `host:${req.headers.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n');
+    const stringToSign = ['AWS4-HMAC-SHA256', date, scope, createHash('sha256').update(canonical).digest('hex')].join('\n');
+    const signingKey = ['us-east-1', 's3', 'aws4_request'].reduce(hmac, hmac(`AWS4${secret}`, date.slice(0, 8)));
+    assert.equal(signature, createHmac('sha256', signingKey).update(stringToSign).digest('hex'), `${req.method} signature`);
+  }
+  const omitted = await run([fixture, '--remote', 's3://bucket/default', '--out', out], { AWS_ENDPOINT_URL: s.endpoint });
+  assert.equal(omitted.code, 0, omitted.stderr);
+  const data = JSON.parse((await readFile(out, 'utf8')).match(/<script type="application\/json" id="dashboard">(.*?)<\/script>/s)[1]);
+  assert.equal(new URL(Object.values(data.remote.tables)[0].url).searchParams.get('X-Amz-Expires'), '604800');
   // A '#' in the prefix is path data: the object keeps its hash filename (or the target is rejected before any request).
   const before = s.requests.length;
   const hashed = await run([fixture, '--remote', 's3://bucket/issue#81', '--out', out], { AWS_ENDPOINT_URL: s.endpoint });
@@ -82,6 +99,15 @@ test('uploads exact snapshot once and preflights; credentials remain secret', as
   assert.match(emptySeg.stderr, /team\/\/issue#81/);
   assert.equal(s.requests.length, afterHash);
 });
+test('endpoint without a scheme fails without exposing credentials or replacing output', async t => {
+  const dir = await clean(t), out = path.join(dir, 'dash.html');
+  await writeFile(out, 'keep');
+  const r = await run([fixture, '--remote', 's3://bucket/prefix', '--out', out], { AWS_ENDPOINT_URL: 'localhost' });
+  assert.notEqual(r.code, 0);
+  for (const value of [secret, token, 'test-access-81']) assert.ok(!(r.stdout + r.stderr).includes(value), 'credential appeared in output');
+  assert.equal(await readFile(out, 'utf8'), 'keep');
+});
+
 for (const [name, options, message] of [['HEAD 403', { head: 403 }, /403/], ['HEAD 301', { head: 301 }, /301/], ['missing CORS', { cors: false }, /cors/i], ['preflight 200', { get: 200 }, /cors/i]]) {
   test(`${name} fails without HTML or credential leaks`, async t => {
     const dir = await clean(t), s = await store(t, options), out = path.join(dir, 'dash.html');
@@ -98,9 +124,13 @@ for (const [name, args] of [
   ['under 1h', ['--remote', 's3://bucket/prefix', '--expires', '0h']],
   ['over 7d', ['--remote', 's3://bucket/prefix', '--expires', '8d']],
   ['invalid duration', ['--remote', 's3://bucket/prefix', '--expires', '1m']],
+  ['empty duration', ['--remote', 's3://bucket/prefix', '--expires', '']],
 ]) test(`rejects ${name}`, async t => {
-  const dir = await clean(t), out = path.join(dir, 'dash.html');
-  const r = await run([fixture, ...args, '--out', out]); assert.notEqual(r.code, 0); await absent(out);
+  const dir = await clean(t), s = await store(t), out = path.join(dir, 'dash.html');
+  await writeFile(out, 'keep');
+  const r = await run([fixture, ...args, '--out', out], { AWS_ENDPOINT_URL: s.endpoint });
+  assert.notEqual(r.code, 0); assert.equal(await readFile(out, 'utf8'), 'keep');
+  assert.equal(s.requests.length, 0);
   assert.doesNotMatch(r.stderr, /Unknown option '--remote'|unrecognized arguments/i);
 });
 

@@ -4,7 +4,7 @@ Four temperature sensors, one reading per minute for a day: 5 760 rows in `readi
 (`ts`, `sensor`, `temp_c`). Playbook: `skill/featherbi/references/domains/sensor-time-series.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 5 759): `sensor = S(i mod 4 + 1)`, `minute = i div 4` (0 … 1 439),
 `ts = 2025-03-01 00:00 + minute minutes`, `temp_c = 20 + (i mod 4) + (minute mod 60) / 10`.

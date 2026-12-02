@@ -4,7 +4,7 @@
 Playbook: `skill/featherbi/references/domains/it-operations-logs.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 1999): `ts = 2025-03-01 00:00 + i` minutes; `service` by i mod 4 (api, db, auth, web);
 `level` by i mod 10: ERROR at 0, WARN at 1 and 2, else INFO; `latency_ms = 50 + 10 · (i mod 10)` (50 … 140).

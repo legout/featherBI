@@ -16,7 +16,7 @@ theme: ./brand/theme.yaml   # or a theme file, relative to the config file
 | `minimal` | Black and white with one orange accent; charts in the accent and greys. |
 | `high-contrast` | WCAG AAA: text at 7:1 or more on its surface (body text 21:1), light and dark. |
 
-They are theme files in `themes/<name>.yaml`; read one to see its colours.
+They are theme files shipped in the CLI package (`featherbi/themes/<name>.yaml`, in this repository `src/featherbi/themes/`); read one to see its colours.
 
 ## Theme file
 

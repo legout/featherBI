@@ -4,7 +4,6 @@ Build errors start with `featherbi:` and exit 1; nothing is written (a `--split`
 
 | Message (start) | Cause and fix |
 |---|---|
-| `the DuckDB CLI (>= 2.0) was not found on PATH` | Install DuckDB >= 2.0. |
 | `<file>: \`title\` is required` / `\`sources\` needs at least one source` / `\`tiles\` needs at least one tile` | Add the key. |
 | `\`engine\` must be one of: haybarn, duckdb-wasm` | Fix or remove `engine`. |
 | `source "<name>": the name must be a plain identifier` | Rename the source: letters, digits, `_`, not starting with a digit. |

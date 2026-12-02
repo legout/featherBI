@@ -4,7 +4,7 @@
 `units`, `returned`). Playbook: `skill/featherbi/references/domains/sales-ecommerce.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 999): `order_date = 2025-03-01 + (i mod 30)` days; `channel` by i mod 4 (Web, App, Marketplace,
 Store); `category` by i mod 5 (Books, Toys, Garden, Sports, Home); `revenue = 20 + 10 · (i mod 10)`

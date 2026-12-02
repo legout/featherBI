@@ -4,7 +4,7 @@
 Playbook: `skill/featherbi/references/domains/issue-tracking.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 499): `opened = 2025-02-01 + (i mod 45)` days; `type` by i mod 4 (Bug, Feature, Task, Chore);
 `status` by i mod 5: Done at 0, 1, 2; In Progress at 3; Open at 4; `points = 1 + i mod 5`.

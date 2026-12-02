@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Mixed recipients of generated dashboards: business users who need to understand the current situation quickly, and analysts who filter, compare and explore. Dashboard authors use an agent skill to create the dashboards from local or remote data.
+Mixed recipients of generated dashboards: business users who need to understand the current situation quickly, and analysts who filter, compare and explore. Dashboard authors create the dashboards from local or remote data with the featherBI command-line builder (a Python package), directly, in CI, or through an agent skill that runs the same CLI.
 
 ## Product Purpose
 

@@ -4,7 +4,7 @@ Four departments, three cost accounts, 12 months: `ledger.parquet` (144 lines: `
 Playbook: `skill/featherbi/references/domains/accounting-plan-actual.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Line `i` (0 … 143): `dept` by i mod 4 (Sales, Ops, R&D, Admin, factor p + 1 = 1 … 4); `account` by (i div 4) mod 3
 (Payroll 1 000, Travel 200, Software 500); `m = i div 12`, `month = 2025-01-01 + m` months; `plan = account base · (p + 1)`;

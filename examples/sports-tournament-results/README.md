@@ -5,7 +5,7 @@
 `skill/featherbi/references/domains/sports-tournament-results.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 240 games, each written once as two mirrored rows: game `g = i div 2` (0 … 239), side `i mod 2` (0 home, 1 away).
 Home team `T(g mod 8 + 1)`, away team `T((g mod 8 + 1 + (g div 8) mod 7) mod 8 + 1)` (always a different team);

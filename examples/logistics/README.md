@@ -4,7 +4,7 @@
 `transit_days`, `promised_days`, `on_time`). Playbook: `skill/featherbi/references/domains/logistics.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 1199): `ship_date = 2025-03-01 + (i mod 30)` days; `carrier` by i mod 3 (Alpha, Beta, Gamma);
 `region` by i mod 4 (North, South, East, West); `weight_kg = 5 + 5 · (i mod 6)` (5 … 30);

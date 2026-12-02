@@ -4,7 +4,7 @@ Three stations, 14 days of hourly PM2.5 (µg/m³): `readings.parquet` (1 008 row
 Playbook: `skill/featherbi/references/domains/air-quality.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 1 007): `station` by i mod 3 (Downtown 30, Suburb 20, Park 10); `h = i div 3` (0 … 335),
 `read_at = 2025-03-03 00:00 + h` hours; `pm25 = base + h div 24` plus 20 at hours 7–9, plus 10 at hours 17–19, else plus 0.

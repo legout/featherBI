@@ -4,7 +4,7 @@
 `fail_code`, `meas_mv`, `lsl`, `usl`). Playbook: `skill/featherbi/references/domains/end-of-line-test.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 9 999): `station = ST(i mod 4 + 1)`; `result = FAIL` when `i mod 25 = 0`, else `PASS`;
 for a failure, `j = i div 25` and `fail_code = F01` if `j mod 4` is 0 or 1, `F02` if 2, `F03` if 3;

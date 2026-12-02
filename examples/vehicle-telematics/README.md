@@ -4,7 +4,7 @@
 `idle_min`, `max_speed_kmh`). Playbook: `skill/featherbi/references/domains/vehicle-telematics.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 599): `vehicle = V(i mod 6 + 1)`; `trip_date = 2025-03-01 + (i mod 30)` days;
 `distance_km = 10 + 5 · (i mod 8)` (10 … 45); `harsh_brakes = i mod 5`; `idle_min = i mod 10`;

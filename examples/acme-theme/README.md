@@ -3,7 +3,7 @@
 A theme file for a fictitious brand, over the hand fixture's data. How its colours were taken from a brand guide:
 `skill/featherbi/references/themes.md`, "Worked example: Acme".
 
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml --offline
+    uv run --locked --project ../.. featherbi build dashboard.yaml --offline
 
 | File | Origin and licence |
 |---|---|

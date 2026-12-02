@@ -1,6 +1,6 @@
 # Shell contract v2
 
-The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress, alerts and the Explore dialog. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`assets/shell.js`, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 2 (spec 0005 §6 r3 as changed by spec 0007 §7 and spec 0008 §6, ADR 0003). Version 1 is no longer supported: see "Changes from v1" below.
+The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress, alerts and the Explore dialog. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 2 (spec 0005 §6 r3 as changed by spec 0007 §7 and spec 0008 §6, ADR 0003). Version 1 is no longer supported: see "Changes from v1" below.
 
 Most dashboards never need this. Change colours, fonts and the logo with `theme:` (`references/themes.md`); write a shell only when the page needs another component library.
 
@@ -21,7 +21,7 @@ Most dashboards never need this. Change colours, fonts and the logo with `theme:
 
   Its other required named export is `export function mount(root, page, actions) { … }`. No default export, global registry, Node entry point or sidecar file.
 - The build checks that first line only. It does not import or run the file. A missing or unreadable file, a first line that is not the declaration, or another version (including `shell: 1`) stops the build with a nonzero exit that names the path and the expected declaration. No output is written or replaced, nothing is uploaded.
-- No flag: the installed `assets/shell.js`. `build … --shell <file>`: that file (relative to the cwd, or absolute) **instead of** the default. No `dashboard.yaml` key names a shell file, so one config builds with any shell. The config's `design` (spec 0006, ADR 0004) picks a layout of the default shell only: `--shell` wins over it, and the other shell gets the name as `page.design`.
+- No flag: the installed `featherbi/assets/shell.js`. `build … --shell <file>`: that file (relative to the cwd, or absolute) **instead of** the default. No `dashboard.yaml` key names a shell file, so one config builds with any shell. The config's `design` (spec 0006, ADR 0004) picks a layout of the default shell only: `--shell` wins over it, and the other shell gets the name as `page.design`.
 - Every mode (single file, `--offline`, `--split`, `--remote`) embeds the shell's bytes as a base64 `data:text/javascript` module. The page imports it before the engine starts; the original file is not needed when the page is opened.
 - An incompatible contract change gets a new version number and a CHANGELOG entry. The build rejects a version it does not support; there is no compatibility mode for an older shell.
 

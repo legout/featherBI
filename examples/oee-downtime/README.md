@@ -4,7 +4,7 @@ Three machines, 20 days, one 480-minute shift each: `shifts.parquet` (60 rows) a
 (one stop per shift). Playbook: `skill/featherbi/references/domains/oee-downtime.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 59): `machine = M(i mod 3 + 1)`, `day = i div 3`. The stop starts at 09:00 and lasts
 30 · (i mod 3 + 1) minutes (M1 30, M2 60, M3 90); its reason is `Jam` for day mod 4 ∈ {0, 1}, `Changeover`

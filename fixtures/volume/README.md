@@ -5,7 +5,7 @@
 and never committed:
 
     duckdb < tools/gen-volume.sql          # from the repo root
-    cd fixtures/volume && node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    cd fixtures/volume && uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 999 999): `order_date = 2025-01-01 + i mod 90`; `region = EU` if `i` is even, else `US`;
 `channel = Online` if `i mod 4` is 0 or 1, else `Retail`; `revenue = (i mod 10 000 + 1) / 100`.

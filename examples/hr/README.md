@@ -4,7 +4,7 @@
 `left_company`). Playbook: `skill/featherbi/references/domains/hr.md`. Synthetic and anonymous; the raw per-employee shape is for this fixture only, real HR data must be aggregated before snapshotting.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 299): `department` by i mod 6 (Engineering, Sales, Operations, Finance, People, Legal);
 `hire_date = 2020-01-01 + 5 · i` days; `tenure_years = i mod 10`; `salary = 40000 + 5000 · (i mod 10)`

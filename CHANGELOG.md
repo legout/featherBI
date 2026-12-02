@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Builder is now a Python CLI** (spec 0010, ADR 0006): `uvx featherbi@<version> build dashboard.yaml` and `profile`, with the same config, flags, outputs and diagnostics. It needs no Node, npm or DuckDB executable; the package ships the DuckDB engine (2.0.1), templates, schema, themes and browser assets. The Node builder `skill/featherbi/scripts/featherbi.mjs` and the skill's copies of the assets are removed; the skill points to the pinned CLI. Not yet published: 0.1.0 is the first planned release.
 - Rewrite as an agent skill (`skill/featherbi`): `build` and `profile`, 17 ECharts presets, KPI, pivot, table and text tiles, filters with URL-hash state, Explore, and the default, `--offline` and `--split` outputs.
 - Install with `npx skills add legout/featherbi`.
 - `--offline` is not supported with `engine: duckdb-wasm`; the build rejects it.

@@ -4,6 +4,7 @@ AWS SigV4 query signing with hashlib/hmac and urllib; no SDK. Messages name buck
 import datetime
 import hashlib
 import hmac
+import http.client
 import re
 import urllib.error
 import urllib.request
@@ -42,7 +43,7 @@ def presign(method, url, expires, now, env):
     query = "&".join(f"{enc(k)}={enc(params[k])}" for k in sorted(params))
     path = "/".join(enc(unquote(s)) for s in u.path.split("/"))
     # As WHATWG URL.host: the scheme's default port is dropped, so the signed Host is the one a browser sends.
-    host = (f"[{u.hostname}]" if ":" in u.hostname else u.hostname) + (f":{u.port}" if u.port and u.port != {"http": 80, "https": 443}[u.scheme] else "")
+    host = (f"[{u.hostname}]" if ":" in u.hostname else u.hostname) + (f":{u.port}" if u.port is not None and u.port != {"http": 80, "https": 443}[u.scheme] else "")
     request = "\n".join([method, path, query, f"host:{host}\n", "host", "UNSIGNED-PAYLOAD"])
     key = _hmac(_hmac(_hmac(_hmac(f"AWS4{secret}".encode(), date[:8]), region), "s3"), "aws4_request")
     signature = hmac.new(key, "\n".join(["AWS4-HMAC-SHA256", date, scope, sha256(request.encode())]).encode(), hashlib.sha256).hexdigest()
@@ -98,7 +99,8 @@ def remote(snapshots, target, expires, env, now=None):
         try:
             e = urlsplit(endpoint)
             _ = e.port  # raises on a malformed port
-            ok = e.scheme in ("http", "https") and e.hostname and not e.username and not e.password and not e.query and not e.fragment
+            # RFC 3986 authority characters only (userinfo is refused below): a space or control character never reaches the signer.
+            ok = re.fullmatch(r"[A-Za-z0-9._~%!$&'()*+,;=:\[\]-]+", e.netloc) and e.scheme in ("http", "https") and e.hostname and not e.username and not e.password and not e.query and not e.fragment
         except ValueError:  # a malformed port
             ok = False
         # Named only by its rule, never echoed: an endpoint is configuration that may sit next to credentials in a log.
@@ -110,7 +112,7 @@ def remote(snapshots, target, expires, env, now=None):
         url = presign(method, f"{base}/{key}", expires if method == "GET" else 900, now, env)
         try:
             return _fetch(url, method, data)[0]
-        except (OSError, ValueError) as e:  # urllib puts the full signed URL in a ValueError: report only its class
+        except (OSError, ValueError, http.client.HTTPException) as e:  # urllib puts the full signed URL in a ValueError: report only its class
             raise ValueError(f"{what}: {method} s3://{bucket}/{key} failed ({_why(e)})") from None
 
     tables = {}
@@ -132,7 +134,7 @@ def remote(snapshots, target, expires, env, now=None):
         what = f'table "{name}"'
         try:
             status, headers = _fetch(table["url"], "GET", headers={"Range": "bytes=0-0", "Origin": "null"})
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:
             raise ValueError(f"{what}: the preflight GET to bucket {bucket} failed ({_why(e)})") from None
         if status != 206:
             raise ValueError(f"{what}: the preflight range GET to bucket {bucket} returned {status}, not 206; check the bucket CORS rule: {hint}")

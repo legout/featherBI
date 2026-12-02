@@ -131,6 +131,8 @@ def _language_id(s, i):
 def locale_supported(tag):
     """Whether the Node builder's Intl.NumberFormat.supportedLocalesOf(tag) is non-empty: the whole tag is a structurally
     valid Unicode BCP 47 locale id (ECMA-402) and its language is one Intl supports."""
+    if not tag.isascii():  # before lower(): "K" (Kelvin sign) would fold to an ASCII "k"
+        return False
     s = tag.lower().split("-")
     i = _language_id(s, 0)
     if i is None or s[0] not in INTL_LANGUAGES:

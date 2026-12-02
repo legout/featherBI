@@ -1293,6 +1293,9 @@ refresh = () => {
 barReady = true;
 drawFilters();
 await refresh();
+// Only later rounds are announced; an alternate shell may omit the optional signal (spec 0011 §3).
+const settled = refresh;
+refresh = () => settled().then(() => view.round?.());
 
 // Explore (spec 0001 §Explore): the shell's launcher opens Perspective on one table in the shell's host. Perspective loads
 // on the first open only; each open loads the table with the filters active at that moment, and the filter path never touches it.

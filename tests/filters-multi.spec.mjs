@@ -19,6 +19,10 @@ test.beforeAll(() => {
   for (const file of ["sales.parquet", "targets.xlsx"]) fs.copyFileSync(`${root}fixtures/hand/${file}`, path.join(tmp, file));
   const yaml = fs.readFileSync(`${root}fixtures/hand/acceptance.yaml`, "utf8");
   for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${yaml}`);
+  // The hand sections as tabs, with a KPI that fails for EU over all channels; build's sample also selects one channel.
+  const sections = fs.readFileSync(`${root}fixtures/hand/sections.yaml`, "utf8");
+  expect(sections).toContain("\nlayout: tabs\n");
+  fs.writeFileSync(path.join(tmp, "rounds.yaml"), `${sections.trimEnd()}\n      - { type: kpi, title: Breaks, sql: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE '1' END)::INTEGER AS value FROM sales WHERE {{filters:sales}}" }\n`);
   fs.copyFileSync(`${root}examples/sensor-time-series/dashboard.yaml`, path.join(tmp, "sensor.yaml"));
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/sensor-time-series/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   fs.writeFileSync(path.join(tmp, "heatmap.yaml"), `title: Heatmap pairs
@@ -121,6 +125,7 @@ const tile = (page, title) => page.getByRole("group", { name: title, exact: true
 const revenueIs = (page, amount) => expect(tile(page, "Revenue").getByText(amount, { exact: true })).toBeVisible();
 const chips = page => page.getByLabel("Active filters").locator(":scope > *");
 const hash = page => new URL(page.url()).hash;
+const status = page => page.getByRole("status"); // the status region (spec 0011 §3)
 
 // A real mouse click on the revenue bar of a region (20 px left of the pair's middle), with the modifier key held.
 async function clickRevenueBar(page, region, modifier) {
@@ -148,6 +153,7 @@ for (const design of DESIGNS) {
     await revenueIs(page, "$2,260.50");
     const region = filterButton(page, "region");
     await expect(region).toHaveText("All");
+    await expect(status(page)).toHaveText(""); // empty after the first load
     await region.click();
     await expect(region).toHaveAttribute("aria-expanded", "true");
     const list = page.getByRole("listbox", { name: "region", exact: true });
@@ -155,9 +161,11 @@ for (const design of DESIGNS) {
     await expect(page.getByRole("searchbox")).toHaveCount(0); // two options: no search field
     await list.getByRole("option", { name: "EU" }).click();
     await revenueIs(page, "$850.00");
+    await expect(status(page)).toHaveText("Filters applied: region EU.");
     await expect(list).toBeVisible(); // the popover stays open for the next value
     await list.getByRole("option", { name: "US" }).click();
     await revenueIs(page, "$2,260.50");
+    await expect(status(page)).toHaveText("Filters applied: region EU, US.");
     await expect(list.getByRole("option", { selected: true })).toHaveText(["EU", "US"]);
     await expect(region).toHaveText("EU, US");
     await expect(chips(page)).toHaveText(["region: EU×", "region: US×"]);
@@ -169,17 +177,51 @@ for (const design of DESIGNS) {
     await expect(region).toHaveText("EU");
     await expect(chips(page)).toHaveText(["region: EU×"]);
     expect(hash(page)).toBe("#region=EU");
+    await expect(status(page)).toHaveText("Filters applied: region EU.");
     // Reset clears every set.
     await setFilter(page, "channel", "Online", "Retail");
     await expect(chips(page)).toHaveCount(3);
+    await expect(status(page)).toHaveText("Filters applied: region EU; channel Online, Retail.");
     await page.getByRole("button", { name: "Reset", exact: true }).click();
     await revenueIs(page, "$2,260.50");
     await expect(chips(page)).toHaveCount(0);
     await expect(region).toHaveText("All");
     expect(hash(page)).toBe("");
+    await expect(status(page)).toHaveText("Filters reset.");
+    // The last chip removed by its own button reads as Reset does.
+    await setFilter(page, "region", "EU");
+    await expect(status(page)).toHaveText("Filters applied: region EU.");
+    await page.getByRole("button", { name: "Remove region: EU" }).click();
+    await revenueIs(page, "$2,260.50");
+    await expect(status(page)).toHaveText("Filters reset.");
     expect(errors).toEqual([]);
   });
 }
+
+test("status region: a tab opened with unchanged filters adds no sentence, and a failing tile still shows an alert", async ({ page }) => {
+  await page.goto(built("rounds"));
+  await revenueIs(page, "$2,260.50");
+  await expect(status(page)).toHaveText("");
+  // Every sentence the region is given from here on, in order.
+  await status(page).evaluate(region => {
+    window.__said = [];
+    new MutationObserver(() => window.__said.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
+  });
+  const tab = name => page.getByRole("tab", { name, exact: true });
+  await tab("Detail").click();
+  await expect(tile(page, "Orders").getByText("12", { exact: true })).toBeVisible(); // README: 12 rows
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await setFilter(page, "region", "EU");
+  await expect(tile(page, "Orders").getByText("6", { exact: true })).toBeVisible(); // README: EU, 6 rows
+  await expect(status(page)).toHaveText("Filters applied: region EU.");
+  await expect(page.getByRole("alert")).toHaveText("Tile “Breaks” could not be computed. Details are in the browser console.");
+  await tab("Overview").click();
+  await revenueIs(page, "$850.00");
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await revenueIs(page, "$2,260.50");
+  await expect(status(page)).toHaveText("Filters reset.");
+  expect(await page.evaluate(() => window.__said)).toEqual(["Filters applied: region EU.", "Filters reset."]);
+});
 
 test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click toggle", async ({ page }) => {
   const errors = watch(page);

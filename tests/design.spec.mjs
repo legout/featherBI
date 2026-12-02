@@ -35,7 +35,14 @@ test.beforeAll(() => {
   fs.writeFileSync(path.join(tmp, "market.yaml"), `design: market-desk\n${large}`); // only for the --shell build
   const sections = fs.readFileSync(`${root}fixtures/hand/sections.yaml`, "utf8");
   expect(sections).toContain("\nlayout: tabs\n");
+  // Spec 0011 acceptance 2: examples/sales-ecommerce (three `medium` charts, the donut last), the tabs of the hand
+  // sections and the unchanged acceptance fixture (six `medium` tiles), in each design.
+  const sales = fs.readFileSync(`${root}examples/sales-ecommerce/dashboard.yaml`, "utf8");
+  execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/sales-ecommerce/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
+  for (const [name, config] of [["sales", sales], ["tabs", sections], ["plain", yaml]]) fs.writeFileSync(path.join(tmp, `default-${name}.yaml`), config);
   for (const design of OTHER_DESIGNS) {
+    fs.writeFileSync(path.join(tmp, `${design}-sales.yaml`), `design: ${design}\n${sales}`);
+    fs.writeFileSync(path.join(tmp, `${design}-plain.yaml`), `design: ${design}\n${yaml}`);
     fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${large}`);
     fs.writeFileSync(path.join(tmp, `${design}-tabs.yaml`), `design: ${design}\n${sections}`);
   }
@@ -76,6 +83,17 @@ const settled = async page => {
 };
 
 const box = locator => locator.boundingBox();
+// Spec 0011 §2. A tile's grid is its parent. Polled: the shell decides after the grid's width has changed.
+const spansItsGrid = (page, title) =>
+  expect.poll(async () => {
+    const [at, grid] = [await box(tile(page, title)), await box(tile(page, title).locator("xpath=.."))];
+    return Math.max(Math.abs(at.x - grid.x), Math.abs(at.x + at.width - grid.x - grid.width));
+  }, `${title}: px between its edges and its grid's`).toBeLessThanOrEqual(1);
+const shareARow = (page, left, right) =>
+  expect.poll(async () => {
+    const [a, b] = [await box(tile(page, left)), await box(tile(page, right))];
+    return a.y === b.y && b.x >= a.x + a.width;
+  }, `${left}, then ${right}, in one row`).toBe(true);
 const controls = page => [filterButton(page, "region"), filterButton(page, "channel"), page.getByLabel("From"), page.getByLabel("To"), page.getByRole("button", { name: "Reset", exact: true })];
 // A real mouse click on the revenue bar of a region, at the pixel the chart library reports for it (the revenue bar is
 // 20 px left of the pair's middle).
@@ -269,6 +287,38 @@ test.describe("desktop 1440×900", () => {
       expect(errors).toEqual([]);
     });
   }
+
+  for (const design of ["default", ...OTHER_DESIGNS])
+  test(`${design} design: a medium tile alone in the last row spans its grid, also after a resize and in each tab; pairs of medium tiles keep sharing a row`, async ({ page }) => {
+    const errors = watch(page);
+    await page.goto(built(`${design}-sales.yaml`));
+    await expect(tile(page, "Orders").getByText("1,000", { exact: true })).toBeVisible(); // examples/sales-ecommerce/README.md
+    await expect(tile(page, "Revenue by channel")).not.toHaveAttribute("aria-busy", "true");
+    const closed = async () => {
+      await spansItsGrid(page, "Revenue by channel");
+      await shareARow(page, "Daily revenue", "Revenue by category");
+      expect((await box(tile(page, "Revenue by channel"))).y, "the last tile is under the row before it").toBeGreaterThan((await box(tile(page, "Daily revenue"))).y);
+    };
+    await closed();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await closed();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await closed();
+    // Each tab of the hand sections has one medium tile: it is its grid's whole last row.
+    await page.goto(built(`${design}-tabs.yaml`));
+    await revenueIs(page, "$2,260.50");
+    await spansItsGrid(page, "Revenue by region");
+    await page.getByRole("tab", { name: "Detail", exact: true }).click();
+    await expect(tile(page, "Revenue by channel")).toBeVisible();
+    await spansItsGrid(page, "Revenue by channel");
+    // An even count of medium tiles is untouched: the six of the acceptance fixture stay three pairs.
+    await page.goto(built(`${design}-plain.yaml`));
+    await revenueIs(page, "$2,260.50");
+    await shareARow(page, "Revenue vs target by region", "Revenue by channel");
+    await shareARow(page, "Region × month", "Sales rows");
+    await shareARow(page, "Revenue by region \\(SQL\\)", "Note");
+    expect(errors).toEqual([]);
+  });
 
   test("theme corporate with timetable-board: the theme's colour tokens and corners, the design's filter bar above the tiles", async ({ page }) => {
     const errors = watch(page);

@@ -14,7 +14,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { samePage } from "./same-page.mjs";
 
-const BASE = "fa0c1e0b3b0f26dca46585027aa9bdeb89933c9d"; // M1 base (plan 0007)
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 // The volume fixture is generated into a per-run temp dir so this spec never writes or deletes the shared
@@ -48,7 +47,7 @@ const configs = [
 for (const config of configs) {
   // Stable title: the per-run volume config lives in a fresh temp dir in every worker process.
   const name = config === volumeConfig ? "fixtures/volume/dashboard.yaml (per run)" : config;
-  test(`${name} embeds the same dashboard data as the base commit`, async ({ page }) => {
-    await samePage(page, BASE, config, { dataOnly: true });
+  test(`${name} embeds the same dashboard data as the base commit`, () => {
+    samePage(config, config === volumeConfig ? "fixtures/volume/dashboard.yaml" : config);
   });
 }

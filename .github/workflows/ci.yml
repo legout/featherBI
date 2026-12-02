@@ -54,3 +54,44 @@ jobs:
           name: test-results
           path: test-results/
           if-no-files-found: ignore
+
+  # TEMPORARY (#186, owner-authorized): hosted Linux x86_64 / CPython 3.13 proof of the integrated wheel journey.
+  # Lives only on issue/186-hosted-verification; never merged. Builds the candidate c15421c, not this branch's code.
+  hosted-186:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/issue/186-hosted-verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CANDIDATE: c15421c26c37da67665c70a9680475d396a3e776
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - run: test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: 0.13.12
+      - run: uv python install 3.13
+      - name: Wheel and CLI journey (no node, no duckdb on PATH)
+        run: bash tmp-186-hosted-verification/probe.sh "$PWD/candidate" "$RUNNER_TEMP/p186"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Browser journey, network blocked
+        run: node tmp-186-hosted-verification/browser.mjs "$PAGE"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hosted-186-wheel
+          path: |
+            ${{ env.WHEEL }}
+            ${{ runner.temp }}/p186/run/profile.json
+          if-no-files-found: warn

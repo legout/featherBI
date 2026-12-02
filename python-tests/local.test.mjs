@@ -1,0 +1,73 @@
+// P1 candidate only; the existing Node builder tests remain the default CI gate.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const formats = path.join(root, "fixtures/formats");
+const run = (cwd, ...args) => {
+  assert.ok(fs.existsSync(path.join(root, "pyproject.toml")), "Python candidate project is missing; do not fall back to a PATH executable");
+  return spawnSync("uv", ["run", "--locked", "--project", root, "featherbi", ...args], { cwd, encoding: "utf8" });
+};
+const ok = r => assert.equal(r.status, 0, `${r.error || ""}\n${r.stdout}\n${r.stderr}`);
+
+test("Python CLI exposes help and a version", () => {
+  const help = run(os.tmpdir(), "--help");
+  ok(help);
+  assert.match(help.stdout, /\bprofile\b/);
+  assert.match(help.stdout, /\bbuild\b/);
+  const version = run(os.tmpdir(), "--version");
+  ok(version);
+  assert.match(version.stdout, /\d+\.\d+\.\d+/);
+});
+
+test("profile returns the known CSV and Excel schemas, count and samples", () => {
+  const r = run(formats, "profile", "read_csv('items.csv')", "read_xlsx('items.xlsx')");
+  ok(r);
+  const profiles = JSON.parse(r.stdout);
+  assert.equal(profiles.length, 2);
+  for (const p of profiles) {
+    assert.equal(p.count, 5);
+    assert.deepEqual(p.schema.map(c => c.name), ["id", "name", "amount"]);
+    assert.deepEqual([...p.samples.id].sort((a, b) => a - b), [1, 2, 3, 4, 5]);
+    assert.deepEqual([...p.samples.name].sort(), ["a", "b", "c", "d", "e"]);
+  }
+  assert.deepEqual(profiles.map(p => p.schema.map(c => c.type)), [
+    ["BIGINT", "VARCHAR", "DOUBLE"], ["DOUBLE", "VARCHAR", "DOUBLE"],
+  ]);
+});
+
+test("snapshot SQL succeeds but a readable external CSV is denied before output", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-validation-"));
+  try {
+    fs.copyFileSync(path.join(formats, "items.csv"), path.join(tmp, "items.csv"));
+    // Prove the external file is present and readable as CSV, not just missing or malformed.
+    const count = execFileSync("duckdb", ["-no-agent", "-csv", "-noheader", "-c", "SELECT count(*) FROM read_csv('items.csv')"], { cwd: tmp, encoding: "utf8" });
+    assert.equal(count.trim(), "5");
+    const config = {
+      title: "Validation", name: "validation",
+      sources: { items: { read: "read_csv('items.csv')" } },
+      tiles: [{ id: "t1", type: "kpi", title: "Total", sql: "SELECT SUM(amount) AS value FROM items" }],
+    };
+    const file = path.join(tmp, "dashboard.yaml");
+    fs.writeFileSync(file, JSON.stringify(config));
+    const valid = run(tmp, "build", file, "--out", "valid.html");
+    ok(valid);
+    assert.equal(fs.existsSync(path.join(tmp, "valid.html")), true);
+
+    const external = path.join(tmp, "items.csv").replaceAll("'", "''");
+    config.tiles[0].sql = `SELECT count(*) AS value FROM read_csv('${external}')`;
+    fs.writeFileSync(file, JSON.stringify(config));
+    const rejected = run(tmp, "build", file, "--out", "rejected.html");
+    assert.equal(rejected.status, 1, `${rejected.error || ""}\n${rejected.stdout}\n${rejected.stderr}`);
+    assert.match(rejected.stderr, /tile.*t1/is);
+    assert.match(rejected.stderr, /disabled|permission|external/i);
+    assert.equal(fs.existsSync(path.join(tmp, "rejected.html")), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -35,6 +35,8 @@ def ident(s):
 
 def jsonable(v) -> Any:
     """A DuckDB value as the DuckDB CLI's JSON writes it; an integer a double cannot hold keeps its digits as text."""
+    if isinstance(v, float) and v.is_integer() and abs(v) < 2**53:
+        return int(v)  # as JS writes it: 0.0 is 0
     if isinstance(v, bool) or v is None or isinstance(v, (str, float)):
         return v
     if isinstance(v, int):
@@ -50,10 +52,18 @@ def jsonable(v) -> Any:
     return str(v)
 
 
-def rows(con, sql, params=None) -> list[dict[str, Any]]:
-    cur = con.execute(sql, params) if params is not None else con.execute(sql)
-    names = [d[0] for d in cur.description]
-    return [{n: jsonable(v) for n, v in zip(names, r, strict=True)} for r in cur.fetchall()]
+# The DuckDB CLI's JSON writes a top-level value of these types as DuckDB's own text ("100.00", "1 day",
+# "2025-03-30 00:00:00+00"), which the Node builder kept: DuckDB casts them, not Python.
+AS_TEXT = re.compile(r"DECIMAL\(\d+,\d+\)|U?HUGEINT|UBIGINT|BIGNUM|INTERVAL|UUID|DATE|TIME.*|TIMESTAMP.*")
+
+
+def rows(con, sql) -> list[dict[str, Any]]:
+    rel = con.sql(sql)
+    text = [bool(AS_TEXT.fullmatch(str(t))) for t in rel.types]
+    if any(text):
+        rel = rel.project(", ".join(f"{ident(c)}::VARCHAR AS {ident(c)}" if t else ident(c) for c, t in zip(rel.columns, text, strict=True)))
+    names = rel.columns
+    return [{n: jsonable(v) for n, v in zip(names, r, strict=True)} for r in rel.fetchall()]
 
 
 def plan(spec):

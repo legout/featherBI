@@ -72,8 +72,36 @@ def check(value, schema, at, errors, root=None):
                 errors.append(f"{at}: unknown key `{k}`")
 
 
-# shortcut: a syntactic BCP 47 check stands in for the Node build's Intl support check; upgrade if a locale list is needed.
+# A BCP 47 tag (language, script, region, variants).
 LOCALE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z]{4})?(-([A-Za-z]{2}|\d{3}))?(-[A-Za-z0-9]{5,8}|-\d[A-Za-z0-9]{3})*$")
+# The language subtags the Node builder's Intl (Node 26, full ICU) supports, enumerated over every 2- and 3-letter code:
+# the page formats with the viewer's Intl, and the build's stood in for it. Region and script subtags fall back to these.
+INTL_LANGUAGES = frozenset(
+    {
+        "adp", "af", "afr", "agq", "ak", "aka", "alb", "als", "am", "amh", "ar", "ara", "arb", "arm", "ars", "as", "asa", "asm", "ast", "az", "aze",
+        "azj", "ba", "bak", "bam", "baq", "bas", "be", "bel", "bem", "ben", "bez", "bg", "bgc", "bho", "bih", "blo", "bm", "bn", "bo", "bod", "bos",
+        "br", "bre", "brx", "bs", "bua", "bul", "bur", "bxk", "bxr", "ca", "cat", "ccp", "ce", "ceb", "ces", "cgg", "che", "chi", "chr", "chv",
+        "ckb", "cld", "cls", "cmn", "cnr", "cor", "cs", "csw", "cv", "cy", "cym", "cze", "da", "dan", "dav", "de", "deu", "dgo", "dje", "doi",
+        "drh", "drw", "dsb", "dua", "dut", "dyo", "dz", "dzo", "ebu", "ee", "ekk", "el", "ell", "en", "eng", "eo", "epo", "es", "est", "et", "eu",
+        "eus", "ewe", "ewo", "fa", "fao", "fas", "ff", "fi", "fil", "fin", "fo", "fr", "fra", "fre", "fry", "fuc", "ful", "fur", "fy", "ga", "gaa",
+        "gaz", "gd", "geo", "ger", "gl", "gla", "gle", "glg", "glv", "gom", "gre", "gsw", "gu", "guj", "guz", "gv", "ha", "hau", "haw", "hbs", "he",
+        "heb", "hi", "hin", "hr", "hrv", "hsb", "hu", "hun", "hy", "hye", "ia", "ibo", "ice", "id", "ie", "ig", "ii", "iii", "ile", "in", "ina",
+        "ind", "is", "isl", "it", "ita", "iw", "ja", "jav", "jaw", "jgo", "ji", "jmc", "jpn", "jv", "jw", "ka", "kab", "kal", "kam", "kan", "kas",
+        "kat", "kaz", "kde", "kea", "kgp", "khk", "khm", "khq", "ki", "kik", "kin", "kir", "kk", "kkj", "kl", "kln", "km", "kmr", "kn", "ko", "kok",
+        "kor", "ks", "ksb", "ksf", "ksh", "ku", "kur", "kw", "kxv", "ky", "lao", "lav", "lb", "lg", "lij", "lin", "lit", "lmo", "ln", "lo", "lrc",
+        "lt", "ltz", "lu", "lub", "lug", "luo", "luy", "lv", "lvs", "mac", "mai", "mal", "mao", "mar", "mas", "may", "mer", "mfe", "mg", "mgh",
+        "mi", "mk", "mkd", "ml", "mlg", "mlt", "mn", "mni", "mo", "mol", "mon", "mr", "mri", "ms", "msa", "mt", "mua", "mup", "my", "mya", "mzn",
+        "naq", "nb", "nd", "nde", "nds", "ne", "nep", "nl", "nld", "nmg", "nn", "nnh", "nno", "no", "nob", "nor", "npi", "nqo", "nso", "nus", "nyn",
+        "oc", "oci", "om", "or", "ori", "orm", "ory", "os", "oss", "pa", "pan", "pbu", "pcm", "per", "pes", "pl", "plt", "pms", "pol", "por", "prg",
+        "prp", "prs", "ps", "pt", "pus", "qu", "que", "quz", "raj", "rm", "rn", "ro", "rof", "roh", "ron", "ru", "rum", "run", "rus", "rw", "rwk",
+        "sa", "sag", "sah", "san", "saq", "sat", "sbp", "sc", "scc", "scn", "scr", "sd", "se", "seh", "ses", "sg", "sh", "shi", "shn", "si", "sin",
+        "sk", "sl", "slk", "slo", "slv", "sme", "smn", "sn", "sna", "snd", "so", "som", "sot", "spa", "spy", "sq", "sqi", "sr", "src", "srd", "srp",
+        "st", "su", "sun", "sv", "sw", "swa", "swc", "swe", "swh", "syr", "szl", "ta", "tam", "tat", "te", "tel", "teo", "tg", "tgk", "tgl", "th",
+        "tha", "ti", "tib", "tir", "tk", "tl", "tn", "tnf", "to", "tok", "ton", "tr", "tsn", "tt", "tuk", "tur", "twi", "twq", "tyv", "tzm", "ug",
+        "uig", "uk", "ukr", "ur", "urd", "uz", "uzb", "uzn", "vai", "vec", "vi", "vie", "vmw", "vun", "wae", "wel", "wo", "wol", "xh", "xho", "xnr",
+        "xog", "yav", "ydd", "yi", "yid", "yo", "yor", "yrl", "yue", "zgh", "zh", "zho", "zsm", "zu", "zul"
+    }
+)
 
 
 def lit(v):
@@ -88,11 +116,17 @@ def check_config(config):
         errors.append("dims: `date` is reserved for the date range in the URL hash; name the dimension differently")
     if "tab" in dims:
         errors.append("dims: `tab` is reserved for the open tab in the URL hash; name the dimension differently")
+    # Spec 0008 §1: a range filter shares the URL hash's names with the dimensions, the date range and the open tab.
+    for name in config.get("ranges") or {} if isinstance(config.get("ranges"), dict) else []:
+        if name in dims:
+            errors.append(f"ranges: `{name}` is also a dimension; name the range filter differently")
+        if name in ("date", "tab"):
+            errors.append(f"ranges: `{name}` is reserved for the {'date range' if name == 'date' else 'open tab'} in the URL hash; name the range filter differently")
     if ("tiles" in config) == ("sections" in config):
         errors.append("give either `tiles` or `sections`, not both" if "tiles" in config else "give `tiles` or `sections`")
     if "layout" in config and "sections" not in config:
         errors.append("`layout` is only allowed with `sections`")
-    if isinstance(config.get("locale"), str) and not LOCALE.match(config["locale"]):
+    if isinstance(config.get("locale"), str) and not (LOCALE.match(config["locale"]) and config["locale"].split("-")[0].lower() in INTL_LANGUAGES):
         errors.append(f'locale: "{config["locale"]}" is not a locale this build supports (a BCP 47 tag such as de-DE)')
     return errors
 
@@ -144,15 +178,34 @@ def validate(config, snapshots):
             for r in rows(con, "SELECT table_name AS t, column_name AS c, data_type AS type FROM information_schema.columns ORDER BY ordinal_position"):
                 types.setdefault(r["t"], {})[r["c"]] = r["type"]
             columns = {t: list(cs) for t, cs in types.items()}
+            check_ranges(config, columns, types)
             con.execute(LOCK)
-            return _check_tiles(config, tiles, presets, columns, con)
+            return _check_tiles(config, tiles, presets, columns, types, con)
 
 
-def _check_tiles(config, tiles, presets, columns, con):
-    model, period = build_model(config, columns, lambda sql: rows(con, sql))
+# A scalar number type, as a range filter and a brushed value axis need it: `INTEGER[]` is not one.
+NUMERIC = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL\(\d+,\d+\)")
+
+
+def check_ranges(config, columns, types):
+    """Spec 0008 §1: a range filter's column is in at least one source, and numeric wherever it is."""
+    for name, spec in (config.get("ranges") or {}).items():
+        found = [(t, (spec.get("cols") or {}).get(t, spec.get("col"))) for t in columns]
+        found = [(t, c) for t, c in found if c in columns[t]]
+        if not found:
+            named = dict.fromkeys(c for c in [spec.get("col"), *(spec.get("cols") or {}).values()] if c is not None)
+            raise ValueError(f"ranges: `{name}`: column {', '.join(f'\"{c}\"' for c in named)} is not in any source")
+        for t, c in found:
+            if not NUMERIC.fullmatch(types[t][c]):
+                raise ValueError(f'ranges: `{name}`: column "{c}" of source "{t}" is {types[t][c]}, not numeric; a range filter needs a number column')
+
+
+def _check_tiles(config, tiles, presets, columns, types, con):
+    model, period = build_model(config, columns, lambda sql: rows(con, sql), types)
     noop = {"dims": {}, "from": None, "to": None}
-    sample = {"dims": {k: [v[0]] for k, v in model["options"].items() if v}, **model["range"]}
+    sample = {"dims": {k: [v[0]] for k, v in model["options"].items() if v}, **model["range"], "ranges": model.get("limits", {})}
     dims = config.get("dims") or {}
+    ranges = config.get("ranges") or {}
 
     def run(sql, params):
         try:
@@ -185,7 +238,7 @@ def _check_tiles(config, tiles, presets, columns, con):
             if dim not in dims:
                 fail(f'click on "{dim}", which is not declared in `dims`')
 
-        # Spec 0008 §2: `brush` names one target along x (`date` or a dimension; range filters arrive in P2).
+        # Spec 0008 §2: `brush` names one target along x (`date`, a range filter or a dimension), on a scatter also two (x, y).
         brush = tile.get("brush")
         brush = [] if brush is None else brush if isinstance(brush, list) else [brush]
         if brush:
@@ -200,11 +253,11 @@ def _check_tiles(config, tiles, presets, columns, con):
             for target in brush:
                 if target == "date" and not config.get("date"):
                     fail("brush on `date`, but the config has no `date`")
-                if target != "date" and target not in dims:
+                if target != "date" and target not in ranges and target not in dims:
                     fail(f'brush on "{target}", which is not `date`, a range filter in `ranges` or a dimension in `dims`')
-            if len(brush) == 2:
+            if len(brush) == 2 and brush[1] not in ranges:
                 fail(f'brush on "{brush[1]}" for y: the y target must be a range filter')
-            if tile.get("preset") == "scatter" and brush[0] != "date":
+            if tile.get("preset") == "scatter" and brush[0] != "date" and brush[0] not in ranges:
                 fail(f'brush on the dimension "{brush[0]}": a scatter has no category x; use line or area, or brush `date` or a range filter')
 
         # A table shows either a source (paged by the renderer) or a tile SQL result (spec 0005 §1).
@@ -241,7 +294,7 @@ def _check_tiles(config, tiles, presets, columns, con):
         for sql, need in queries:
             for mode, state in [("noop", noop), ("sample", sample)]:
                 try:
-                    x, params = expand(sql, state, model["dims"], model["date"], columns, excluded(tile))
+                    x, params = expand(sql, state, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
                 except ValueError as e:
                     fail(str(e))
                 try:
@@ -253,15 +306,20 @@ def _check_tiles(config, tiles, presets, columns, con):
                 missing = [c for c in need if c not in have]
                 if missing:
                     fail(f"missing result column{'s' if len(missing) > 1 else ''} {', '.join(f'\"{c}\"' for c in missing)} (got {', '.join(have) or 'none'})")
-        # A brushed `date` axis has a date or timestamp type, read from the result's own column types.
+        # A brushed axis has the type its target filters by: a date or timestamp for `date`, a number for a range filter.
+        # Read from the result's own column types, so a result without rows is checked too.
         if brush:
-            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile))
+            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
             try:
-                t = run(f"SELECT typeof(any_value(x)) AS x FROM ({x})", params).fetchone()[0]
+                got = run(f"SELECT typeof(any_value(x)) AS x, typeof(any_value(y)) AS y FROM ({x})", params).fetchone()
             except _SqlError as e:
                 fail(f"SQL failed: {e}")
-            if brush[0] == "date" and not re.match(r"^(DATE|TIMESTAMP(_S|_MS|_NS| WITH TIME ZONE)?)$", t or ""):
-                fail(f"brush on `date`: x is {t}, not a DATE or TIMESTAMP")
+            for i, target in enumerate(brush):
+                axis, t = "xy"[i], got[i]
+                if target == "date" and not re.fullmatch(r"DATE|TIMESTAMP(_S|_MS|_NS| WITH TIME ZONE)?", t or ""):
+                    fail(f"brush on `date`: {axis} is {t}, not a DATE or TIMESTAMP")
+                if target in ranges and not NUMERIC.fullmatch(t or ""):
+                    fail(f'brush on the range filter "{target}": {axis} is {t}, not numeric')
     return model, period
 
 

@@ -87,6 +87,10 @@ test("profile preserves unsafe BIGINT bounds", () => {
   ok(big);
   const b = JSON.parse(big.stdout)[0].schema[0];
   assert.deepEqual([b.min, b.max].map(String), ["9007199254740993", "9007199254740995"]);
+
+  const sample = run(os.tmpdir(), "profile", "(SELECT 9223372036854775807::BIGINT AS b)");
+  ok(sample);
+  assert.deepEqual(JSON.parse(sample.stdout)[0].samples.b, [9223372036854776000]);
 });
 
 test("snapshot SQL succeeds but a readable external CSV is denied before output", () => {

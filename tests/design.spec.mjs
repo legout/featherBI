@@ -38,8 +38,9 @@ test.beforeAll(() => {
   // Spec 0011 acceptance 2: examples/sales-ecommerce (three `medium` charts, the donut last), the tabs of the hand
   // sections and the unchanged acceptance fixture (six `medium` tiles), in each design.
   const sales = fs.readFileSync(`${root}examples/sales-ecommerce/dashboard.yaml`, "utf8");
+  const resize = sales.replace("    title: Daily revenue\n", "    title: Daily revenue\n    size: small\n").replace("    title: Revenue by category\n", "    title: Revenue by category\n    size: small\n");
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/sales-ecommerce/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
-  for (const [name, config] of [["sales", sales], ["tabs", sections], ["plain", yaml]]) fs.writeFileSync(path.join(tmp, `default-${name}.yaml`), config);
+  for (const [name, config] of [["sales", sales], ["resize", resize], ["tabs", sections], ["plain", yaml]]) fs.writeFileSync(path.join(tmp, `default-${name}.yaml`), config);
   for (const design of OTHER_DESIGNS) {
     fs.writeFileSync(path.join(tmp, `${design}-sales.yaml`), `design: ${design}\n${sales}`);
     fs.writeFileSync(path.join(tmp, `${design}-plain.yaml`), `design: ${design}\n${yaml}`);
@@ -304,6 +305,17 @@ test.describe("desktop 1440×900", () => {
     await closed();
     await page.setViewportSize({ width: 1440, height: 900 });
     await closed();
+    if (design === "default") {
+      // small + small + medium share a row when wide, wrap when narrower, then share it again without a stale forced span.
+      await page.goto(built("default-resize.yaml"));
+      const names = ["Daily revenue", "Revenue by category", "Revenue by channel"];
+      const together = () => expect.poll(async () => new Set(await Promise.all(names.map(async name => (await box(tile(page, name))).y))).size).toBe(1);
+      await together();
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await expect.poll(async () => (await box(tile(page, names[2]))).y > (await box(tile(page, names[0]))).y).toBe(true);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await together();
+    }
     // Each tab of the hand sections has one medium tile: it is its grid's whole last row.
     await page.goto(built(`${design}-tabs.yaml`));
     await revenueIs(page, "$2,260.50");

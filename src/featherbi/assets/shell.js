@@ -398,6 +398,7 @@ export function mount(root, page, actions) {
   const closeRow = grid => {
     const last = grid.lastElementChild;
     if (!wide.matches || grid.hidden || !grid.clientWidth || sizes.get(last) !== "medium") return;
+    last.style.gridColumn = ""; // measure natural placement, not the span forced by an earlier width
     const top = last.getBoundingClientRect().top;
     const row = [...grid.children].filter(box => Math.abs(box.getBoundingClientRect().top - top) <= 1);
     if (row.length === 1) last.style.gridColumn = "1 / -1";
@@ -661,13 +662,10 @@ export function mount(root, page, actions) {
   const reset = el("button", D.reset, "Reset");
   const filterSentence = () => {
     const active = new Map();
-    for (const chip of chips.children) {
-      const text = chip.firstChild.textContent;
-      const colon = text.indexOf(": ");
-      active.set(text.slice(0, colon), [...(active.get(text.slice(0, colon)) ?? []), text.slice(colon + 2)]);
-    }
+    for (const [name, value] of filterValues) active.set(name, [...(active.get(name) ?? []), value]);
     return active.size ? `Filters applied: ${[...active].map(([name, values]) => `${name} ${values.join(", ")}`).join("; ")}.` : "Filters reset.";
   };
+  let filterValues = [];
   let announced;
 
   let until = null;
@@ -705,8 +703,10 @@ export function mount(root, page, actions) {
       // One chip per selected value; its × removes that value only. The keyboard's place among the chips survives a removal.
       const focused = [...chips.querySelectorAll("button")].indexOf(document.activeElement);
       chips.replaceChildren();
+      filterValues = [];
       for (const [i, { name }] of page.dimensions.entries()) {
         for (const value of sets[i]) {
+          filterValues.push([name, optionText(value)]);
           const chip = el("span", D.chip, `${name}: ${optionText(value)}`);
           const x = el("button", "cursor-pointer", "×");
           x.type = "button";
@@ -719,6 +719,7 @@ export function mount(root, page, actions) {
       // One chip per active range; its × opens both ends.
       for (const [i, { name }] of page.ranges.entries()) {
         if (bands[i].min == null && bands[i].max == null) continue;
+        filterValues.push([name, rangeText(bands[i])]);
         const chip = el("span", D.chip, `${name}: ${rangeText(bands[i])}`);
         const x = el("button", "cursor-pointer", "×");
         x.type = "button";
@@ -729,7 +730,9 @@ export function mount(root, page, actions) {
       }
       // One chip for dates other than the default; its × restores the default range and leaves the other filters.
       if (dated) {
-        const text = `date: ${from ?? "…"} – ${to ?? "…"}`;
+        const value = `${from ?? "…"} – ${to ?? "…"}`;
+        filterValues.push(["date", value]);
+        const text = `date: ${value}`;
         const chip = el("span", D.chip, text);
         const x = el("button", "cursor-pointer", "×");
         x.type = "button";

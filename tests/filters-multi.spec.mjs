@@ -23,6 +23,17 @@ test.beforeAll(() => {
   const sections = fs.readFileSync(`${root}fixtures/hand/sections.yaml`, "utf8");
   expect(sections).toContain("\nlayout: tabs\n");
   fs.writeFileSync(path.join(tmp, "rounds.yaml"), `${sections.trimEnd()}\n      - { type: kpi, title: Breaks, sql: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE '1' END)::INTEGER AS value FROM sales WHERE {{filters:sales}}" }\n`);
+  fs.writeFileSync(path.join(tmp, "colons.yaml"), `title: Colon names
+name: colon-names
+sources:
+  sales:
+    read: "read_parquet('sales.parquet')"
+dims:
+  "Sales: Region": {col: region}
+  "Sales: Channel": {col: channel}
+tiles:
+  - { type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}" }
+`);
   fs.copyFileSync(`${root}examples/sensor-time-series/dashboard.yaml`, path.join(tmp, "sensor.yaml"));
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/sensor-time-series/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   fs.writeFileSync(path.join(tmp, "heatmap.yaml"), `title: Heatmap pairs
@@ -221,6 +232,13 @@ test("status region: a tab opened with unchanged filters adds no sentence, and a
   await revenueIs(page, "$2,260.50");
   await expect(status(page)).toHaveText("Filters reset.");
   expect(await page.evaluate(() => window.__said)).toEqual(["Filters applied: region EU.", "Filters reset."]);
+
+  // Authored names stay structured: a colon in a name is not the separator before its value.
+  await page.goto(built("colons"));
+  await setFilter(page, "Sales: Region", "EU");
+  await setFilter(page, "Sales: Channel", "Online");
+  await revenueIs(page, "$360.00");
+  await expect(status(page)).toHaveText("Filters applied: Sales: Region EU; Sales: Channel Online.");
 });
 
 test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click toggle", async ({ page }) => {

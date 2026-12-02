@@ -42,6 +42,7 @@ const rows = async (page, ...expected) => {
 };
 // The SQL text of every statement the page sent to the engine worker so far (no product hook: the page's own messages).
 const queried = page => page.evaluate(() => window.__sql.join("\n"));
+const status = page => page.getByRole("status");
 const TAB_1 = "SUM(revenue) AS value"; // only the Revenue KPI of "Overview" runs this
 const TAB_2 = /COUNT\(\*\)|SELECT channel/; // the Orders KPI and the table of "Detail"
 
@@ -56,15 +57,17 @@ test("tabs: only the open tab queries; a filter applies in the tab opened next; 
       // `__break`: the text of a statement that is sent as invalid SQL, so its query fails in the engine.
       if (window.__break && sql.some(text => text.includes(window.__break))) message.data = message.data.map(part => (typeof part === "string" && part.includes(window.__break) ? "SELEC broken" : part));
       window.__sql.push(...sql);
-      // A slow engine: with `__hold` set to "all" every message waits, with "tiles" every message from the first tile
-      // query on; `__release()` sends them in order.
-      if (window.__hold && (window.__hold === "all" || held.length || sql.some(text => text.includes("FROM sales WHERE")))) return void held.push([this, args]);
+      // A slow engine: "all" holds every message, "tiles" everything from the first tile query on, and "queries"
+      // only SQL (its cleanup can finish). `__release()` sends in order; a count releases only that many, keeping the hold.
+      const query = sql.some(text => text.includes("FROM sales WHERE"));
+      if (window.__hold === "all" || (window.__hold === "tiles" && (held.length || query)) || (window.__hold === "queries" && query)) return void held.push([this, args]);
       return post.apply(this, args);
     };
     const held = [];
-    window.__release = () => {
-      window.__hold = null;
-      for (const [worker, args] of held.splice(0)) post.apply(worker, args);
+    window.__pending = () => held.length;
+    window.__release = count => {
+      if (count == null) window.__hold = null;
+      for (const [worker, args] of held.splice(0, count ?? held.length)) post.apply(worker, args);
     };
   });
   const errors = watch(page);
@@ -144,6 +147,43 @@ test("tabs: only the open tab queries; a filter applies in the tab opened next; 
   await expect(kpi(slow, "Revenue")).toHaveText("$360.00");
   expect(await passes()).toBe(before + 2);
   expect(slow.url()).toMatch(/#region=EU&channel=Online$/);
+
+  // A viewer can change a filter while the first query is held; only that initial invocation is silent, not this update.
+  const startup = await context.newPage();
+  const startupErrors = watch(startup);
+  await startup.addInitScript(() => (window.__hold = "queries"));
+  await startup.goto(url);
+  await expect.poll(() => startup.evaluate(() => window.__pending())).toBeGreaterThan(0);
+  await setFilter(startup, "region", "EU");
+  await startup.evaluate(() => window.__release());
+  await expect(kpi(startup, "Revenue")).toHaveText("$850.00");
+  await expect(status(startup)).toHaveText("Filters applied: region EU.");
+  expect(startupErrors).toEqual([]);
+  await startup.close();
+
+  // A late round from the tab just closed stays silent; the open tab announces its own settled results instead.
+  await setFilter(slow, "channel");
+  await expect(kpi(slow, "Revenue")).toHaveText("$850.00");
+  await expect(status(slow)).toHaveText("Filters applied: region EU.");
+  await slow.evaluate(() => (window.__hold = "queries"));
+  const beforeDetail = await queried(slow);
+  await slowTab("Detail").click();
+  await expect.poll(async () => {
+    const after = await queried(slow);
+    return ["COUNT(*) AS value", "SELECT channel"].every(sql => after.split(sql).length > beforeDetail.split(sql).length);
+  }).toBe(true);
+  await setFilter(slow, "channel", "Online");
+  expect(await slow.evaluate(() => window.__pending())).toBeGreaterThan(0);
+  await slow.evaluate(() => {
+    window.__release(window.__pending());
+    [...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === "Overview").click();
+  });
+  await slow.waitForTimeout(1000); // the released old-tab round has ended; it must not announce over the open tab
+  await expect(status(slow)).toHaveText("Filters applied: region EU.");
+  await expect(kpi(slow, "Revenue")).toHaveText("$850.00");
+  await slow.evaluate(() => window.__release());
+  await expect(kpi(slow, "Revenue")).toHaveText("$360.00");
+  await expect(status(slow)).toHaveText("Filters applied: region EU; channel Online.");
   expect(slowErrors).toEqual([]);
 
   // A query of a tab that has closed since fails: its error is not shown over the open tab. "Overview" queries for US and

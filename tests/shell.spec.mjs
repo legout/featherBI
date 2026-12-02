@@ -9,6 +9,8 @@ import { filterButton } from './filter-control.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = path.join(root, 'skill/featherbi/scripts/featherbi.mjs');
+const command = process.env.FEATHERBI_PYTHON_CANDIDATE ? 'uv' : process.execPath;
+const buildArgs = args => process.env.FEATHERBI_PYTHON_CANDIDATE ? ['run', '--locked', '--project', root, 'featherbi', 'build', ...args] : [cli, 'build', ...args];
 const config = path.join(root, 'fixtures/hand/acceptance.yaml');
 const fixture = path.join(root, 'tests/fixtures/plain-shell.js');
 const tile = (page, name) => page.getByRole('group', { name, exact: true });
@@ -43,7 +45,7 @@ for (const offline of [false, true]) {
     try {
       const shell = path.join(dir, 'shell.js'), html = path.join(dir, 'dashboard.html');
       fs.copyFileSync(fixture, shell);
-      execFileSync(process.execPath, [cli, 'build', config, '--shell', shell, '--out', html, ...(offline ? ['--offline'] : [])], { cwd: root, stdio: 'pipe' });
+      execFileSync(command, buildArgs([config, '--shell', shell, '--out', html, ...(offline ? ['--offline'] : [])]), { cwd: root, stdio: 'pipe' });
       fs.unlinkSync(shell); // The viewer cannot load the original file.
       const requests = [], errors = [];
       if (offline) await page.route(target => !target.href.startsWith('file:'), route => { requests.push(route.request().url()); return route.abort(); });
@@ -122,7 +124,7 @@ for (const [name, contents] of [
       if (contents !== null) fs.writeFileSync(shell, contents);
       for (const existing of [false, true]) {
         if (existing) fs.writeFileSync(out, 'keep this file');
-        const result = spawnSync(process.execPath, [cli, 'build', config, '--shell', shell, '--out', out], { cwd: root, encoding: 'utf8' });
+        const result = spawnSync(command, buildArgs([config, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
         expect(result.status).not.toBe(0);
         expect(result.stderr + result.stdout).toContain(shell);
         expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 2 };');

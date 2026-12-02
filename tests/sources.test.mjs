@@ -42,6 +42,33 @@ test("every format fixture reaches its snapshot with the README count and sum", 
   }
 });
 
+// Exercise the public build output as well as the Node snapshot seam above.
+for (const name of ["json", "parquet", "sqlite", "sql", "delta", "iceberg", "ducklake"]) {
+  test(`build snapshots the ${name} fixture with the README count, sum and order`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sources-cli-"));
+    try {
+      fs.cpSync(dir, tmp, { recursive: true });
+      const config = {
+        title: "Formats", sources: { items: sources[name] },
+        tiles: [{ type: "kpi", title: "Total", sql: "SELECT SUM(amount::DOUBLE) AS value FROM items" }],
+      };
+      fs.writeFileSync(path.join(tmp, "config.yaml"), JSON.stringify(config));
+      const candidate = process.env.FEATHERBI_PYTHON_CANDIDATE;
+      const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skill/featherbi/scripts/featherbi.mjs");
+      const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+      execFileSync(candidate ? "uv" : process.execPath, candidate ? ["run", "--locked", "--project", root, "featherbi", "build", "config.yaml", "--out", "out.html"] : [cli, "build", "config.yaml", "--out", "out.html"], { cwd: tmp, stdio: "pipe" });
+      const html = fs.readFileSync(path.join(tmp, "out.html"), "utf8");
+      const payload = JSON.parse(html.match(/<script type="application\/json" id="dashboard">([\s\S]*?)<\/script>/)[1]);
+      const parquet = path.join(tmp, "snapshot.parquet");
+      fs.writeFileSync(parquet, Buffer.from(payload.snapshots.items.split(",")[1], "base64"));
+      const q = `SELECT count(*)::INT AS n, sum(amount::DOUBLE) AS s, list(__row ORDER BY id) AS r FROM '${parquet}'`;
+      const [got] = JSON.parse(execFileSync("duckdb", ["-no-agent", "-json", "-c", q], { encoding: "utf8" }));
+      assert.deepEqual([got.n, got.s], [rows, sum]);
+      assert.deepEqual(got.r, [1, 2, 3, 4, 5]);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
+
 test("a config key that looks like a credential is refused", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sources-test-"));
   try {

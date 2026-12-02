@@ -178,7 +178,7 @@ test("a valid config with filters, an alias and a join builds", () => {
       { id: "cloud", type: "echarts", preset: "scatter", title: "Cloud", brush: ["date", "amount"], sql: "SELECT order_date AS x, revenue AS y FROM sales WHERE {{filters:sales}}" },
     );
     fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
-    const r = spawnSync("node", [cli, "build", "dashboard.yaml"], { cwd: tmp, encoding: "utf8" });
+    const r = build(tmp, "dashboard.yaml");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.existsSync(path.join(tmp, "dist", "v.html")), true);
   } finally {
@@ -218,7 +218,7 @@ test("a styling-only option still builds", () => {
     const config = base();
     config.tiles.push({ id: "styled", type: "echarts", preset: "bar", title: "Styled", sql: "SELECT region AS x, 1 AS y FROM sales", option: { series: [{ name: "Revenue", itemStyle: { color: "#c0392b" } }] } });
     fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
-    const r = spawnSync("node", [cli, "build", "dashboard.yaml"], { cwd: tmp, encoding: "utf8" });
+    const r = build(tmp, "dashboard.yaml");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.existsSync(path.join(tmp, "dist", "v.html")), true);
   } finally {

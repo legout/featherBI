@@ -16,21 +16,6 @@ import { samePage } from "./same-page.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-// The volume fixture is generated into a per-run temp dir so this spec never writes or deletes the shared
-// fixtures/volume/sales.parquet that tests/volume.spec.mjs may be reading in another worker (issue #151).
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "featherbi-volume-"));
-fs.mkdirSync(path.join(tmp, "hand"), { recursive: true });
-fs.mkdirSync(path.join(tmp, "volume"), { recursive: true });
-fs.copyFileSync(path.join(root, "fixtures/hand/targets.xlsx"), path.join(tmp, "hand/targets.xlsx"));
-fs.copyFileSync(path.join(root, "fixtures/volume/dashboard.yaml"), path.join(tmp, "volume/dashboard.yaml"));
-const sql = fs.readFileSync(new URL("../tools/gen-volume.sql", import.meta.url), "utf8").replace(
-  "'fixtures/volume/sales.parquet'",
-  `'${path.join(tmp, "volume/sales.parquet").replaceAll("'", "''")}'`,
-);
-execFileSync("duckdb", [], { cwd: root, input: sql });
-const volumeConfig = path.join(tmp, "volume/dashboard.yaml");
-process.on("exit", () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
-
 test.skip(({ browserName }) => browserName !== "chromium", "the comparison is of two builds, not of a browser");
 
 const configs = [
@@ -41,13 +26,36 @@ const configs = [
   "fixtures/hand/upstream.yaml",
   "fixtures/hand/sections.yaml",
   "fixtures/formats/dashboard.yaml",
-  volumeConfig,
+  "fixtures/volume/dashboard.yaml",
 ];
 
+// The volume fixture is generated into a per-run temp dir so this spec never writes or deletes the shared
+// fixtures/volume/sales.parquet that tests/volume.spec.mjs may be reading in another worker (issue #151).
+// It is built inside the volume test, so discovery and the other comparisons never run DuckDB (issue #199).
+function withVolumeConfig(run) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "featherbi-volume-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "hand"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "volume"), { recursive: true });
+    fs.copyFileSync(path.join(root, "fixtures/hand/targets.xlsx"), path.join(tmp, "hand/targets.xlsx"));
+    fs.copyFileSync(path.join(root, "fixtures/volume/dashboard.yaml"), path.join(tmp, "volume/dashboard.yaml"));
+    const sql = fs.readFileSync(new URL("../tools/gen-volume.sql", import.meta.url), "utf8").replace(
+      "'fixtures/volume/sales.parquet'",
+      `'${path.join(tmp, "volume/sales.parquet").replaceAll("'", "''")}'`,
+    );
+    execFileSync("duckdb", [], { cwd: root, input: sql });
+    run(path.join(tmp, "volume/dashboard.yaml"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 for (const config of configs) {
-  // Stable title: the per-run volume config lives in a fresh temp dir in every worker process.
-  const name = config === volumeConfig ? "fixtures/volume/dashboard.yaml (per run)" : config;
+  const volume = config === "fixtures/volume/dashboard.yaml";
+  // Stable title: the per-run volume config lives in a fresh temp dir.
+  const name = volume ? `${config} (per run)` : config;
   test(`${name} embeds the same dashboard data as the base commit`, () => {
-    samePage(config, config === volumeConfig ? "fixtures/volume/dashboard.yaml" : config);
+    if (volume) withVolumeConfig((tmpConfig) => samePage(tmpConfig, config));
+    else samePage(config, config);
   });
 }

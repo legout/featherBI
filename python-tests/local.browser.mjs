@@ -46,6 +46,43 @@ test("nanosecond dimension retains distinct options and filters the selected ins
   } finally { await browser?.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test("signed zero dimension has one distinct option and selected value", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-zero-"));
+  let browser;
+  try {
+    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify({
+      title: "Zero", sources: { sales: { read: "(SELECT CAST('-0.0' AS DOUBLE) AS amount UNION ALL SELECT CAST('0.0' AS DOUBLE))" } },
+      dims: { amount: { col: "amount" } },
+      tiles: [{ type: "kpi", title: "Rows", sql: "SELECT count(*) AS value FROM sales WHERE {{filters:sales}}" }],
+    }));
+    build(tmp, "dashboard.yaml", "result.html");
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(path.join(tmp, "result.html")).href);
+    await expect(page.getByRole("group", { name: "Rows" }).getByText("2", { exact: true })).toBeVisible();
+    await expect(filterOptions(page, "amount")).toHaveText(["0"]);
+    await setFilter(page, "amount", "0");
+    await expect(filterOptions(page, "amount")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("group", { name: "Rows" }).getByText("2", { exact: true })).toBeVisible();
+  } finally { await browser?.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("nonbreaking space before AS in a placeholder builds and renders", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-nbsp-"));
+  let browser;
+  try {
+    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify({
+      title: "Alias", sources: { sales: { read: "(SELECT 1 AS amount)" } },
+      tiles: [{ type: "kpi", title: "Total", sql: "SELECT SUM(s.amount) AS value FROM sales AS s WHERE {{filters:sales\u00a0AS s}}" }],
+    }));
+    build(tmp, "dashboard.yaml", "result.html");
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(path.join(tmp, "result.html")).href);
+    await expect(page.getByRole("group", { name: "Total" }).getByText("1", { exact: true })).toBeVisible();
+  } finally { await browser?.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test("symlinked config uses the supplied directory for input and default output", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-link-"));
   let browser;

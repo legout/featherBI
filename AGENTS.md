@@ -5,7 +5,8 @@ One **foreman** agent session runs this project. It triages GitHub issues, route
 ## Project
 
 - Repository: `legout/featherBI`. Default branch: `main`.
-- Setup: `npm ci` (dev only; needs Node >= 22 and the DuckDB CLI >= 2.0 on PATH). Created by plan task T1.
+- Setup: `npm ci` and `uv sync --locked` (dev only; tests need Node >= 22, uv and the DuckDB CLI >= 2.0 on PATH). The builder is the Python CLI `uv run --locked featherbi`; Node is for tests and asset tools only.
+- Python candidate checks: `npm run test:python` (node:test against the Python CLI).
 - Focused test: `node --test tests/<file>.test.mjs` or `npx playwright test tests/<file>.spec.mjs`
 - Full gate (CI): `npm test` (node:test + Playwright, Chrome and Firefox)
 - Sources of truth: `project`, `CONTEXT.md`. If they conflict with each other or with an issue, stop and ask the foreman.

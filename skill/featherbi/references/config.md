@@ -1,6 +1,6 @@
 # Config reference: `dashboard.yaml`
 
-One YAML mapping. The build checks it against `schema/dashboard.schema.json` and runs every tile SQL before it writes anything.
+One YAML mapping. The build checks it against the JSON schema shipped in the CLI (`featherbi/schema/dashboard.schema.json`) and runs every tile SQL before it writes anything.
 
 ```yaml
 title: Sales overview          # required
@@ -110,8 +110,8 @@ Without the marker columns no totals are shown. A `click` on a pivot sets that d
 ## Build command
 
 ```sh
-node scripts/featherbi.mjs build dashboard.yaml [--out <path>] [--offline | --split]
-node scripts/featherbi.mjs profile <file or table expression>…
+uvx featherbi@0.1.0 build dashboard.yaml [--out <path>] [--offline | --split]
+uvx featherbi@0.1.0 profile <file or table expression>…
 ```
 
 | Mode | Writes | Opens |

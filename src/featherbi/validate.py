@@ -1,0 +1,399 @@
+"""Build-time validation: schema, then every tile SQL against the snapshot only, in a locked read-only session (port of validate.mjs)."""
+
+import json
+import re
+import tempfile
+from importlib.resources import files
+from pathlib import Path
+from typing import NoReturn
+
+import duckdb
+
+from .config import preset_key
+from .filters import DATA_KEYS, build_model, excluded, expand
+from .sources import ident, quote, rows
+
+PACKAGE = files("featherbi")
+# Set before any tile SQL runs and locked, so tile SQL can neither read outside the snapshot nor load extensions.
+LOCK = "SET autoload_known_extensions=false; SET autoinstall_known_extensions=false; SET enable_external_access=false; SET lock_configuration=true;"
+
+
+def kind(v):
+    if isinstance(v, list):
+        return "array"
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "boolean"
+    if isinstance(v, (int, float)):
+        return "number"
+    return "object" if isinstance(v, dict) else "string"
+
+
+def check(value, schema, at, errors, root=None):
+    """Small JSON-Schema subset: only the keywords dashboard.schema.json uses."""
+    root = root or schema
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        schema = root
+        for key in ref[2:].split("/"):  # "#/properties/tiles"
+            schema = schema[key]
+    types = schema.get("type", [])
+    types = types if isinstance(types, list) else [types]
+    if types and kind(value) not in types:
+        return errors.append(f"{at}: must be {' or '.join(types)}")
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append(f"{at}: must be one of {', '.join(map(str, schema['enum']))}")
+    if isinstance(value, str):
+        if schema.get("minLength") and len(value) < schema["minLength"]:
+            errors.append(f"{at}: must not be empty")
+        if schema.get("maxLength") and len(value) > schema["maxLength"]:
+            errors.append(f"{at}: must be at most {schema['maxLength']} characters")
+        if schema.get("pattern") and not re.search(schema["pattern"], value):
+            errors.append(f"{at}: must match {schema['pattern']}")
+    if isinstance(value, list):
+        if schema.get("minItems") and len(value) < schema["minItems"]:
+            errors.append(f"{at}: needs at least {schema['minItems']} item(s)")
+        for i, v in enumerate(value):
+            if "items" in schema:
+                check(v, schema["items"], f"{at}[{i}]", errors, root)
+    if isinstance(value, dict):
+        if schema.get("minProperties") and len(value) < schema["minProperties"]:
+            errors.append(f"{at}: needs at least {schema['minProperties']} entry")
+        for r in schema.get("required", []):
+            if r not in value:
+                errors.append(f"{at}: `{r}` is required")
+        extra = schema.get("additionalProperties")
+        for k in value:
+            sub = (schema.get("properties") or {}).get(k) or (extra if isinstance(extra, dict) else None)
+            if sub:
+                check(value[k], sub, f"{at}.{k}", errors, root)
+            elif extra is False:
+                errors.append(f"{at}: unknown key `{k}`")
+
+
+# The language subtags the Node builder's Intl (Node 26, full ICU) supports, enumerated over every 2- and 3-letter code:
+# the page formats with the viewer's Intl, and the build's stood in for it. Region and script subtags fall back to these.
+INTL_LANGUAGES = frozenset(
+    {
+        "adp", "af", "afr", "agq", "ak", "aka", "alb", "als", "am", "amh", "ar", "ara", "arb", "arm", "ars", "as", "asa", "asm", "ast", "az", "aze",
+        "azj", "ba", "bak", "bam", "baq", "bas", "be", "bel", "bem", "ben", "bez", "bg", "bgc", "bho", "bih", "blo", "bm", "bn", "bo", "bod", "bos",
+        "br", "bre", "brx", "bs", "bua", "bul", "bur", "bxk", "bxr", "ca", "cat", "ccp", "ce", "ceb", "ces", "cgg", "che", "chi", "chr", "chv",
+        "ckb", "cld", "cls", "cmn", "cnr", "cor", "cs", "csw", "cv", "cy", "cym", "cze", "da", "dan", "dav", "de", "deu", "dgo", "dje", "doi",
+        "drh", "drw", "dsb", "dua", "dut", "dyo", "dz", "dzo", "ebu", "ee", "ekk", "el", "ell", "en", "eng", "eo", "epo", "es", "est", "et", "eu",
+        "eus", "ewe", "ewo", "fa", "fao", "fas", "ff", "fi", "fil", "fin", "fo", "fr", "fra", "fre", "fry", "fuc", "ful", "fur", "fy", "ga", "gaa",
+        "gaz", "gd", "geo", "ger", "gl", "gla", "gle", "glg", "glv", "gom", "gre", "gsw", "gu", "guj", "guz", "gv", "ha", "hau", "haw", "hbs", "he",
+        "heb", "hi", "hin", "hr", "hrv", "hsb", "hu", "hun", "hy", "hye", "ia", "ibo", "ice", "id", "ie", "ig", "ii", "iii", "ile", "in", "ina",
+        "ind", "is", "isl", "it", "ita", "iw", "ja", "jav", "jaw", "jgo", "ji", "jmc", "jpn", "jv", "jw", "ka", "kab", "kal", "kam", "kan", "kas",
+        "kat", "kaz", "kde", "kea", "kgp", "khk", "khm", "khq", "ki", "kik", "kin", "kir", "kk", "kkj", "kl", "kln", "km", "kmr", "kn", "ko", "kok",
+        "kor", "ks", "ksb", "ksf", "ksh", "ku", "kur", "kw", "kxv", "ky", "lao", "lav", "lb", "lg", "lij", "lin", "lit", "lmo", "ln", "lo", "lrc",
+        "lt", "ltz", "lu", "lub", "lug", "luo", "luy", "lv", "lvs", "mac", "mai", "mal", "mao", "mar", "mas", "may", "mer", "mfe", "mg", "mgh",
+        "mi", "mk", "mkd", "ml", "mlg", "mlt", "mn", "mni", "mo", "mol", "mon", "mr", "mri", "ms", "msa", "mt", "mua", "mup", "my", "mya", "mzn",
+        "naq", "nb", "nd", "nde", "nds", "ne", "nep", "nl", "nld", "nmg", "nn", "nnh", "nno", "no", "nob", "nor", "npi", "nqo", "nso", "nus", "nyn",
+        "oc", "oci", "om", "or", "ori", "orm", "ory", "os", "oss", "pa", "pan", "pbu", "pcm", "per", "pes", "pl", "plt", "pms", "pol", "por", "prg",
+        "prp", "prs", "ps", "pt", "pus", "qu", "que", "quz", "raj", "rm", "rn", "ro", "rof", "roh", "ron", "ru", "rum", "run", "rus", "rw", "rwk",
+        "sa", "sag", "sah", "san", "saq", "sat", "sbp", "sc", "scc", "scn", "scr", "sd", "se", "seh", "ses", "sg", "sh", "shi", "shn", "si", "sin",
+        "sk", "sl", "slk", "slo", "slv", "sme", "smn", "sn", "sna", "snd", "so", "som", "sot", "spa", "spy", "sq", "sqi", "sr", "src", "srd", "srp",
+        "st", "su", "sun", "sv", "sw", "swa", "swc", "swe", "swh", "syr", "szl", "ta", "tam", "tat", "te", "tel", "teo", "tg", "tgk", "tgl", "th",
+        "tha", "ti", "tib", "tir", "tk", "tl", "tn", "tnf", "to", "tok", "ton", "tr", "tsn", "tt", "tuk", "tur", "twi", "twq", "tyv", "tzm", "ug",
+        "uig", "uk", "ukr", "ur", "urd", "uz", "uzb", "uzn", "vai", "vec", "vi", "vie", "vmw", "vun", "wae", "wel", "wo", "wol", "xh", "xho", "xnr",
+        "xog", "yav", "ydd", "yi", "yid", "yo", "yor", "yrl", "yue", "zgh", "zh", "zho", "zsm", "zu", "zul"
+    }
+)
+
+
+def _alpha(x, lo, hi):
+    return lo <= len(x) <= hi and x.isascii() and x.isalpha()
+
+
+def _alnum(x, lo, hi):
+    return lo <= len(x) <= hi and x.isascii() and x.isalnum()
+
+
+def _language_id(s, i):
+    """Index after the unicode_language_id at s[i] (language, script, region, distinct variants), or None."""
+    if not (i < len(s) and (_alpha(s[i], 2, 3) or _alpha(s[i], 5, 8))):
+        return None
+    i += 1
+    if i < len(s) and _alpha(s[i], 4, 4):
+        i += 1
+    if i < len(s) and (_alpha(s[i], 2, 2) or (len(s[i]) == 3 and s[i].isascii() and s[i].isdigit())):
+        i += 1
+    seen = set()
+    while i < len(s) and (_alnum(s[i], 5, 8) or (_alnum(s[i], 4, 4) and s[i][0].isdigit())):
+        if s[i] in seen:
+            return None  # Intl throws on a repeated variant
+        seen.add(s[i])
+        i += 1
+    return i
+
+
+def locale_supported(tag):
+    """Whether the Node builder's Intl.NumberFormat.supportedLocalesOf(tag) is non-empty: the whole tag is a structurally
+    valid Unicode BCP 47 locale id (ECMA-402) and its language is one Intl supports."""
+    if not tag.isascii():  # before lower(): "K" (Kelvin sign) would fold to an ASCII "k"
+        return False
+    s = tag.lower().split("-")
+    i = _language_id(s, 0)
+    if i is None or s[0] not in INTL_LANGUAGES:
+        return False
+    singletons = set()
+    while i < len(s):
+        x = s[i]
+        if not _alnum(x, 1, 1) or x in singletons:
+            return False
+        singletons.add(x)
+        i += 1
+        start = i
+        if x == "x":  # private use runs to the end
+            while i < len(s) and _alnum(s[i], 1, 8):
+                i += 1
+            return start < i == len(s)
+        if x == "u":  # attributes, then keywords (key, types)
+            while i < len(s) and _alnum(s[i], 3, 8):
+                i += 1
+            while i < len(s) and _alnum(s[i], 2, 2) and s[i][1].isalpha():
+                i += 1
+                while i < len(s) and _alnum(s[i], 3, 8):
+                    i += 1
+        elif x == "t":  # an optional language id, then fields (key, one or more values)
+            if i < len(s) and _alpha(s[i], 2, 8) and len(s[i]) != 4:
+                i = _language_id(s, i)
+                if i is None:
+                    return False
+            while i < len(s) and _alnum(s[i], 2, 2) and s[i][0].isalpha() and s[i][1].isdigit():
+                i += 1
+                values = i
+                while i < len(s) and _alnum(s[i], 3, 8):
+                    i += 1
+                if i == values:
+                    return False
+        else:
+            while i < len(s) and _alnum(s[i], 2, 8):
+                i += 1
+        if i == start:
+            return False
+    return True
+
+
+def lit(v):
+    return str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else quote(v)
+
+
+def check_config(config):
+    errors = []
+    check(config, json.loads(PACKAGE.joinpath("schema/dashboard.schema.json").read_text(encoding="utf-8")), "config", errors)
+    dims = config.get("dims") or {}
+    if "date" in dims:
+        errors.append("dims: `date` is reserved for the date range in the URL hash; name the dimension differently")
+    if "tab" in dims:
+        errors.append("dims: `tab` is reserved for the open tab in the URL hash; name the dimension differently")
+    # Spec 0008 §1: a range filter shares the URL hash's names with the dimensions, the date range and the open tab.
+    for name in config.get("ranges") or {} if isinstance(config.get("ranges"), dict) else []:
+        if name in dims:
+            errors.append(f"ranges: `{name}` is also a dimension; name the range filter differently")
+        if name in ("date", "tab"):
+            errors.append(f"ranges: `{name}` is reserved for the {'date range' if name == 'date' else 'open tab'} in the URL hash; name the range filter differently")
+    if ("tiles" in config) == ("sections" in config):
+        errors.append("give either `tiles` or `sections`, not both" if "tiles" in config else "give `tiles` or `sections`")
+    if "layout" in config and "sections" not in config:
+        errors.append("`layout` is only allowed with `sections`")
+    if isinstance(config.get("locale"), str) and not locale_supported(config["locale"]):
+        errors.append(f'locale: "{config["locale"]}" is not a locale this build supports (a BCP 47 tag such as de-DE)')
+    return errors
+
+
+def validate(config, snapshots):
+    """Check the config and every tile against the snapshot; -> (filter model, period). Raises naming the tile."""
+    errors = check_config(config)
+
+    def tile_name(tiles, i):
+        tile = tiles[i] if isinstance(tiles, list) and i < len(tiles) else None
+        return f'tile "{tile["id"]}"' if isinstance(tile, dict) and isinstance(tile.get("id"), str) else f'tile "tile {i + 1}"'
+
+    def section_name(s):
+        title = (config["sections"][s] or {}).get("title") if s < len(config["sections"]) else None
+        return f'section "{title}"' if isinstance(title, str) and title else f"section {s + 1}"
+
+    def named(e):
+        e = re.sub(r"^config\.tiles\[(\d+)\]\.?", lambda m: f"{tile_name(config['tiles'], int(m[1]))}: ", e)
+        e = re.sub(r"^config\.sections\[(\d+)\]\.tiles\[(\d+)\]\.?", lambda m: f"{section_name(int(m[1]))}, {tile_name(config['sections'][int(m[1])].get('tiles'), int(m[2]))}: ", e)
+        return re.sub(r"^config\.sections\[(\d+)\](?:\.|: )?", lambda m: f"{section_name(int(m[1]))}: ", e)
+
+    if errors:
+        raise ValueError(f"invalid config: {'; '.join(map(named, errors))}")
+    tiles = [(tile, tile_name(config["tiles"], i)) for i, tile in enumerate(config.get("tiles") or [])]
+    titles, ids = set(), set()
+    for s, section in enumerate(config.get("sections") or []):
+        if section["title"] in titles:
+            raise ValueError(f"{section_name(s)}: the title is used by more than one section")
+        titles.add(section["title"])
+        for i, tile in enumerate(section["tiles"]):
+            name = f"{section_name(s)}, {tile_name(section['tiles'], i)}"
+            if "id" in tile and tile["id"] in ids:
+                raise ValueError(f"{name}: the id is used by more than one tile")
+            if "id" in tile:
+                ids.add(tile["id"])
+            tiles.append((tile, name))
+
+    presets = {p.name[:-5]: json.loads(p.read_text(encoding="utf-8")) for p in PACKAGE.joinpath("assets/presets").iterdir() if p.name.endswith(".json")}
+    with tempfile.TemporaryDirectory(prefix="featherbi-validate-") as tmp:
+        # A fresh database holds only the snapshot tables; it is reopened read-only for the tile checks.
+        db = str(Path(tmp, "snapshot.duckdb"))
+        with duckdb.connect(db) as writer:
+            for name, data in snapshots.items():
+                f = Path(tmp, f"{name}.parquet")
+                f.write_bytes(data)
+                writer.execute(f"CREATE TABLE {ident(name)} AS SELECT * FROM read_parquet({quote(f)})")
+        with duckdb.connect(db, read_only=True) as con:
+            types = {}
+            for r in rows(con, "SELECT table_name AS t, column_name AS c, data_type AS type FROM information_schema.columns ORDER BY ordinal_position"):
+                types.setdefault(r["t"], {})[r["c"]] = r["type"]
+            columns = {t: list(cs) for t, cs in types.items()}
+            check_ranges(config, columns, types)
+            con.execute(LOCK)
+            return _check_tiles(config, tiles, presets, columns, types, con)
+
+
+# A scalar number type, as a range filter and a brushed value axis need it: `INTEGER[]` is not one.
+NUMERIC = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL\(\d+,\d+\)")
+
+
+def check_ranges(config, columns, types):
+    """Spec 0008 §1: a range filter's column is in at least one source, and numeric wherever it is."""
+    for name, spec in (config.get("ranges") or {}).items():
+        found = [(t, (spec.get("cols") or {}).get(t, spec.get("col"))) for t in columns]
+        found = [(t, c) for t, c in found if c in columns[t]]
+        if not found:
+            named = dict.fromkeys(c for c in [spec.get("col"), *(spec.get("cols") or {}).values()] if c is not None)
+            raise ValueError(f"ranges: `{name}`: column {', '.join(f'\"{c}\"' for c in named)} is not in any source")
+        for t, c in found:
+            if not NUMERIC.fullmatch(types[t][c]):
+                raise ValueError(f'ranges: `{name}`: column "{c}" of source "{t}" is {types[t][c]}, not numeric; a range filter needs a number column')
+
+
+def _check_tiles(config, tiles, presets, columns, types, con):
+    model, period = build_model(config, columns, lambda sql: rows(con, sql), types)
+    noop = {"dims": {}, "from": None, "to": None}
+    sample = {"dims": {k: [v[0]] for k, v in model["options"].items() if v}, **model["range"], "ranges": model.get("limits", {})}
+    dims = config.get("dims") or {}
+    ranges = config.get("ranges") or {}
+
+    def run(sql, params):
+        try:
+            return con.execute(sql, params)
+        except duckdb.Error as e:
+            raise _SqlError(re.sub(r"^[A-Za-z ]*Error: ", "", str(e).strip().split("\n")[0] or "DuckDB failed")) from None
+
+    for tile, name in tiles:
+
+        def fail(msg, name=name) -> NoReturn:
+            raise ValueError(f"{name}: {msg}")
+
+        typ = tile.get("type")
+        preset = presets.get(preset_key(tile)) if typ == "echarts" else None
+        if typ not in ["kpi", "echarts", "pivot", "table", "text"]:
+            fail(f'unknown type "{typ}"')
+        if typ == "echarts" and not preset:
+            fail(f'unknown preset "{tile.get("preset")}"')
+        fmt = tile.get("format")
+        if isinstance(fmt, str) and fmt not in ["number", "currency", "percent"]:
+            fail(f'unknown format "{fmt}"; use number, currency, percent or {{ style, decimals, currency, unit }}')
+        decimals = fmt.get("decimals") if isinstance(fmt, dict) else None
+        if decimals is not None and not (isinstance(decimals, (int, float)) and not isinstance(decimals, bool) and 0 <= decimals <= 6 and decimals == int(decimals)):
+            fail("format `decimals` must be a whole number from 0 to 6")
+        for k in tile.get("option") or {}:
+            if k in DATA_KEYS:
+                fail(f'option key "{k}" binds data; data comes from the preset')
+        click = tile.get("click")
+        for dim in [] if click is None else click if isinstance(click, list) else [click]:
+            if dim not in dims:
+                fail(f'click on "{dim}", which is not declared in `dims`')
+
+        # Spec 0008 §2: `brush` names one target along x (`date`, a range filter or a dimension), on a scatter also two (x, y).
+        brush = tile.get("brush")
+        brush = [] if brush is None else brush if isinstance(brush, list) else [brush]
+        if brush:
+            if not (preset and tile.get("preset") in ["line", "area", "scatter"]):
+                fail("`brush` is only for the line, area and scatter presets")
+            if click is not None:
+                fail("`brush` and `click` cannot be on the same tile")
+            if len(brush) > 2:
+                fail("`brush` takes one target, or two on a scatter (x, y)")
+            if len(brush) == 2 and tile.get("preset") != "scatter":
+                fail("a `brush` with two targets needs the scatter preset")
+            for target in brush:
+                if target == "date" and not config.get("date"):
+                    fail("brush on `date`, but the config has no `date`")
+                if target != "date" and target not in ranges and target not in dims:
+                    fail(f'brush on "{target}", which is not `date`, a range filter in `ranges` or a dimension in `dims`')
+            if len(brush) == 2 and brush[1] not in ranges:
+                fail(f'brush on "{brush[1]}" for y: the y target must be a range filter')
+            if tile.get("preset") == "scatter" and brush[0] != "date" and brush[0] not in ranges:
+                fail(f'brush on the dimension "{brush[0]}": a scatter has no category x; use line or area, or brush `date` or a range filter')
+
+        # A table shows either a source (paged by the renderer) or a tile SQL result (spec 0005 §1).
+        if typ == "table":
+            if "source" in tile and "sql" in tile:
+                fail("a table takes `source` or `sql`, not both")
+            if "source" not in tile and "sql" not in tile:
+                fail("a table needs `source` or `sql`")
+            if "sql" in tile:
+                if "columns" in tile:
+                    fail("`columns` is not allowed with `sql`: the columns are the result's columns")
+                if click is not None and not isinstance(click, str):
+                    fail("`click` on a table names one dimension")
+            else:
+                if tile["source"] not in columns:
+                    fail(f'source "{tile["source"]}" is not a source')
+                if not isinstance(tile.get("columns"), list) or not tile["columns"]:
+                    fail("a table needs `columns`")
+                for c in tile["columns"]:
+                    if c not in columns[tile["source"]]:
+                        fail(f'column "{c}" is not in source "{tile["source"]}"')
+                continue
+        if typ == "text":
+            continue
+        if not isinstance(tile.get("sql"), str):
+            fail("`sql` is required")
+
+        required = preset["columns"] if preset else ["value"] if typ == "kpi" else [] if typ == "table" else ["r", "c", "v"]
+        queries = [(tile["sql"], required)]
+        if tile.get("compare"):
+            queries.append((tile["compare"], ["value"]))
+        if tile.get("spark"):
+            queries.append((tile["spark"], ["x", "y"]))
+        for sql, need in queries:
+            for mode, state in [("noop", noop), ("sample", sample)]:
+                try:
+                    x, params = expand(sql, state, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+                except ValueError as e:
+                    fail(str(e))
+                try:
+                    cur = run(f"SELECT * FROM ({x})", params)
+                    have = [d[0] for d in cur.description]
+                    cur.fetchall()
+                except (_SqlError, duckdb.Error) as e:
+                    fail(f"SQL failed{' with sample filter values' if mode == 'sample' else ''}: {e}")
+                missing = [c for c in need if c not in have]
+                if missing:
+                    fail(f"missing result column{'s' if len(missing) > 1 else ''} {', '.join(f'\"{c}\"' for c in missing)} (got {', '.join(have) or 'none'})")
+        # A brushed axis has the type its target filters by: a date or timestamp for `date`, a number for a range filter.
+        # Read from the result's own column types, so a result without rows is checked too.
+        if brush:
+            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+            try:
+                got = run(f"SELECT typeof(any_value(x)) AS x, typeof(any_value(y)) AS y FROM ({x})", params).fetchone()
+            except _SqlError as e:
+                fail(f"SQL failed: {e}")
+            for i, target in enumerate(brush):
+                axis, t = "xy"[i], got[i]
+                if target == "date" and not re.fullmatch(r"DATE|TIMESTAMP(_S|_MS|_NS| WITH TIME ZONE)?", t or ""):
+                    fail(f"brush on `date`: {axis} is {t}, not a DATE or TIMESTAMP")
+                if target in ranges and not NUMERIC.fullmatch(t or ""):
+                    fail(f'brush on the range filter "{target}": {axis} is {t}, not numeric')
+    return model, period
+
+
+class _SqlError(Exception):
+    pass

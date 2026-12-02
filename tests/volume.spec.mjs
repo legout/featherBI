@@ -1,6 +1,7 @@
 // Volume journey (spec 0001 acceptance 2 and the volume half of 7). Expected values are hand-computed in
 // fixtures/volume/README.md. The 1 M-row Parquet is generated into a git-ignored path by tools/gen-volume.sql.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,7 +12,7 @@ import { filterButton, setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = path.join(root, "fixtures/volume");
-const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
+
 const tile = (page, title) => page.getByRole("group", { name: title });
 
 let out;
@@ -21,7 +22,7 @@ test.beforeAll(() => {
   out = fs.mkdtempSync(path.join(os.tmpdir(), "volume-"));
   const hashes = [1, 2].map(n => {
     const file = path.join(out, `volume${n}.html`);
-    execFileSync(process.execPath, [cli, "build", "dashboard.yaml", "--out", file], { cwd: dir, stdio: "pipe" });
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", file]), { cwd: dir, stdio: "pipe" });
     return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
   });
   expect(hashes[0]).toBe(hashes[1]); // acceptance 7, volume half

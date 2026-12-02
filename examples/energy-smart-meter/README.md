@@ -4,7 +4,7 @@ Four meters, quarter-hour readings for a week: 2 688 rows in `readings.parquet` 
 per interval). Playbook: `skill/featherbi/references/domains/energy-smart-meter.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 2 687): `meter = M(i mod 4 + 1)`, `slot = i div 4` (0 … 671),
 `read_at = 2025-03-03 00:00 + 15 · slot minutes`, `hour = (slot mod 96) div 4`,

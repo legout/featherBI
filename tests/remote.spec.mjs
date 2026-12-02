@@ -1,6 +1,7 @@
 // Remote snapshot in the browser (spec 0002 §Behavior in the browser): a --remote build against an in-test fake S3,
 // opened over file://. Expected values are the hand-computed ones in fixtures/hand/README.md.
 import { execFile } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
@@ -24,7 +25,7 @@ let server, dir, pivot, two;
 // Not execFileSync: the fake S3 answers the build from this process.
 async function build(config, name) {
   const out = path.join(dir, `${name}.html`);
-  await promisify(execFile)("node", ["skill/featherbi/scripts/featherbi.mjs", "build", config, "--remote", "s3://bucket/prefix", "--out", out], {
+  await promisify(execFile)(cliCommand, cliArgs([ "build", config, "--remote", "s3://bucket/prefix", "--out", out]), {
     cwd: root,
     env: { ...process.env, AWS_ACCESS_KEY_ID: "test-access-82", AWS_SECRET_ACCESS_KEY: "test-secret-82", AWS_SESSION_TOKEN: "", AWS_ENDPOINT_URL: `http://127.0.0.1:${server.address().port}` },
   });

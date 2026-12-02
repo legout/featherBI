@@ -2,6 +2,7 @@
 // fixture built with the real CLI and opened over file://. Values: fixtures/hand/README.md (EU 850.00, US 1,410.50, total
 // 2,260.50, Online 1,020.00). The plain shell's turn at examples 1 and 2 (acceptance 9) is in shell.spec.mjs.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -107,7 +108,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 // Built once per worker. -> the page's URL
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync("node", [`${root}skill/featherbi/scripts/featherbi.mjs`, "build", `${config}.yaml`, "--out", out], { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 function watch(page) {

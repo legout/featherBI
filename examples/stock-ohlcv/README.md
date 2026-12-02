@@ -4,7 +4,7 @@ Two tickers, 100 days: `prices.parquet` (200 rows: `ticker`, `day`, `open`, `hig
 Playbook: `skill/featherbi/references/domains/stock-ohlcv.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 199): `ticker` AAA for even `i`, BBB for odd; `d = i div 2` (0 … 99), `day = 2025-01-01 + d` days;
 `open = 100 + 50 · (i mod 2) + d`; `close = open − 2` when d mod 4 = 3, else `open + 1`;

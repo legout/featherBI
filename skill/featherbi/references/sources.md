@@ -4,7 +4,7 @@ Reference for the sources that need a network, a server or a login. Local files 
 
 ## Rules for every remote source
 
-- The native DuckDB CLI (>= 2.0) reads the source in the **source phase** and writes a snapshot table. Nothing else touches the source, and the HTML never contains source SQL, connection strings or credentials.
+- The DuckDB engine in the featherBI CLI (DuckDB 2.0.1) reads the source in the **source phase** and writes a snapshot table. Nothing else touches the source, and the HTML never contains source SQL, connection strings or credentials.
 - **Credentials never go in `dashboard.yaml`.** Use the environment, `~/.pgpass`, or a DuckDB secret (created once, outside the config). The build refuses any source key whose name contains `password`, `passwd`, `secret`, `key_id` or `token`.
 - Host, database and bucket names are not secrets and may appear in the config. Do not put a password in a URL or connection string.
 - `attach` sources are opened `READ_ONLY`. Prefixes the build installs extensions for: `postgres:`, `sqlite:`, `ducklake:`. Everything else goes through `read` (any DuckDB table expression).
@@ -44,7 +44,7 @@ sources:
 
 ```sh
 # the password stays in the shell, never in the config
-PGPASSWORD="$(cat /path/to/secret-file)" node skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+PGPASSWORD="$(cat /path/to/secret-file)" uvx featherbi@0.1.0 build dashboard.yaml
 ```
 
 Notes: the attached database is called `src`; with `sql`, refer to tables as `src.<table>` (add the schema if it is not `public`: `src.sales.orders`). Use a read-only database role.

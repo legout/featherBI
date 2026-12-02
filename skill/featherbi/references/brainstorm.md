@@ -4,7 +4,7 @@ Read this when the user gives data but not what to show, or asks for ideas. Skip
 
 ## Flow
 
-1. **Profile** every source (`node scripts/featherbi.mjs profile ...`). The output has per-column `nulls`, `distinct`, `min`/`max`, `top` and `step`; `sampled: true` means the profile used a sample (`count` stays exact).
+1. **Profile** every source (`uvx featherbi@0.1.0 profile ...`). The output has per-column `nulls`, `distinct`, `min`/`max`, `top` and `step`; `sampled: true` means the profile used a sample (`count` stays exact).
 2. **Recognise the domain.** Read `references/domains.md`, compare its detection signals with column names, types, value patterns and grain, then read only the matching playbook. State the guess and its evidence in one or two lines. Unclear or mixed: say so and ask. No match: continue without a playbook.
 3. **Interview**, one round, see below.
 4. **Propose** three ideas, see below. Stop and wait for the pick; never build before the user picks or edits an idea.

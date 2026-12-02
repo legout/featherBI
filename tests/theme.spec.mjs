@@ -1,6 +1,7 @@
 // Theme journeys (spec 0003 acceptance 3 and 4): a theme file with both schemes, palette, font and logo in an --offline
 // build with the network blocked, and a light-only theme under a dark system setting.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
+
 
 const DASHBOARD = `title: Themed
 theme: ./theme.yaml
@@ -39,7 +40,7 @@ function build(dir, theme, args = []) {
   fs.writeFileSync(path.join(dir, "theme.yaml"), theme);
   fs.writeFileSync(path.join(dir, "TestSans.woff2"), Buffer.from(FONT, "base64"));
   fs.writeFileSync(path.join(dir, "logo.svg"), LOGO);
-  execFileSync(process.execPath, [cli, "build", "dashboard.yaml", "--out", path.join(dir, "page.html"), ...args], { cwd: dir, stdio: "pipe" });
+  execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", path.join(dir, "page.html"), ...args]), { cwd: dir, stdio: "pipe" });
   return pathToFileURL(path.join(dir, "page.html")).href;
 }
 const token = (page, name) => page.evaluate(name => getComputedStyle(document.documentElement).getPropertyValue(name).trim(), name);
@@ -107,7 +108,7 @@ test("--offline with a theme file: colours in light and dark, palette, logo and 
 test("--offline with the shipped Acme example: its font file and logo are embedded, with every non-file: request blocked", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-acme-"));
   try {
-    execFileSync(process.execPath, [cli, "build", "examples/acme-theme/dashboard.yaml", "--offline", "--out", path.join(dir, "acme.html")], { cwd: root, stdio: "pipe" });
+    execFileSync(cliCommand, cliArgs(["build", "examples/acme-theme/dashboard.yaml", "--offline", "--out", path.join(dir, "acme.html")]), { cwd: root, stdio: "pipe" });
     const network = [];
     const errors = [];
     await page.route(

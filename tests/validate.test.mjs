@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +8,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cli = path.join(root, "skill/featherbi/scripts/featherbi.mjs");
+
+const build = (cwd, ...args) => spawnSync(cliCommand, cliArgs(["build", ...args]), { cwd, encoding: "utf8" });
 
 const base = () => ({
   title: "V",
@@ -61,6 +63,8 @@ const cases = [
   // Spec 0005 §2: `locale` and the `format` object.
   ["a locale Intl does not support", c => (c.locale = "xx-XX"), [], /locale.*xx-XX/is],
   ["a malformed locale tag", c => (c.locale = "de_DE"), [], /locale.*de_DE/is],
+  ["a duplicate locale variant", c => (c.locale = "de-1901-1901"), [], /locale.*de-1901-1901/is],
+  ["a locale with a Kelvin sign", c => (c.locale = "da-DK"), [], /locale.*da-DK/is],
   ["an unknown format style", tile({ type: "kpi", sql: "SELECT 1 AS value", format: { style: "money" } }), [], /tile "?t1"?.*format.*style/is],
   ["an unknown format style on a tile without an id", c => (c.tiles = [c.tiles[0], { type: "kpi", sql: "SELECT 1 AS value", format: { style: "money" } }]), [], /tile "?tile 2"?.*format.*style/is],
   ["an unknown format name", tile({ type: "kpi", sql: "SELECT 1 AS value", format: "money" }), [], /tile "?t1"?.*format.*money/is],
@@ -135,7 +139,7 @@ for (const [name, change, args, expected] of cases) {
       const config = base();
       change(config);
       fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
-      const r = spawnSync("node", [cli, "build", "dashboard.yaml", ...args], { cwd: tmp, encoding: "utf8" });
+      const r = build(tmp, "dashboard.yaml", ...args);
       assert.equal(r.status, 1, r.stdout + r.stderr);
       assert.match(r.stderr, expected);
       assert.equal(fs.existsSync(path.join(tmp, "dist")), false, "no dist output");
@@ -177,7 +181,7 @@ test("a valid config with filters, an alias and a join builds", () => {
       { id: "cloud", type: "echarts", preset: "scatter", title: "Cloud", brush: ["date", "amount"], sql: "SELECT order_date AS x, revenue AS y FROM sales WHERE {{filters:sales}}" },
     );
     fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
-    const r = spawnSync("node", [cli, "build", "dashboard.yaml"], { cwd: tmp, encoding: "utf8" });
+    const r = build(tmp, "dashboard.yaml");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.existsSync(path.join(tmp, "dist", "v.html")), true);
   } finally {
@@ -201,7 +205,7 @@ test("a range over DECIMAL and BIGINT tables builds with overall bounds", () => 
       ],
     };
     fs.writeFileSync(path.join(tmp, "mixed.yaml"), JSON.stringify(config));
-    const r = spawnSync("node", [cli, "build", "mixed.yaml"], { cwd: tmp, encoding: "utf8" });
+    const r = build(tmp, "mixed.yaml");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.existsSync(path.join(tmp, "dist", "mixed.html")), true);
   } finally {
@@ -215,9 +219,10 @@ test("a styling-only option still builds", () => {
     fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(tmp, "sales.parquet"));
     execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT 'EU' AS region, 'EU' AS region_code, 100 AS target) TO 'targets.parquet'"], { cwd: tmp });
     const config = base();
+    config.locale = "en-US-u-nu-latn";
     config.tiles.push({ id: "styled", type: "echarts", preset: "bar", title: "Styled", sql: "SELECT region AS x, 1 AS y FROM sales", option: { series: [{ name: "Revenue", itemStyle: { color: "#c0392b" } }] } });
     fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
-    const r = spawnSync("node", [cli, "build", "dashboard.yaml"], { cwd: tmp, encoding: "utf8" });
+    const r = build(tmp, "dashboard.yaml");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.existsSync(path.join(tmp, "dist", "v.html")), true);
   } finally {

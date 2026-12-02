@@ -4,7 +4,7 @@
 `downtime_days`, `preventive`). Playbook: `skill/featherbi/references/domains/fleet-maintenance.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 399): `vehicle = V(i mod 8 + 1)`; `opened = 2025-01-01 + (i mod 60)` days; `job` by i mod 4
 (Oil, Brakes, Tires, Engine); `cost = 100 + 50 · (i mod 8)` (100 … 450); `downtime_days = 1 + i mod 4`;

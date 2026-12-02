@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultRange, expand, latestWins, parseHash, serializeHash } from "../skill/featherbi/scripts/lib/filters.mjs";
+import { defaultRange, expand, latestWins, parseHash, serializeHash } from "../src/featherbi/assets/filters.mjs";
 
 // Expected SQL and params are hand-written from spec 0001 §Filters and spec 0007 §2 (a dimension holds a set of values).
 const dims = { region: { col: "region", cols: { targets: "region_code" } }, channel: { col: "channel" } };

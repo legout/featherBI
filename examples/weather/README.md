@@ -4,7 +4,7 @@ Three stations, 90 days of daily observations: `observations.parquet` (270 rows:
 Playbook: `skill/featherbi/references/domains/weather.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 269): `station` by i mod 3 (Coast, Valley, Peak); `d = i div 3` (0 … 89), `day = 2025-01-01 + d` days;
 `temp_c = [10, 14, 2][station] + d mod 10`; `precip_mm = [4, 2, 8][station]` when d mod 6 = 5, else 0.

@@ -4,7 +4,7 @@
 Playbook: `skill/featherbi/references/domains/web-product-analytics.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 1999): `day = 2025-03-01 + (i mod 14)` days; `source` by i mod 4 (Search, Direct, Social, Email);
 `pages = 1 + i mod 5`; `converted = 1` when i mod 25 = 4 (those sessions have 5 pages).

@@ -1,4 +1,4 @@
-// featherBI renderer, inlined into every dashboard by `build` after scripts/lib/filters.mjs: engine adapter, filters, KPI, chart and text tiles.
+// featherBI renderer, inlined into every dashboard by `build` after assets/filters.mjs: engine adapter, filters, KPI, chart and text tiles.
 // The page chrome is the shell's (references/shell.md): the renderer reaches it only through the view `mount` returns.
 const config = JSON.parse(document.getElementById("dashboard").textContent);
 // The build's inputs for the shell: the shell module, title, logo, subtitle, period and source label, theme toggle.

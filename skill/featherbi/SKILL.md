@@ -7,22 +7,22 @@ description: Build a single-file BI dashboard (filters, cross-filtering, KPIs, 1
 
 You write one `dashboard.yaml`; `build` turns it into one HTML file. Never write HTML, JS or chart code.
 
-Needs on the machine: Node >= 22 and the DuckDB CLI >= 2.0 on `PATH`. No npm install.
+Runs the featherBI CLI version that matches this skill, 0.1.0, through [uv](https://docs.astral.sh/uv/): `uvx featherbi@0.1.0 …`. Always pin that version. No Node, npm or DuckDB executable is needed. Until 0.1.0 is published, use `uv run --locked --project <featherBI checkout> featherbi …` instead of `uvx featherbi@0.1.0`.
 
 ## Workflow
 
 1. **Profile** the data. Pass files or DuckDB table expressions:
-   `node scripts/featherbi.mjs profile data/sales.parquet "read_xlsx('data/targets.xlsx')"`
+   `uvx featherbi@0.1.0 profile data/sales.parquet "read_xlsx('data/targets.xlsx')"`
    It prints schema, row counts and sample values as JSON. Remote or credentialed sources: read `references/sources.md` first; never put credentials in the config.
 2. **Pick tiles.** For each question choose a tile type and, for charts, one of the 17 presets in `references/presets.md` (it lists each preset's required result columns).
 3. **Write `dashboard.yaml`** following `references/config.md`. Source paths are relative to the config file. Another look (brand colours, logo, font, high contrast): `theme:`, see `references/themes.md`.
 4. **Build**:
-   `node scripts/featherbi.mjs build dashboard.yaml`
+   `uvx featherbi@0.1.0 build dashboard.yaml`
    Add `--out <path>`, `--offline` (everything inlined, opens with no network) or `--split` (folder, needs a web server). Details in `references/config.md`. `--remote s3://<bucket>/<prefix>` puts the data in a bucket behind expiring links; it is **unqualified**, read `references/remote.md` before using or recommending it.
-5. **On error**, the message names the tile (`tile "<id or number>": …`) or source. Fix that tile or source in the config and rebuild. See `references/troubleshooting.md`. Do not change scripts or assets.
+5. **On error**, the message names the tile (`tile "<id or number>": …`) or source. Fix that tile or source in the config and rebuild. See `references/troubleshooting.md`. Do not change the CLI or its assets.
 6. **Report** to the user the output path and its size, as the build prints them, plus any warning. Say how to open it (double-click; `--split` via `python3 -m http.server`).
 
-Paths above are relative to the skill folder (`skill/featherbi/` in a checkout, or wherever `npx skills add` put it).
+`references/…` paths are relative to the skill folder (`skill/featherbi/` in a checkout, or wherever `npx skills add` put it). Paths given to the CLI (config, `--out`, `profile` files) are relative to where you run it.
 
 ## Brainstorming mode
 

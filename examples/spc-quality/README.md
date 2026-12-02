@@ -4,7 +4,7 @@ Shaft diameters in 100 hourly subgroups of 5: 500 rows in `samples.parquet` (`sa
 `diameter_mm`). Playbook: `skill/featherbi/references/domains/spc-quality.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 499): `subgroup = i div 5 + 1`, `pos = i mod 5`,
 `diameter_mm = 10 + ((subgroup mod 5) − 2) · 0.004 + (pos − 2) · 0.01`, plus `0.1` in subgroup 77.

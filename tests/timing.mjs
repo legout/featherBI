@@ -4,6 +4,7 @@
 // i.e. every tile has rendered. Filter changes and cross-filter clicks: 6 each, the first is a warm-up and the
 // median is taken over the other 5. Targets: initial load < 5000 ms (warm CDN cache), changes < 1000 ms.
 import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +17,7 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), "timing-"));
 const html = path.join(out, "volume.html");
 
 execFileSync("duckdb", ["-no-agent"], { cwd: root, input: fs.readFileSync(path.join(root, "tools/gen-volume.sql")), stdio: ["pipe", "pipe", "pipe"] });
-execFileSync(process.execPath, [path.join(root, "skill/featherbi/scripts/featherbi.mjs"), "build", "dashboard.yaml", "--out", html], { cwd: dir, stdio: "pipe" });
+execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", html]), { cwd: dir, stdio: "pipe" });
 
 const browser = await chromium.launch();
 try {

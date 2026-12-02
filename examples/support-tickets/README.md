@@ -4,7 +4,7 @@
 `first_response_min`, `csat`). Playbook: `skill/featherbi/references/domains/support-tickets.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 799): `opened = 2025-03-01 + (i mod 30)` days; `channel` by i mod 3 (Email, Chat, Phone);
 `priority` by i mod 4 (Low, Medium, High, Urgent); `status = Open` when i mod 10 = 0, else Resolved;

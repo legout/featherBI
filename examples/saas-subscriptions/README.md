@@ -4,7 +4,7 @@
 Playbook: `skill/featherbi/references/domains/saas-subscriptions.md`.
 
     duckdb < make.sql
-    node ../../skill/featherbi/scripts/featherbi.mjs build dashboard.yaml
+    uv run --locked --project ../.. featherbi build dashboard.yaml
 
 Row `i` (0 … 299): `plan` by i mod 3 (Basic 10, Pro 30, Team 100 per month); `started = 2025-01-01 + (i mod 6)` months;
 `status = churned` when i mod 5 = 0, else `active`. Plan and status repeat every 15 rows, and each of the

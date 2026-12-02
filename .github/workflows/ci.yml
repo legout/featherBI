@@ -14,6 +14,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: 0.13.12
+      - run: uv sync --locked
+      - name: Build the hand dashboard and run the detector
+        run: |
+          out=$(mktemp -d)
+          html="$out/dashboard.html"
+          uv run --locked featherbi build fixtures/hand/dashboard.yaml \
+            --out "$html"
+          code=0
+          npx --yes impeccable@4.13.0 detect --sarif \
+            src/featherbi/assets/app.css "$html" \
+            > impeccable.sarif || code=$?
+          if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then
+            echo "detector exited $code" >&2
+            exit 1
+          fi
+          jq -e . impeccable.sarif > /dev/null
+      - uses: actions/upload-artifact@v7
+        with:
+          name: impeccable-sarif
+          path: impeccable.sarif
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20

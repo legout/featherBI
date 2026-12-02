@@ -1,5 +1,6 @@
 """Loads dashboard.yaml and checks the few things the build relies on (port of config.mjs)."""
 
+import os
 import re
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.constructor import SafeConstructor
 
 from .sources import CREDENTIAL_KEY
+from .theme import load_theme
 
 ENGINES = ["haybarn", "duckdb-wasm"]
 KEYS = ["title", "name", "engine", "design", "theme", "locale", "subtitle", "source_label", "sources", "dims", "ranges", "date", "explore", "tiles", "layout", "sections"]
@@ -72,9 +74,7 @@ def load_config(file):
 
     theme = c.get("theme")
     need(theme is None or (isinstance(theme, str) and theme), "`theme` must be a built-in theme name or the path of a theme file")
-    # shortcut: themes and range filters arrive with the remaining builder contracts (plan 0010 P2).
-    need(theme is None, "`theme` is not supported by this Python builder yet")
-    need("ranges" not in c, "`ranges` is not supported by this Python builder yet")
     config = {k: c[k] for k in KEYS if k in c}
     config.update(name=name, engine=engine)
-    return config
+    # The theme is checked here, before any source is read; kept out of the dict the schema check sees.
+    return config, load_theme(theme, os.path.dirname(os.path.abspath(file)))

@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { chromium, expect as baseExpect } from "@playwright/test";
+import { filterOptions, setFilter } from "../tests/filter-control.mjs";
 
 const expect = baseExpect.configure({ timeout: 60_000 });
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -13,6 +14,61 @@ const build = (cwd, config, out) => {
   expect(fs.existsSync(path.join(root, "pyproject.toml")), "Python candidate project is missing; do not fall back to a PATH executable").toBe(true);
   execFileSync("uv", ["run", "--locked", "--project", root, "featherbi", "build", config, "--out", out], { cwd, encoding: "utf8", stdio: "pipe" });
 };
+
+test("explicit explore true builds and shows Explore", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-explore-"));
+  let browser;
+  try {
+    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(tmp, "sales.parquet"));
+    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), fs.readFileSync(path.join(root, "fixtures/hand/dashboard.yaml"), "utf8") + "\nexplore: true\n");
+    build(tmp, "dashboard.yaml", "result.html");
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(path.join(tmp, "result.html")).href);
+    await expect(page.getByRole("group", { name: "Revenue" }).getByText("$2,260.50", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Explore", exact: true })).toBeVisible();
+  } finally { await browser?.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("nanosecond dimension retains distinct options and filters the selected instant", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-nanos-"));
+  let browser;
+  try {
+    build(tmp, path.join(root, "fixtures/hand/timestamps.yaml"), "result.html");
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(path.join(tmp, "result.html")).href);
+    const precise = page.getByRole("group", { name: "Precise amount", exact: true });
+    await expect(precise.getByText("7", { exact: true })).toBeVisible();
+    await expect(filterOptions(page, "ns")).toHaveText(["2025-01-05 12:00:00.123456001", "2025-01-05 12:00:00.123456002", "2025-07-05 12:00:00"]);
+    await setFilter(page, "ns", "2025-01-05 12:00:00.123456002");
+    await expect(precise.getByText("2", { exact: true })).toBeVisible();
+  } finally { await browser?.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("symlinked config uses the supplied directory for input and default output", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-link-"));
+  let browser;
+  try {
+    const target = path.join(tmp, "template"), report = path.join(tmp, "report");
+    fs.mkdirSync(target); fs.mkdirSync(report);
+    fs.writeFileSync(path.join(target, "data.csv"), "amount\n99\n");
+    fs.writeFileSync(path.join(report, "data.csv"), "amount\n2\n3\n");
+    fs.writeFileSync(path.join(target, "dashboard.yaml"), JSON.stringify({
+      title: "Linked", name: "linked", sources: { sales: { read: "read_csv('data.csv')" } },
+      tiles: [{ type: "kpi", title: "Total", sql: "SELECT SUM(amount) AS value FROM sales" }],
+    }));
+    fs.symlinkSync(path.join(target, "dashboard.yaml"), path.join(report, "dashboard.yaml"));
+    execFileSync("uv", ["run", "--locked", "--project", root, "featherbi", "build", path.join(report, "dashboard.yaml")], { cwd: tmp, encoding: "utf8", stdio: "pipe" });
+    const output = path.join(report, "dist/linked.html");
+    expect(fs.existsSync(output)).toBe(true);
+    expect(fs.existsSync(path.join(target, "dist/linked.html"))).toBe(false);
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(output).href);
+    await expect(page.getByRole("group", { name: "Total" }).getByText("5", { exact: true })).toBeVisible();
+  } finally { await browser?.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 
 test("unchanged hand dashboard resolves its source relative to YAML and output relative to the caller", async () => {
   const caller = fs.mkdtempSync(path.join(os.tmpdir(), "python-hand-"));

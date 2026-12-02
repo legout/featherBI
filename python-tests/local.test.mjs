@@ -15,6 +15,36 @@ const run = (cwd, ...args) => {
 };
 const ok = r => assert.equal(r.status, 0, `${r.error || ""}\n${r.stdout}\n${r.stderr}`);
 
+test("Unicode placeholder alias is rejected with a tile diagnostic before output", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-placeholder-"));
+  try {
+    const config = {
+      title: "Alias", sources: { sales: { read: "(SELECT 1 AS amount)" } },
+      tiles: [{ id: "t1", type: "kpi", sql: "SELECT SUM(café.amount) AS value FROM sales AS café WHERE {{filters:sales AS café}}" }],
+    };
+    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
+    const result = run(tmp, "build", "dashboard.yaml", "--out", "result.html");
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stderr, /tile.*t1/is);
+    assert.match(result.stderr, /placeholder/i);
+    assert.equal(fs.existsSync(path.join(tmp, "result.html")), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+for (const [name, tile] of [
+  ["integral decimal format", '{"id":"t1","type":"kpi","format":{"decimals":2.0},"sql":"SELECT 1 AS value"}'],
+  ["array preset", '{"id":"t1","type":"echarts","preset":["bar"],"sql":"SELECT 1 AS x, 1 AS y"}'],
+]) {
+  test(`${name} accepted by baseline builds`, () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-config-"));
+    try {
+      fs.writeFileSync(path.join(tmp, "dashboard.yaml"), `{"title":"Valid","sources":{"sales":{"read":"(SELECT 1 AS amount)"}},"tiles":[${tile}]}`);
+      ok(run(tmp, "build", "dashboard.yaml", "--out", "result.html"));
+      assert.equal(fs.existsSync(path.join(tmp, "result.html")), true);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  });
+}
+
 test("Python CLI exposes help and a version", () => {
   const help = run(os.tmpdir(), "--help");
   ok(help);

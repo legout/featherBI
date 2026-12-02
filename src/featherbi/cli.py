@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 from importlib.metadata import version
 from pathlib import Path
@@ -17,7 +18,8 @@ from .validate import validate
 def build(file, out):
     config = load_config(file)
     # Source paths and the default output are relative to the config file, not to the caller's cwd.
-    folder = Path(file).resolve().parent
+    # Lexical, like Node's path.resolve: a symlinked config keeps the directory it was supplied from.
+    folder = Path(os.path.abspath(file)).parent
     target = Path(out).resolve() if out else folder / "dist" / f"{config['name']}.html"
     snapshots = snapshot(config["sources"], folder)
     model, period = validate(config, snapshots)

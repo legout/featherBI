@@ -5,7 +5,7 @@ import json
 import re
 from importlib.resources import files
 
-from .config import tiles_of
+from .config import preset_key, tiles_of
 
 PACKAGE = files("featherbi")
 
@@ -30,7 +30,7 @@ def render(config, snapshots, model, period, shell):
     psp = lock["perspective"]
     # Explore: on unless `explore: false`; the table defaults to the first source.
     ex = config.get("explore")
-    explore = None if ex is False else {"table": (ex or {}).get("table", next(iter(config["sources"]))), "perspective": psp, "charts": read("assets/perspective-charts.patched.js")}
+    explore = None if ex is False else {"table": (ex if isinstance(ex, dict) else {}).get("table", next(iter(config["sources"]))), "perspective": psp, "charts": read("assets/perspective-charts.patched.js")}
     tiles = tiles_of(config)
     page = {
         "shell": "data:text/javascript;base64," + base64.b64encode(shell).decode(),
@@ -50,7 +50,7 @@ def render(config, snapshots, model, period, shell):
         "charts": lock["echarts"],
         "grid": lock["ag-grid"],
         # Only the presets this dashboard uses.
-        "presets": {t["preset"]: json.loads(read(f"assets/presets/{t['preset']}.json")) for t in tiles if t.get("type") == "echarts"},
+        "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts"},
         "tiles": tiles,
     }
     if "sections" in config:

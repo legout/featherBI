@@ -9,6 +9,7 @@ from typing import NoReturn
 
 import duckdb
 
+from .config import preset_key
 from .filters import DATA_KEYS, build_model, excluded, expand
 from .sources import ident, quote, rows
 
@@ -165,7 +166,7 @@ def _check_tiles(config, tiles, presets, columns, con):
             raise ValueError(f"{name}: {msg}")
 
         typ = tile.get("type")
-        preset = presets.get(tile.get("preset")) if typ == "echarts" else None
+        preset = presets.get(preset_key(tile)) if typ == "echarts" else None
         if typ not in ["kpi", "echarts", "pivot", "table", "text"]:
             fail(f'unknown type "{typ}"')
         if typ == "echarts" and not preset:
@@ -174,7 +175,7 @@ def _check_tiles(config, tiles, presets, columns, con):
         if isinstance(fmt, str) and fmt not in ["number", "currency", "percent"]:
             fail(f'unknown format "{fmt}"; use number, currency, percent or {{ style, decimals, currency, unit }}')
         decimals = fmt.get("decimals") if isinstance(fmt, dict) else None
-        if decimals is not None and not (isinstance(decimals, int) and not isinstance(decimals, bool) and 0 <= decimals <= 6):
+        if decimals is not None and not (isinstance(decimals, (int, float)) and not isinstance(decimals, bool) and 0 <= decimals <= 6 and decimals == int(decimals)):
             fail("format `decimals` must be a whole number from 0 to 6")
         for k in tile.get("option") or {}:
             if k in DATA_KEYS:

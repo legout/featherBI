@@ -5,7 +5,7 @@ import re
 
 from .sources import ident
 
-PLACEHOLDER = re.compile(r"\{\{\s*filters:\s*([A-Za-z_]\w*)(?:\s+AS\s+([A-Za-z_]\w*))?\s*\}\}", re.IGNORECASE)
+PLACEHOLDER = re.compile(r"\{\{\s*filters:\s*([A-Za-z_]\w*)(?:\s+AS\s+([A-Za-z_]\w*))?\s*\}\}", re.IGNORECASE | re.ASCII)
 # Tile `option` keys that bind chart data; rejected at build time and ignored at render time.
 DATA_KEYS = ["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"]
 
@@ -79,7 +79,9 @@ def build_model(config, table_columns, query):
     options = {}
     for name, spec in dims.items():
         parts = [f"SELECT {ident(col_of(spec, t))} AS v FROM {ident(t)}" for t in table_columns if col_of(spec, t) in table_columns[t]]
-        options[name] = [r["v"] for r in query(f"SELECT DISTINCT v FROM ({' UNION ALL '.join(parts)}) WHERE v IS NOT NULL ORDER BY v")] if parts else []
+        # Times keep DuckDB's own text: a Python datetime would drop nanoseconds and reformat the value.
+        sql = f"SELECT DISTINCT v, v::VARCHAR AS s, typeof(v) AS t FROM ({' UNION ALL '.join(parts)}) WHERE v IS NOT NULL ORDER BY v"
+        options[name] = [r["s"] if r["t"].startswith("TIME") else r["v"] for r in query(sql)] if parts else []
     bounds = []
     for t in table_columns if config.get("date") else []:
         c = col_of(config["date"], t)

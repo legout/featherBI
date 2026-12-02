@@ -30,6 +30,12 @@ def kebab(s):
     return re.sub(r"^-|-$", "", re.sub(r"[^a-z0-9]+", "-", s.lower()))
 
 
+def preset_key(tile):
+    """The preset a tile names, keyed as JS does: `preset: [bar]` looks up "bar" in the baseline."""
+    p = tile.get("preset")
+    return ",".join(map(str, p)) if isinstance(p, list) else p if isinstance(p, str) else None
+
+
 def tiles_of(config):
     """Every tile of a checked config, in page order: `tiles`, or the tiles of all `sections`."""
     if "tiles" in config:

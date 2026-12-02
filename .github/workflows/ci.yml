@@ -39,9 +39,14 @@ jobs:
           rm duckdb.tar.gz
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: duckdb --version
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: 0.13.12
+      - run: uv sync --locked
       - run: npm ci
       - run: npx playwright install --with-deps chromium firefox
       - run: npm test
+      - run: npm run test:python
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

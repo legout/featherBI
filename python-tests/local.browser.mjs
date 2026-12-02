@@ -1,4 +1,4 @@
-// P1 candidate browser journeys; known values come from the fixture READMEs.
+// Python CLI browser journeys; known values come from the fixture READMEs.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

@@ -5,6 +5,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "test": "node --test 'tests/*.test.mjs' && playwright test",
+    "test:python": "node --test 'python-tests/*.mjs'",
     "build:css": "node tools/build-css.mjs",
     "timing": "node tests/timing.mjs"
   },

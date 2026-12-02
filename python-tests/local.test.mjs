@@ -1,4 +1,4 @@
-// P1 candidate only; the existing Node builder tests remain the default CI gate.
+// Python CLI checks, run in CI by `npm run test:python`.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";

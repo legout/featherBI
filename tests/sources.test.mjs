@@ -138,6 +138,16 @@ test("profile classifies by scalar type: DATE[], INTERVAL and BIGNUM", () => {
   assert.deepEqual([colOf(p, "bn").min, colOf(p, "bn").max].map(String), ["5", "5"]);
 });
 
+test("profile rejects nonfinite DOUBLE values instead of emitting invalid JSON", () => {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const candidate = process.env.FEATHERBI_PYTHON_CANDIDATE;
+  const expr = "(SELECT 'NaN'::DOUBLE AS nan, 'Infinity'::DOUBLE AS inf, '-Infinity'::DOUBLE AS neg)";
+  const r = spawnSync(candidate ? "uv" : process.execPath, candidate ? ["run", "--locked", "--project", root, "featherbi", "profile", expr] : [cliPath, "profile", expr], { encoding: "utf8" });
+  assert.equal(r.error, undefined);
+  assert.notEqual(r.status, null);
+  assert.notEqual(r.status, 0, "nonfinite profile must fail, not emit invalid JSON successfully");
+});
+
 test("profile offers top for exactly-50-value text even when distinct is approximate", () => {
   // 200 000 rows, every one of 50 values 4 000 times: top must list 10 entries of 4000.
   const p = profileOf("(SELECT 'v' || lpad((range % 50)::VARCHAR, 2, '0') AS t FROM range(200000))");

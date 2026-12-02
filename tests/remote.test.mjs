@@ -44,6 +44,21 @@ test('AWS published SigV4 query example', async () => {
   assert.equal(String(url), 'https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404');
 });
 
+function verifySignatures(requests, endpoint) {
+  const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
+  for (const req of requests) {
+    const u = new URL(req.url, endpoint), signature = u.searchParams.get('X-Amz-Signature');
+    u.searchParams.delete('X-Amz-Signature');
+    const encode = s => encodeURIComponent(s).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    const query = [...u.searchParams].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([k, v]) => `${encode(k)}=${encode(v)}`).join('&');
+    const date = u.searchParams.get('X-Amz-Date'), scope = `${date.slice(0, 8)}/us-east-1/s3/aws4_request`;
+    const canonical = [req.method, u.pathname, query, `host:${req.headers.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n');
+    const stringToSign = ['AWS4-HMAC-SHA256', date, scope, createHash('sha256').update(canonical).digest('hex')].join('\n');
+    const signingKey = ['us-east-1', 's3', 'aws4_request'].reduce(hmac, hmac(`AWS4${secret}`, date.slice(0, 8)));
+    assert.equal(signature, createHmac('sha256', signingKey).update(stringToSign).digest('hex'), `${req.method} signature`);
+  }
+}
+
 test('uploads exact snapshot once and preflights; credentials remain secret', async t => {
   const dir = await clean(t), s = await store(t), out = path.join(dir, 'dash.html');
   const split = path.join(dir, 'split');
@@ -70,19 +85,8 @@ test('uploads exact snapshot once and preflights; credentials remain secret', as
   assert.equal(s.requests.filter(r => r.method === 'HEAD').length, 2);
   const gets = s.requests.filter(r => r.method === 'GET'); assert.equal(gets.length, 2);
   for (const get of gets) { assert.equal(get.headers.range, 'bytes=0-0'); assert.equal(get.headers.origin, 'null'); }
-  // Verify the actual requests using the AWS SigV4 canonical request protocol, not the builder's signer.
-  const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
-  for (const req of s.requests) {
-    const u = new URL(req.url, s.endpoint), signature = u.searchParams.get('X-Amz-Signature');
-    u.searchParams.delete('X-Amz-Signature');
-    const encode = s => encodeURIComponent(s).replace(/[!'()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-    const query = [...u.searchParams].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([k, v]) => `${encode(k)}=${encode(v)}`).join('&');
-    const date = u.searchParams.get('X-Amz-Date'), scope = `${date.slice(0, 8)}/us-east-1/s3/aws4_request`;
-    const canonical = [req.method, u.pathname, query, `host:${req.headers.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n');
-    const stringToSign = ['AWS4-HMAC-SHA256', date, scope, createHash('sha256').update(canonical).digest('hex')].join('\n');
-    const signingKey = ['us-east-1', 's3', 'aws4_request'].reduce(hmac, hmac(`AWS4${secret}`, date.slice(0, 8)));
-    assert.equal(signature, createHmac('sha256', signingKey).update(stringToSign).digest('hex'), `${req.method} signature`);
-  }
+  // Verify actual requests using the AWS SigV4 protocol, independent of the builder's signer.
+  verifySignatures(s.requests, s.endpoint);
   const omitted = await run([fixture, '--remote', 's3://bucket/default', '--out', out], { AWS_ENDPOINT_URL: s.endpoint });
   assert.equal(omitted.code, 0, omitted.stderr);
   const data = JSON.parse((await readFile(out, 'utf8')).match(/<script type="application\/json" id="dashboard">(.*?)<\/script>/s)[1]);
@@ -99,6 +103,21 @@ test('uploads exact snapshot once and preflights; credentials remain secret', as
   assert.match(emptySeg.stderr, /team\/\/issue#81/);
   assert.equal(s.requests.length, afterHash);
 });
+test('default-port endpoint produces usable signed requests via a local proxy', async t => {
+  const dir = await clean(t), s = await store(t), out = path.join(dir, 'dash.html');
+  const target = 'http://127.0.0.1:80';
+  const r = await run([fixture, '--remote', 's3://bucket/prefix', '--out', out], {
+    AWS_ENDPOINT_URL: target, HTTP_PROXY: s.endpoint, http_proxy: s.endpoint,
+    NO_PROXY: '', no_proxy: '', NODE_USE_ENV_PROXY: '1',
+  });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(s.requests.map(req => req.method), ['HEAD', 'PUT', 'GET']);
+  for (const req of s.requests) assert.equal(req.headers.host, '127.0.0.1');
+  verifySignatures(s.requests, target);
+  const data = JSON.parse((await readFile(out, 'utf8')).match(/<script type="application\/json" id="dashboard">(.*?)<\/script>/s)[1]);
+  for (const table of Object.values(data.remote.tables)) assert.match(table.url, /^http:\/\/127\.0\.0\.1\//);
+});
+
 test('endpoint without a scheme fails without exposing credentials or replacing output', async t => {
   const dir = await clean(t), out = path.join(dir, 'dash.html');
   await writeFile(out, 'keep');

@@ -118,6 +118,38 @@ test('default-port endpoint produces usable signed requests via a local proxy', 
   for (const table of Object.values(data.remote.tables)) assert.match(table.url, /^http:\/\/127\.0\.0\.1\//);
 });
 
+test('port zero endpoint is rejected or preserved through a local proxy', async t => {
+  const dir = await clean(t), s = await store(t), out = path.join(dir, 'dash.html');
+  await writeFile(out, 'keep');
+  const r = await run([fixture, '--remote', 's3://bucket/prefix', '--out', out], {
+    AWS_ENDPOINT_URL: 'http://127.0.0.1:0', HTTP_PROXY: s.endpoint, http_proxy: s.endpoint,
+    NO_PROXY: '', no_proxy: '', NODE_USE_ENV_PROXY: '1',
+  });
+  if (s.requests.length === 0) {
+    assert.notEqual(r.code, 0);
+    assert.equal(await readFile(out, 'utf8'), 'keep');
+  } else {
+    for (const req of s.requests) {
+      assert.ok(/^http:\/\/127\.0\.0\.1:0\//.test(req.url), 'proxy target must retain port zero');
+      assert.equal(req.headers.host, '127.0.0.1:0');
+    }
+    verifySignatures(s.requests, 'http://127.0.0.1:0');
+  }
+});
+
+test('endpoint authority with space fails safely via a local proxy', async t => {
+  const dir = await clean(t), s = await store(t), out = path.join(dir, 'dash.html');
+  await writeFile(out, 'keep');
+  const r = await run([fixture, '--remote', 's3://bucket/prefix', '--out', out], {
+    AWS_ENDPOINT_URL: 'http://127.0.0.1 bad:80', HTTP_PROXY: s.endpoint, http_proxy: s.endpoint,
+    NO_PROXY: '', no_proxy: '', NODE_USE_ENV_PROXY: '1',
+  });
+  assert.notEqual(r.code, 0);
+  assert.equal(await readFile(out, 'utf8'), 'keep');
+  assert.equal(s.requests.length, 0);
+  for (const value of [secret, token, 'test-access-81']) assert.ok(!(r.stdout + r.stderr).includes(value), 'credential appeared in output');
+});
+
 test('endpoint without a scheme fails without exposing credentials or replacing output', async t => {
   const dir = await clean(t), out = path.join(dir, 'dash.html');
   await writeFile(out, 'keep');

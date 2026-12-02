@@ -63,6 +63,7 @@ const cases = [
   ["a locale Intl does not support", c => (c.locale = "xx-XX"), [], /locale.*xx-XX/is],
   ["a malformed locale tag", c => (c.locale = "de_DE"), [], /locale.*de_DE/is],
   ["a duplicate locale variant", c => (c.locale = "de-1901-1901"), [], /locale.*de-1901-1901/is],
+  ["a locale with a Kelvin sign", c => (c.locale = "da-DK"), [], /locale.*da-DK/is],
   ["an unknown format style", tile({ type: "kpi", sql: "SELECT 1 AS value", format: { style: "money" } }), [], /tile "?t1"?.*format.*style/is],
   ["an unknown format style on a tile without an id", c => (c.tiles = [c.tiles[0], { type: "kpi", sql: "SELECT 1 AS value", format: { style: "money" } }]), [], /tile "?tile 2"?.*format.*style/is],
   ["an unknown format name", tile({ type: "kpi", sql: "SELECT 1 AS value", format: "money" }), [], /tile "?t1"?.*format.*money/is],

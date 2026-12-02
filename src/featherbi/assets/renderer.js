@@ -1,0 +1,1358 @@
+// featherBI renderer, inlined into every dashboard by `build` after scripts/lib/filters.mjs: engine adapter, filters, KPI, chart and text tiles.
+// The page chrome is the shell's (references/shell.md): the renderer reaches it only through the view `mount` returns.
+const config = JSON.parse(document.getElementById("dashboard").textContent);
+// The build's inputs for the shell: the shell module, title, logo, subtitle, period and source label, theme toggle.
+const boot = JSON.parse(document.getElementById("featherbi-page").textContent);
+
+const el = (tag, className, text) => {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+};
+
+// A text tile's heading level: under its section's title when the sections are stacked.
+const LEVEL = config.layout === "stack" ? 3 : 2;
+
+// Engine adapter: the only code that knows which browser DuckDB build runs.
+// Haybarn-Wasm and upstream duckdb-wasm share one API; the bundle (module, worker, wasm)
+// is assembled by hand from vendor.lock.json because Haybarn has no bundle selector.
+async function startEngine({ module, worker, wasm, extensions = {} }) {
+  const duckdb = await import(module.url); // integrity: the page's import map
+  // Haybarn reads Parquet through its parquet extension, which its worker would otherwise download without a hash at the
+  // first query. The page supplies the pinned copy instead (default: fetched with its hash; offline: inlined): the worker's
+  // own prefetchExtensions() fetches it from this shim and the engine loads it from that store, whatever the network.
+  const base64 = async entry => {
+    const bytes = await (await fetch(entry.data ?? entry.url, { integrity: entry.integrity })).arrayBuffer();
+    const url = await new Promise(resolve => Object.assign(new FileReader(), { onload: e => resolve(e.target.result) }).readAsDataURL(new Blob([bytes])));
+    return url.slice(url.indexOf(",") + 1);
+  };
+  const [text, ...pinned] = await Promise.all([fetch(worker.url, { integrity: worker.integrity }).then(r => r.text()), ...Object.values(extensions).map(base64)]);
+  // The worker fetches the wasm itself, so its hash rides on the Request the worker builds (a no-op if a bundle no longer has that line).
+  // (The directive keeps the bundle strict: it must stay the first statement of the worker script.)
+  const shim = `"use strict";
+const __fbExt = ${JSON.stringify(Object.fromEntries(Object.values(extensions).map((entry, i) => [entry.url, pinned[i]])))}, __fbFetch = fetch;
+self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Array.from(atob(__fbExt[url]), c => c.charCodeAt(0)), { status: 200, headers: { "content-type": "application/wasm" } })) : __fbFetch(url, init);
+`;
+  const source = shim + text.replaceAll("new Request(this.mainModuleURL)", `new Request(this.mainModuleURL,{integrity:${JSON.stringify(wasm.integrity)}})`);
+  const workerUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+  const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(workerUrl));
+  // The wasm by URL: the CDN in a default build, a data: URL in an offline one (the build verified those bytes, so no hash is left to check).
+  await db.instantiate(wasm.url);
+  URL.revokeObjectURL(workerUrl);
+  // No db.open(): on Haybarn it mounts OPFS, which a file:// page is not allowed to use.
+  const conn = await db.connect();
+  const names = Object.keys(extensions);
+  if (names.length && (await db.prefetchExtensions(names)).length !== names.length) throw new Error("the Parquet extension could not be loaded");
+  // Without open()'s cast options BIGINT arrives as BigInt and DECIMAL as an unscaled integer.
+  // `exact` (SQL tables) keeps an integer a double cannot hold as a BigInt, so an identifier is shown digit for digit.
+  const plain = (value, type, exact) => (typeof value === "bigint" ? (exact && !Number.isSafeInteger(Number(value)) ? value : Number(value)) : value != null && type.scale != null ? value.valueOf(type.scale) : value);
+  return {
+    // snapshots: { <table>: Uint8Array of Parquet }
+    async open(snapshots) {
+      for (const [table, bytes] of Object.entries(snapshots)) {
+        await db.registerFileBuffer(`${table}.parquet`, bytes);
+        // pi-lens-ignore: no-sql-in-code-js
+        await conn.query(`CREATE TABLE "${table}" AS FROM '${table}.parquet'`);
+      }
+    },
+    async query(sql, params = [], exact = false) {
+      const statement = await conn.prepare(sql);
+      try {
+        const result = await statement.query(...params);
+        const rows = result.toArray().map(row => Object.fromEntries(result.schema.fields.map(f => [f.name, plain(row[f.name], f.type, exact)])));
+        rows.columns = result.schema.fields.map(f => f.name); // in SQL order, also when there are no rows
+        rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns
+        // The TIMESTAMP columns, each with a function that returns its values as exact text, row by row.
+        rows.stamps = Object.fromEntries(result.schema.fields.filter(f => String(f.type).startsWith("Timestamp")).map(f => [f.name, () => stampTexts(result.getChild(f.name), f.type)]));
+        // The numeric columns, each with its DECIMAL scale (null for the other number types), for table cells.
+        rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
+        return rows;
+      } finally {
+        await statement.close();
+      }
+    },
+    // The raw Arrow result, for Explore: Perspective keeps the column types (dates, decimals).
+    async arrow(sql, params = []) {
+      const statement = await conn.prepare(sql);
+      try {
+        return await statement.query(...params);
+      } finally {
+        await statement.close();
+      }
+    },
+  };
+}
+
+// The values of a TIMESTAMP column as text in the form of the engine's VARCHAR cast, which is the form of the filter options:
+// `2025-01-05 14:30:00`, with the fraction of the second the value has, to the column's own precision (a TIMESTAMP_NS keeps
+// nine digits), and `+00` for a TIMESTAMP WITH TIME ZONE (always UTC). Read from the column's raw integers, because the
+// number a row carries is in milliseconds and cannot hold more than microseconds. A NULL row gets a text nobody reads.
+function stampTexts(vector, type) {
+  const digits = type.unit * 3; // Arrow's TimeUnit: 0 seconds, 1 milli-, 2 micro-, 3 nanoseconds
+  const scale = 10n ** BigInt(digits);
+  return vector.data.flatMap(chunk =>
+    Array.from({ length: chunk.length }, (_, i) => {
+      const raw = chunk.values[i]; // as the library's own getter indexes a chunk
+      const part = ((raw % scale) + scale) % scale; // the fraction, also before 1970
+      const date = new Date(Number((raw - part) / scale) * 1000);
+      const fraction = digits ? String(part).padStart(digits, "0").replace(/0+$/, "") : "";
+      return `${date.toISOString().slice(0, 19).replace("T", " ")}${fraction && `.${fraction}`}${type.timezone == null ? "" : "+00"}`;
+    }),
+  );
+}
+// A TIMESTAMP WITH TIME ZONE text (`2025-01-05 13:00:00.5+01`) as its instant, null for any other text. The options of such a
+// dimension carry the offset of the machine that built the page, a chart's categories are in UTC.
+const zoned = text => {
+  const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(\.\d+)?([+-])(\d\d)(?::(\d\d))?(?::(\d\d))?$/.exec(text);
+  return m && `${Date.parse(`${m[1]}T${m[2]}Z`) / 1000 - Number(`${m[4]}1`) * (m[5] * 3600 + (m[6] ?? 0) * 60 + Number(m[7] ?? 0))}${m[3] ?? ""}`;
+};
+
+// Number and date formats (spec 0005 §2): `Intl` in the config's `locale`; without one en-US, as before `locale` existed.
+const number = options => new Intl.NumberFormat(config.locale ?? "en-US", options);
+const fixed = digits => ({ minimumFractionDigits: digits, maximumFractionDigits: digits });
+const PLAIN = number({ maximumFractionDigits: 2 });
+const AXIS = number({ maximumFractionDigits: 20 }); // a tick as the chart library computed it
+const PERCENT = number({ style: "percent", maximumFractionDigits: 2 });
+const CHANGE = number({ style: "percent", maximumFractionDigits: 1, signDisplay: "exceptZero" });
+const DAY = new Intl.DateTimeFormat(config.locale ?? "en-US", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
+// A tile's `format`: `number`, `currency`, `percent`, or { style, decimals, currency, unit }; `unit` follows a non-breaking space.
+function formatter(format) {
+  const { style = "number", decimals, currency = "USD", unit } = typeof format === "string" ? { style: format } : (format ?? {});
+  const digits = decimals != null ? fixed(decimals) : style === "number" ? { maximumFractionDigits: 2 } : {};
+  const base = number({ ...(style === "currency" ? { style, currency } : style === "percent" ? { style } : {}), ...digits });
+  return unit == null ? base : { format: value => `${base.format(value)}\u00a0${unit}` };
+}
+// A table cell: a DATE in the locale's numeric short form (ISO without `locale`), a number in the locale with exactly the
+// scale of a DECIMAL(p,s) column and at most 2 fraction digits otherwise. `rows` is a result of the column's query.
+const SCALED = {};
+function cellText(rows, field, value, isDate = rows.dates.includes(field)) {
+  if (value == null) return "";
+  if (isDate) return config.locale ? DAY.format(new Date(value)) : new Date(value).toISOString().slice(0, 10);
+  if (!Object.hasOwn(rows.numbers, field)) return value; // own keys only: a text column may be named `constructor`
+  const scale = rows.numbers[field];
+  return (scale == null ? PLAIN : (SCALED[scale] ??= number(fixed(scale)))).format(value);
+}
+
+// A clicked value in the form of its embedded filter option. An integer beyond a double is embedded as its exact digits
+// (validate.mjs), while a tile's rows carry it as a number, or as a BigInt in a SQL table.
+// shortcut: two such ids that round to the same number pick the option with the number's exact digits, else the first;
+// upgrade when chart and pivot rows keep BigInt.
+const asOption = (dim, value) => {
+  // A TIMESTAMP WITH TIME ZONE category is the option of the same instant, whatever offset that one is written with.
+  if (typeof value === "string") return (zoned(value) != null && !(filters.options[dim] ?? []).includes(value) && filters.options[dim]?.find(o => typeof o === "string" && zoned(o) === zoned(value))) || value;
+  if (typeof value !== "bigint" && !(typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value))) return value;
+  const options = (filters.options[dim] ?? []).filter(o => typeof o === "string");
+  const exact = String(BigInt(value)); // the integer the number holds, not its rounded print
+  return options.find(o => o === exact) ?? (typeof value === "number" ? options.find(o => Number(o) === value) : undefined) ?? value;
+};
+
+// One tile query: the tile's SQL with the active filters expanded and bound.
+function run(engine, tile, sql) {
+  const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+  // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
+  return engine.query(x.sql, x.params, tile.brush !== undefined);
+}
+
+const NO_DATA = "No data for the current filters.";
+
+// Fills a KPI tile; the shell paints its card from the patch.
+function mountKpi(tile, handle) {
+  const format = formatter(tile.format);
+  return async (engine, current) => {
+    let text = "–";
+    let change = "";
+    let points = "";
+    try {
+      // no engine: its own alert is already shown
+      const [[row], [base], spark] = await Promise.all([tile.sql, tile.compare, tile.spark].map(sql => (engine && sql ? run(engine, tile, sql) : [])));
+      if (row?.value != null) text = format.format(row.value);
+      // Δ %: the change of `value` against `compare`; no figure when either is missing or the base is 0.
+      if (row?.value != null && base?.value) change = CHANGE.format((row.value - base.value) / Math.abs(base.value));
+      if (!current()) return; // an older state's result is never painted
+      const ys = spark.map(r => r.y ?? 0);
+      const low = Math.min(...ys);
+      const span = Math.max(...ys) - low || 1;
+      points = ys.map((y, i) => `${ys.length > 1 ? (i / (ys.length - 1)) * 100 : 50},${22 - ((y - low) / span) * 20}`).join(" ");
+    } finally {
+      if (current()) handle.update({ kpi: { value: text, delta: change, points }, busy: false });
+    }
+  };
+}
+
+// Chart colours come from the active DaisyUI theme. ECharts cannot blend oklch(), so a canvas resolves every colour to RGB.
+const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+const resolve = (color, fallback = "#888") => {
+  pixel.fillStyle = fallback; // kept when the browser cannot parse `color`
+  pixel.fillStyle = color;
+  pixel.fillRect(0, 0, 1, 1);
+  return `rgb(${pixel.getImageData(0, 0, 1, 1).data.slice(0, 3).join(",")})`;
+};
+function chartTheme() {
+  const css = getComputedStyle(document.documentElement);
+  const token = name => css.getPropertyValue(`--color-${name}`);
+  const blend = (a, percent, b) => resolve(`color-mix(in oklab, ${token(a)} ${percent}%, ${token(b)})`, token(a));
+  // Series colours: the theme's hues at one lightness per scheme, so every series stands out from the surface (>= 4.5:1).
+  const tone = name => resolve(`oklch(from ${token(name)} ${css.colorScheme === "dark" ? 0.75 : 0.52} max(c, 0.13) h)`, token(name));
+  const [surface, text, muted, line] = [resolve(token("base-100")), resolve(token("base-content")), blend("base-content", 75, "base-100"), blend("base-content", 18, "base-100")];
+  const axis = { axisLine: { lineStyle: { color: line } }, axisTick: { lineStyle: { color: line } }, axisLabel: { color: muted }, splitLine: { lineStyle: { color: line } }, nameTextStyle: { color: muted } };
+  const gap = { borderColor: surface, borderWidth: 2 };
+  const onFill = { color: surface }; // labels that sit on a series colour
+  return {
+    // A theme's `palette` replaces the derived series colours in both schemes.
+    color: config.palette ?? ["primary", "accent", "success", "warning", "secondary", "error", "info"].map(tone),
+    backgroundColor: "transparent",
+    textStyle: { color: text, fontFamily: getComputedStyle(document.body).fontFamily },
+    grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
+    categoryAxis: axis,
+    valueAxis: axis,
+    legend: { textStyle: { color: text }, top: 0 },
+    dataZoom: { backgroundColor: surface, fillerColor: blend("primary", 15, "base-100"), borderColor: line, textStyle: { color: muted }, handleStyle: { color: tone("primary") }, moveHandleStyle: { color: tone("primary") } },
+    tooltip: { backgroundColor: surface, borderColor: line, textStyle: { color: text } },
+    visualMap: { inRange: { color: [blend("primary", 15, "base-100"), tone("primary")] }, textStyle: { color: muted } },
+    calendar: { itemStyle: { color: "transparent", borderColor: line }, splitLine: { lineStyle: { color: muted } }, dayLabel: { color: muted }, monthLabel: { color: muted }, yearLabel: { color: muted } },
+    candlestick: { itemStyle: { color: tone("success"), borderColor: tone("success"), color0: tone("error"), borderColor0: tone("error") } },
+    custom: { itemStyle: gap },
+    boxplot: { itemStyle: { color: blend("primary", 20, "base-100"), borderColor: tone("primary") } },
+    gauge: { axisLine: { lineStyle: { color: [[1, line]] } }, axisLabel: { color: muted }, detail: { color: text }, title: { color: muted } },
+    heatmap: { itemStyle: gap },
+    sankey: { label: { color: text }, lineStyle: { color: "gradient", opacity: 0.35 } },
+    pie: { itemStyle: gap, label: { color: text } },
+    funnel: { itemStyle: gap, label: onFill },
+    treemap: { itemStyle: { borderColor: surface, gapWidth: 2 }, label: onFill },
+    sunburst: { itemStyle: gap, label: onFill },
+  };
+}
+
+// Data bindings of a preset: "@name" or "@name:column" strings in its option are replaced by values from the tile's rows.
+const BIND = {
+  rows: rows => rows,
+  uniq: (rows, col) => [...new Set(rows.map(r => r[col]))],
+  min: (rows, col) => rows.reduce((m, r) => (m == null || r[col] < m ? r[col] : m), null),
+  max: (rows, col) => rows.reduce((m, r) => (m == null || r[col] > m ? r[col] : m), null),
+  // sankey nodes: every distinct value of the listed columns
+  names: (rows, cols) => [...new Set(cols.split(",").flatMap(col => rows.map(r => r[col])))].map(name => ({ name })),
+  // waterfall: each change `y` becomes a floating bar from the running total before it to the one after it
+  steps: rows => {
+    let end = 0;
+    return rows.map(r => {
+      const start = end;
+      end += r.y;
+      return { ...r, start, end, low: Math.min(start, end), high: Math.max(start, end) };
+    });
+  },
+  // pareto: rows sorted by `y`, largest first, each with `share`, the running total in % of the grand total
+  pareto: rows => {
+    const total = rows.reduce((sum, r) => sum + r.y, 0);
+    let sum = 0;
+    return [...rows].sort((a, b) => b.y - a.y).map(r => ({ ...r, share: (100 * (sum += r.y)) / total }));
+  },
+  // candlestick: its rows as they are. chartOption already writes the DATE values as text; the name stays so the embedded preset is unchanged.
+  days: rows => rows,
+  // histogram: one rectangle per row, from `lo` to `hi` on the value axis and `count` high; the series of one bin share its width side by side.
+  // Whole pixels and no outline, so neighbours meet without a seam.
+  bins: rows => (params, api) => {
+    const names = BIND.uniq(rows, "series");
+    const inBin = rows.filter(r => r.lo === api.value("lo")).map(r => names.indexOf(r.series));
+    const [left, y] = api.coord([api.value("lo"), api.value("count")]);
+    const [right, bottom] = api.coord([api.value("hi"), 0]);
+    const edge = i => Math.round(left + ((right - left) * i) / inBin.length);
+    const slot = inBin.filter(i => i < params.seriesIndex).length;
+    return { type: "rect", shape: { x: edge(slot), y, width: edge(slot + 1) - edge(slot), height: bottom - y }, style: { fill: api.visual("color") } };
+  },
+  // timeline: one bar per row, from `start` to `end` on the time axis, in the band of its `name`
+  spans: () => (_, api) => {
+    const [x, y] = api.coord([api.value("start"), api.value("name")]);
+    const height = Math.min(api.size([0, 1])[1] * 0.6, 32);
+    return { type: "rect", shape: { x, y: y - height / 2, width: api.coord([api.value("end"), api.value("name")])[0] - x, height }, style: api.style() };
+  },
+  // Tooltips of the two as text nodes, so data is never read as HTML: "150 – 200: 3" (or "Online · 150 – 200: 3") and "M1 · run: 2025-01-06 08:00 – 2025-01-06 12:00" (UTC, like the axis).
+  // The bin edges are values, so they take the tile's `format`; the count stays a plain number.
+  bin: (_rows, _column, format) => p => el("span", "", `${p.data.series == null ? "" : `${p.data.series} · `}${format.format(p.data.lo)} – ${format.format(p.data.hi)}: ${PLAIN.format(p.data.count)}`),
+  span: () => p => {
+    const time = v => new Date(v).toISOString().slice(0, 16).replace("T", " ");
+    return el("span", "", `${[p.data.name, p.data.state].filter(v => v != null).join(" · ")}: ${time(p.data.start)} – ${time(p.data.end)}`);
+  },
+};
+const bind = (node, rows, format) => {
+  if (typeof node === "string" && node[0] === "@") return BIND[node.slice(1).split(":")[0]](rows, node.split(":")[1], format);
+  if (Array.isArray(node)) return node.map(n => bind(n, rows, format));
+  if (node && typeof node === "object") return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, bind(v, rows, format)]));
+  return node;
+};
+// A tile `option` restyles the preset: objects merge key by key, arrays item by item. Keys that bind data are ignored, so data comes from the preset only.
+// DATA_KEYS comes from filters.mjs, inlined just above.
+const restyle = (base, over, skip = DATA_KEYS) => {
+  if (!over || typeof over !== "object" || !base || typeof base !== "object") return over === undefined ? base : over;
+  const out = Array.isArray(base) ? [...base] : { ...base };
+  for (const [k, v] of Object.entries(over)) if (!skip.includes(k)) out[k] = restyle(base[k], v, skip);
+  return out;
+};
+
+// The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
+function chartOption(tile, preset, rows) {
+  // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
+  // would read as an index, so it becomes text: `2025-01-05`, or the exact instant as `stampTexts` writes it.
+  const text = Object.fromEntries(
+    preset.click.flatMap(c => {
+      if (rows.dates.includes(c)) return [[c, r => (Number.isNaN(new Date(r[c]).getTime()) ? (r[c] > 0 ? "infinity" : "-infinity") : new Date(r[c]).toISOString().slice(0, 10))]];
+      if (!Object.hasOwn(rows.stamps, c)) return []; // own keys only: a column may be named `constructor`
+      const texts = rows.stamps[c]();
+      return [[c, (_, i) => texts[i]]];
+    }),
+  );
+  if (Object.keys(text).length) rows = rows.map((r, i) => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r, i)])) }));
+  // Name large integer categories by their exact digits. A DOUBLE's shortest spelling may not be the integer it stores.
+  const [onX, onY] = [].concat(tile.brush ?? []);
+  if (onX) {
+    const named = preset.option.xAxis?.type === "category";
+    const exactRange = named && brushKind(onX) === "range" && rows.numbers?.x === null;
+    rows = rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => {
+      if (k === "x" && named && (typeof v === "bigint" || (exactRange && Number.isInteger(v) && !Number.isSafeInteger(v)))) return [k, String(BigInt(v))];
+      return [k, typeof v === "bigint" ? Number(v) : v];
+    })));
+  }
+  // A chart that excludes its click dimension keeps every element: dim those outside the selected set (spec 0007 §4).
+  const highlighted = [].concat(tile.click ?? []).flatMap((dim, i) =>
+    tile.exclude?.includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
+  );
+  const isSelected = data => highlighted.every(({ dim, column, values }) => values.includes(asOption(dim, data?.[column])));
+  const format = formatter(tile.format);
+  // A preset's `with.<column>` part joins its option only when the rows have that optional column (candlestick volume).
+  const template = Object.entries(preset.with ?? {}).reduce((o, [column, part]) => (rows[0][column] === undefined ? o : restyle(o, part, [])), preset.option);
+  const bound = bind(template, rows, format);
+  // A scatter over days has a time axis in UTC, as its values are; with a `locale` its labels are that locale's dates.
+  // Before the value axes get their number labels below.
+  if (onX === "date" && bound.xAxis.type === "value") {
+    bound.useUTC = true;
+    bound.xAxis = { ...bound.xAxis, type: "time", ...(config.locale ? { axisLabel: { ...bound.xAxis.axisLabel, hideOverlap: true, formatter: v => DAY.format(new Date(v)) } } : {}) };
+  }
+  // With a `locale`, the preset's value-axis labels take its form (the chart library writes en-US separators, the Pareto
+  // preset a fixed "{value} %" over 0–100). Before the tile's `option`, so an author's own label format replaces it.
+  if (config.locale) {
+    for (const axis of [bound.xAxis, bound.yAxis].flat()) {
+      if (axis?.type !== "value") continue;
+      if (!axis.axisLabel?.formatter) axis.axisLabel = { ...axis.axisLabel, formatter: v => AXIS.format(v) };
+      else if (axis.axisLabel.formatter === "{value} %") axis.axisLabel.formatter = v => PERCENT.format(v / 100);
+    }
+  }
+  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches, ...bound }, tile.option);
+  // Local view only: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
+  if (zoomable(tile)) {
+    option.grid = { ...option.grid, bottom: 36 };
+    option.dataZoom = [
+      { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false },
+      { type: "slider", xAxisIndex: 0, height: 20, bottom: 0 },
+      { type: "inside", yAxisIndex: 0, disabled: true, filterMode: "none" },
+    ];
+  }
+  if (option.tooltip) option.tooltip = { confine: true, valueFormatter: v => (typeof v === "number" ? format.format(v) : v), ...option.tooltip };
+  // A `series` column (timeline: `state`) splits the preset's one series into one per value, each over its own rows.
+  const by = preset.split ?? "series";
+  if (rows[0][by] !== undefined && [...preset.columns, ...preset.optional].includes(by)) {
+    const names = BIND.uniq(rows, by);
+    option.dataset = names.map(name => ({ ...option.dataset, source: rows.filter(r => r[by] === name) }));
+    option.series = names.map((name, datasetIndex) => ({ ...option.series[0], name: String(name), datasetIndex }));
+  }
+  for (const series of option.series) {
+    series.cursor = tile.click && preset.click.length ? "pointer" : "default";
+    if (highlighted.length) {
+      const color = series.itemStyle?.color;
+      series.itemStyle = {
+        ...series.itemStyle,
+        color: params => {
+          const original = typeof color === "function" ? color(params) : color ?? params.color;
+          return isSelected(params.data) ? original : resolve(original).replace("rgb(", "rgba(").replace(")", ", 0.25)");
+        },
+      };
+      if (series.type === "line") {
+        const source = option.dataset?.[series.datasetIndex ?? 0]?.source ?? rows;
+        series.data = source.map(row => ({ ...row, value: [row.x, row.y], ...(isSelected(row) ? {} : { itemStyle: { opacity: 0.25 } }) }));
+      } else if (series.type === "sankey") {
+        const opacity = series.lineStyle?.opacity ?? 0.35;
+        series.links = series.links.map(link => (isSelected(link) ? link : { ...link, lineStyle: { ...link.lineStyle, opacity: opacity * 0.25 } }));
+      }
+    }
+  }
+  // Brush (spec 0008 §2): the tile leaves out its own targets, so the selection is marked on the full data instead.
+  if (onX) {
+    const areas = [];
+    if (option.xAxis.type === "category") {
+      // One area per run of neighbouring selected categories, onY index: a number there is a position, not a name.
+      const inside = isBrushed(onX) ? option.xAxis.data.map(x => inBrush(onX, x)) : [];
+      inside.forEach((on, i) => on && (inside[i - 1] ? (areas.at(-1)[1].xAxis = i) : areas.push([{ xAxis: i }, { xAxis: i }])));
+    } else {
+      // A scatter over days: its tooltip is a text node, like every tooltip made here.
+      if (onX === "date") {
+        const stamp = v => new Date(v).toISOString().slice(0, 16).replace("T", " ").replace(/ 00:00$/, "");
+        option.tooltip = { ...option.tooltip, formatter: p => el("span", "", `${stamp(p.data.x)}: ${format.format(p.data.y)}`) };
+      }
+      const [from, to] = [{}, {}];
+      if (isBrushed(onX)) [from.xAxis, to.xAxis] = brushSpan(onX);
+      if (onY && isBrushed(onY)) [from.yAxis, to.yAxis] = brushSpan(onY);
+      if (isBrushed(onX) || (onY && isBrushed(onY))) areas.push([from, to]);
+    }
+    const primary = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
+    // On a series of its own, without data or a name: the legend cannot hide it with one of the tile's series.
+    // Silent: a click inside the marked span still reaches the plot.
+    if (areas.length) option.series.push({ type: option.series[0].type, data: [], silent: true, tooltip: { show: false }, markArea: { silent: true, animation: false, itemStyle: { color: primary.replace("rgb(", "rgba(").replace(")", ", 0.18)"), borderColor: primary, borderWidth: 1 }, data: areas } });
+  }
+  return option;
+}
+
+// A brush target (spec 0008 §2) is `date`, a range filter or a dimension.
+const brushKind = target => (target === "date" ? "date" : Object.hasOwn(filters.ranges ?? {}, target) ? "range" : "dim");
+// Whether the target holds a selection a brush could have made: a date range other than the default, an endpoint, a set.
+const isBrushed = target => {
+  if (brushKind(target) === "date") return Boolean(state.from && state.to) && (state.from !== filters.range.from || state.to !== filters.range.to);
+  if (brushKind(target) === "dim") return selected(state.dims, target).length > 0;
+  const { min, max } = rangeOf(state.ranges, target);
+  return min != null || max != null;
+};
+// Whether a category of a brushing chart lies in its target's selection; a range compares by exact value (spec 0008 r3).
+const inBrush = (target, x) => {
+  if (brushKind(target) === "date") return String(x).slice(0, 10) >= state.from && String(x).slice(0, 10) <= state.to;
+  if (brushKind(target) === "dim") return selected(state.dims, target).includes(optionOf(target, asOption(target, x)));
+  const { min, max } = rangeOf(state.ranges, target);
+  const at = x == null ? NaN : numeral(String(x));
+  return (typeof at === "string" || Number.isFinite(at)) && (min == null || exact(at) >= exact(min)) && (max == null || exact(at) <= exact(max));
+};
+// A target's selection on a value or time axis; an open end reaches the edge of the plot.
+// shortcut: a range endpoint beyond 2^53 is placed as a double, as a value axis holds it; upgrade when a scatter needs such an axis.
+const DAY_MS = 86400000;
+const brushSpan = target => {
+  if (brushKind(target) === "date") return [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1];
+  const { min, max } = rangeOf(state.ranges, target);
+  return [min == null ? -Infinity : Number(min), max == null ? Infinity : Number(max)];
+};
+const clearBrush = target => {
+  if (brushKind(target) === "date") Object.assign(state, filters.range);
+  else if (brushKind(target) === "dim") setDim(target, []);
+  else delete state.ranges[target];
+};
+// A dragged value at the precision of the drag: the nearest multiple of 1, 2 or 5 times a power of ten that is at least two
+// pixels wide, so a drag from 10 to 20 gives 10 and 20, not 10.04 and 19.97.
+const snapped = (value, perPixel) => {
+  if (!(perPixel > 0)) return value;
+  const power = Math.floor(Math.log10(2 * perPixel));
+  const lead = (2 * perPixel) / 10 ** power;
+  const unit = (lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10) * 10 ** power;
+  return Number((Math.round(value / unit) * unit).toFixed(Math.min(100, Math.max(0, -power))));
+};
+// What a drag over a brushing chart selects, per target: [target, value] pairs, or null when any target gets nothing.
+// `box` is the dragged rectangle in the chart's pixels, [[x0, x1], [y0, y1]].
+function brushSelection(chart, targets, box) {
+  const out = [];
+  for (const [i, target] of targets.entries()) {
+    const kind = brushKind(target);
+    const axis = i ? { yAxisIndex: 0 } : { xAxisIndex: 0 };
+    const [low, high] = box[i];
+    const categories = i === 0 && chart.getOption().xAxis[0].type === "category" ? chart.getOption().xAxis[0].data : null;
+    // The x values inside the span: on a category axis those whose position is; a value or time axis gives its two ends.
+    const inside = categories?.filter((_, c) => chart.convertToPixel(axis, c) >= low && chart.convertToPixel(axis, c) <= high);
+    const ends = categories ? null : [low, high].map(pixel => chart.convertFromPixel(axis, pixel)).sort((a, b) => a - b);
+    if (kind === "dim") {
+      const values = inside.map(x => optionOf(target, asOption(target, x))).filter(v => v !== undefined);
+      if (!values.length) return null;
+      out.push([target, values]);
+    } else if (kind === "date") {
+      // Whole days: every day the span touches.
+      const days = (inside ?? ends.map(ms => (Number.isFinite(ms) ? new Date(ms).toISOString() : ""))).map(x => String(x).slice(0, 10)).filter(isoDate).sort();
+      if (!days.length || (ends && days.length < 2)) return null;
+      out.push([target, { from: days[0], to: days.at(-1) }]);
+    } else {
+      // Each as an endpoint: a number, or the exact digits of an integer beyond a double (a category of a BIGINT column).
+      const numbers = (inside ?? ends.map(v => snapped(v, (ends[1] - ends[0]) / (high - low)))).filter(x => x != null).map(x => numeral(String(x))).filter(v => typeof v === "string" || Number.isFinite(v));
+      if (!numbers.length || (ends && numbers.length < 2)) return null;
+      out.push([target, { min: numbers.reduce((a, b) => (exact(b) < exact(a) ? b : a)), max: numbers.reduce((a, b) => (exact(b) > exact(a) ? b : a)) }]);
+    }
+  }
+  return out;
+}
+function applyBrush(selection) {
+  for (const [target, value] of selection) {
+    if (brushKind(target) === "date") Object.assign(state, value);
+    else if (brushKind(target) === "dim") setDim(target, value);
+    else put(state.ranges, target, { min: numeral(String(value.min)), max: numeral(String(value.max)) }); // exact digits beyond 2^53 (revision 3)
+  }
+  drawFilters();
+  refresh();
+}
+
+// The chart toolbar's icons (spec 0008 §4): drawn, 24 units, one stroke.
+function toolIcon(...paths) {
+  const NS = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(NS, "svg");
+  for (const [name, value] of Object.entries({ class: "size-4", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round", "aria-hidden": "true" })) icon.setAttribute(name, value);
+  for (const d of paths) icon.appendChild(document.createElementNS(NS, "path")).setAttribute("d", d);
+  return icon;
+}
+function toolButton(name, icon) {
+  const button = el("button", "btn btn-xs btn-ghost btn-square");
+  button.type = "button";
+  button.title = name;
+  button.setAttribute("aria-label", name);
+  button.append(icon);
+  return button;
+}
+// The chart toolbar (spec 0008 §2–§4): drag tools and local zoom above the renderer-owned plot.
+// Nothing is applied before a brush button is released; the marked span is drawn from the filter state (chartOption).
+const brushTools = []; // each toolbar's fit to the filter state, run on every change of it
+const zoomResets = []; // local windows are not filter state; page Reset clears them explicitly
+const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
+function mountTools(tile, host, getChart) {
+  const targets = tile.brush === undefined ? [] : [].concat(tile.brush);
+  const zoom = zoomable(tile);
+  const frame = host.appendChild(el("div", "flex size-full flex-col"));
+  const bar = frame.appendChild(el("div", "relative z-10 flex justify-end gap-1")); // above the shell's no-data text
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Chart actions");
+  const plot = frame.appendChild(el("div", "relative min-h-0 flex-1"));
+  // A selection frame with corner ticks, a zoom frame with a plus, and the selection frame struck through.
+  const select = targets.length ? bar.appendChild(toolButton("Select range", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"))) : null;
+  const box = zoom ? bar.appendChild(toolButton("Zoom box", toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
+  const reset = zoom ? bar.appendChild(toolButton("Reset zoom", toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"))) : null;
+  const clear = targets.length ? bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
+  let active = targets.length ? "select" : "box"; // Select range wins by default; without brush, Zoom box.
+  const sync = () => {
+    for (const [button, tool] of [[select, "select"], [box, "box"]]) {
+      if (!button) continue;
+      button.setAttribute("aria-pressed", String(active === tool));
+      button.classList.toggle("btn-active", active === tool);
+    }
+    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" ? "none" : "pan-y";
+    // A drag pans x only while neither rectangle tool owns it.
+    if (zoom) getChart()?.setOption({ dataZoom: [{ moveOnMouseMove: active === "none" }, {}, {}] });
+    if (!targets.length) return;
+    const none = !targets.some(isBrushed);
+    if (none && document.activeElement === clear) select.focus(); // the keyboard does not stay on a button that switches off
+    clear.disabled = none;
+  };
+  const choose = tool => {
+    active = active === tool ? "none" : tool;
+    sync();
+  };
+  if (select) select.onclick = () => choose("select");
+  if (box) box.onclick = () => choose("box");
+  const pendingClicks = new Map();
+  let firstClick, lastClick;
+  // Observe both constituent clicks even when one has no ZRender filter action.
+  if (zoom) plot.addEventListener("click", event => {
+    firstClick = lastClick;
+    lastClick = event;
+  }, { capture: true });
+  const deferClick = (event, callback) => {
+    if (!zoom) return callback();
+    // shortcut: the browser doesn't expose its double-click interval; keep the existing 500 ms wait unless this gesture changes.
+    pendingClicks.set(event, setTimeout(() => {
+      pendingClicks.delete(event);
+      callback();
+    }, 500));
+  };
+  const resetZoom = () => {
+    const chart = getChart();
+    if (!chart) return;
+    for (const [dataZoomIndex] of (chart.getOption()?.dataZoom ?? []).entries()) chart.dispatchAction({ type: "dataZoom", dataZoomIndex, start: 0, end: 100 });
+  };
+  if (reset) reset.onclick = resetZoom;
+  if (zoom) zoomResets.push(() => {
+    for (const timer of pendingClicks.values()) clearTimeout(timer);
+    pendingClicks.clear();
+    resetZoom();
+  });
+  const clearSelection = () => {
+    targets.forEach(clearBrush);
+    drawFilters();
+    refresh();
+  };
+  if (clear) clear.onclick = clearSelection;
+  brushTools.push(sync);
+  sync();
+  // The plot area in the chart's pixels, null while the chart shows no data.
+  // shortcut: read from the chart library's grid model, which its public API does not expose; upgrade when it does.
+  const area = () => getChart()?.getModel().getComponent("grid")?.coordinateSystem?.getRect() ?? null;
+  const within = (rect, x, y) => x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+  const local = event => {
+    const box = plot.getBoundingClientRect();
+    return [event.clientX - box.left, event.clientY - box.top];
+  };
+  // ECharts 6.1 cancels even its disabled wheel behavior. Stop only its propagation for a plain wheel, never the native
+  // page-scroll default; modified wheels are cancelled below to avoid the browser's own zoom and change only dataZoom.
+  if (zoom) plot.addEventListener("wheel", event => {
+    if (!event.ctrlKey && !event.metaKey) event.stopImmediatePropagation();
+  }, { capture: true });
+  if (zoom) plot.addEventListener("wheel", event => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    const chart = getChart();
+    const current = chart?.getOption()?.dataZoom?.[0];
+    const rect = area();
+    if (!current || !rect || !event.deltaY) return;
+    event.preventDefault();
+    const { start, end } = current;
+    const span = end - start;
+    const next = Math.max(1, Math.min(100, span * (event.deltaY > 0 ? 1.1 : 1 / 1.1)));
+    const [x] = local(event);
+    const at = Math.max(0, Math.min(1, (x - rect.x) / rect.width));
+    const anchor = start + span * at;
+    const from = Math.max(0, Math.min(100 - next, anchor - (anchor - start) * next / span));
+    chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, start: from, end: from + next });
+  }, { capture: true, passive: false });
+  const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
+  band.hidden = true;
+  const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
+  // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
+  // that clears the selection either.
+  let dragged = false;
+  let multiTouch = false;
+  let stop = null; // ends the listening of the gesture in progress
+  plot.addEventListener("pointerdown", event => {
+    if (event.isPrimary) dragged = false;
+    // The second finger turns the rectangle gesture into ECharts' pinch; its later primary release applies no selection.
+    if (zoom && !event.isPrimary && stop) {
+      multiTouch = true;
+      dragged = true;
+      band.hidden = true;
+      return;
+    }
+    const rect = area();
+    const start = local(event);
+    const tool = active;
+    if (!["select", "box"].includes(tool) || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...start)) return;
+    multiTouch = false;
+    stop?.(); // a press whose release never arrived
+    const dimensions = tool === "box" ? 2 : targets.length;
+    const clamp = ([x, y]) => [Math.min(Math.max(x, rect.x), rect.x + rect.width), Math.min(Math.max(y, rect.y), rect.y + rect.height)];
+    // The dragged rectangle; a single brush target spans the plot's height, while box zoom always uses both axes.
+    const boxTo = end => [[start[0], end[0]], dimensions > 1 ? [start[1], end[1]] : [rect.y, rect.y + rect.height]].map(pair => pair.sort((a, b) => a - b));
+    const noSelect = e => e.preventDefault();
+    const move = e => {
+      if (e.pointerId !== event.pointerId) return;
+      const point = local(e);
+      dragged ||= Math.hypot(point[0] - start[0], point[1] - start[1]) > MIN_DRAG;
+      const [[x0, x1], [y0, y1]] = boxTo(clamp(point));
+      Object.assign(band.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+      band.hidden = false;
+    };
+    const end = e => {
+      if (e.pointerId !== event.pointerId) return; // another finger neither applies nor ends this drag
+      stop();
+      const box = boxTo(clamp(local(e)));
+      // A brush or box zoom that ends with zero width is ignored.
+      if (e.type !== "pointerup" || multiTouch || box.slice(0, dimensions).some(([low, high]) => high - low <= MIN_DRAG) || !area()) return;
+      const chart = getChart();
+      if (tool === "box") {
+        const endpoints = (axis, pixels) => {
+          const name = `${axis}Axis`;
+          const model = chart.getOption()[name][0];
+          const values = pixels.map(pixel => chart.convertFromPixel({ [`${name}Index`]: 0 }, pixel));
+          if (model.type !== "category") return values.sort((a, b) => a - b);
+          return values.map(Math.round).sort((a, b) => a - b).map(i => Math.max(0, Math.min(model.data.length - 1, i)));
+        };
+        const [x0, x1] = endpoints("x", box[0]);
+        const [y0, y1] = endpoints("y", box[1]);
+        chart.dispatchAction({ type: "dataZoom", batch: [{ dataZoomIndex: 0, startValue: x0, endValue: x1 }, { dataZoomIndex: 2, startValue: y0, endValue: y1 }] });
+        return;
+      }
+      const selection = brushSelection(chart, targets, box);
+      if (selection) applyBrush(selection);
+    };
+    stop = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", end);
+      removeEventListener("pointercancel", end);
+      document.removeEventListener("selectstart", noSelect);
+      band.hidden = true;
+      stop = null;
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", end);
+    addEventListener("pointercancel", end);
+    document.addEventListener("selectstart", noSelect);
+  });
+  return {
+    plot,
+    deferClick,
+    onDoubleClick() {
+      for (const event of [firstClick, lastClick]) {
+        clearTimeout(pendingClicks.get(event));
+        pendingClicks.delete(event);
+      }
+      resetZoom();
+    },
+    // ZRender can synthesize a click from touchend without a DOM click.
+    onClick(event) {
+      if (!targets.length || dragged || stop || event.target || !targets.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
+      deferClick(event.event, clearSelection);
+    },
+  };
+}
+
+let echarts; // the chart library, loaded once when the dashboard has a chart tile
+const charts = [];
+
+// Mounts a chart tile in its loading state and returns the function that draws it from its rows.
+function mountChart(tile, handle) {
+  const preset = config.presets[tile.preset];
+  const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
+  let chart;
+  // Brush and zoom controls belong to the tile's chart host, not to the page shell.
+  const tools = tile.brush === undefined && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
+  const start = () => {
+    const node = tools?.plot ?? handle.host;
+    chart = echarts.init(node, chartTheme());
+    charts.push(chart);
+    new ResizeObserver(() => chart.resize()).observe(node);
+    // A click selects the clicked element's key columns in the tile's click dimensions; with Ctrl or Cmd it toggles them.
+    chart.on("click", p => {
+      const dims = [].concat(tile.click ?? []).slice(0, preset.click.length);
+      const values = dims.map((dim, i) => asOption(dim, p.data?.[preset.click[i]]));
+      if (!dims.length || values.some(v => v == null)) return;
+      const mouse = p.event?.event;
+      const toggle = Boolean(mouse?.ctrlKey || mouse?.metaKey);
+      const apply = () => pick(dims, values, toggle);
+      if (zoomable(tile)) tools.deferClick(mouse, apply);
+      else apply();
+    });
+    if (tools) chart.getZr().on("click", tools.onClick);
+    if (zoomable(tile)) {
+      chart.getZr().on("dblclick", tools.onDoubleClick);
+      chart.on("datazoom", event => {
+        // Gestures and resets replace carried ranges on the axes they touch. ECharts' slider and pinch only touch x.
+        for (const { dataZoomIndex } of event.batch ?? [event]) {
+          if (dataZoomIndex === 2) carriedZoom.delete(2);
+          else {
+            carriedZoom.delete(0);
+            carriedZoom.delete(1);
+          }
+        }
+      });
+    }
+  };
+  return async (engine, current) => {
+    try {
+      if (!engine || !echarts) return; // their own alerts are already shown
+      const rows = await run(engine, tile, tile.sql);
+      if (!current()) return; // an older state's result is never painted
+      if (!chart) start();
+      handle.update({ empty: rows.length ? null : NO_DATA });
+      if (rows.length) {
+        // notMerge replaces the data, but an overlapping local view survives with its domain endpoint identities.
+        const previous = zoomable(tile) ? chart.getOption() : null;
+        const option = chartOption(tile, preset, rows);
+        if (previous?.dataZoom) option.dataZoom = option.dataZoom.map((zoom, i) => {
+          const { start, end } = previous.dataZoom[i];
+          let { startValue, endValue } = previous.dataZoom[i];
+          const carried = carriedZoom.delete(i);
+          if (!carried && start === 0 && end === 100) return zoom; // an untouched axis still autosizes to the refreshed data
+          if (i < 2 && previous.xAxis[0].type === "category") {
+            const oldData = previous.xAxis[0].data;
+            const index = value => typeof value === "number" ? value : oldData.indexOf(value);
+            const visible = new Set(oldData.slice(index(startValue), index(endValue) + 1));
+            const newData = option.xAxis.data;
+            // Keep the span of surviving identities, passing ordinals (even for numeric labels) to ECharts.
+            const first = newData.findIndex(value => visible.has(value));
+            if (first === -1) return zoom;
+            startValue = first;
+            endValue = newData.findLastIndex(value => visible.has(value));
+          }
+          carriedZoom.add(i);
+          return { ...zoom, startValue, endValue };
+        });
+        chart.setOption(option, true);
+      } else {
+        carriedZoom.clear();
+        chart.clear();
+      }
+    } finally {
+      if (current()) handle.update({ busy: false });
+    }
+  };
+}
+
+// Pivot totals arrive from SQL as r_total/c_total markers; the renderer only lays them out.
+function mountPivot(tile, handle) {
+  const body = handle.host;
+  return async (engine, current) => {
+    try {
+      if (!engine) return;
+      const rows = await run(engine, tile, tile.sql);
+      if (!current()) return;
+      body.replaceChildren();
+      handle.update({ empty: rows.length ? null : NO_DATA });
+      if (!rows.length) return;
+      const format = formatter(tile.format);
+      const columns = [];
+      const seenColumns = new Set();
+      const byRow = new Map();
+      for (const row of rows) {
+        if (!byRow.has(row.r)) byRow.set(row.r, { total: false, cells: new Map() });
+        const entry = byRow.get(row.r);
+        entry.total ||= Boolean(row.r_total);
+        entry.cells.set(row.c, row.v);
+        if (!seenColumns.has(row.c)) {
+          seenColumns.add(row.c);
+          columns.push({ value: row.c, total: Boolean(row.c_total) });
+        }
+      }
+      columns.sort((a, b) => Number(a.total) - Number(b.total));
+      const entries = [...byRow.entries()].sort((a, b) => Number(a[1].total) - Number(b[1].total));
+      const table = el("table", "table w-full");
+      const head = table.appendChild(el("thead", ""));
+      const header = head.appendChild(el("tr", ""));
+      header.append(el("th", "font-semibold", tile.click ?? ""));
+      for (const column of columns) {
+        const cell = el("th", column.total ? "font-semibold bg-base-200" : "font-semibold", column.value);
+        cell.scope = "col";
+        cell.style.textAlign = "right";
+        cell.style.whiteSpace = "nowrap";
+        header.append(cell);
+      }
+      const tbody = table.appendChild(el("tbody", ""));
+      for (const [label, entry] of entries) {
+        const tr = tbody.appendChild(el("tr", entry.total ? "font-semibold bg-base-200" : ""));
+        const th = el("th", entry.total ? "font-semibold" : "font-medium");
+        th.scope = "row";
+        if (tile.click && !entry.total) {
+          const button = el("button", "link cursor-pointer", label);
+          button.type = "button";
+          const activate = event => pick([tile.click], [asOption(tile.click, label)], event.ctrlKey || event.metaKey);
+          button.onclick = activate;
+          button.onkeydown = event => {
+            if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+            event.preventDefault(); // the native click would otherwise activate the row a second time
+            activate(event);
+          };
+          th.append(button);
+        } else th.textContent = label;
+        tr.append(th);
+        for (const column of columns) {
+          const value = entry.cells.get(column.value);
+          const td = el("td", column.total ? "font-semibold bg-base-200" : "", value == null ? "–" : format.format(value));
+          td.style.textAlign = "right";
+          td.style.whiteSpace = "nowrap";
+          tr.append(td);
+        }
+      }
+      body.append(table);
+    } finally {
+      if (current()) handle.update({ busy: false });
+    }
+  };
+}
+
+let agGrid;
+const gridBodies = [];
+
+function gridTheme(body) {
+  body.classList.toggle("ag-theme-quartz", !dark);
+  body.classList.toggle("ag-theme-quartz-dark", dark);
+}
+
+function loadGrid({ url, integrity }) {
+  return new Promise((resolve, reject) => {
+    const script = el("script", "");
+    script.src = url;
+    script.integrity = integrity;
+    script.crossOrigin = "anonymous";
+    script.onload = () => resolve(window.agGrid);
+    script.onerror = () => reject(new Error("AG Grid failed to load"));
+    document.head.append(script);
+  });
+}
+
+// AG Grid owns scrolling and sorting; every block is a filtered SQL page with __row as its stable tie-breaker.
+function mountTable(tile, handle) {
+  if (tile.sql) return mountSqlTable(tile, handle);
+  const body = handle.host.appendChild(el("div", "size-full"));
+  gridBodies.push(body);
+  gridTheme(body);
+  let api;
+  let latest = { dates: [], numbers: {} }; // the newest page: its column types format the cells
+  const source = (engine, current, count) => ({
+    async getRows(params) {
+      try {
+        const selected = ["__row", ...tile.columns].map(ident).join(", ");
+        const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
+        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+        const sort = params.sortModel.map(({ colId, sort }) => `${ident(colId)} ${sort.toUpperCase()}`);
+        sort.push(ident("__row"));
+        // pi-lens-ignore: no-sql-in-code-js
+        const rows = await engine.query(`${x.sql} ORDER BY ${sort.join(", ")} LIMIT ? OFFSET ?`, [
+          ...x.params,
+          params.endRow - params.startRow,
+          params.startRow,
+        ]);
+        if (!current()) return params.failCallback();
+        latest = rows;
+        handle.update({ error: null });
+        params.successCallback(rows, count);
+      } catch (error) {
+        params.failCallback();
+        if (current()) tileFailed(tile, handle, error);
+      }
+    },
+  });
+  return async (engine, current) => {
+    try {
+      if (!engine || !agGrid) return;
+      const countSql = `SELECT COUNT(*) AS n FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
+      const [row] = await run(engine, tile, countSql);
+      if (!current()) return;
+      const count = Number(row.n);
+      handle.update({ title: `${tile.title} · ${count} rows (filtered)` });
+      const dateColumn = filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
+      const options = {
+        theme: "legacy",
+        columnDefs: tile.columns.map(field => ({
+          field,
+          headerName: field,
+          valueFormatter: params => cellText(latest, field, params.value, field === dateColumn),
+        })),
+        defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
+        rowModelType: "infinite",
+        cacheBlockSize: 5,
+        maxBlocksInCache: 3,
+        datasource: source(engine, current, count),
+        getRowId: params => String(params.data.__row),
+        animateRows: false,
+      };
+      if (api) api.setGridOption("datasource", options.datasource);
+      else api = agGrid.createGrid(body, options);
+    } finally {
+      if (current()) handle.update({ busy: false });
+    }
+  };
+}
+
+// A `sql` table (spec 0005 §1): the result's columns in SQL order, at most 1 000 rows, sorted by the grid in the browser.
+function mountSqlTable(tile, handle) {
+  const body = handle.host.appendChild(el("div", "size-full"));
+  gridBodies.push(body);
+  gridTheme(body);
+  let api;
+  return async (engine, current) => {
+    try {
+      if (!engine || !agGrid) return;
+      const x = expand(tile.sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+      // pi-lens-ignore: no-sql-in-code-js
+      const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
+      if (!current()) return;
+      handle.update({ title: `${tile.title} · ${rows.length > 1000 ? "first 1 000" : rows.length} rows` });
+      const rowData = rows.slice(0, 1000);
+      if (api) return api.setGridOption("rowData", rowData);
+      // A row sets the dimension to its value in the first column; the same value again clears it.
+      const pickRow = (row, event) => {
+        let value = row?.[rows.columns[0]];
+        if (value == null) return;
+        // The form the filter options have: a DATE as the day the cell shows.
+        if (rows.dates.includes(rows.columns[0])) value = new Date(value).toISOString().slice(0, 10);
+        else value = asOption(tile.click, value);
+        pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
+      };
+      api = agGrid.createGrid(body, {
+        theme: "legacy",
+        columnDefs: rows.columns.map(field => ({
+          field,
+          headerName: field,
+          valueFormatter: params => cellText(rows, field, params.value),
+        })),
+        defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
+        suppressFieldDotNotation: true, // a result column may be named `sum(s.revenue)`
+        rowData,
+        animateRows: false,
+        ...(tile.click && {
+          rowClass: "cursor-pointer",
+          onRowClicked: event => pickRow(event.data, event.event),
+          onCellKeyDown: event => event.event.key === "Enter" && pickRow(event.data, event.event),
+        }),
+      });
+    } finally {
+      if (current()) handle.update({ busy: false });
+    }
+  };
+}
+
+// Text tiles take a small Markdown subset: #, ## and ### headings, paragraphs, "- " lists, **bold**, *italic* and [label](http(s) link).
+// Everything else stays literal text; every node is built from text, never from HTML.
+const INLINE = /\*\*(.+?)\*\*|\*(.+?)\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+function inline(parent, text) {
+  let at = 0;
+  for (const m of text.matchAll(INLINE)) {
+    const node = m[1] != null ? el("strong", "font-semibold", m[1]) : m[2] != null ? el("em", "", m[2]) : Object.assign(el("a", "link", m[3]), { href: m[4], target: "_blank", rel: "noopener" });
+    parent.append(text.slice(at, m.index), node);
+    at = m.index + m[0].length;
+  }
+  parent.append(text.slice(at));
+}
+function mountText(tile, handle) {
+  const body = handle.host;
+  const flat = s => s.trim().replace(/\s*\n\s*/g, " ");
+  for (const block of String(tile.markdown ?? "").trim().split(/\n\s*\n/)) {
+    const heading = block.match(/^(#{1,3}) +(.*)$/s);
+    if (heading) inline(body.appendChild(el(`h${heading[1].length + LEVEL}`, "text-base font-semibold text-base-content")), flat(heading[2]));
+    else if (block.startsWith("- ")) {
+      const list = body.appendChild(el("ul", "list-disc space-y-1 pl-5"));
+      for (const item of block.split(/^- /m).slice(1)) inline(list.appendChild(el("li", "")), flat(item));
+    } else inline(body.appendChild(el("p", "")), flat(block));
+  }
+  return async () => {};
+}
+
+// A page failure is the shell's alert; a tile failure is that tile's error, which the default shell shows in the same place.
+function fail(message, error) {
+  console.error(error);
+  view.alert("error", message);
+}
+// The engine's own message can quote the tile's SQL, so it goes to the console only.
+function tileFailed(tile, handle, error) {
+  console.error(error);
+  handle.update({ error: `Tile “${tile.title}” could not be computed. Details are in the browser console.` });
+}
+
+// Remote snapshot (spec 0002): every table is downloaded whole, in parallel, under one progress bar.
+// -> { <table>: Uint8Array } without the tables that failed (each reported by name), or null when a 403 says the links have expired.
+async function download(remote, until) {
+  const total = Object.values(remote.tables).reduce((sum, t) => sum + t.bytes, 0);
+  let done = 0;
+  let expired = false;
+  const show = () => view.remote(until, { loaded: done, total });
+  show();
+  const tables = {};
+  await Promise.all(Object.entries(remote.tables).map(async ([table, { url }]) => {
+    let status = "network or CORS error";
+    try {
+      const response = await fetch(url);
+      status = `HTTP ${response.status}`;
+      if (response.status === 403) expired = true; // S3 answers an expired signature with 403
+      if (!response.ok) throw new Error(status);
+      const chunks = [];
+      const reader = response.body.getReader();
+      for (let part = await reader.read(); !part.done; part = await reader.read()) {
+        chunks.push(part.value);
+        done += part.value.length;
+        show();
+      }
+      tables[table] = new Uint8Array(await new Blob(chunks).arrayBuffer());
+    } catch (error) {
+      if (!expired) fail(`Table “${table}” could not be loaded (${status}). Tiles that use it show an error.`, error);
+    }
+  }));
+  view.remote(until, null);
+  return expired ? null : tables;
+}
+
+// Filter state: a set of values per dimension (an array in option order; no entry means All) plus the date range; the
+// default range is anchored on the snapshot (spec 0007 §1).
+const filters = config.filters;
+// `tab` is the open tab of a page with tabs, 1-based (spec 0005 §5).
+// `ranges` holds an entry per range filter that has an endpoint: {min, max}, each a number, the digits of an integer beyond
+// a double (a string), or null (spec 0008 §1, revision 3).
+const state = { dims: {}, ranges: {}, ...filters.range, tab: 1 };
+// A change of the state goes to the URL at once (no history entry per change); until the engine is up that is all `refresh` does.
+const sync = () => history.replaceState(null, "", serializeHash(state, filters) || location.pathname + location.search);
+let refresh = sync;
+let barReady = false; // the filter bar is drawn once the engine has had its turn
+const drawFilters = () => {
+  for (const fit of brushTools) fit();
+  if (barReady) drawBar();
+};
+const drawBar = () => view.filters({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])) });
+// Every change of a dimension's set ends here: options only, in option order; an empty set is no entry.
+const setDim = (name, values) => {
+  const kept = inOptionOrder(values, filters.options[name]);
+  if (kept.length) state.dims[name] = kept;
+  else delete state.dims[name];
+};
+const toggled = (name, value) => (selected(state.dims, name).includes(value) ? selected(state.dims, name).filter(v => v !== value) : [...selected(state.dims, name), value]);
+// A value a tile shows as the dimension's own option, undefined without one.
+const optionOf = (dim, value) => {
+  const options = filters.options[dim] ?? [];
+  return options.includes(value) ? value : options.find(o => String(o) === String(value));
+};
+// A click on a tile's element (spec 0007 §3): a plain click replaces each dimension's set with the clicked value, and
+// clears it when that value is already the only selection; a toggle click adds or removes the value, the others stay.
+// The clicked value becomes the dimension's own option, also when the tile wrote it as text (`id::VARCHAR AS x` over a
+// numeric dimension): the state holds options only, so the shell's chip and checkbox act on it. No such option: no click.
+function pick(dims, clicked, toggle = false) {
+  const values = dims.map((dim, i) => optionOf(dim, clicked[i]));
+  if (values.includes(undefined)) return;
+  const only = dims.every((dim, i) => selected(state.dims, dim).length === 1 && selected(state.dims, dim)[0] === values[i]);
+  dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : only ? [] : [values[i]]));
+  drawFilters();
+  refresh();
+}
+
+// The shell's inputs (references/shell.md): plain text and values, never SQL, source paths or library objects.
+const tabbed = config.layout === "tabs";
+const day = iso => DAY.format(new Date(iso));
+// Header line (spec 0005 §4): the snapshot's first and last date, which the build carried, and the source label.
+const headerLine = [...(boot.period ? [`Data as of ${day(boot.period.max)}`, `Period ${day(boot.period.min)} – ${day(boot.period.max)}`] : []), ...(boot.source != null ? [`Source ${boot.source}`] : [])].join(" · ") || null;
+const page = {
+  title: boot.title,
+  logo: boot.logo,
+  subtitle: boot.subtitle,
+  headerLine,
+  canToggleTheme: boot.canToggleTheme,
+  hasDate: Boolean(filters.date),
+  defaultDates: filters.date ? { ...filters.range } : null,
+  exploreTable: config.explore?.table ?? null,
+  dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
+  ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),
+  layout: config.layout ?? "flat",
+  design: boot.design,
+  groups: [],
+};
+{
+  let from = 0;
+  for (const section of config.sections ?? [{ title: null, tiles: config.tiles.length }]) {
+    const tiles = config.tiles.slice(from, from + section.tiles);
+    page.groups.push({ title: section.title, tiles: tiles.map(t => ({ type: t.type, title: t.title ?? "", note: t.note || null, hasSpark: Boolean(t.spark), size: t.size ?? (t.type === "kpi" ? "small" : "medium") })) });
+    from += section.tiles;
+  }
+}
+
+// The colour scheme: set on the document before first paint (the template), switched only by the viewer, never saved.
+let dark = document.documentElement.dataset.theme === "night";
+function setTheme(value) {
+  dark = value;
+  document.documentElement.dataset.theme = dark ? "night" : "winter";
+  view.theme(dark);
+  const theme = chartTheme();
+  for (const chart of charts) chart.setTheme(theme);
+  for (const body of gridBodies) gridTheme(body);
+}
+let openExplore = () => {};
+let closeExplore = () => {};
+// User gestures from the shell. Each is checked: only declared dimensions and their options, declared ranges with numbers, dates, in-range tabs.
+const actions = Object.freeze({
+  // Replaces the dimension's set; an empty array is All.
+  dim(name, values) {
+    if (!Object.hasOwn(filters.dims, name) || !Array.isArray(values) || !values.every(value => filters.options[name].includes(value))) return;
+    setDim(name, values);
+    drawFilters();
+    refresh();
+  },
+  // Adds one option to the dimension's set, or removes it.
+  toggle(name, value) {
+    if (!Object.hasOwn(filters.dims, name) || !filters.options[name].includes(value)) return;
+    setDim(name, toggled(name, value));
+    drawFilters();
+    refresh();
+  },
+  date(key, value) {
+    if (!filters.date || (key !== "from" && key !== "to")) return;
+    // Only the build's own default can bypass ISO-day validation (for example DuckDB's infinity).
+    if (value !== filters.range[key] && value !== null && !(typeof value === "string" && isoDate(value))) return;
+    state[key] = value;
+    drawFilters();
+    refresh();
+  },
+  // Sets a range filter's endpoints, each a finite number, exact integer digits or null (open); both null clears it.
+  // Inclusive (spec 0008 §1).
+  range(name, low, high) {
+    const [min, max] = [low, high].map(asEndpoint);
+    if (!Object.hasOwn(filters.ranges ?? {}, name) || !isRange(min, max)) return;
+    if (min === null && max === null) delete state.ranges[name];
+    else put(state.ranges, name, { min, max });
+    drawFilters();
+    refresh();
+  },
+  // The global defaults; the open tab stays.
+  reset() {
+    state.dims = {};
+    state.ranges = {};
+    Object.assign(state, filters.range);
+    zoomResets.forEach(reset => reset());
+    drawFilters();
+    refresh();
+  },
+  // Opens tab `n` and queries its tiles for the current state; a closed tab does not query.
+  tab(n) {
+    if (!tabbed || !Number.isInteger(n) || n < 1 || n > page.groups.length) return;
+    state.tab = n;
+    view.tab(n, true);
+    refresh();
+  },
+  theme(value) {
+    if (boot.canToggleTheme && typeof value === "boolean") setTheme(value);
+  },
+  openExplore: () => openExplore(),
+  closeExplore: () => closeExplore(),
+});
+
+// Mount once, before any SQL. A shell that cannot be imported or breaks the contract stops the page with a diagnostic.
+const frame = document.getElementById("featherbi");
+let view;
+try {
+  const shell = await import(boot.shell);
+  if (shell.manifest?.shell !== 2) throw new Error("it does not export manifest = { shell: 2 }");
+  if (typeof shell.mount !== "function") throw new Error("it does not export a mount function");
+  // The hash as it is now, after the import: a navigation while the shell loaded counts.
+  Object.assign(state, parseHash(location.hash, filters)); // untrusted: only the valid parts apply
+  view = shell.mount(frame, page, actions);
+  const missing = ["filters", "tab", "theme", "explore", "remote", "alert"].filter(name => typeof view?.[name] !== "function");
+  if (missing.length) throw new Error(`mount() returned no ${missing.join(", ")} function`);
+  if (!Array.isArray(view.tiles) || view.tiles.length !== config.tiles.length) throw new Error(`mount() returned ${Array.isArray(view.tiles) ? view.tiles.length : "no"} tile handles for ${config.tiles.length} tiles`);
+  // Every index, so a hole in the array is caught here, not at the first patch.
+  for (const [i, tile] of config.tiles.entries()) {
+    const handle = view.tiles[i];
+    const host = tile.type === "kpi" ? handle?.host === null : handle?.host instanceof HTMLElement;
+    if (typeof handle?.update !== "function" || !host) throw new Error(`tile ${i + 1} (${tile.type}) needs a handle with an update function and ${tile.type === "kpi" ? "host: null" : "a host element"}`);
+  }
+  if (page.exploreTable == null ? view.exploreHost !== null : !(view.exploreHost instanceof HTMLElement)) throw new Error(`mount() must return exploreHost as ${page.exploreTable == null ? "null (Explore is off)" : "an element (Explore is on)"}`);
+} catch (error) {
+  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v2 (${error.message}).`);
+  throw error;
+}
+view.theme(dark);
+view.explore("hidden");
+if (tabbed) view.tab(state.tab, false);
+// Tiles first, so the layout stands while the engine loads; a text tile is never busy.
+const MOUNT = { kpi: mountKpi, echarts: mountChart, pivot: mountPivot, table: mountTable, text: mountText };
+let at = 0;
+const groups = page.groups.map(group =>
+  group.tiles.map(() => {
+    const tile = config.tiles[at];
+    const handle = view.tiles[at++];
+    if (tile.type !== "text") handle.update({ busy: true });
+    return [tile, handle, MOUNT[tile.type]?.(tile, handle) ?? (async () => {})];
+  }),
+);
+// From here on, so a fragment navigation while the engine starts applies too.
+addEventListener("hashchange", () => {
+  state.dims = {};
+  state.ranges = {};
+  Object.assign(state, filters.range, { tab: 1 }, parseHash(location.hash, filters));
+  drawFilters();
+  if (tabbed) view.tab(state.tab, false);
+  refresh();
+});
+const library = config.tiles.some(t => t.type === "echarts") ? import(config.charts.url) : null; // integrity: the page's import map
+const gridLibrary = config.tiles.some(t => t.type === "table") ? loadGrid(config.grid) : null;
+library?.catch(() => {}); // reported below, once the engine has had its turn
+gridLibrary?.catch(() => {});
+// A remote page past its expiry (the viewer's clock) loads nothing; otherwise its download runs while the engine starts.
+const EXPIRED = "This dashboard's data link has expired. Ask the author to rebuild it.";
+const remote = config.remote;
+let expired = remote && Date.now() >= Date.parse(remote.expiresAt);
+const until = remote && !expired ? `Data available until ${new Date(remote.expiresAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : null;
+const downloaded = until && download(remote, until);
+let engine;
+try {
+  if (!expired) engine = await startEngine(config.engine);
+} catch (error) {
+  fail("The query engine could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
+}
+const remoteTables = await downloaded;
+if (remote && !remoteTables) {
+  // Expired: the layout and the filter bar stay, and without an engine no tile runs a query.
+  expired = true;
+  engine = undefined;
+  view.remote(null, null);
+  view.alert("warning", EXPIRED);
+}
+// Each snapshot is a data: URL (embedded), a Parquet file next to the page (--split) or a downloaded remote table.
+const tables = { ...remoteTables };
+try {
+  for (const [table, url] of Object.entries(config.snapshots ?? {})) tables[table] = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  await engine?.open(tables);
+} catch (error) {
+  fail("The snapshot could not be loaded. Check your network connection, then reload this page. (A --split dashboard is served by a web server such as python3 -m http.server; it does not open from file://.)", error);
+}
+try {
+  echarts = await library;
+} catch (error) {
+  fail("The chart library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
+}
+try {
+  agGrid = await gridLibrary;
+} catch (error) {
+  fail("The table library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
+}
+// Latest state wins: every change is a new pass; passes paint only while they are the newest, and changes during a pass coalesce.
+// Each group has its own passes, so with tabs the rule holds per tab; only the open tab's tiles run. That is checked when
+// a pass starts, not when it was asked for: a pass queued behind a running one is dropped if its tab has closed since.
+const isOpen = s => !tabbed || s === state.tab - 1;
+// A pass stays current only while its tab is open: closing the tab ends it without starting anything there, and reopening
+// starts a new pass, so a late result or error of the closed tab never paints.
+const passes = groups.map((tiles, s) => latestWins(async newest => {
+  const current = () => newest() && isOpen(s);
+  return isOpen(s) && Promise.all(tiles.map(([tile, handle, fill]) =>
+      // Only the current state's outcome sets or clears a tile's error.
+      fill(engine, current).then(
+        () => current() && handle.update({ error: null }),
+        error => current() && tileFailed(tile, handle, error),
+      ),
+    ),
+  );
+}));
+refresh = () => {
+  sync();
+  return Promise.all(passes.filter((_, s) => isOpen(s)).map(pass => pass.change()));
+};
+barReady = true;
+drawFilters();
+await refresh();
+
+// Explore (spec 0001 §Explore): the shell's launcher opens Perspective on one table in the shell's host. Perspective loads
+// on the first open only; each open loads the table with the filters active at that moment, and the filter path never touches it.
+if (config.explore && !expired) {
+  const { table: name, perspective: psp, charts, assets } = config.explore;
+  let phase;
+  const show = next => view.explore((phase = next));
+  let seq = 0; // the newest open; an older one never shows its rows
+  let chain = Promise.resolve(); // opens run one after another, so a viewer and its table are created once
+  let ready; // the loaded viewer and its Perspective table, created on the first open
+  const load = async () => {
+    // shortcut: a default build leaves the Perspective client and viewer fetching their wasm from the CDN without SRI (tools/patch-perspective.mjs patches the charts plugin only); --offline inlines it and patches those fetches to a name.
+    if (assets) window.__fbAsset = name => assets[name]; // a data: URL; the patched bundle's own fetch() loads it
+    const css = Object.assign(document.createElement("link"), { rel: "stylesheet", href: psp.css.url, integrity: psp.css.integrity, crossOrigin: "anonymous" });
+    document.head.append(css);
+    // integrity: the page's import map. The charts plugin is the patched bundle inlined by the build (tools/patch-perspective.mjs).
+    await import(psp.viewer.url);
+    await Promise.all([import(psp.datagrid.url), import(`data:text/javascript;charset=utf-8,${encodeURIComponent(charts)}`)]);
+    const client = await (await import(psp.client.url)).default.worker();
+    const viewer = document.createElement("perspective-viewer");
+    viewer.style.cssText = "display:block;width:100%;height:100%";
+    view.exploreHost.append(viewer);
+    return { client, viewer, table: null, shown: false };
+  };
+  closeExplore = () => {
+    if (phase !== "loading" && phase !== "open") return;
+    seq++;
+    show("closed");
+  };
+  openExplore = () => {
+    if (phase !== "closed") return; // already open or loading: not a second load
+    const mine = ++seq;
+    const x = expand(`SELECT * FROM ${ident(name)} WHERE {{filters:${name}}}`, state, filters.dims, filters.date, filters.tableColumns, [], filters.ranges);
+    show("loading");
+    chain = chain.then(async () => {
+      if (mine !== seq) return; // closed again before its turn
+      try {
+        // A failed load leaves no viewer behind and is tried again; a loaded viewer is kept for every later open.
+        const p = await (ready ??= load().catch(error => {
+          ready = undefined;
+          throw error;
+        }));
+        const { tableToIPC } = await import("apache-arrow");
+        const ipc = tableToIPC(await engine.arrow(x.sql, x.params), "stream");
+        p.viewer.setAttribute("theme", dark ? "Pro Dark" : "Pro");
+        if (p.table) await p.table.replace(ipc);
+        else p.table = await p.client.table(ipc, { name });
+        if (!p.shown) {
+          await p.viewer.load(p.client);
+          await p.viewer.restore({ table: name });
+          p.shown = true;
+        }
+        await p.viewer.flush();
+        await p.viewer.resize(); // flush() resolves before the grid repaints; an awaited redraw does not
+        if (mine === seq) show("open");
+      } catch (error) {
+        if (mine === seq) show("closed"); // the next open tries again
+        fail("Explore could not be loaded from cdn.jsdelivr.net. Check your network connection, then try again.", error);
+      }
+    });
+  };
+  show("closed");
+}

@@ -4,3 +4,5 @@ test-results/
 playwright-report/
 fixtures/volume/*.parquet
 examples/*/*.parquet
+.venv/
+__pycache__/

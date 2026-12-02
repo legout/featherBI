@@ -1,6 +1,6 @@
 # Spec 0009: Pair Mode and custom tiles
 
-Status: **approved as the planning basis, revision 1** (owner, 2026-12-01, “ja. freigabe” to the reviewed spec and ADR). Approval covers the behavior and constraints written here, including shell v3, recovery copies and Python-first sequencing. Open implementation/interface questions and the spec-0010 cutover remain explicit gates; this approval does not authorize implementation or publishing.
+Status: **approved as the planning basis, revision 1** (owner, 2026-12-02, “ja. freigabe” to the reviewed spec and ADR). Approval covers the behavior and constraints written here, including shell v3, recovery copies and Python-first sequencing. Open implementation/interface questions and the spec-0010 cutover remain explicit gates; this approval does not authorize implementation or publishing.
 
 Related: [spec 0001](2026-11-24-0001-featherbi-v1.md), [spec 0005](2026-11-26-0005-tables-locale-sections-shell.md), [spec 0007](2026-11-30-0007-multi-value-filters.md), [spec 0008](2026-11-30-0008-brush-and-zoom.md), [ADR 0001](../adr/0001-dashboard-stack.md), [proposed ADR 0005](../adr/0005-custom-tiles-and-pair-mode.md). Specs 0007/0008 were implemented and verified on integrated commit `35b0531`; later changes must be reconciled against the actual integrated filter contract. Contract: planning-contract v1; installed provenance unknown.
 

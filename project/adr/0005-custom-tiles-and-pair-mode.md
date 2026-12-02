@@ -1,6 +1,6 @@
 # ADR 0005: Source-based custom tiles and local Pair Mode
 
-Status: **accepted as an architectural direction** (owner, 2026-12-01, “ja. freigabe” to the reviewed spec and ADR). Amends decisions 3 and 7 of [ADR 0001](0001-dashboard-stack.md), not its snapshot and engine decisions. Implementation and release require their own gates. Behavior belongs to [spec 0009](../specs/2026-11-30-0009-pair-mode-and-custom-tiles.md).
+Status: **accepted as an architectural direction** (owner, 2026-12-02, “ja. freigabe” to the reviewed spec and ADR). Amends decisions 3 and 7 of [ADR 0001](0001-dashboard-stack.md), not its snapshot and engine decisions. Implementation and release require their own gates. Behavior belongs to [spec 0009](../specs/2026-11-30-0009-pair-mode-and-custom-tiles.md).
 
 ## Context
 

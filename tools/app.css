@@ -3,8 +3,8 @@
 @plugin "daisyui" {
   themes: winter --default, night;
 }
-@source "../skill/featherbi/assets/renderer.js";
-@source "../skill/featherbi/assets/shell.js";
+@source "../src/featherbi/assets/renderer.js";
+@source "../src/featherbi/assets/shell.js";
 
 ::selection {
   background-color: color-mix(in oklab, var(--color-primary) 30%, transparent);
@@ -18,7 +18,7 @@
 }
 
 /* Winter's own primary-content reaches only 3.6:1 on primary; white reaches 4.7:1 (spec 0003 r3). Keep in step with
-   skill/featherbi/themes/default.yaml. */
+   src/featherbi/themes/default.yaml. */
 @plugin "daisyui/theme" {
   name: "winter";
   default: true;

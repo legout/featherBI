@@ -37,7 +37,7 @@ export function patch(source) {
 }
 
 async function pinned() {
-  const lock = JSON.parse(fs.readFileSync(new URL("../skill/featherbi/assets/vendor.lock.json", import.meta.url), "utf8")).perspective.charts;
+  const lock = JSON.parse(fs.readFileSync(new URL("../src/featherbi/assets/vendor.lock.json", import.meta.url), "utf8")).perspective.charts;
   const response = await fetch(lock.url);
   if (!response.ok) throw new Error(`${lock.url}: HTTP ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());
@@ -48,7 +48,7 @@ async function pinned() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({ options: { input: { type: "string" }, output: { type: "string" } } });
-  const output = values.output ?? fileURLToPath(new URL("../skill/featherbi/assets/perspective-charts.patched.js", import.meta.url));
+  const output = values.output ?? fileURLToPath(new URL("../src/featherbi/assets/perspective-charts.patched.js", import.meta.url));
   try {
     const source = values.input ? fs.readFileSync(values.input, "utf8") : await pinned();
     fs.writeFileSync(output, patch(source)); // only reached when every anchor matched

@@ -130,7 +130,7 @@ def main(argv=None):
     b.add_argument("--split", action="store_true", help="write a folder: index.html plus one Parquet file per source")
     b.add_argument("--remote", metavar="s3://<bucket>/<prefix>", help="upload the snapshots and embed presigned links")
     b.add_argument("--expires", metavar="<n>h|<n>d", help="lifetime of the --remote links, 1h to 7d (default 7d)")
-    b.add_argument("--shell", metavar="<file>", help="a shell module (contract v2) in place of the installed default")
+    b.add_argument("--shell", metavar="<file>", help="a shell module (contract v3) in place of the installed default")
     args = parser.parse_args(argv)
     try:
         if args.command == "profile":

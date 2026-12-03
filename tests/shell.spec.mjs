@@ -112,6 +112,13 @@ for (const offline of [false, true]) {
   });
 }
 
+test('build help advertises shell contract v3', () => {
+  const result = spawnSync(command, cliArgs(['build', '--help']), {cwd: root, encoding: 'utf8'});
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('contract v3');
+  expect(result.stdout).not.toContain('contract v2');
+});
+
 for (const [name, contents] of [
   ['missing', null],
   ['no declaration', '// not a manifest\nexport const manifest = { shell: 3 };\nexport function mount() {}\n'],

@@ -34,6 +34,8 @@ def custom_entries(config, folder):
         declared = tiles_of(config)
     except (KeyError, TypeError):
         return {}  # Malformed tile structure still reaches validate() for its established diagnostic.
+    if not isinstance(declared, list):
+        return {}
     for tile in declared:
         if not isinstance(tile, dict):
             continue

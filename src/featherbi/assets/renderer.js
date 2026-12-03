@@ -1238,8 +1238,9 @@ function fail(message, error) {
 // The engine's own message can quote the tile's SQL, so it goes to the console only.
 function tileFailed(tile, handle, error) {
   const query = error?.queryName == null ? "" : `, query “${error.queryName}”`;
+  const name = [tile.title, tile.id].find(value => typeof value === "string" && value.trim()) ?? `tile ${config.tiles.indexOf(tile) + 1}`;
   console.error(query ? error.cause : error);
-  handle.update({ error: `Tile “${tile.title ?? tile.id ?? "custom"}”${query} could not be computed. Details are in the browser console.` });
+  handle.update({ error: `Tile “${name}”${query} could not be computed. Details are in the browser console.` });
 }
 
 // Remote snapshot (spec 0002): every table is downloaded whole, in parallel, under one progress bar.

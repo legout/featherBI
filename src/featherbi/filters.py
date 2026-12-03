@@ -210,12 +210,16 @@ def build_model(config, table_columns, query, types=None):
     """Select options and the default range. query(sql) -> rows; the snapshot is only read. -> (model, period)."""
     dims = config.get("dims") or {}
     options = {}
+    zoned = []
     for name, spec in dims.items():
         parts = [f"SELECT {ident(col_of(spec, t))} AS v FROM {ident(t)}" for t in table_columns if col_of(spec, t) in table_columns[t]]
         # Times keep DuckDB's own text: a Python datetime would drop nanoseconds and reformat the value.
         # Distinct on the typed value first, so -0.0 and 0.0 stay one option.
         sql = f"SELECT v, v::VARCHAR AS s, typeof(v) AS t FROM (SELECT DISTINCT v FROM ({' UNION ALL '.join(parts)}) WHERE v IS NOT NULL) ORDER BY v"
-        options[name] = [r["s"] if r["t"].startswith("TIME") else r["v"] for r in query(sql)] if parts else []
+        values = query(sql) if parts else []
+        options[name] = [r["s"] if r["t"].startswith("TIME") else r["v"] for r in values]
+        if any(r["t"] == "TIMESTAMP WITH TIME ZONE" for r in values):
+            zoned.append(name)
     bounds = []
     for t in table_columns if config.get("date") else []:
         c = col_of(config["date"], t)
@@ -231,7 +235,6 @@ def build_model(config, table_columns, query, types=None):
             bounds.append(row)
     types = types or {}
     model = {"dims": dims, "date": config.get("date"), "tableColumns": table_columns, "options": options, "range": default_range(config.get("date"), bounds)}
-    zoned = [name for name, spec in dims.items() if any(types.get(t, {}).get(col_of(spec, t)) == "TIMESTAMP WITH TIME ZONE" for t in table_columns)]
     if zoned:
         model["zoned"] = zoned
     if config.get("layout") == "tabs":

@@ -267,6 +267,7 @@ test('custom dimension actions require exact options without VARCHAR instant coe
 name: exact-custom-actions
 sources:
   t: {read: "(VALUES (9007199254740993::BIGINT, '2025-01-05 12:00:00+00', 'EU')) v(counter, printed, region)"}
+  empty: {read: "(SELECT '2025-01-05 12:00:00+00'::TIMESTAMPTZ AS printed WHERE FALSE)"}
 dims:
   counter: {col: counter}
   printed: {col: printed}
@@ -786,6 +787,16 @@ test('custom entries are contained regular files checked before snapshot and upl
       expect(diagnostic).toMatch(/outside|regular file|relative/);
       expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
     }
+    const config = path.join(project, 'dashboard.yaml');
+    const output = path.join(project, 'dashboard.html');
+    fs.writeFileSync(config, 'title: Malformed\nname: malformed\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\ntiles: null\n');
+    fs.writeFileSync(output, 'existing output');
+    const malformed = spawnSync(cliCommand, cliArgs(['build', config, '--out', output]), {cwd: root, encoding: 'utf8'});
+    const diagnostic = malformed.stderr + malformed.stdout;
+    expect(malformed.status, diagnostic).toBe(1);
+    expect(diagnostic).toContain('config.tiles: must be array');
+    expect(diagnostic).not.toContain('TypeError');
+    expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
 
@@ -795,6 +806,7 @@ test('E7 duplicate and UNION columns fail before overwriting output', async () =
     ['SELECT 1 AS repeated_metric, 2 AS repeated_metric', 'repeated_metric'],
     ["SELECT union_value(a := 1) AS choice", 'choice'],
     ["SELECT {'nested': union_value(a := 1)} AS record", 'record'],
+    ["SELECT {'size': union_value(a := 1)} AS record", 'record'],
     ["SELECT [union_value(a := 1)]::UNION(a INTEGER)[1] AS choice", 'choice'],
   ]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-invalid-'));
@@ -836,6 +848,15 @@ tiles:
       checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
   - type: custom
     id: fallback-tile
+    title: ""
+    entry: ./tile.mjs
+    queries:
+      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
+  - type: custom
+    entry: ./tile.mjs
+    queries:
+      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
+  - type: custom
     entry: ./tile.mjs
     queries:
       checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
@@ -844,7 +865,7 @@ tiles:
   await dashboard(page, `
 export const manifest = {customTile: 1};
 export function mount(host, api) {
-  if (api.id === 'fallback-tile') return {update() {}};
+  if (api.id !== 'Paired results') return {update() {}};
   const output = host.appendChild(document.createElement('pre'));
   let updates = 0;
   return {update({results}) { output.textContent = JSON.stringify({results, updates: ++updates}); }};
@@ -866,6 +887,11 @@ export function mount(host, api) {
     const fallbackError = page.getByRole('alert').filter({hasText: 'fallback-tile'});
     await expect(fallbackError).toContainText('checked');
     await expect(fallbackError).not.toContainText('SQL_SECRET_SENTINEL');
+    for (const position of ['tile 3', 'tile 4']) {
+      const positionedError = page.getByRole('alert').filter({hasText: position});
+      await expect(positionedError).toContainText('checked');
+      await expect(positionedError).not.toContainText('SQL_SECRET_SENTINEL');
+    }
     expect(await output.textContent()).toBe(before);
     expect((await state()).updates).toBe(1);
     await page.getByRole('button', {name: 'Remove region: EU'}).click();
@@ -935,7 +961,7 @@ export function mount(host, api) {
     await page.getByRole('button', {name: 'Retained action'}).click();
     await expect.poll(async () => (await events()).filter(e => e.event === 'update').length).toBe(2);
     await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(1);
-    await page.evaluate(() => { location.hash = '#amount=11..&tab=2'; });
+    await page.getByRole('tab', {name: 'Other'}).click();
     await expect.poll(async () => (await events()).filter(e => e.event === 'destroy')).toEqual([{event: 'destroy', instance: 1}]);
     await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(2);
     const total = page.getByRole('group', {name: 'Total', exact: true});
@@ -950,9 +976,15 @@ export function mount(host, api) {
     await page.getByRole('tab', {name: 'Custom'}).click();
     await expect.poll(async () => (await events()).filter(e => e.event === 'mount').length).toBe(2);
     await expect.poll(async () => (await events()).filter(e => e.event === 'update').length).toBe(3);
-    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    await page.evaluate(() => { location.hash = '#tab=2'; });
     await expect.poll(async () => (await events()).filter(e => e.event === 'destroy')).toEqual([{event: 'destroy', instance: 1}, {event: 'destroy', instance: 2}]);
     await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(3);
+    await page.getByRole('tab', {name: 'Custom'}).click();
+    await expect.poll(async () => (await events()).filter(e => e.event === 'mount').length).toBe(3);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'update').length).toBe(4);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    await expect.poll(async () => (await events()).filter(e => e.event === 'destroy')).toEqual([{event: 'destroy', instance: 1}, {event: 'destroy', instance: 2}, {event: 'destroy', instance: 3}]);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(4);
   }, config);
 });
 

@@ -820,7 +820,7 @@ export function mount(host, api) {
     await page.getByRole('button', {name: 'Retained action'}).click();
     await expect.poll(async () => (await events()).filter(e => e.event === 'update').length).toBe(2);
     await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(1);
-    await page.getByRole('tab', {name: 'Other'}).click();
+    await page.evaluate(() => { location.hash = '#amount=11..&tab=2'; });
     await expect.poll(async () => (await events()).filter(e => e.event === 'destroy')).toEqual([{event: 'destroy', instance: 1}]);
     await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(2);
     const total = page.getByRole('group', {name: 'Total', exact: true});

@@ -1342,6 +1342,9 @@ function setTheme(value) {
 }
 let openExplore = () => {};
 let closeExplore = () => {};
+const hideOtherTabs = n => {
+  for (const [s, tiles] of groups.entries()) if (s !== n - 1) for (const [, , fill] of tiles) fill.hide?.();
+};
 // User gestures from the shell. Each is checked: only declared dimensions and their options, declared ranges with numbers, dates, in-range tabs.
 const actions = Object.freeze({
   // Replaces the dimension's set; an empty array is All.
@@ -1389,7 +1392,7 @@ const actions = Object.freeze({
   tab(n) {
     if (!tabbed || !Number.isInteger(n) || n < 1 || n > page.groups.length) return;
     state.tab = n;
-    for (const [s, tiles] of groups.entries()) if (s !== n - 1) for (const [, , fill] of tiles) fill.hide?.();
+    hideOtherTabs(n);
     view.tab(n, true);
     refresh();
   },
@@ -1447,7 +1450,10 @@ addEventListener("hashchange", () => {
   state.ranges = {};
   Object.assign(state, filters.range, { tab: 1 }, parseHash(location.hash, filters));
   drawFilters();
-  if (tabbed) view.tab(state.tab, false);
+  if (tabbed) {
+    hideOtherTabs(state.tab);
+    view.tab(state.tab, false);
+  }
   refresh();
 });
 const library = config.tiles.some(t => t.type === "echarts") ? import(config.charts.url) : null; // integrity: the page's import map

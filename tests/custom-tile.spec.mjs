@@ -789,12 +789,18 @@ tiles:
     entry: ./tile.mjs
     queries:
       total: "SELECT SUM(amount)::INTEGER AS value FROM t WHERE {{filters:t}}"
-      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}}"
+      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
+  - type: custom
+    id: fallback-tile
+    entry: ./tile.mjs
+    queries:
+      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
   - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
 `;
   await dashboard(page, `
 export const manifest = {customTile: 1};
-export function mount(host) {
+export function mount(host, api) {
+  if (api.id === 'fallback-tile') return {update() {}};
   const output = host.appendChild(document.createElement('pre'));
   let updates = 0;
   return {update({results}) { output.textContent = JSON.stringify({results, updates: ++updates}); }};
@@ -810,7 +816,12 @@ export function mount(host) {
     await page.getByRole('button', {name: 'region'}).click();
     await page.getByRole('option', {name: 'EU', exact: true}).click();
     await expect(total.getByText('7', {exact: true})).toBeVisible();
-    await expect(page.getByRole('alert').filter({hasText: 'Paired results'})).toBeVisible();
+    const titledError = page.getByRole('alert').filter({hasText: 'Paired results'});
+    await expect(titledError).toContainText('checked');
+    await expect(titledError).not.toContainText('SQL_SECRET_SENTINEL');
+    const fallbackError = page.getByRole('alert').filter({hasText: 'fallback-tile'});
+    await expect(fallbackError).toContainText('checked');
+    await expect(fallbackError).not.toContainText('SQL_SECRET_SENTINEL');
     expect(await output.textContent()).toBe(before);
     expect((await state()).updates).toBe(1);
     await page.getByRole('button', {name: 'Remove region: EU'}).click();
@@ -820,6 +831,7 @@ export function mount(host) {
     await expect.poll(async () => (await results()).total?.rows).toEqual([{value: 11}]);
     await expect.poll(async () => (await results()).checked?.rows).toEqual([{value: 2}]);
     await expect(page.getByRole('alert').filter({hasText: 'Paired results'})).toHaveCount(0);
+    await expect(page.getByRole('alert').filter({hasText: 'fallback-tile'})).toHaveCount(0);
   }, config);
 });
 

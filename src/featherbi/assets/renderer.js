@@ -1187,8 +1187,12 @@ function mountCustom(tile, handle) {
     const controller = new AbortController();
     owner.controller = controller;
     const pairs = await Promise.all(Object.entries(tile.queries).map(async ([name, sql]) => {
-      const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
-      return [name, await engine.custom(x.sql, x.params, tile.queryTypes[name])];
+      try {
+        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+        return [name, await engine.custom(x.sql, x.params, tile.queryTypes[name])];
+      } catch (error) {
+        throw Object.assign(new Error("named custom query failed", { cause: error }), { queryName: name });
+      }
     }));
     if (!current() || mine !== seq || !owner.live) return;
     handle.update({ busy: false, error: null });
@@ -1226,8 +1230,9 @@ function fail(message, error) {
 }
 // The engine's own message can quote the tile's SQL, so it goes to the console only.
 function tileFailed(tile, handle, error) {
-  console.error(error);
-  handle.update({ error: `Tile “${tile.title}” could not be computed. Details are in the browser console.` });
+  console.error(error?.cause ?? error);
+  const query = error?.queryName == null ? "" : `, query “${error.queryName}”`;
+  handle.update({ error: `Tile “${tile.title ?? tile.id ?? "custom"}”${query} could not be computed. Details are in the browser console.` });
 }
 
 // Remote snapshot (spec 0002): every table is downloaded whole, in parallel, under one progress bar.

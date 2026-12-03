@@ -26,8 +26,14 @@ Recipients open generated files from local storage or shared links in a desktop 
 
 - Single-file HTML output is a hard product constraint; standalone and offline modes must remain usable.
 - Tiles cover KPIs, ECharts presets, pivot tables, source and SQL tables, text, sections and tabs.
-- Filters are shared across tiles and are reflected in the URL hash. Multi-select per dimension is not yet specified and needs a separate behavior specification.
-- Page chrome is provided through the versioned shell v1 contract.
+- Filters are shared across tiles and are reflected in the URL hash. Multi-value filters are shipped ([spec 0007](project/specs/2026-11-30-0007-multi-value-filters.md)): a dimension filters by a set of values, chosen in the filter control, by a chart click or through a copied link.
+- Page chrome is provided through the versioned shell contract, today v2; shell v3 is planned for every dashboard ([spec 0009](project/specs/2026-11-30-0009-pair-mode-and-custom-tiles.md)).
+
+## Accessibility & Inclusion
+
+- The default colours meet WCAG AA text contrast (4.5:1), and the build warns when a theme's text pair falls below ([spec 0003](project/specs/2026-11-26-0003-themes.md) r3).
+- No design scrolls horizontally at 320 px wide or at doubled text.
+- Nothing animates under `prefers-reduced-motion: reduce`; charts draw still and update within 250 ms (spec 0011 §4).
 
 ## Evidence on Hand
 

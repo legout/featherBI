@@ -74,6 +74,9 @@ export function mount(host, api) {
   const state = host.appendChild(document.createElement('p'));
   const next = host.appendChild(document.createElement('button'));
   const reject = host.appendChild(document.createElement('button'));
+  const current = host.appendChild(document.createElement('button'));
+  current.textContent = 'Reject current';
+  current.onclick = () => api.range('counter', '9007199254740992', null);
   next.textContent = 'New generation'; reject.textContent = 'Reject old';
   let first = true, rejectOld;
   reject.onclick = () => { rejectOld(new Error('stale rejection')); setTimeout(() => { reject.textContent = 'Old rejection settled'; }, 0); };
@@ -85,6 +88,7 @@ export function mount(host, api) {
       state.textContent = 'old pending';
       return new Promise((resolve, fail) => { rejectOld = fail; });
     }
+    if (results.selected.rows.length === 2) throw new Error('current rejection');
     state.textContent = 'new: ' + results.selected.rows.map(r => r.reading).join(',');
   }};
 }`, async () => {
@@ -93,6 +97,11 @@ export function mount(host, api) {
     await expect(page.getByText('new: 11')).toBeVisible();
     await page.getByRole('button', {name: 'Reject aborted old'}).click();
     await expect(page.getByRole('button', {name: 'Old rejection settled'})).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toHaveCount(0);
+    await expect(page.getByText('new: 11')).toBeVisible();
+    await page.getByRole('button', {name: 'Reject current'}).click();
+    await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toBeVisible();
+    await page.getByRole('button', {name: 'New generation'}).click();
     await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toHaveCount(0);
     await expect(page.getByText('new: 11')).toBeVisible();
   });
@@ -241,11 +250,30 @@ export function mount(host, api) {
   }, config);
 });
 
-test('a missing manifest produces a tile-attributed visible error', async ({page}) => {
+test('a missing manifest cannot mount or stop a sibling KPI', async ({page}) => {
+  const config = `title: Isolation
+name: isolation
+sources:
+  t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, amount)"}
+dims:
+  region: {col: region}
+explore: false
+tiles:
+  - type: custom
+    title: Broken custom
+    entry: ./tile.mjs
+    queries: {values: "SELECT region FROM t"}
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
   await dashboard(page, 'export function mount() { document.body.append("mount was called"); }', async () => {
-    await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText: 'Broken custom'})).toBeVisible();
     await expect(page.getByText('mount was called')).toHaveCount(0);
-  });
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'EU', exact: true}).click();
+    await expect(total.getByText('7', {exact: true})).toBeVisible();
+  }, config);
 });
 
 function queryConfig(sql, extra = '') {
@@ -487,6 +515,127 @@ test('E7 duplicate and UNION columns fail before overwriting output', async () =
       expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
     } finally { fs.rmSync(dir, {recursive: true, force: true}); }
   }
+});
+
+test('a failed named query never delivers a partial generation and recovers beside a KPI', async ({page}) => {
+  const config = `title: Query isolation
+name: query-isolation
+sources:
+  t: {read: "(VALUES ('EU', 'a', 3), ('EU', 'b', 4), ('US', 'a', 5), ('US', 'b', 6)) v(region, channel, amount)"}
+dims:
+  region: {col: region}
+  channel: {col: channel}
+explore: false
+tiles:
+  - type: custom
+    title: Paired results
+    entry: ./tile.mjs
+    queries:
+      total: "SELECT SUM(amount)::INTEGER AS value FROM t WHERE {{filters:t}}"
+      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE '1' END)::INTEGER AS value FROM t WHERE {{filters:t}}"
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host) {
+  const output = host.appendChild(document.createElement('pre'));
+  return {update({results}) { output.textContent = JSON.stringify(results); }};
+}`, async () => {
+    const output = page.locator('pre');
+    const results = async () => JSON.parse((await output.textContent()) || '{}');
+    await expect.poll(async () => (await results()).total?.rows).toEqual([{value: 18}]);
+    await expect.poll(async () => (await results()).checked?.rows).toEqual([{value: 1}]);
+    const before = await output.textContent();
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'EU', exact: true}).click();
+    await expect(total.getByText('7', {exact: true})).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText: 'Paired results'})).toBeVisible();
+    expect(await output.textContent()).toBe(before);
+    await page.getByRole('button', {name: 'Remove region: EU'}).click();
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'US', exact: true}).click();
+    await expect(total.getByText('11', {exact: true})).toBeVisible();
+    await expect.poll(async () => (await results()).total?.rows).toEqual([{value: 11}]);
+    await expect.poll(async () => (await results()).checked?.rows).toEqual([{value: 1}]);
+    await expect(page.getByRole('alert').filter({hasText: 'Paired results'})).toHaveCount(0);
+  }, config);
+});
+
+test('instance callbacks follow visible tab lifetime without extra data delivery', async ({page}) => {
+  const config = `title: Lifetime
+name: lifetime
+sources:
+  t: {read: "(VALUES (7), (11)) v(amount)"}
+ranges:
+  amount: {col: amount}
+explore: false
+layout: tabs
+sections:
+  - title: Custom
+    tiles:
+      - type: custom
+        title: Lifetime tile
+        entry: ./tile.mjs
+        queries: {values: "SELECT amount FROM t WHERE {{filters:t}} ORDER BY amount"}
+  - title: Other
+    tiles:
+      - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
+  await page.emulateMedia({colorScheme: 'light'});
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  let log = document.getElementById('author-log');
+  if (!log) { log = document.body.appendChild(document.createElement('pre')); log.id = 'author-log'; }
+  const add = event => { log.textContent += JSON.stringify(event) + '\\n'; };
+  const action = document.body.appendChild(document.createElement('button'));
+  action.textContent = 'Retained action';
+  action.onclick = () => api.range('amount', 11, null);
+  add({event: 'mount'});
+  return {
+    update({results, theme, signal}) {
+      add({event: 'update', rows: results.values.rows, dark: theme.dark});
+      signal.addEventListener('abort', () => add({event: 'abort'}), {once: true});
+      return new Promise(() => {});
+    },
+    resize({width, height}) { add({event: 'resize', width, height}); },
+    themeChanged({dark}) { add({event: 'theme', dark}); },
+    destroy() { add({event: 'destroy'}); }
+  };
+}`, async () => {
+    const events = async () => (await page.locator('#author-log').textContent()).trim().split('\n').map(JSON.parse);
+    await expect.poll(async () => (await events()).some(e => e.event === 'update' && e.dark === false)).toBe(true);
+    await expect.poll(async () => (await events()).some(e => e.event === 'resize' && e.width > 0 && e.height > 0)).toBe(true);
+    const initial = await events();
+    const size = initial.filter(e => e.event === 'resize').at(-1);
+    await page.setViewportSize({width: 900, height: 700});
+    await expect.poll(async () => (await events()).some(e => e.event === 'resize' && e.width > 0 && e.height > 0 && (e.width !== size.width || e.height !== size.height))).toBe(true);
+    await page.getByRole('checkbox', {name: 'Dark theme'}).check();
+    await expect.poll(async () => (await events()).some(e => e.event === 'theme' && e.dark === true)).toBe(true);
+    expect((await events()).filter(e => e.event === 'update')).toHaveLength(1);
+    await page.getByRole('button', {name: 'Retained action'}).click();
+    await expect.poll(async () => (await events()).filter(e => e.event === 'update').length).toBe(2);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(1);
+    await page.getByRole('tab', {name: 'Other'}).click();
+    await expect.poll(async () => (await events()).filter(e => e.event === 'destroy').length).toBe(1);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(2);
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await expect(total.getByText('11', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: 'Remove amount: ≥ 11'}).click();
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    const hash = new URL(page.url()).hash;
+    await page.getByRole('button', {name: 'Retained action'}).click();
+    expect(new URL(page.url()).hash).toBe(hash);
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    expect((await events()).filter(e => e.event === 'update')).toHaveLength(2);
+    await page.getByRole('tab', {name: 'Custom'}).click();
+    await expect.poll(async () => (await events()).filter(e => e.event === 'mount').length).toBe(2);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'update').length).toBe(3);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    await expect.poll(async () => (await events()).filter(e => e.event === 'destroy').length).toBe(2);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(3);
+  }, config);
 });
 
 test('empty results keep column metadata and large results are not truncated', async ({page}) => {

@@ -1,9 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -14,41 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  detect:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - uses: astral-sh/setup-uv@v7
-        with:
-          version: 0.13.12
-      - run: uv sync --locked
-      - name: Build the hand dashboard and run the detector
-        run: |
-          out=$(mktemp -d)
-          html="$out/dashboard.html"
-          uv run --locked featherbi build fixtures/hand/dashboard.yaml \
-            --out "$html"
-          code=0
-          npx --yes impeccable@4.13.0 detect --sarif \
-            src/featherbi/assets/app.css "$html" \
-            > impeccable.sarif || code=$?
-          if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then
-            echo "detector exited $code" >&2
-            exit 1
-          fi
-          jq -e . impeccable.sarif > /dev/null
-      - uses: actions/upload-artifact@v7
-        with:
-          name: impeccable-sarif
-          path: impeccable.sarif
-
-  test:
+  trace:
+    if: github.ref == 'refs/heads/issue/206-ci-trace'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -79,12 +43,14 @@ jobs:
           version: 0.13.12
       - run: uv sync --locked
       - run: npm ci
-      - run: npx playwright install --with-deps chromium firefox
-      - run: npm test
-      - run: npm run test:python
+      - run: npx playwright install --with-deps chromium
+      - run: >-
+          npx playwright test tests/shell.spec.mjs --project=chromium
+          --workers=1 --retries=0 --trace=on
+          --grep '(?:^| )alternate shell: hand journey$'
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: always()
         with:
-          name: test-results
+          name: alternate-shell-trace
           path: test-results/
-          if-no-files-found: ignore
+          if-no-files-found: error

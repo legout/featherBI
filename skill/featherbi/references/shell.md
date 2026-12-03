@@ -1,6 +1,6 @@
-# Shell contract v2
+# Shell contract v3
 
-The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress, alerts and the Explore dialog. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 2 (spec 0005 §6 r3 as changed by spec 0007 §7 and spec 0008 §6, ADR 0003). Version 1 is no longer supported: see "Changes from v1" below.
+The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress, alerts and the Explore dialog. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 3 (spec 0005 §6 r3 as changed by specs 0007–0009, ADR 0003). Versions 1 and 2 are no longer supported: see the migration tables below.
 
 Most dashboards never need this. Change colours, fonts and the logo with `theme:` (`references/themes.md`); write a shell only when the page needs another component library.
 
@@ -16,7 +16,7 @@ Most dashboards never need this. Change colours, fonts and the logo with `theme:
 - One UTF-8, self-contained browser ES module. Its **first line**, after an optional BOM and without its LF or CRLF, is exactly:
 
   ```js
-  export const manifest = { shell: 2 };
+  export const manifest = { shell: 3 };
   ```
 
   Its other required named export is `export function mount(root, page, actions) { … }`. No default export, global registry, Node entry point or sidecar file.
@@ -55,7 +55,7 @@ Read-only plain values. Strings are **text**, never HTML. `null` means absent. E
 | `ranges` | `[{name, min, max}]` | The config's range filters (`ranges`), in config order; empty without any. `min` and `max` are the snapshot's smallest and largest value of the range's column (a **range value**, see below, or null when it has no value): bounds for the inputs, not a selection. |
 | `layout` | `'flat'` \| `'stack'` \| `'tabs'` | `flat` without sections. |
 | `design` | string | The config's `design`, `classic-bi` without one: `classic-bi`, `market-desk`, `timetable-board` or `visible-grid`. A shell may use or ignore it. |
-| `groups` | `[{title, tiles}]` | In config order. `flat` has one group with `title: null`. Each tile is `{type, title, note, hasSpark, size}`: `type` is `kpi`, `echarts`, `pivot`, `table` or `text`; `title` a string; `note` a string or null (KPI note); `hasSpark` true when a KPI has a sparkline; `size` is `small`, `medium`, `large` or `wide` (the config's `size`; without one `small` for a KPI, `medium` otherwise), the tile's priority, which a shell may use or ignore. |
+| `groups` | `[{title, tiles}]` | In config order. `flat` has one group with `title: null`. Each tile is `{type, title, note, hasSpark, size}`: `type` is `kpi`, `echarts`, `pivot`, `table`, `text` or `custom`; `title` a string; `note` a string or null (KPI note); `hasSpark` true when a KPI has a sparkline; `size` is `small`, `medium`, `large` or `wide` (the config's `size`; without one `small` for a KPI, `medium` otherwise), the tile's priority, which a shell may use or ignore. |
 
 **Range value.** Every range bound and endpoint, in `page.ranges`, `view.filters` and `actions.range`, is `number | string | null`. It is a number, except for an integer JavaScript cannot hold exactly (outside ±(2^53 − 1), such as a BIGINT counter): that one is a **string of its exact decimal digits** (`"9007199254740993"`, an optional leading `-`, no other characters). `null` is an open end or a missing bound. Show a string as it is, compare two values exactly (`BigInt(value)` for a string compares correctly with a number), and never pass one through `Number()` or an input's `valueAsNumber`, which round it.
 
@@ -92,11 +92,11 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 | `remote(until, progress)` | `until`: the complete local-time line `Data available until …`, or null. `progress`: `{loaded, total}` in bytes, or null. Null removes that UI. One progress bar (`max`/`value`) labelled `Loading data x / y MB` (bytes / 2²⁰, one decimal). |
 | `alert(kind, message)` | `kind` is `'error'` or `'warning'`; `message` is plain text. Show one accessible alert (`role=alert`) per call: engine, library, snapshot, download and Explore errors, and the expiry warning. |
 
-**Optional `round()`:** after every settled `refresh()` except the first load, the renderer calls `view.round()` when the shell provides it. A round includes the latest pass of every open group; a superseded round has no visible result. The default shell uses this signal for its filter-round status region. A shell may omit the method, and the contract stays `shell: 2`.
+**Optional `round()`:** after every settled `refresh()` except the first load, the renderer calls `view.round()` when the shell provides it. A round includes the latest pass of every open group; a superseded round has no visible result. The default shell uses this signal for its filter-round status region. A shell may omit the method, and the contract stays `shell: 3`.
 
 ### `TileHandle = {host, update(patch)}`
 
-- `host` is `null` for `kpi`. For every other type it is a stable `HTMLElement` whose **contents belong to the renderer** (chart canvas, grid, pivot table, Markdown). The shell sizes it (a chart or grid host needs a nonzero width and height when shown) and never replaces or clears it on a patch or tab switch.
+- `host` is `null` for `kpi`. For every other type it is a stable `HTMLElement` whose **contents belong to the renderer** (chart canvas, grid, pivot table, Markdown), or to the custom module for `custom`. The shell sizes it (a chart or grid host needs a nonzero width and height when shown) and never replaces or clears it on a patch or tab switch.
 - `update(patch)` returns `undefined`. A key missing from the patch leaves its previous value:
   - `title: string` replaces the heading (a table's row count and the SQL cap arrive preformatted).
   - `busy: boolean` loading state and `aria-busy`. Every tile but `text` starts busy.
@@ -106,19 +106,19 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 
 ## Order and failures
 
-1. The page imports the shell, checks `manifest.shell === 2` and `mount`, reads the URL hash and mounts once, before any SQL. It then checks the view: every setter is a function, one handle per tile, a host element for every non-KPI tile, an `exploreHost` when Explore is on.
+1. The page imports the shell, checks `manifest.shell === 3` and `mount`, reads the URL hash and mounts once, before any SQL. It then checks the view: every setter is a function, one handle per tile, a host element for every non-KPI tile, an `exploreHost` when Explore is on.
 2. The initial scheme and tab are reflected at once (`theme`, `tab(n, false)`, `explore('hidden')`); cards start busy. Engine, snapshot and libraries load in the background. Tabs and the hash work during startup. Chart and table clicks, with their Ctrl/Cmd modifier, stay inside the renderer: a shell is not involved in them. On every gesture, cross-filter click or `hashchange` the renderer applies the one filter state, calls `filters`/`tab`, writes the hash and runs the open group(s) only. Only current results patch a tile; a setter never starts a query. After the first load, each settled refresh also calls the optional `round()`.
 3. Remote data (`--remote`): `remote(until, progress)` while downloading, `remote(until, null)` when done. On an expired link (viewer clock, or a 403): `remote(null, null)`, `alert('warning', …)`, Explore stays `hidden`, filters and layout stay, no tile runs SQL. Another failed table: an alert naming the table and status; unaffected tiles still render.
 4. Explore: `closed` after the first refresh (unless expired). An open captures the current filters, shows `loading`, loads Perspective on the first open only, loads the filtered rows into the viewer in `exploreHost`, then shows `open`. A filter change never touches an open viewer. Close hides the dialog and keeps the host. A late result never reopens a closed dialog or replaces a newer open; an open while one is loading is ignored. On failure: `closed`, an alert, and the next open tries again.
 
-**Contract errors.** If the import, `mount` or the view check fails, the page stops and shows `featherBI: this page's shell does not meet shell contract v2 (…)` as text in `root`. There is no fallback shell and no teardown API.
+**Contract errors.** If the import, `mount` or the view check fails, the page stops and shows `featherBI: this page's shell does not meet shell contract v3 (…)` as text in `root`. There is no fallback shell and no teardown API.
 
 ## Minimal example
 
 For a dashboard with `explore: false` only: it returns `exploreHost: null`, which the page rejects when Explore is on. It also shows no filter bar, tabs or remote progress; the complete plain-DOM shell named below has them.
 
 ```js
-export const manifest = { shell: 2 };
+export const manifest = { shell: 3 };
 
 export function mount(root, page, actions) {
   const add = (tag, parent, text) => parent.appendChild(Object.assign(document.createElement(tag), text == null ? {} : { textContent: text }));
@@ -144,7 +144,19 @@ export function mount(root, page, actions) {
 
 A complete plain-DOM shell with multi-value selectors, range inputs, dates, chips, tabs, Explore and remote progress is `tests/fixtures/plain-shell.js` in the featherBI repository.
 
-## Changes from v1
+## Changes from v2
+
+Version 3 is a **breaking change for every dashboard**, with or without a custom tile (spec 0009, ADR 0005). The builder rejects v2 before writing output or uploading anything.
+
+| v2 | v3 |
+|---|---|
+| `export const manifest = { shell: 2 };` | `export const manifest = { shell: 3 };` |
+| `page.groups[].tiles[].type` excludes custom tiles | `type` also admits `custom`; give it a stable, sized host as for other non-KPI tiles |
+| The renderer owns every non-KPI host's contents | A custom module owns its own host's contents; the shell still owns the card, headings, busy/empty state and tile-attributed error chrome |
+
+All v2 controls and callbacks remain, including `round()`, ranges, multi-value filters, tabs and `defaultDates`. Custom code is trusted browser code, not sandboxed; the author owns its keyboard, labels and focus inside the host.
+
+## Changes from v1 (through v2)
 
 Version 2 is a **breaking change** (spec 0007 §7): a dimension holds a set of values, not one. A v1 shell does not build; port it as follows.
 

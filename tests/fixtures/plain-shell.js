@@ -1,4 +1,4 @@
-export const manifest = { shell: 2 };
+export const manifest = { shell: 3 };
 
 export function mount(root, page, actions) {
   const el = (tag, parent, text) => {
@@ -83,7 +83,11 @@ export function mount(root, page, actions) {
       tiles.push({ host, update(patch) {
         if ('title' in patch) title.textContent = patch.title;
         if ('busy' in patch) card.setAttribute('aria-busy', String(patch.busy));
-        if ('error' in patch) error.textContent = patch.error || '';
+        if ('error' in patch) {
+          error.textContent = patch.error || '';
+          if (patch.error) error.setAttribute('role', 'alert');
+          else error.removeAttribute('role');
+        }
         if ('empty' in patch) empty.textContent = patch.empty || '';
         if (patch.kpi && value) { value.textContent = patch.kpi.value; delta.textContent = patch.kpi.delta; if (line) line.setAttribute('points', patch.kpi.points); }
       } });

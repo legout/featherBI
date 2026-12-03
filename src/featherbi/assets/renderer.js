@@ -77,6 +77,9 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
         await statement.close();
       }
     },
+    async custom(sql, params, columns) {
+      return customResult(await this.arrow(sql, params), columns);
+    },
     // The raw Arrow result, for Explore: Perspective keeps the column types (dates, decimals).
     async arrow(sql, params = []) {
       const statement = await conn.prepare(sql);
@@ -106,6 +109,110 @@ function stampTexts(vector, type) {
     }),
   );
 }
+// A custom result reads Arrow's raw integer slots: the row getters round timestamps and decimals.
+function rawChunk(vector, index) {
+  for (const chunk of vector.data) {
+    if (index < chunk.length) return { chunk, at: chunk.offset + index };
+    index -= chunk.length;
+  }
+  throw new RangeError("Arrow row is outside its chunks");
+}
+
+function decimalText(vector, index, type) {
+  const { chunk, at } = rawChunk(vector, index);
+  const stride = type.bitWidth / 32;
+  const start = at * stride;
+  let integer = 0n;
+  for (let i = stride - 1; i >= 0; i--) integer = (integer << 32n) | BigInt(chunk.values[start + i]);
+  if (chunk.values[start + stride - 1] & 0x80000000) integer -= 1n << BigInt(type.bitWidth);
+  const negative = integer < 0n;
+  const digits = String(negative ? -integer : integer).padStart(type.scale + 1, "0");
+  return `${negative ? "-" : ""}${type.scale ? `${digits.slice(0, -type.scale)}.${digits.slice(-type.scale)}` : digits}`;
+}
+
+const viewerClock = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZoneName: "longOffset" });
+function timestampText(vector, index, type) {
+  const { chunk, at } = rawChunk(vector, index);
+  const raw = BigInt(chunk.values[at]);
+  const digits = type.unit * 3;
+  const scale = 10n ** BigInt(digits);
+  const fraction = ((raw % scale) + scale) % scale;
+  const whole = (raw - fraction) / scale;
+  const tail = digits ? String(fraction).padStart(digits, "0").replace(/0+$/, "") : "";
+  if (type.timezone == null) return `${new Date(Number(whole) * 1000).toISOString().slice(0, 19).replace("T", " ")}${tail && `.${tail}`}`;
+  const parts = viewerClock.formatToParts(new Date(Number(whole) * 1000));
+  const part = name => parts.find(p => p.type === name)?.value;
+  const zone = part("timeZoneName");
+  const offset = zone === "GMT" ? "+00" : zone.slice(3).replace(/:00$/, "");
+  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}${tail && `.${tail}`}${offset}`;
+}
+
+function dateText(vector, index, type) {
+  const { chunk, at } = rawChunk(vector, index);
+  const raw = Number(chunk.values[at]);
+  if (String(type).startsWith("Date32")) {
+    if (raw === 2147483647) return "infinity";
+    if (raw === -2147483647) return "-infinity";
+    return new Date(raw * 86400000).toISOString().slice(0, 10);
+  }
+  return new Date(raw).toISOString().slice(0, 10);
+}
+
+function timeText(vector, index, type) {
+  const { chunk, at } = rawChunk(vector, index);
+  const raw = BigInt(chunk.values[at]);
+  const digits = type.unit * 3;
+  const scale = 10n ** BigInt(digits);
+  const whole = raw / scale;
+  const fraction = raw % scale;
+  const tail = digits && fraction ? `.${String(fraction).padStart(digits, "0").replace(/0+$/, "")}` : "";
+  return `${String(whole / 3600n).padStart(2, "0")}:${String((whole / 60n) % 60n).padStart(2, "0")}:${String(whole % 60n).padStart(2, "0")}${tail}`;
+}
+
+function binaryText(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(binary);
+}
+
+function customValue(vector, index) {
+  const type = vector.type;
+  const kind = String(type);
+  const value = vector.get(index); // validity, including a nested NULL, is the vector's own logical row
+  if (value == null) return null;
+  if (/^Decimal/.test(kind)) return decimalText(vector, index, type);
+  if (/^Timestamp/.test(kind)) return timestampText(vector, index, type);
+  if (/^Date(32|64)/.test(kind)) return dateText(vector, index, type);
+  if (/^Time/.test(kind)) return timeText(vector, index, type);
+  if (/^Int64/.test(kind)) return Number.isSafeInteger(Number(value)) ? Number(value) : String(value);
+  if (/^Uint64/.test(kind)) return String(value);
+  if (/^(Binary|LargeBinary|FixedSizeBinary)/.test(kind)) return binaryText(value);
+  if (/^(List|FixedSizeList)/.test(kind)) {
+    const child = vector.getChildAt(0);
+    if (kind.startsWith("FixedSizeList")) return Array.from({ length: type.listSize }, (_, i) => customValue(child, index * type.listSize + i));
+    const { chunk, at } = rawChunk(vector, index);
+    const offsets = chunk.valueOffsets;
+    return Array.from({ length: offsets[at + 1] - offsets[at] }, (_, i) => customValue(child, offsets[at] + i));
+  }
+  if (/^Struct/.test(kind)) return Object.fromEntries(type.children.map((field, i) => [field.name, customValue(vector.getChildAt(i), index)]));
+  if (/^Map/.test(kind)) {
+    const { chunk, at } = rawChunk(vector, index);
+    const entries = vector.getChildAt(0);
+    const offsets = chunk.valueOffsets;
+    return Array.from({ length: offsets[at + 1] - offsets[at] }, (_, i) => {
+      const row = offsets[at] + i;
+      return [customValue(entries.getChildAt(0), row), customValue(entries.getChildAt(1), row)];
+    });
+  }
+  return value;
+}
+
+function customResult(result, columns) {
+  const vectors = result.schema.fields.map((_, i) => result.getChildAt(i));
+  const rows = Array.from({ length: result.numRows }, (_, row) => Object.fromEntries(vectors.map((vector, i) => [result.schema.fields[i].name, customValue(vector, row)])));
+  return { columns, rows };
+}
+
 // A TIMESTAMP WITH TIME ZONE text (`2025-01-05 13:00:00.5+01`) as its instant, null for any other text. The options of such a
 // dimension carry the offset of the machine that built the page, a chart's categories are in UTC.
 const zoned = text => {
@@ -1008,6 +1115,97 @@ function mountText(tile, handle) {
   return async () => {};
 }
 
+// A custom tile owns its host's contents, but not filter validation, query generations or the shell's error chrome.
+function mountCustom(tile, handle) {
+  let instance = null;
+  let failed = false;
+  let seq = 0;
+  const invoke = (owner, callback, argument, generation) => {
+    try {
+      Promise.resolve(callback(argument)).catch(error => {
+        if (instance === owner && owner.live && generation === seq) tileFailed(tile, handle, error);
+      });
+    } catch (error) {
+      if (instance === owner && owner.live && generation === seq) tileFailed(tile, handle, error);
+    }
+  };
+  const fill = async (engine, current) => {
+    const mine = ++seq;
+    instance?.controller?.abort();
+    if (!engine || !current() || failed) return;
+    if (!instance) {
+      try {
+        const module = await import(tile.entry);
+        if (!current() || mine !== seq) return;
+        if (module.manifest?.customTile !== 1) throw new Error("the custom tile does not export manifest = { customTile: 1 }");
+        if (typeof module.mount !== "function") throw new Error("the custom tile does not export mount()");
+        const owner = { live: false, controller: null, callbacks: null, observer: null };
+        const live = () => instance === owner && owner.live;
+        const api = Object.freeze({
+          id: tile.id ?? tile.title ?? "custom",
+          asset(name) {
+            if (!live()) return "";
+            const error = new Error(`custom tile asset “${name}” is not declared`);
+            tileFailed(tile, handle, error);
+            throw error;
+          },
+          dim(name, values) { if (live()) actions.dim(name, Array.isArray(values) ? values.map(value => asOption(name, value)) : values); },
+          toggle(name, value) { if (live()) actions.toggle(name, asOption(name, value)); },
+          date(key, value) { if (live()) actions.date(key, value); },
+          range(name, min, max) { if (live()) actions.range(name, min, max); },
+          reportError(error) { if (live()) tileFailed(tile, handle, error); },
+        });
+        owner.callbacks = module.mount(handle.host, api);
+        if (typeof owner.callbacks?.update !== "function") throw new Error("custom tile mount() must return update()");
+        owner.live = true;
+        instance = owner;
+        if (typeof owner.callbacks.resize === "function") {
+          let size = null;
+          owner.observer = new ResizeObserver(entries => {
+            const { width, height } = entries.at(-1).contentRect;
+            if (!width || !height || (size && size.width === width && size.height === height)) return;
+            size = { width, height };
+            invoke(owner, owner.callbacks.resize, size, seq);
+          });
+          owner.observer.observe(handle.host);
+        }
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+    const owner = instance;
+    const controller = new AbortController();
+    owner.controller = controller;
+    const pairs = await Promise.all(Object.entries(tile.queries).map(async ([name, sql]) => {
+      const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+      return [name, await engine.custom(x.sql, x.params, tile.queryTypes[name])];
+    }));
+    if (!current() || mine !== seq || !owner.live) return;
+    handle.update({ busy: false, error: null });
+    invoke(owner, owner.callbacks.update, { results: Object.fromEntries(pairs), filters: filterSnapshot(), theme: { dark }, signal: controller.signal }, mine);
+  };
+  fill.hide = () => {
+    const owner = instance;
+    instance = null;
+    failed = false;
+    seq++;
+    if (!owner) return;
+    owner.live = false;
+    owner.controller?.abort();
+    owner.observer?.disconnect();
+    if (typeof owner.callbacks.destroy === "function") {
+      try { Promise.resolve(owner.callbacks.destroy()).catch(() => {}); } catch {} // teardown errors belong to code already removed
+    }
+    handle.host.replaceChildren();
+  };
+  fill.theme = () => {
+    const owner = instance;
+    if (owner?.live && typeof owner.callbacks.themeChanged === "function") invoke(owner, owner.callbacks.themeChanged, { dark }, seq);
+  };
+  return fill;
+}
+
 // A page failure is the shell's alert; a tile failure is that tile's error, which the default shell shows in the same place.
 function fail(message, error) {
   console.error(error);
@@ -1066,7 +1264,8 @@ const drawFilters = () => {
   for (const fit of brushTools) fit();
   if (barReady) drawBar();
 };
-const drawBar = () => view.filters({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])) });
+const filterSnapshot = () => ({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])) });
+const drawBar = () => view.filters(filterSnapshot());
 // Every change of a dimension's set ends here: options only, in option order; an empty set is no entry.
 const setDim = (name, values) => {
   const kept = inOptionOrder(values, filters.options[name]);
@@ -1130,6 +1329,7 @@ function setTheme(value) {
   const theme = chartTheme();
   for (const chart of charts) chart.setTheme(theme);
   for (const body of gridBodies) gridTheme(body);
+  for (const tiles of groups) for (const [, , fill] of tiles) fill.theme?.();
 }
 let openExplore = () => {};
 let closeExplore = () => {};
@@ -1180,6 +1380,7 @@ const actions = Object.freeze({
   tab(n) {
     if (!tabbed || !Number.isInteger(n) || n < 1 || n > page.groups.length) return;
     state.tab = n;
+    for (const [s, tiles] of groups.entries()) if (s !== n - 1) for (const [, , fill] of tiles) fill.hide?.();
     view.tab(n, true);
     refresh();
   },
@@ -1195,7 +1396,7 @@ const frame = document.getElementById("featherbi");
 let view;
 try {
   const shell = await import(boot.shell);
-  if (shell.manifest?.shell !== 2) throw new Error("it does not export manifest = { shell: 2 }");
+  if (shell.manifest?.shell !== 3) throw new Error("it does not export manifest = { shell: 3 }");
   if (typeof shell.mount !== "function") throw new Error("it does not export a mount function");
   // The hash as it is now, after the import: a navigation while the shell loaded counts.
   Object.assign(state, parseHash(location.hash, filters)); // untrusted: only the valid parts apply
@@ -1211,14 +1412,14 @@ try {
   }
   if (page.exploreTable == null ? view.exploreHost !== null : !(view.exploreHost instanceof HTMLElement)) throw new Error(`mount() must return exploreHost as ${page.exploreTable == null ? "null (Explore is off)" : "an element (Explore is on)"}`);
 } catch (error) {
-  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v2 (${error.message}).`);
+  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v3 (${error.message}).`);
   throw error;
 }
 view.theme(dark);
 view.explore("hidden");
 if (tabbed) view.tab(state.tab, false);
 // Tiles first, so the layout stands while the engine loads; a text tile is never busy.
-const MOUNT = { kpi: mountKpi, echarts: mountChart, pivot: mountPivot, table: mountTable, text: mountText };
+const MOUNT = { kpi: mountKpi, echarts: mountChart, pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
 let at = 0;
 const groups = page.groups.map(group =>
   group.tiles.map(() => {
@@ -1228,6 +1429,9 @@ const groups = page.groups.map(group =>
     return [tile, handle, MOUNT[tile.type]?.(tile, handle) ?? (async () => {})];
   }),
 );
+addEventListener("pagehide", () => {
+  for (const tiles of groups) for (const [, , fill] of tiles) fill.hide?.();
+});
 // From here on, so a fragment navigation while the engine starts applies too.
 addEventListener("hashchange", () => {
   state.dims = {};
@@ -1290,8 +1494,12 @@ const passes = groups.map((tiles, s) => latestWins(async newest => {
   return isOpen(s) && Promise.all(tiles.map(([tile, handle, fill]) =>
       // Only the current state's outcome sets or clears a tile's error.
       fill(engine, current).then(
-        () => current() && handle.update({ error: null }),
-        error => current() && tileFailed(tile, handle, error),
+        () => current() && tile.type !== "custom" && handle.update({ error: null }),
+        error => {
+          if (!current()) return;
+          handle.update({ busy: false });
+          tileFailed(tile, handle, error);
+        },
       ),
     ),
   );

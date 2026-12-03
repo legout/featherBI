@@ -1,5 +1,5 @@
-export const manifest = { shell: 2 };
-// featherBI default shell (contract v2, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
+export const manifest = { shell: 3 };
+// featherBI default shell (contract v3, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
 // only through mount(); everything it paints arrives as plain values, every user gesture leaves as an action.
 // Layout: one of the four designs of spec 0006 (`page.design`, DESIGNS below). classic-bi: header, section rail on the
 // left when the config has sections, the tile canvas, and the filter panel docked on the right. Below `lg` every design
@@ -241,6 +241,8 @@ export function mount(root, page, actions) {
     if (page.headerLine != null) block("Data", ...page.headerLine.split(" · ").map(part => el("p", "text-base-content/80", part)));
   }
   const notice = (kind, message) => {
+    // An alert changes the layout; do not leave a top-layer filter list covering its recovery controls.
+    for (const panel of root.querySelectorAll("[popover]:popover-open")) panel.hidePopover();
     const box = el("div", kind === "warning" ? "alert alert-warning" : "alert alert-error", message);
     box.setAttribute("role", "alert");
     main.prepend(box);
@@ -360,7 +362,7 @@ export function mount(root, page, actions) {
         continue;
       }
       const inner = el("div", D.cardBody);
-      const body = el("div", { echarts: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full` }[tile.type] ?? "max-w-prose space-y-2 text-sm leading-relaxed");
+      const body = el("div", { echarts: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full` }[tile.type] ?? "max-w-prose space-y-2 text-sm leading-relaxed");
       // The host is the renderer's: a chart and a pivot table get their own node, a grid and a text tile the body itself.
       let host = body;
       let empty = null;

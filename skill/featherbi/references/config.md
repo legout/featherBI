@@ -58,6 +58,67 @@ A **range filter** (`ranges`) holds a minimum and a maximum, each a number or em
 | `table` | `source`, `columns` | none: the renderer pages the source table; every column must exist in it |
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
 | `text` | `markdown` | none |
+| `custom` | `entry`, `queries`, optional `exclude` | one named `{columns, rows}` result per query; see below |
+
+### Custom tiles
+
+A custom tile is a separately authored, **trusted** browser ES module. It is not sandboxed: it can access the dashboard's data and browser APIs, including the network. Authors and recipients must trust the module and everything bundled into it. A successful build or an offline test of one journey is not a safety review or proof that every code path is network-free.
+
+```yaml
+- type: custom
+  title: Sales by region
+  entry: ./tiles/map.mjs
+  queries:
+    byRegion: >-
+      SELECT region, SUM(revenue) AS total FROM sales
+      WHERE {{filters:sales}} GROUP BY 1
+    overall: "SELECT SUM(revenue) AS total FROM sales"
+  exclude: [region] # optional; applies to every named query
+```
+
+`entry` is relative to the config. Query names match `^[A-Za-z_][A-Za-z0-9_]{0,63}$`. Each query follows the same placeholders, `exclude` and validation as built-in tile SQL. The build records column names and DuckDB types, and rejects duplicate column names and a UNION data type at any nesting depth before output. (The SQL `UNION` set operation is not rejected.)
+
+The module declares contract version 1 and mounts synchronously. `update` is required; the other callbacks are optional:
+
+```js
+export const manifest = { customTile: 1 };
+export function mount(host, api) {
+  return {
+    update({ results, filters, theme, signal }) {
+      const { columns, rows } = results.byRegion;
+      // rows are plain objects; columns is [{name, type}], also when rows is [].
+      host.textContent = rows.map(row => `${row.region}: ${row.total}`).join("; ");
+      // A button's click can call api.dim("region", [rows[0].region]).
+    },
+    resize({ width, height }) {},
+    themeChanged({ dark }) {},
+    destroy() {},
+  };
+}
+```
+
+`api` contains `id`, `asset(name)`, `dim`, `toggle`, `date`, `range` and `reportError`. The filter actions have the shell contract's validation and semantics: `dim` replaces a set (`[]` is All), `toggle` changes one value, `date` takes a valid day or null, and `range` takes inclusive finite-number/exact-digit-string/null endpoints. Invalid actions change nothing. Values passed back from a result identify the original option by value; zoned timestamps identify the same instant even when the viewer's printed offset differs. After `destroy`, actions are ignored. `asset(name)` returns only a declared embedded asset; an unknown name is a tile-attributed error and fetches nothing. Use `reportError(error)` to attribute a later asynchronous handler's failure.
+
+`filters` is a detached `{dims, from, to, ranges}` snapshot of active filters only, not option lists, bounds or defaults. A query without a filter placeholder can fetch option-like values itself. Mutating the snapshot does not change dashboard state. `theme` is `{dark}`; theme and resize callbacks never start another query.
+
+Every filter change is a new generation. All named queries must succeed before one `update` delivers their results together. Starting a newer generation or removing/hiding the tile aborts the previous `signal`; asynchronous tile work must check it before painting. The renderer does not await an older `update` before a newer generation. A current lifecycle exception or rejected promise is shown as an error naming the tile; a stale one neither sets nor clears an error. A later successful generation clears the error. Other tiles continue where possible. `destroy` runs at most once when the tile is removed, its tab hides or the page tears down.
+
+Results preserve row cardinality and SQL column order; no nested value is flattened or silently truncated. Delivered forms are:
+
+| SQL value | JavaScript value |
+|---|---|
+| NULL, BOOLEAN, text | `null`, boolean, string |
+| signed BIGINT and narrower | Number inside ±(2^53−1); exact digit strings outside, including ±2^53 |
+| UBIGINT, HUGEINT, DECIMAL | exact digit/fixed-scale strings, including small UBIGINT values |
+| DATE, TIME, TIMESTAMP | DuckDB text; timestamp fractions retain precision with trailing zeros dropped |
+| TIMESTAMP WITH TIME ZONE | the same instant formatted in the viewer machine's zone and offset, never forced to UTC or the builder's zone |
+| DOUBLE, REAL | Number, including NaN and infinities |
+| LIST, ARRAY | Array in SQL order, recursively converted; NULL, empty and `[NULL]` stay distinct |
+| STRUCT | plain object with own fields in declaration order |
+| MAP | ordered `[key, value]` pairs, recursively converted without stringifying keys |
+| BLOB | RFC 4648 base64 with padding, including nested BLOBs |
+
+A `constructor` column or struct field is an own property: read it with bracket access or `Object.hasOwn`. `unnest` changes row count only when the author's SQL asks for it. Explicit SQL casts, `base64`, `to_json`, list indexing and `struct_extract` remain available; UNION-typed source data must be unpacked explicitly.
 
 Every tile may set `size`: `small`, `medium`, `large` or `wide`. Without it a KPI is `small` and every other tile `medium`. Size says how important a tile is; the design maps it to its grid, and `large` and `wide` take more room than `medium` on a desktop screen (in every built-in design: `small` a quarter or half of the row, `medium` half, `wide` the full row, `large` the full row and a taller chart or table). On a narrow screen tiles stack in config order. Another value stops the build and names the tile.
 

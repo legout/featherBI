@@ -45,9 +45,9 @@ def earlier_build(out):
     return [out / f for f in present]
 
 
-# The selected shell, `--shell <file>` or the installed default: its bytes, once its first line declares contract v2.
+# The selected shell, `--shell <file>` or the installed default: its bytes, once its first line declares contract v3.
 # The file is read, never imported or run; anything else stops the build before any output is written or uploaded.
-DECLARATION = "export const manifest = { shell: 2 };"
+DECLARATION = "export const manifest = { shell: 3 };"
 
 
 def read_shell(file):
@@ -60,7 +60,7 @@ def read_shell(file):
     other = re.fullmatch(r"export const manifest = \{ shell: (\d+) \};", first)
     if first != DECLARATION:
         said = f"it declares shell contract v{other[1]}, which this featherBI does not support; " if other else ""
-        raise ValueError(f"shell {at}: {said}the first line must be exactly `{DECLARATION}` (shell contract v2, references/shell.md)")
+        raise ValueError(f"shell {at}: {said}the first line must be exactly `{DECLARATION}` (shell contract v3, references/shell.md)")
     return data
 
 
@@ -101,7 +101,7 @@ def build(args):
         remote_data = remote(snapshots, args.remote, expires, os.environ)
     elif mode != "split" and mb > 25:
         print(f"featherbi: warning: the embedded Parquet is {mb:.1f} MB, above 25 MB, which makes the page slow to open and share. Build with --split, or aggregate in the source SQL.", file=sys.stderr)
-    html = render(config, theme, snapshots, model, period, shell, mode, remote_data)
+    html = render(config, theme, snapshots, model, period, shell, mode, remote_data, folder)
     for f in replace:  # only now, after every step that can fail has passed
         f.unlink()
     if mode == "split":

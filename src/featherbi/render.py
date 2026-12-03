@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 from importlib.resources import files
+from pathlib import Path
 
 from .assets import offline_assets
 from .config import preset_key, tiles_of
@@ -25,9 +26,10 @@ def to_json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
 
 
-def render(config, theme, snapshots, model, period, shell, mode="default", remote=None):
+def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, folder=None):
     """`shell`: the checked shell bytes. Modes (spec 0001 §Outputs): default embeds the snapshot and loads the libraries from
     the CDN with SRI; offline inlines every library too; split ships the snapshot as Parquet files next to the page."""
+    # pi-lens-ignore: unchecked-throwing-call-python
     lock = json.loads(read("assets/vendor.lock.json"))
     engine = lock["engines"][config["engine"]]
     psp = lock["perspective"]
@@ -40,7 +42,17 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     # Explore: on unless `explore: false`; the table defaults to the first source.
     ex = config.get("explore")
     explore = None if ex is False else {"table": (ex if isinstance(ex, dict) else {}).get("table", next(iter(config["sources"]))), "perspective": psp, "charts": read("assets/perspective-charts.patched.js")}
-    tiles = tiles_of(config)
+    tiles = []
+    for declared in tiles_of(config):
+        tile = dict(declared)
+        if tile["type"] == "custom":
+            source = Path(folder or ".", tile["entry"])
+            try:
+                code = source.read_bytes()
+            except OSError as e:
+                raise ValueError(f'tile "{tile.get("id", tile.get("title", "custom"))}": entry {source} cannot be read ({e.strerror or e})') from None
+            tile["entry"] = "data:text/javascript;base64," + base64.b64encode(code).decode()
+        tiles.append(tile)
     page = {
         "shell": "data:text/javascript;base64," + base64.b64encode(shell).decode(),
         "title": config["title"],
@@ -65,6 +77,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "charts": lock["echarts"],
         "grid": inlined(off["grid"]) if off and off["grid"] else lock["ag-grid"],
         # Only the presets this dashboard uses.
+        # pi-lens-ignore: unchecked-throwing-call-python
         "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts"},
         "tiles": tiles,
     }

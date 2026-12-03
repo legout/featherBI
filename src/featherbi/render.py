@@ -30,7 +30,13 @@ def custom_entries(config, folder):
     """Checked entry bytes, read before snapshot/upload: local relative regular files inside the resolved config tree."""
     root = folder.resolve()
     entries = {}
-    for tile in tiles_of(config):
+    try:
+        declared = tiles_of(config)
+    except (KeyError, TypeError):
+        return {}  # Malformed tile structure still reaches validate() for its established diagnostic.
+    for tile in declared:
+        if not isinstance(tile, dict):
+            continue
         entry = tile.get("entry")
         if tile.get("type") != "custom" or not isinstance(entry, str) or not entry:
             continue

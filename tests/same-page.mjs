@@ -14,15 +14,19 @@ import { cliArgs, cliCommand } from "./cli.mjs";
 // <script type="application/json" id="dashboard"> and </script>, then SHA-256 those bytes.
 // Volume uses its YAML and targets.xlsx in sibling dirs and gen-volume.sql to generate sales.parquet;
 // those inputs are unchanged between the reference commit and this capture.
+// Re-captured on 2026-12-03 for the engine switch: builds of the Python builder at 2144c58 reproduce the Node hashes
+// above, and the switch changes nothing but the `engine` entry of every config without `engine` (upstream duckdb-wasm
+// is the default). fixtures/hand/haybarn.yaml, once upstream.yaml, names `engine: haybarn`; its data differs from the
+// Node reference of upstream.yaml only in the engine entry.
 const references = {
-  "fixtures/hand/dashboard.yaml": "ae7b82e22690ebf1dd4f7aa7df0e1b4854a30c3ab69ebc4989e3e5a033c6e8bf",
-  "fixtures/hand/acceptance.yaml": "95260c9891cd3983d90e6217f216eee825376fa58cab62c50e44cd60994c9b8a",
-  "fixtures/hand/pivot-table.yaml": "139c92b4c3fffb1f4aa22b1c12989cedcef6605481b50c731424a8ed1daa0e79",
-  "fixtures/hand/presets.yaml": "157e48f6c214dc3da3720d9d80fec7387e277150a4a88e6b09f60bf7c83009d4",
+  "fixtures/hand/dashboard.yaml": "f31d59925752f44515cb7d3e695ce4898c5682a7d166b5d1e3bb028eb986bad9",
+  "fixtures/hand/acceptance.yaml": "0c27254b81cc1f5970c9336cb591db2520d09a256e5f8620beb9209447d26f6d",
+  "fixtures/hand/pivot-table.yaml": "0e573ef6f9eb63ab18fb338c112d668928a02f9500b591516a768c55015fc8e6",
+  "fixtures/hand/presets.yaml": "3d6b2d65162dfa4cd0a5a32fa1c13faf4f71778cad1009b3bddf8ed6d4c1cc01",
   "fixtures/hand/haybarn.yaml": "39c61c9b80b7637ab8af7690d606eae810ceab7e11a153bb44e00a8eab45b247",
-  "fixtures/hand/sections.yaml": "fbe426c35dcfd2230bef682fcbe45ea94c9f0acb0fdb0058a41648b453ed620b",
-  "fixtures/formats/dashboard.yaml": "5e5048e5316b070aac34bb9c4bc1c4ae8f3edaae766cdab8f1dfdb05b365c172",
-  "fixtures/volume/dashboard.yaml": "6ce0cd4b9810292aa384e26ab8bd31dad4f103f2dab5d2fcc679f01842b6a4d9",
+  "fixtures/hand/sections.yaml": "12733e255231dfc145690fa2c26424b6773e916417e9d9cb4b93dcd2194b1306",
+  "fixtures/formats/dashboard.yaml": "0643e3d94292e1004c8e69f0279c94849b3dd18c6cb5552deebac0fa5e1755dd",
+  "fixtures/volume/dashboard.yaml": "774ae0b710e8dad9607f2593dcdd4a0bdaed1ab527391575ef20a19b29d3d3e1",
 };
 
 export function samePage(config, identity) {

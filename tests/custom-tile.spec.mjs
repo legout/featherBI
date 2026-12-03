@@ -203,6 +203,105 @@ export function mount(host, api) {
   }, config);
 });
 
+test('custom gestures and shell filters cross-filter a KPI and both excluded queries', async ({page}) => {
+  const config = `title: Cross filter
+name: cross-filter
+sources:
+  t: {read: "(VALUES ('EU', DATE '2025-01-01', 3), ('EU', DATE '2025-01-02', 7), ('EU', DATE '2025-01-02', 9), ('US', DATE '2025-01-02', 11), ('US', DATE '2025-01-03', 20)) v(region, day, amount)"}
+dims:
+  region: {col: region}
+date: {col: day, default: all}
+ranges:
+  amount: {col: amount}
+explore: false
+tiles:
+  - type: custom
+    title: Cross filter tile
+    entry: ./tile.mjs
+    exclude: [region]
+    queries:
+      total: "SELECT SUM(amount)::INTEGER AS value FROM t WHERE {{filters:t}}"
+      count: "SELECT COUNT(*)::INTEGER AS value FROM t WHERE {{filters:t}}"
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  let snapshot;
+  for (const [label, act] of [
+    ['Select EU', () => api.dim('region', ['EU'])],
+    ['Select date', () => { api.date('from', '2025-01-02'); api.date('to', '2025-01-02'); }],
+    ['Invalid date', () => api.date('from', '2025-02-30')],
+    ['Select range', () => api.range('amount', 8, null)],
+    ['Mutate snapshot', () => { try { snapshot.dims.region.splice(0, 1, 'US'); } catch {} }],
+    ['Raise range', () => api.range('amount', 10, null)],
+  ]) {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = label; button.onclick = act;
+  }
+  return {update({results, filters}) { snapshot = filters; output.textContent = JSON.stringify({results, filters}); }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    const kpi = value => expect(total.getByText(String(value), {exact: true})).toBeVisible();
+    const pair = async (sum, count) => {
+      await expect.poll(async () => (await state()).results?.total.rows).toEqual([{value: sum}]);
+      await expect.poll(async () => (await state()).results?.count.rows).toEqual([{value: count}]);
+    };
+    await kpi(50); await pair(50, 5);
+    await page.getByRole('button', {name: 'Select EU'}).click();
+    await kpi(19); await pair(50, 5);
+    await page.getByRole('button', {name: 'Select date'}).click();
+    await kpi(16); await pair(27, 3);
+    await page.getByRole('button', {name: 'Invalid date'}).click();
+    await expect(page.getByLabel('From')).toHaveValue('2025-01-02');
+    await page.getByRole('button', {name: 'Select range'}).click();
+    await kpi(9); await pair(20, 2);
+    await expect.poll(async () => (await state()).filters?.from).toBe('2025-01-02');
+    await page.getByRole('button', {name: 'Mutate snapshot'}).click();
+    await page.getByRole('button', {name: 'Raise range'}).click();
+    await expect.poll(async () => (await state()).filters?.dims.region).toEqual(['EU']);
+    await pair(11, 1);
+    await expect(page.getByRole('button', {name: 'Remove region: EU'})).toBeVisible();
+    await page.getByRole('button', {name: 'Remove region: EU'}).click();
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'US', exact: true}).click();
+    await kpi(11);
+    await expect.poll(async () => (await state()).filters?.dims.region).toEqual(['US']);
+    await pair(11, 1);
+    await page.getByLabel('To').fill('2025-01-03');
+    await kpi(31); await pair(31, 2);
+    await expect.poll(async () => (await state()).filters?.to).toBe('2025-01-03');
+  }, config);
+});
+
+test('plain v3 shell renders a rebuilt standalone custom tile without its source', async ({page}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plain-custom-'));
+  try {
+    const entry = path.join(dir, 'tile.mjs');
+    const config = path.join(dir, 'dashboard.yaml');
+    const html = path.join(dir, 'dashboard.html');
+    const shell = path.join(root, 'tests/fixtures/plain-shell.js');
+    const module = label => `export const manifest = {customTile: 1};
+export function mount(host) { return {update({results}) { host.textContent = '${label}: ' + results.values.rows[0].value; }}; }`;
+    fs.writeFileSync(config, queryConfig('SELECT 7 AS value'));
+    const build = () => execFileSync(cliCommand, cliArgs(['build', config, '--shell', shell, '--out', html, '--offline']), {cwd: root, stdio: 'pipe'});
+    fs.writeFileSync(entry, module('First'));
+    build();
+    await page.route(url => !url.href.startsWith('file:'), route => route.abort());
+    await page.goto(pathToFileURL(html).href);
+    await expect(page.getByText('Plain shell', {exact: true})).toBeVisible();
+    await expect(page.getByText('First: 7', {exact: true})).toBeVisible();
+    fs.writeFileSync(entry, module('Rebuilt'));
+    build();
+    fs.unlinkSync(entry);
+    fs.unlinkSync(config);
+    await page.reload();
+    await expect(page.getByText('Rebuilt: 7', {exact: true})).toBeVisible();
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
 test('clearing a range restores all rows', async ({page}) => {
   await dashboard(page, `
 export const manifest = {customTile: 1};
@@ -397,7 +496,8 @@ for (const engine of ['duckdb-wasm', 'haybarn']) {
   const sql = `SELECT i,
     CASE i WHEN 1 THEN NULL::BIGINT[] WHEN 2 THEN []::BIGINT[] ELSE [1::BIGINT, NULL, 9007199254740993::BIGINT] END AS list,
     {'a': i::INTEGER, 'b': 'x', 'c': 100::DECIMAL(10,2)} AS record,
-    MAP(['1'], [1]) AS text_map, MAP([1::BIGINT], [1]) AS integer_map,
+    MAP(['z' || i::VARCHAR, 'a' || i::VARCHAR], [i::INTEGER, (i + 10)::INTEGER]) AS text_map,
+    MAP([(i + 10)::BIGINT, i::BIGINT], [i::INTEGER, (i + 10)::INTEGER]) AS integer_map,
     CASE i WHEN 1 THEN '\\x00\\xffA'::BLOB WHEN 2 THEN 'AB'::BLOB ELSE ''::BLOB END AS bytes,
     ['\\x00\\xffA'::BLOB] AS nested_bytes, NULL::BLOB AS missing_bytes,
     base64('\\x00\\xffA'::BLOB) AS encoded,
@@ -408,9 +508,9 @@ for (const engine of ['duckdb-wasm', 'haybarn']) {
     const output = page.locator('pre');
     const rows = async () => JSON.parse((await output.textContent()) || '{}').rows;
     await expect.poll(rows).toEqual([
-      {i: 1, list: null, record: {a: 1, b: 'x', c: '100.00'}, text_map: [['1', 1]], integer_map: [[1, 1]], bytes: 'AP9B', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '100.00', wide: '12345678901234567890.1234567891'},
-      {i: 2, list: [], record: {a: 2, b: 'x', c: '100.00'}, text_map: [['1', 1]], integer_map: [[1, 1]], bytes: 'QUI=', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
-      {i: 3, list: [1, null, '9007199254740993'], record: {a: 3, b: 'x', c: '100.00'}, text_map: [['1', 1]], integer_map: [[1, 1]], bytes: '', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
+      {i: 1, list: null, record: {a: 1, b: 'x', c: '100.00'}, text_map: [['z1', 1], ['a1', 11]], integer_map: [[11, 1], [1, 11]], bytes: 'AP9B', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '100.00', wide: '12345678901234567890.1234567891'},
+      {i: 2, list: [], record: {a: 2, b: 'x', c: '100.00'}, text_map: [['z2', 2], ['a2', 12]], integer_map: [[12, 2], [2, 12]], bytes: 'QUI=', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
+      {i: 3, list: [1, null, '9007199254740993'], record: {a: 3, b: 'x', c: '100.00'}, text_map: [['z3', 3], ['a3', 13]], integer_map: [[13, 3], [3, 13]], bytes: '', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
     ]);
     expect(Object.keys((await rows())[0].record)).toEqual(['a', 'b', 'c']);
   }, `engine: ${engine}\n${queryConfig(sql)}`);

@@ -52,7 +52,7 @@ const tile = (page, title) => page.getByRole("group", { name: new RegExp(`^${tit
 const chips = page => page.getByLabel("Active filters").locator(":scope > *");
 
 // Visibility includes the whole box and its content, not merely a non-empty intersection with the viewport.
-async function fullyVisible(locator) {
+async function fullyVisible(locator, canvas) {
   await expect(locator).toBeVisible();
   await locator.scrollIntoViewIfNeeded();
   // One px absorbs fractional device-pixel edges (Chromium can report a right edge a few thousandths past the viewport).
@@ -61,6 +61,10 @@ async function fullyVisible(locator) {
     return Math.max(0, -box.left, -box.top, box.right - innerWidth, box.bottom - innerHeight);
   })).toBeLessThanOrEqual(1);
   expect(await locator.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+  if (canvas) {
+    const [box, bounds] = await Promise.all([locator.boundingBox(), canvas.boundingBox()]);
+    expect(Math.max(0, bounds.x - box.x, bounds.y - box.y, box.x + box.width - bounds.x - bounds.width, box.y + box.height - bounds.y - bounds.height)).toBeLessThanOrEqual(1);
+  }
 }
 
 for (const design of DESIGNS) {
@@ -75,7 +79,8 @@ for (const design of DESIGNS) {
         if (viewport.fontSize) await page.evaluate(size => { document.documentElement.style.fontSize = `${size}px`; }, viewport.fontSize);
         for (const [title, value] of [["Large integer", integer], ["Negative currency", currency], ["Empty KPI", "–"]]) {
           const shown = tile(page, title).getByText(value, { exact: true });
-          await fullyVisible(shown);
+          expect(await shown.textContent()).toBe(value);
+          await fullyVisible(shown, page.locator("main"));
         }
         const disclosure = page.getByRole("button", { name: /^Filters/ });
         if (await disclosure.isVisible()) {

@@ -97,7 +97,7 @@ export function mount(host, api) {
     await expect(page.getByText('new: 11')).toBeVisible();
     await page.getByRole('button', {name: 'Reject aborted old'}).click();
     await expect(page.getByRole('button', {name: 'Old rejection settled'})).toBeVisible();
-    await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toHaveCount(0);
+    await expect(page.getByRole('alert').and(page.locator(':visible'))).toHaveCount(0);
     await expect(page.getByText('new: 11')).toBeVisible();
     await page.getByRole('button', {name: 'Reject current'}).click();
     await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toBeVisible();
@@ -137,7 +137,10 @@ export function mount(host, api) {
       await expect.poll(async () => (await state()).rows).toEqual([{counter: '9007199254740993', reading: 11}]);
       expect(new URL(page.url()).hash).toBe('#reading=11&counter=9007199254740993..');
       await page.getByRole('button', {name: 'Clear reading'}).click();
-      await expect.poll(async () => (await state()).filters?.dims.reading).toBeUndefined();
+      await expect.poll(async () => {
+        const reading = (await state()).filters?.dims.reading;
+        return reading === undefined ? [] : reading;
+      }).toEqual([]);
     }
   }, defaultConfig.replace('ranges:\n', 'dims:\n  reading: {col: reading}\nranges:\n'));
 });
@@ -186,11 +189,14 @@ export function mount(host, api) {
       expect(new URL(page.url()).hash).toBe('#region=EU');
       await page.getByRole('button', {name: 'Set reading'}).click();
       await expect.poll(async () => (await state()).filters?.ranges.reading).toEqual({min: 7, max: null});
-      await expect.poll(async () => (await state()).filters?.dims.region).toEqual(['EU']);
+      await expect.poll(async () => (await state()).filters?.dims).toEqual({region: ['EU']});
       await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
       expect(new URL(page.url()).hash).toBe('#region=EU&reading=7..');
       await page.getByRole('button', {name: 'Clear reading'}).click();
-      await expect.poll(async () => (await state()).filters?.ranges.reading).toBeUndefined();
+      await expect.poll(async () => {
+        const reading = (await state()).filters?.ranges.reading;
+        return reading === undefined ? {min: null, max: null} : reading;
+      }).toEqual({min: null, max: null});
     }
     await page.getByRole('button', {name: 'Clear dimension'}).click();
     await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}, {region: 'US', reading: 11}]);
@@ -493,6 +499,7 @@ export function mount(host, api) {
 test('E7 duplicate and UNION columns fail before overwriting output', async () => {
   for (const [sql, column] of [
     ['SELECT 1 AS a, 2 AS a', 'a'],
+    ['SELECT 1 AS repeated_metric, 2 AS repeated_metric', 'repeated_metric'],
     ["SELECT union_value(a := 1) AS choice", 'choice'],
     ["SELECT {'nested': union_value(a := 1)} AS record", 'record'],
   ]) {

@@ -253,7 +253,13 @@ function cellText(rows, field, value, isDate = rows.dates.includes(field)) {
 // (validate.mjs), while a tile's rows carry it as a number, or as a BigInt in a SQL table.
 // shortcut: two such ids that round to the same number pick the option with the number's exact digits, else the first;
 // upgrade when chart and pivot rows keep BigInt.
-const asOption = (dim, value) => {
+const asOption = (dim, value, exactIdentity = false) => {
+  if (exactIdentity) {
+    const options = filters.options[dim] ?? [];
+    const instant = typeof value === "string" && filters.zoned?.includes(dim) ? zoned(value) : null;
+    if (instant != null && !options.includes(value)) return options.find(o => typeof o === "string" && zoned(o) === instant) ?? value;
+    return value;
+  }
   // A TIMESTAMP WITH TIME ZONE category is the option of the same instant, whatever offset that one is written with.
   if (typeof value === "string") return (zoned(value) != null && !(filters.options[dim] ?? []).includes(value) && filters.options[dim]?.find(o => typeof o === "string" && zoned(o) === zoned(value))) || value;
   if (typeof value !== "bigint" && !(typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value))) return value;
@@ -1152,8 +1158,8 @@ function mountCustom(tile, handle) {
             tileFailed(tile, handle, error);
             throw error;
           },
-          dim(name, values) { if (live()) actions.dim(name, Array.isArray(values) ? values.map(value => asOption(name, value)) : values); },
-          toggle(name, value) { if (live()) actions.toggle(name, asOption(name, value)); },
+          dim(name, values) { if (live()) actions.dim(name, Array.isArray(values) ? values.map(value => asOption(name, value, true)) : values); },
+          toggle(name, value) { if (live()) actions.toggle(name, asOption(name, value, true)); },
           date(key, value) { if (live()) actions.date(key, value); },
           range(name, min, max) { if (live()) actions.range(name, min, max); },
           reportError(error) { if (live()) tileFailed(tile, handle, error); },

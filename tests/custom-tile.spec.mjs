@@ -203,6 +203,53 @@ export function mount(host, api) {
   }, config);
 });
 
+test('custom dimension actions require exact options without VARCHAR instant coercion', async ({page}) => {
+  const config = `title: Exact custom actions
+name: exact-custom-actions
+sources:
+  t: {read: "(VALUES (9007199254740993::BIGINT, '2025-01-05 12:00:00+00', 'EU')) v(counter, printed, region)"}
+dims:
+  counter: {col: counter}
+  printed: {col: printed}
+  region: {col: region}
+explore: false
+tiles:
+  - type: custom
+    title: Exact actions
+    entry: ./tile.mjs
+    queries:
+      selected: "SELECT counter, printed, region FROM t WHERE {{filters:t}}"
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  for (const [label, act] of [
+    ['Rounded dim', () => api.dim('counter', [9007199254740992])],
+    ['Rounded toggle', () => api.toggle('counter', 9007199254740992)],
+    ['VARCHAR instant', () => api.dim('printed', ['2025-01-05 13:00:00+01'])],
+    ['Valid region', () => api.dim('region', ['EU'])],
+    ['Clear region', () => api.dim('region', [])],
+  ]) {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = label; button.onclick = act;
+  }
+  return {update({results, filters}) { output.textContent = JSON.stringify({results, filters}); }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await expect.poll(async () => (await state()).results?.selected.rows).toHaveLength(1);
+    for (const name of ['Rounded dim', 'Rounded toggle', 'VARCHAR instant']) {
+      await page.getByRole('button', {name, exact: true}).click();
+      expect(new URL(page.url()).hash).toBe('');
+      await page.getByRole('button', {name: 'Valid region'}).click();
+      await expect.poll(async () => (await state()).filters?.dims).toEqual({region: ['EU']});
+      await expect.poll(async () => (await state()).results?.selected.rows).toHaveLength(1);
+      await page.getByRole('button', {name: 'Clear region'}).click();
+      await expect.poll(async () => (await state()).filters?.dims).toEqual({});
+    }
+  }, config);
+});
+
 test('custom gestures and shell filters cross-filter a KPI and both excluded queries', async ({page}) => {
   const config = `title: Cross filter
 name: cross-filter

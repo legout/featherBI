@@ -231,6 +231,9 @@ def build_model(config, table_columns, query, types=None):
             bounds.append(row)
     types = types or {}
     model = {"dims": dims, "date": config.get("date"), "tableColumns": table_columns, "options": options, "range": default_range(config.get("date"), bounds)}
+    zoned = [name for name, spec in dims.items() if any(types.get(t, {}).get(col_of(spec, t)) == "TIMESTAMP WITH TIME ZONE" for t in table_columns)]
+    if zoned:
+        model["zoned"] = zoned
     if config.get("layout") == "tabs":
         model["tabs"] = len(config["sections"])
     if "ranges" in config:

@@ -176,6 +176,21 @@ for (const [name, tokens, expected] of CONTRAST) {
   });
 }
 
+// Spec 0011 §5: a `palette` entry below 3:1 on base-100 (chart marks on the tile) warns, once per scheme the page uses,
+// and the build succeeds. Oracle: the Faded file of §5 and its sentence. By hand, #ffe08a has L = 0.7642: on white
+// 1.05 / 0.8142 = 1.29; on #111111 (L = 0.0056) 0.8142 / 0.0556 = 14.64, which is above 3:1, so dark says nothing.
+test("a palette entry below 3:1 on base-100 warns with its ratio and nothing else does, and the build succeeds", () => {
+  const dir = project("./faded.yaml", { "faded.yaml": 'name: Faded\nlight: { base-100: "#ffffff" }\ndark: { base-100: "#111111" }\npalette: ["#ffe08a"]\n' }, { data: true });
+  try {
+    const r = build(["dashboard.yaml"], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.stderr.split("\n").filter(line => line.includes("warning")), ["featherbi: warning: theme ./faded.yaml: palette[0] (#ffe08a) on base-100 (light) has a contrast of 1.29:1, below 3:1"]);
+    assert.ok(fs.existsSync(path.join(dir, "dist", "themed.html")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // WCAG 2.x contrast of two opaque sRGB colours ([r, g, b], 0..255), written out here so that it is independent of the build's.
 const luminance = rgb => rgb.map(c => c / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
 const ratio = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
@@ -262,6 +277,8 @@ test("without `theme` and with `theme: default` the hand fixture has the same co
   }
 });
 
+// Its palette's #e05c00 is 3.68:1 on white (spec 0011 §5): above the palette's 3:1 and below the text's 4.5:1, so a warning
+// here would mean the palette is held to 4.5:1 (or the orange went back to #ff7a00, 2.61:1).
 test("the Acme example builds without a warning", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-acme-"));
   try {

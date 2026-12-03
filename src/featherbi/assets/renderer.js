@@ -336,7 +336,8 @@ function chartOption(tile, preset, rows) {
       else if (axis.axisLabel.formatter === "{value} %") axis.axisLabel.formatter = v => PERCENT.format(v / 100);
     }
   }
-  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches, ...bound }, tile.option);
+  // Immediate by default; explicit durations opt back into ECharts motion.
+  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, tile.option);
   // Local view only: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
   if (zoomable(tile)) {
     option.grid = { ...option.grid, bottom: 36 };

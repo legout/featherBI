@@ -18,7 +18,7 @@ Runs the featherBI CLI version that matches this skill, 0.1.0, through [uv](http
 3. **Write `dashboard.yaml`** following `references/config.md`. Source paths are relative to the config file. Another look (brand colours, logo, font, high contrast): `theme:`, see `references/themes.md`.
 4. **Build**:
    `uvx featherbi@0.1.0 build dashboard.yaml`
-   Add `--out <path>`, `--offline` (everything inlined, opens with no network) or `--split` (folder, needs a web server). Details in `references/config.md`. `--remote s3://<bucket>/<prefix>` puts the data in a bucket behind expiring links; it is **unqualified**, read `references/remote.md` before using or recommending it.
+   Add `--out <path>`, `--offline` (everything inlined, opens with no network) or `--split` (folder, needs a web server). The page runs on upstream `duckdb-wasm` unless the config sets `engine: haybarn`; both work with `--offline`. Details in `references/config.md`. `--remote s3://<bucket>/<prefix>` puts the data in a bucket behind expiring links; it is **unqualified**, read `references/remote.md` before using or recommending it.
 5. **On error**, the message names the tile (`tile "<id or number>": …`) or source. Fix that tile or source in the config and rebuild. See `references/troubleshooting.md`. Do not change the CLI or its assets.
 6. **Report** to the user the output path and its size, as the build prints them, plus any warning. Say how to open it (double-click; `--split` via `python3 -m http.server`).
 
@@ -34,4 +34,4 @@ When the user names data but not what to show, or asks for ideas, read `referenc
 - Write repeatable source SQL: no clock functions, no `random()`. The same config, data and DuckDB give a byte-identical file.
 - Credentials never go in the config.
 - Do not claim a remote source works unless `references/sources.md` marks it verified. `--remote` is unqualified until `references/remote.md` says otherwise.
-- `--offline` does not work with `engine: duckdb-wasm`, and cannot be combined with `--split`.
+- Both engines work with `--offline`: upstream `duckdb-wasm` (the default) and `engine: haybarn`. `--offline` cannot be combined with `--split`.

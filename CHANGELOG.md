@@ -2,10 +2,10 @@
 
 ## Unreleased
 
+- **Upstream duckdb-wasm is the default browser engine** (ADR 0001, decision 2 as amended; #219): `@duckdb/duckdb-wasm` 1.33.1-dev127.0 runs DuckDB 2.0.1, the version the build validates with, and is smaller to download (about 8.2 MB compressed, against 9.2 MB). `engine: haybarn` keeps Haybarn-Wasm 2.0.1-rc3. `--offline` works with either engine: the page hands the engine its pinned Parquet extension, so no build downloads it without a hash.
 - **Builder is now a Python CLI** (spec 0010, ADR 0006): `uvx featherbi@<version> build dashboard.yaml` and `profile`, with the same config, flags, outputs and diagnostics. It needs no Node, npm or DuckDB executable; the package ships the DuckDB engine (2.0.1), templates, schema, themes and browser assets. The Node builder `skill/featherbi/scripts/featherbi.mjs` and the skill's copies of the assets are removed; the skill points to the pinned CLI. Not yet published: 0.1.0 is the first planned release.
 - Rewrite as an agent skill (`skill/featherbi`): `build` and `profile`, 17 ECharts presets, KPI, pivot, table and text tiles, filters with URL-hash state, Explore, and the default, `--offline` and `--split` outputs.
 - Install with `npx skills add legout/featherbi`.
-- `--offline` is not supported with `engine: duckdb-wasm`; the build rejects it.
 - Document `build --remote` (bucket-hosted data, presigned links) in `references/remote.md`; the mode is unqualified until verified.
 - Themes: `theme:` takes a built-in theme (`default`, `corporate`, `minimal`, `high-contrast`) or a theme file (`references/themes.md`). The default's light `primary-content` is now white, so text on the primary colour reaches 4.5:1; pages without `theme` change with it.
 - Shell contract v1: the page chrome moves into a replaceable shell module (`assets/shell.js`, contract `shell: 1` in `references/shell.md`). `build --shell <file>` embeds another shell in every mode; a file without the `export const manifest = { shell: 1 };` first line fails the build. Pages built with the default shell are unchanged.

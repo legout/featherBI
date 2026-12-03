@@ -81,9 +81,6 @@ def build(args):
     shell = read_shell(args.shell) if args.shell is not None else read_shell(str(PACKAGE.joinpath("assets/shell.js")))
     config, theme = load_config(args.config)
     mode = "offline" if args.offline else "split" if args.split else "default"
-    # Upstream duckdb-wasm loads its Parquet extension over HTTP inside its worker: an offline file could not read its snapshot.
-    if mode == "offline" and config["engine"] != "haybarn":
-        raise ValueError(f'--offline is not available for engine "{config["engine"]}": only Haybarn can load its Parquet extension from the page')
     # Source paths and the default output are relative to the config file, not to the caller's cwd.
     # Lexical, like Node's path.resolve: a symlinked config keeps the directory it was supplied from.
     folder = Path(os.path.abspath(args.config)).parent

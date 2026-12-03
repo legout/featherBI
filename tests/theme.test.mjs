@@ -10,6 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
+import { withReferenceEngine } from "./same-page.mjs";
 import { parse } from "./vendor/yaml/index.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,6 +36,8 @@ const LIGHT = 'light: { base-100: "#ffffff", base-content: "#1a1a1a" }\n';
 // purpose and are no longer pinned here (tests/design.spec.mjs checks the new layout); the JSON still is. The JSON embeds
 // the snapshot Parquet, whose bytes belong to the DuckDB version that wrote them: the reference is DuckDB 2.0.1's (the
 // version CI pins). Under another DuckDB only `dataWithoutParquet` can be compared.
+// #219 switched the default engine: the build's `engine` entry is checked against the lock and swapped for the reference's
+// (tests/same-page.mjs) before either hash; every other byte is still compared.
 const MAIN = {
   data: "ae7b82e22690ebf1dd4f7aa7df0e1b4854a30c3ab69ebc4989e3e5a033c6e8bf",
   dataWithoutParquet: "d33fc4cad59a20da8ce37f46a05305b21fe0ace59940522db9fe22691a071a9a",
@@ -51,7 +54,8 @@ test("without `theme` the hand fixture embeds the same data as main before theme
     const r = build(["fixtures/hand/dashboard.yaml", "--out", out], root);
     assert.equal(r.status, 0, r.stderr);
     const html = fs.readFileSync(out, "utf8");
-    const data = html.match(/<script type="application\/json" id="dashboard">([\s\S]*?)<\/script>/)[1];
+    const built = html.match(/<script type="application\/json" id="dashboard">([\s\S]*?)<\/script>/)[1];
+    const data = withReferenceEngine(built, "fixtures/hand/dashboard.yaml");
     const duckdb = spawnSync("duckdb", ["-no-agent", "--version"], { encoding: "utf8" }).stdout.trim();
     if (duckdb.startsWith("v2.0.1 ")) assert.equal(sha256(data), MAIN.data, "complete #dashboard JSON");
     else {

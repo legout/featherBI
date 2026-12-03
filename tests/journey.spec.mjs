@@ -54,8 +54,8 @@ async function clickChart(page, title, point, dx = 0) {
 
 // Expected values are the hand-computed ones in fixtures/hand/README.md.
 for (const [engine, config, html] of [
-  ["Haybarn-Wasm", "fixtures/hand/dashboard.yaml", "fixtures/hand/dist/hand.html"],
-  ["upstream duckdb-wasm", "fixtures/hand/upstream.yaml", "fixtures/hand/dist/hand-upstream.html"],
+  ["default, upstream duckdb-wasm", "fixtures/hand/dashboard.yaml", "fixtures/hand/dist/hand.html"],
+  ["Haybarn-Wasm", "fixtures/hand/haybarn.yaml", "fixtures/hand/dist/hand-haybarn.html"],
 ]) {
   test(`hand dashboard shows the hand total as Revenue (${engine})`, async ({ page }) => {
     build(config);
@@ -64,6 +64,20 @@ for (const [engine, config, html] of [
     expect(errors).toEqual([]);
   });
 }
+
+// A default dashboard must not depend on Haybarn or on its extension CDN.
+test("a default build makes no request to Haybarn", async ({ page }) => {
+  build("fixtures/hand/dashboard.yaml");
+  const blocked = [];
+  await page.route(target => /haybarn|query\.farm/i.test(target.href), route => {
+    blocked.push(route.request().url());
+    return route.abort();
+  });
+  const errors = await open(page, "fixtures/hand/dist/hand.html");
+  await expect(page.getByRole("group", { name: "Revenue" }).getByText("$2,260.50", { exact: true })).toBeVisible();
+  expect(blocked).toEqual([]); // after the first query: the engine asks for its Parquet extension then, not at load
+  expect(errors).toEqual([]);
+});
 
 test("the theme toggle switches between light and dark", async ({ page }) => {
   build("fixtures/hand/dashboard.yaml");

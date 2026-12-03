@@ -5,7 +5,7 @@ Build errors start with `featherbi:` and exit 1; nothing is written (a `--split`
 | Message (start) | Cause and fix |
 |---|---|
 | `<file>: \`title\` is required` / `\`sources\` needs at least one source` / `\`tiles\` needs at least one tile` | Add the key. |
-| `\`engine\` must be one of: haybarn, duckdb-wasm` | Fix or remove `engine`. |
+| `\`engine\` must be one of: duckdb-wasm, haybarn` | Fix or remove `engine`. |
 | `source "<name>": the name must be a plain identifier` | Rename the source: letters, digits, `_`, not starting with a digit. |
 | `source "<name>": \`<key>\` looks like a credential` | Remove it. Use the environment, `~/.pgpass` or a DuckDB secret (`sources.md`). |
 | `source "<name>": give either \`read\` … or \`attach\`` | A source has exactly one of the two; `attach` also needs `table` or `sql`. |
@@ -20,7 +20,6 @@ Build errors start with `featherbi:` and exit 1; nothing is written (a `--split`
 | `tile "<id>": column "<c>" is not in source "<s>"` | Fix the `table` tile's `columns` or `source`. |
 | `\`{{filters:<t>}}\` names a table that is not a source` / `unknown placeholder` | Use a source name; syntax is `{{filters:<table>}}` or `{{filters:<table> AS <alias>}}`. |
 | `--offline and --split cannot be combined` | Pick one. |
-| `--offline is not available for engine "duckdb-wasm"` | Remove `--offline` or use `engine: haybarn`. |
 | `--remote cannot be combined with --offline or --split` / `--expires needs --remote` | Fix the flags (`remote.md`). |
 | `--expires must be <n>h or <n>d, from 1h to 7d` | Use e.g. `12h` or `7d`. |
 | `--remote needs AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in the environment` | Export them; never put them in the config. |
@@ -37,7 +36,7 @@ Build errors start with `featherbi:` and exit 1; nothing is written (a `--split`
 - **`links stop working when the session token expires`**: the `AWS_SESSION_TOKEN` may end before `--expires`; rebuild with longer-lived credentials.
 - **A remote page says the data link has expired**: rebuild it. **`Table “<t>” could not be loaded`**: object deleted (404) or CORS/network problem.
 - **A `--split` page is blank from `file://`**: serve the folder (`python3 -m http.server`).
-- **The default page is blank offline**: it loads JS from a CDN. Build with `--offline` (Haybarn engine).
+- **The default page is blank offline**: it loads JS from a CDN. Build with `--offline`.
 - **A tile shows `–`**: its `sql` returned no row or NULL.
 - **A chart is empty after a click**: the tile filters itself. Add `exclude: [<dim>]`.
 - **Different bytes between builds**: source SQL uses a clock or `random()`, the data changed, or the DuckDB version differs.

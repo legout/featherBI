@@ -5,7 +5,7 @@ One YAML mapping. The build checks it against the JSON schema shipped in the CLI
 ```yaml
 title: Sales overview          # required
 name: sales-overview           # optional; kebab-case file name, default: the title
-engine: haybarn                # optional: haybarn (default) or duckdb-wasm
+engine: duckdb-wasm           # optional: duckdb-wasm (default) or haybarn
 sources:
   sales:   { read: "read_parquet('data/sales.parquet')" }
   targets: { read: "read_xlsx('data/targets.xlsx')" }
@@ -25,7 +25,7 @@ tiles:
 |---|---|
 | `title` | Required. Page title. |
 | `name` | Output file name; letters and digits, kebab-cased. Defaults to `title`. |
-| `engine` | `haybarn` (default) or `duckdb-wasm` (upstream). `--offline` needs `haybarn`. |
+| `engine` | `duckdb-wasm` (default; upstream, DuckDB 2.0.1) or `haybarn` (Haybarn-Wasm 2.0.1-rc3). Both work with `--offline`. |
 | `sources` | Required. Name → one of `read` (a DuckDB table expression) or `attach` + `table`/`sql`. The name must be a plain identifier (`[A-Za-z_][A-Za-z0-9_]*`) and becomes the table name in tile SQL. Remote sources: `sources.md`. |
 | `dims` | Filterable dimensions: `name: { col, cols? }`. `cols` overrides the column per table (`cols: { targets: region_code }`). A table without the column is not filtered by that dimension. `date` and `tab` are reserved (the URL hash uses them); do not name a dimension `date` or `tab`. |
 | `date` | `{ col, cols?, default }`. `default`: `last_12_months` (the 12 months ending at the latest date in the data), `all`, or `{ from: 2025-01-01, to: 2025-03-31 }`. A table without a date column is not date-filtered. With `date` the header shows a line under the title: `Data as of <last date> · Period <first date> – <last date>`, the first and last date of all dated tables in the snapshot (an open-ended `infinity` date is left out), fixed at build time and written in `locale`. |
@@ -121,7 +121,6 @@ uvx featherbi@0.1.0 profile <file or table expression>…
 | `--split` | a folder `dist/<name>/` with `index.html` and one `<source>.parquet` per source | **only through a web server**, e.g. `python3 -m http.server` inside the folder; not `file://` |
 
 - `--out <path>` sets the file (default and `--offline`) or the folder (`--split`). Relative `--out` resolves from your cwd; the default output and source paths resolve from the config file's folder.
-- **`--offline` is not supported with `engine: duckdb-wasm`.** Upstream duckdb-wasm fetches its Parquet extension over HTTP at first query, so an offline file could not read its own snapshot. The build rejects the combination; use the default `engine: haybarn` for `--offline`.
 - `--offline` and `--split` cannot be combined.
 - `--remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]` stores the data in a bucket (unqualified): `remote.md`.
 - `--shell <file>` renders the page chrome with another shell module instead of the default (any mode) and wins over `design`: `shell.md`. Not needed for colours, fonts or a logo (`theme:`).

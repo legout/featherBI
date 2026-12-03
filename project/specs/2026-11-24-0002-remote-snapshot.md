@@ -2,7 +2,7 @@
 
 Revision 3 (owner, 2026-11-25, #81): permit the session token inside presigned URLs in the HTML.
 
-Status: **approved**, revision 2 (owner, 2026-11-24, together with plan 0002). Revision 1 was approved by the owner on 2026-11-24 ("approved", `3c7c46f`); the owner chose option 1 (whole file per table) after the range-read spike. Revision 2 changes only step 3 (who uploads), found during planning: DuckDB `COPY` re-encodes the Parquet, so the object would not match the hash in its key.
+Status: **approved**, revision 2 (owner, 2026-11-24, together with plan 0002). Revision 1 was approved by the owner on 2026-11-24 ("approved", `3c7c46f`); the owner chose option 1 (whole file per table) after the range-read spike. Revision 2 changes only step 3 (who uploads), found during planning: DuckDB `COPY` re-encodes the Parquet, so the object would not match the hash in its key. Wording only, 2026-12-03 (#219): step 7 says "the engine" since upstream duckdb-wasm replaced Haybarn-Wasm as the default.
 Builds on: [spec 0001](2026-11-24-0001-featherbi-v1.md) (revision 4). Evidence: [research/2026-11-24-presigned-range-reads-spike.md](../research/2026-11-24-presigned-range-reads-spike.md). SQLRooms does the same for URL sources: it downloads the file whole with progress, then loads it into a table (`@sqlrooms/room-shell` `downloadFile` → `loadFile`, main 1347dd2).
 
 ## Goal
@@ -19,7 +19,7 @@ A dashboard whose HTML stays small: the snapshot tables live in an S3-compatible
 4. **Sign:** the build presigns one GET URL per table (AWS SigV4 query signing in `node:crypto`; no SDK, no new dependency).
 5. **Preflight:** before writing any HTML, the build sends each signed URL one GET with `Range: bytes=0-0` and `Origin: null`. It stops with an error that names the table and the missing piece unless every response is `206` with `Access-Control-Allow-Origin` matching `null` or `*`. No HTML is written on failure.
 6. **Render:** like spec 0001, but the HTML embeds `{table → signed URL, byte size}` and `expires_at` instead of the Parquet bytes.
-7. **Open:** the page fetches every table whole, in parallel, with one progress bar ("Loading data 34 / 120 MB"). It loads each table into Haybarn exactly as it loads an embedded snapshot table. From then on, tiles, filters, the URL hash and Explore behave as in spec 0001.
+7. **Open:** the page fetches every table whole, in parallel, with one progress bar ("Loading data 34 / 120 MB"). It loads each table into the engine exactly as it loads an embedded snapshot table. From then on, tiles, filters, the URL hash and Explore behave as in spec 0001.
 
 ## Interface
 

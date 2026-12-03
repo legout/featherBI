@@ -35,7 +35,7 @@ uvx featherbi@0.1.0 build dashboard.yaml
 uvx featherbi@0.1.0 --help
 ```
 
-Output modes: default (one file in `dist/`, JS from a CDN), `--offline` (everything inlined; not with `engine: duckdb-wasm`), `--split` (folder, serve it over HTTP). The config reference is `skill/featherbi/references/config.md`; worked examples are in `examples/`.
+Output modes: default (one file in `dist/`, JS from a CDN), `--offline` (everything inlined), `--split` (folder, serve it over HTTP). The config reference is `skill/featherbi/references/config.md`; worked examples are in `examples/`.
 
 With an agent, install the skill (`npx skills add legout/featherbi`) and ask: "build a dashboard of revenue by region and month from `data/sales.parquet`". It profiles the data, writes `dashboard.yaml` and runs the pinned CLI. The skill is authoring guidance only; the CLI does not need it.
 

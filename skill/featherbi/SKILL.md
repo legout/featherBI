@@ -34,4 +34,4 @@ When the user names data but not what to show, or asks for ideas, read `referenc
 - Write repeatable source SQL: no clock functions, no `random()`. The same config, data and DuckDB give a byte-identical file.
 - Credentials never go in the config.
 - Do not claim a remote source works unless `references/sources.md` marks it verified. `--remote` is unqualified until `references/remote.md` says otherwise.
-- `--offline` does not work with `engine: duckdb-wasm`, and cannot be combined with `--split`.
+- `--offline` cannot be combined with `--split`.

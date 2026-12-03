@@ -9,11 +9,11 @@ import { cliArgs, cliCommand } from './cli.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-async function dashboard(page, module, run) {
+async function dashboard(page, module, run, config, env = process.env) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-tile-'));
   try {
     fs.writeFileSync(path.join(dir, 'tile.mjs'), module);
-    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), `title: Custom journey
+    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), config ?? `title: Custom journey
 name: custom-journey
 sources:
   t: { read: "(VALUES (9007199254740992::BIGINT, 7), (9007199254740993::BIGINT, 11)) v(counter, reading)" }
@@ -29,7 +29,7 @@ tiles:
       allCounters: "SELECT counter FROM t ORDER BY counter"
 `);
     const html = path.join(dir, 'dashboard.html');
-    execFileSync(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', html, '--offline']), { cwd: root, stdio: 'pipe' });
+    execFileSync(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', html, '--offline']), { cwd: root, stdio: 'pipe', env });
     await page.route(url => !url.href.startsWith('file:'), route => route.abort());
     await page.goto(pathToFileURL(html).href);
     await run();
@@ -86,4 +86,308 @@ export function mount(host, api) {
     await expect(page.getByText('stale rejection')).toHaveCount(0);
     await expect(page.getByText('new: 11')).toBeVisible();
   });
+});
+
+test('invalid range actions do not replace the current valid filter', async ({page}) => {
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  for (const [label, act] of [
+    ['Set valid', () => api.range('counter', '9007199254740993', null)],
+    ['Reverse bounds', () => api.range('counter', 9, 2)],
+    ['Non-finite', () => api.range('counter', Infinity, null)],
+  ]) {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = label; button.onclick = act;
+  }
+  return {update({results, filters}) { output.textContent = JSON.stringify({rows: results.selected.rows, filters}); }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await page.getByRole('button', {name: 'Set valid'}).click();
+    await expect.poll(async () => (await state()).rows).toEqual([{counter: '9007199254740993', reading: 11}]);
+    for (const name of ['Reverse bounds', 'Non-finite']) {
+      await page.getByRole('button', {name}).click();
+      await expect.poll(async () => (await state()).filters?.ranges.counter).toEqual({min: '9007199254740993', max: null});
+      await expect.poll(async () => (await state()).rows).toEqual([{counter: '9007199254740993', reading: 11}]);
+    }
+  });
+});
+
+test('invalid dimension member rejects the whole selection', async ({page}) => {
+  const config = `title: Dimension actions
+name: dimension-actions
+sources:
+  t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, reading)"}
+dims:
+  region: {col: region}
+explore: false
+tiles:
+  - type: custom
+    title: Region tile
+    entry: ./tile.mjs
+    queries:
+      selected: "SELECT region, reading FROM t WHERE {{filters:t}} ORDER BY region"
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  for (const [label, values] of [['Valid EU', ['EU']], ['Invalid mixed', ['US', 'missing']]]) {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = label; button.onclick = () => api.dim('region', values);
+  }
+  return {update({results, filters}) { output.textContent = JSON.stringify({results, filters}); }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await page.getByRole('button', {name: 'Valid EU'}).click();
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
+    await page.getByRole('button', {name: 'Invalid mixed'}).click();
+    await expect.poll(async () => (await state()).filters?.dims.region).toEqual(['EU']);
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
+  }, config);
+});
+
+test('a missing manifest produces a tile-attributed visible error', async ({page}) => {
+  await dashboard(page, 'export function mount() { throw new Error("must not mount"); }', async () => {
+    await expect(page.getByText(/Exact counters/).first()).toBeVisible();
+    await expect(page.getByText(/manifest/i).first()).toBeVisible();
+    await expect(page.getByText('must not mount')).toHaveCount(0);
+  });
+});
+
+function queryConfig(sql, extra = '') {
+  return `title: Value contract
+name: value-contract
+sources:
+  t: {read: "(VALUES (1)) v(n)"}
+explore: false
+${extra}tiles:
+  - type: custom
+    title: Value tile
+    entry: ./tile.mjs
+    queries:
+      values: ${JSON.stringify(sql)}
+`;
+}
+
+const displayResults = `
+export const manifest = {customTile: 1};
+export function mount(host) {
+  const output = host.appendChild(document.createElement('pre'));
+  return {update({results}) { output.textContent = JSON.stringify(results.values); }};
+}`;
+
+test('E1 exact integer boundaries also identify dimension options', async ({page}) => {
+  const config = `title: Integer identity
+name: integer-identity
+sources:
+  t: {read: "(VALUES (9007199254740991::BIGINT), (9007199254740992::BIGINT), (9007199254740993::BIGINT), (-9007199254740993::BIGINT)) v(counter)"}
+dims:
+  counter: {col: counter}
+explore: false
+tiles:
+  - type: custom
+    title: Boundaries
+    entry: ./tile.mjs
+    queries:
+      all: "SELECT counter FROM t ORDER BY counter"
+      selected: "SELECT counter FROM t WHERE {{filters:t}} ORDER BY counter"
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Select boundary';
+  return {update({results, filters}) {
+    output.textContent = JSON.stringify({results, filters});
+    button.onclick = () => api.dim('counter', [results.all.rows[2].counter]);
+  }};
+}`, async () => {
+    const output = page.locator('pre');
+    const state = async () => JSON.parse((await output.textContent()) || '{}');
+    await expect.poll(async () => (await state()).results?.all.rows).toEqual([
+      {counter: '-9007199254740993'}, {counter: 9007199254740991},
+      {counter: '9007199254740992'}, {counter: '9007199254740993'},
+    ]);
+    await page.getByRole('button', {name: 'Select boundary'}).click();
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{counter: '9007199254740992'}]);
+    await expect.poll(async () => (await state()).filters?.dims.counter).toEqual(['9007199254740992']);
+  }, config);
+});
+
+test('E4 UBIGINT results identify text-valued dimension options', async ({page}) => {
+  const config = `title: Unsigned identity
+name: unsigned-identity
+sources:
+  t: {read: "(VALUES (7::UBIGINT), (18446744073709551615::UBIGINT)) v(counter)"}
+dims:
+  counter: {col: counter}
+explore: false
+tiles:
+  - type: custom
+    title: Unsigned tile
+    entry: ./tile.mjs
+    queries:
+      all: "SELECT counter FROM t ORDER BY counter"
+      selected: "SELECT counter FROM t WHERE {{filters:t}} ORDER BY counter"
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Select seven';
+  return {update({results, filters}) {
+    output.textContent = JSON.stringify({results, filters});
+    button.onclick = () => api.dim('counter', [results.all.rows[0].counter]);
+  }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await expect.poll(async () => (await state()).results?.all.rows).toEqual([{counter: '7'}, {counter: '18446744073709551615'}]);
+    await page.getByRole('button', {name: 'Select seven'}).click();
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{counter: '7'}]);
+    await expect.poll(async () => (await state()).filters?.dims.counter).toEqual(['7']);
+  }, config);
+});
+
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+ test(`E3 E5 E6 retain exact nested values and all three rows (${engine})`, async ({page}) => {
+  const sql = `SELECT i,
+    CASE i WHEN 1 THEN NULL::BIGINT[] WHEN 2 THEN []::BIGINT[] ELSE [1::BIGINT, NULL, 9007199254740993::BIGINT] END AS list,
+    {'a': i::INTEGER, 'b': 'x', 'c': 100::DECIMAL(10,2)} AS record,
+    MAP(['1'], [1]) AS text_map, MAP([1::BIGINT], [1]) AS integer_map,
+    CASE i WHEN 1 THEN '\\x00\\xffA'::BLOB WHEN 2 THEN 'AB'::BLOB ELSE ''::BLOB END AS bytes,
+    ['\\x00\\xffA'::BLOB] AS nested_bytes, NULL::BLOB AS missing_bytes,
+    base64('\\x00\\xffA'::BLOB) AS encoded,
+    CASE i WHEN 1 THEN 100::DECIMAL(10,2) ELSE (-2.5)::DECIMAL(10,2) END AS amount,
+    12345678901234567890.1234567891::DECIMAL(38,10) AS wide
+    FROM range(1, 4) r(i) ORDER BY i`;
+  await dashboard(page, displayResults, async () => {
+    const output = page.locator('pre');
+    const rows = async () => JSON.parse((await output.textContent()) || '{}').rows;
+    await expect.poll(rows).toEqual([
+      {i: 1, list: null, record: {a: 1, b: 'x', c: '100.00'}, text_map: [['1', 1]], integer_map: [[1, 1]], bytes: 'AP9B', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '100.00', wide: '12345678901234567890.1234567891'},
+      {i: 2, list: [], record: {a: 2, b: 'x', c: '100.00'}, text_map: [['1', 1]], integer_map: [[1, 1]], bytes: 'QUI=', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
+      {i: 3, list: [1, null, '9007199254740993'], record: {a: 3, b: 'x', c: '100.00'}, text_map: [['1', 1]], integer_map: [[1, 1]], bytes: '', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
+    ]);
+    expect(Object.keys((await rows())[0].record)).toEqual(['a', 'b', 'c']);
+  }, `engine: ${engine}\n${queryConfig(sql)}`);
+ });
+}
+
+for (const [zone, expected] of [
+  ['Europe/Berlin', ['2025-01-05 13:00:00+01', '2025-07-05 14:00:00+02', '2025-10-26 02:30:00+02', '2025-10-26 02:30:00+01', '2025-01-05 13:00:00.1+01', '2025-03-30 01:59:59+01', '2025-03-30 03:00:00+02']],
+  ['Europe/Paris', ['2025-01-05 13:00:00+01', '2025-07-05 14:00:00+02', '2025-10-26 02:30:00+02', '2025-10-26 02:30:00+01', '2025-01-05 13:00:00.1+01', '2025-03-30 01:59:59+01', '2025-03-30 03:00:00+02']],
+  ['Asia/Kolkata', ['2025-01-05 17:30:00+05:30', '2025-07-05 17:30:00+05:30', '2025-10-26 06:00:00+05:30', '2025-10-26 07:00:00+05:30', '2025-01-05 17:30:00.1+05:30', '2025-03-30 06:29:59+05:30', '2025-03-30 06:30:00+05:30']],
+  ['Europe/London', ['2025-01-05 12:00:00+00', '2025-07-05 13:00:00+01', '2025-10-26 01:30:00+01', '2025-10-26 01:30:00+00', '2025-01-05 12:00:00.1+00', '2025-03-30 00:59:59+00', '2025-03-30 02:00:00+01']],
+]) {
+  for (const engine of ['duckdb-wasm', 'haybarn']) {
+  test(`E4 timestamps use viewer zone ${zone} (${engine})`, async ({browser}) => {
+    const context = await browser.newContext({timezoneId: zone});
+    try {
+      const page = await context.newPage();
+      const sql = `SELECT value::TIMESTAMPTZ AS zoned, value AS text_value,
+        DATE '2025-01-05' AS day, DATE 'infinity' AS forever,
+        TIMESTAMP '2025-01-05 14:30:00.123456' AS precise,
+        TIMESTAMP '2025-01-05 14:30:00.100000' AS short_fraction
+        FROM (VALUES (1, '2025-01-05 12:00:00+00'), (2, '2025-07-05 12:00:00+00'),
+          (3, '2025-10-26 00:30:00+00'), (4, '2025-10-26 01:30:00+00'),
+          (5, '2025-01-05 12:00:00.1+00'), (6, '2025-03-30 00:59:59+00'),
+          (7, '2025-03-30 01:00:00+00')) v(n, value) ORDER BY n`;
+      await dashboard(page, displayResults, async () => {
+        const result = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+        await expect.poll(async () => (await result()).rows?.map(row => row.zoned)).toEqual(expected);
+        const {columns, rows} = await result();
+        expect(columns.slice(0, 2)).toEqual([{name: 'zoned', type: 'TIMESTAMP WITH TIME ZONE'}, {name: 'text_value', type: 'VARCHAR'}]);
+        expect(rows[0]).toEqual({zoned: expected[0], text_value: '2025-01-05 12:00:00+00', day: '2025-01-05', forever: 'infinity', precise: '2025-01-05 14:30:00.123456', short_fraction: '2025-01-05 14:30:00.1'});
+      }, `engine: ${engine}\n${queryConfig(sql)}`, {...process.env, TZ: 'Europe/Berlin'});
+    } finally { await context.close(); }
+  });
+  }
+}
+
+test('E4 zoned dimension selection identifies the instant across viewer offsets', async ({browser}) => {
+  const context = await browser.newContext({timezoneId: 'Asia/Kolkata'});
+  try {
+    const page = await context.newPage();
+    const config = `title: Zoned identity
+name: zoned-identity
+sources:
+  t: {read: "(VALUES ('2025-10-26 00:30:00+00'::TIMESTAMPTZ), ('2025-10-26 01:30:00+00'::TIMESTAMPTZ)) v(moment)"}
+dims:
+  moment: {col: moment}
+explore: false
+tiles:
+  - type: custom
+    title: Zoned tile
+    entry: ./tile.mjs
+    queries:
+      all: "SELECT moment FROM t ORDER BY moment"
+      selected: "SELECT moment FROM t WHERE {{filters:t}} ORDER BY moment"
+`;
+    await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Select second instant';
+  return {update({results, filters}) {
+    output.textContent = JSON.stringify({results, filters});
+    button.onclick = () => api.dim('moment', [results.all.rows[1].moment]);
+  }};
+}`, async () => {
+      const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+      await expect.poll(async () => (await state()).results?.all.rows).toEqual([
+        {moment: '2025-10-26 06:00:00+05:30'}, {moment: '2025-10-26 07:00:00+05:30'},
+      ]);
+      await page.getByRole('button', {name: 'Select second instant'}).click();
+      await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{moment: '2025-10-26 07:00:00+05:30'}]);
+      await expect.poll(async () => (await state()).filters?.dims.moment).toEqual(['2025-10-26 02:30:00+01']);
+    }, config, {...process.env, TZ: 'Europe/Berlin'});
+  } finally { await context.close(); }
+});
+
+test('E7 duplicate and UNION columns fail before overwriting output', async () => {
+  for (const [sql, column] of [
+    ['SELECT 1 AS a, 2 AS a', 'a'],
+    ["SELECT union_value(a := 1) AS choice", 'choice'],
+    ["SELECT {'nested': union_value(a := 1)} AS record", 'record'],
+  ]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-invalid-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'tile.mjs'), displayResults);
+      fs.writeFileSync(path.join(dir, 'dashboard.yaml'), queryConfig(sql));
+      const output = path.join(dir, 'dashboard.html');
+      fs.writeFileSync(output, 'existing output');
+      let failure;
+      try {
+        execFileSync(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', output, '--offline']), {cwd: root, stdio: 'pipe'});
+      } catch (error) { failure = error; }
+      expect(failure).toBeTruthy();
+      const diagnostic = String(failure.stderr) + String(failure.stdout);
+      expect(diagnostic).toContain('Value tile');
+      expect(diagnostic).toContain('values');
+      expect(diagnostic).toContain(column);
+      expect(diagnostic).toMatch(sql.includes('union_value') ? /union/i : /duplicate/i);
+      expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
+    } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  }
+});
+
+test('empty results keep column metadata and large results are not truncated', async ({page}) => {
+  const sql = 'SELECT i::INTEGER AS value FROM range(0, 1001) r(i) ORDER BY i';
+  const config = queryConfig(sql).replace('values: ', 'empty: "SELECT 1::INTEGER AS value WHERE FALSE"\n      values: ');
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host) {
+  const output = host.appendChild(document.createElement('pre'));
+  return {update({results}) { output.textContent = JSON.stringify(results); }};
+}`, async () => {
+    const result = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await expect.poll(async () => (await result()).empty).toEqual({columns: [{name: 'value', type: 'INTEGER'}], rows: []});
+    await expect.poll(async () => (await result()).values?.rows.length).toBe(1001);
+    expect((await result()).values.rows).toEqual(Array.from({length: 1001}, (_, value) => ({value})));
+  }, config);
 });

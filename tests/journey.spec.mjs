@@ -74,8 +74,8 @@ test("a default build makes no request to Haybarn", async ({ page }) => {
     return route.abort();
   });
   const errors = await open(page, "fixtures/hand/dist/hand.html");
-  expect(blocked).toEqual([]);
   await expect(page.getByRole("group", { name: "Revenue" }).getByText("$2,260.50", { exact: true })).toBeVisible();
+  expect(blocked).toEqual([]); // after the first query: the engine asks for its Parquet extension then, not at load
   expect(errors).toEqual([]);
 });
 

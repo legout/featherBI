@@ -956,7 +956,8 @@ export function mount(host, api) {
   }, config);
 });
 
-test('nested values stay with their rows across Arrow record batches', async ({page}) => {
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+test(`nested values stay with their rows across Arrow record batches (${engine})`, async ({page}) => {
   const sql = `SELECT i::INTEGER AS n,
     [i::INTEGER, (-i)::INTEGER] AS list,
     MAP([(i + 1)::BIGINT, (-(i + 1))::BIGINT], [(i + 1)::INTEGER, (i + 2)::INTEGER]) AS map
@@ -965,8 +966,9 @@ test('nested values stay with their rows across Arrow record batches', async ({p
     const rows = async () => JSON.parse((await page.locator('pre').textContent()) || '{}').rows;
     const expected = Array.from({length: 5000}, (_, n) => ({n, list: [n, n === 0 ? 0 : -n], map: [[n + 1, n + 1], [-n - 1, n + 2]]}));
     await expect.poll(rows).toEqual(expected);
-  }, queryConfig(sql));
+  }, `engine: ${engine}\n${queryConfig(sql)}`);
 });
+}
 
 test('empty results keep column metadata and large results are not truncated', async ({page}) => {
   const sql = 'SELECT i::INTEGER AS value FROM range(0, 1002) r(i) ORDER BY i';

@@ -1146,6 +1146,7 @@ function mountCustom(tile, handle) {
   const fill = async (engine, current) => {
     const mine = ++seq;
     instance?.controller?.abort();
+    if (instance) instance.reported = false;
     if (!engine || !current() || failed) return;
     if (!instance) {
       try {
@@ -1153,7 +1154,7 @@ function mountCustom(tile, handle) {
         if (!current() || mine !== seq) return;
         if (module.manifest?.customTile !== 1) throw new Error("the custom tile does not export manifest = { customTile: 1 }");
         if (typeof module.mount !== "function") throw new Error("the custom tile does not export mount()");
-        const owner = { live: true, controller: null, callbacks: null, observer: null };
+        const owner = { live: true, controller: null, callbacks: null, observer: null, reported: false };
         instance = owner;
         const live = () => instance === owner && owner.live;
         const api = Object.freeze({
@@ -1161,6 +1162,7 @@ function mountCustom(tile, handle) {
           asset(name) {
             if (!live()) return "";
             const error = new Error(`custom tile asset “${name}” is not declared`);
+            owner.reported = true;
             tileFailed(tile, handle, error);
             throw error;
           },
@@ -1168,7 +1170,7 @@ function mountCustom(tile, handle) {
           toggle(name, value) { if (live()) actions.toggle(name, asOption(name, value, true)); },
           date(key, value) { if (live()) actions.date(key, value); },
           range(name, min, max) { if (live()) actions.range(name, min, max); },
-          reportError(error) { if (live()) tileFailed(tile, handle, error); },
+          reportError(error) { if (live()) { owner.reported = true; tileFailed(tile, handle, error); } },
         });
         owner.callbacks = module.mount(handle.host, api);
         if (typeof owner.callbacks?.update !== "function") throw new Error("custom tile mount() must return update()");
@@ -1202,7 +1204,7 @@ function mountCustom(tile, handle) {
       }
     }));
     if (!current() || mine !== seq || !owner.live) return;
-    handle.update({ busy: false, error: null });
+    handle.update({ busy: false, ...(owner.reported ? {} : { error: null }) });
     invoke(owner, owner.callbacks.update, { results: Object.fromEntries(pairs), filters: filterSnapshot(), theme: { dark }, signal: controller.signal }, mine);
   };
   fill.invalidate = () => {
@@ -1235,8 +1237,8 @@ function fail(message, error) {
 }
 // The engine's own message can quote the tile's SQL, so it goes to the console only.
 function tileFailed(tile, handle, error) {
-  console.error(error?.cause ?? error);
   const query = error?.queryName == null ? "" : `, query “${error.queryName}”`;
+  console.error(query ? error.cause : error);
   handle.update({ error: `Tile “${tile.title ?? tile.id ?? "custom"}”${query} could not be computed. Details are in the browser console.` });
 }
 

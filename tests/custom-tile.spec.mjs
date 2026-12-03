@@ -413,6 +413,50 @@ export function mount(host) { return {update({results}) { host.textContent = '${
   }
 });
 
+test('mount APIs are live during setup and revoked after failure', async ({page}) => {
+  const config = `title: Mount API
+name: mount-api
+sources:
+  t: {read: "(VALUES (7), (11)) v(amount)"}
+ranges:
+  amount: {col: amount}
+explore: false
+tiles:
+  - type: custom
+    title: Setup API
+    entry: ./tile.mjs
+    queries: {values: "SELECT amount FROM t"}
+  - type: custom
+    id: failed-mount
+    entry: ./tile.mjs
+    queries: {values: "SELECT amount FROM t"}
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t"}
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  if (api.id === 'failed-mount') {
+    window.failedMountApi = api;
+    throw new Error('mount failed');
+  }
+  api.reportError(new Error('mount report'));
+  const reported = [...document.querySelectorAll('[role=alert]')].some(node => node.textContent.includes('Setup API'));
+  let rejected = false;
+  try { api.asset('missing'); } catch { rejected = true; }
+  host.textContent = 'mount report: ' + reported + '; asset rejected: ' + rejected;
+  return {update() {}};
+}`, async () => {
+    await expect(page.getByText('mount report: true; asset rejected: true', {exact: true})).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText: 'failed-mount'})).toBeVisible();
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    const hash = new URL(page.url()).hash;
+    await page.evaluate(() => window.failedMountApi.range('amount', 11, null));
+    expect(new URL(page.url()).hash).toBe(hash);
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+  }, config);
+});
+
 test('clearing a range restores all rows', async ({page}) => {
   await dashboard(page, `
 export const manifest = {customTile: 1};

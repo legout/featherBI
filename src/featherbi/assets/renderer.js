@@ -1129,6 +1129,11 @@ function mountCustom(tile, handle) {
   let instance = null;
   let failed = false;
   let seq = 0;
+  const revoke = owner => {
+    owner.live = false;
+    owner.controller?.abort();
+    owner.observer?.disconnect();
+  };
   const invoke = (owner, callback, argument, generation) => {
     try {
       Promise.resolve(callback(argument)).catch(error => {
@@ -1148,7 +1153,8 @@ function mountCustom(tile, handle) {
         if (!current() || mine !== seq) return;
         if (module.manifest?.customTile !== 1) throw new Error("the custom tile does not export manifest = { customTile: 1 }");
         if (typeof module.mount !== "function") throw new Error("the custom tile does not export mount()");
-        const owner = { live: false, controller: null, callbacks: null, observer: null };
+        const owner = { live: true, controller: null, callbacks: null, observer: null };
+        instance = owner;
         const live = () => instance === owner && owner.live;
         const api = Object.freeze({
           id: tile.id ?? tile.title ?? "custom",
@@ -1166,8 +1172,6 @@ function mountCustom(tile, handle) {
         });
         owner.callbacks = module.mount(handle.host, api);
         if (typeof owner.callbacks?.update !== "function") throw new Error("custom tile mount() must return update()");
-        owner.live = true;
-        instance = owner;
         if (typeof owner.callbacks.resize === "function") {
           let size = null;
           owner.observer = new ResizeObserver(entries => {
@@ -1179,6 +1183,9 @@ function mountCustom(tile, handle) {
           owner.observer.observe(handle.host);
         }
       } catch (error) {
+        if (instance) revoke(instance);
+        instance = null;
+        handle.host.replaceChildren();
         failed = true;
         throw error;
       }
@@ -1208,9 +1215,7 @@ function mountCustom(tile, handle) {
     failed = false;
     seq++;
     if (!owner) return;
-    owner.live = false;
-    owner.controller?.abort();
-    owner.observer?.disconnect();
+    revoke(owner);
     if (typeof owner.callbacks.destroy === "function") {
       try { Promise.resolve(owner.callbacks.destroy()).catch(() => {}); } catch {} // teardown errors belong to code already removed
     }

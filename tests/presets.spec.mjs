@@ -153,10 +153,6 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
     const chart = tile(page, "Revenue by channel");
     await expect.poll(() => painted(chart)).toBe(true);
     await page.waitForTimeout(1100); // the old entrance lasted 1000 ms: enough real frames to expose it
-    const initial = await page.evaluate(() => window.__chartMotion.frames.filter(frame => frame.painted));
-    expect(initial.length).toBeGreaterThan(1);
-    expect(new Set(initial.map(frame => frame.image)).size, "the first painted frame is the final frame").toBe(1);
-
     await setFilter(page, "region", "EU");
     await revenue(page, "$850.00");
     await expect(chart).not.toHaveAttribute("aria-busy", "true");
@@ -170,13 +166,15 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
     const { click, frames } = await page.evaluate(() => window.__chartMotion);
     const before = frames.filter(frame => frame.painted && frame.time < click);
     const after = frames.filter(frame => frame.painted && frame.time >= click);
+    expect(before.length).toBeGreaterThan(1);
+    expect(new Set(before.map(frame => frame.image)).size, "the first painted frame is the only frame before the click").toBe(1);
     const changed = after.findIndex(frame => frame.image !== before.at(-1).image);
     expect(changed, "the EU data reaches the canvas").toBeGreaterThanOrEqual(0);
     const T = after[changed].time;
     const settled = after.find(frame => frame.time >= T + 1500);
     expect(settled, "a real frame at T + 1.5 s").toBeDefined();
     if (reducedMotion === "reduce") {
-      for (const frame of after.slice(changed)) expect(frame.image, `frame at ${frame.time - T} ms`).toBe(settled.image);
+      for (const frame of after.slice(changed)) expect(frame.image, `frame at ${frame.time - T} ms after T`).toBe(settled.image);
     } else {
       const at250 = after.find(frame => frame.time >= T + 250);
       expect(at250, "a real frame at T + 250 ms").toBeDefined();

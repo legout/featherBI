@@ -43,9 +43,12 @@ export function mount(host, api) {
   const output = host.appendChild(document.createElement('pre'));
   const button = host.appendChild(document.createElement('button'));
   button.textContent = 'Select upper';
+  const lower = host.appendChild(document.createElement('button'));
+  lower.textContent = 'Select lower';
   return {update({results}) {
     output.textContent = JSON.stringify(results);
     button.onclick = () => api.range('counter', results.allCounters.rows[1].counter, null);
+    lower.onclick = () => api.range('counter', null, results.allCounters.rows[0].counter);
   }};
 }`, async () => {
     const output = page.locator('pre');
@@ -55,6 +58,8 @@ export function mount(host, api) {
     });
     await page.getByRole('button', {name: 'Select upper'}).click();
     await expect.poll(async () => JSON.parse((await output.textContent()) || '{}').selected?.rows).toEqual([{counter: '9007199254740993', reading: 11}]);
+    await page.getByRole('button', {name: 'Select lower'}).click();
+    await expect.poll(async () => JSON.parse((await output.textContent()) || '{}').selected?.rows).toEqual([{counter: '9007199254740992', reading: 7}]);
   });
 });
 
@@ -133,18 +138,82 @@ tiles:
 export const manifest = {customTile: 1};
 export function mount(host, api) {
   const output = host.appendChild(document.createElement('pre'));
-  for (const [label, values] of [['Valid EU', ['EU']], ['Invalid mixed', ['US', 'missing']]]) {
+  for (const [label, act] of [
+    ['Valid EU', () => api.dim('region', ['EU'])],
+    ['Invalid mixed', () => api.dim('region', ['US', 'missing'])],
+    ['Invalid toggle', () => api.toggle('region', 'missing')],
+    ['Unknown dimension', () => api.dim('missing', ['US'])],
+    ['Clear dimension', () => api.dim('region', [])],
+  ]) {
     const button = host.appendChild(document.createElement('button'));
-    button.textContent = label; button.onclick = () => api.dim('region', values);
+    button.textContent = label; button.onclick = act;
   }
   return {update({results, filters}) { output.textContent = JSON.stringify({results, filters}); }};
 }`, async () => {
     const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
     await page.getByRole('button', {name: 'Valid EU'}).click();
     await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
-    await page.getByRole('button', {name: 'Invalid mixed'}).click();
-    await expect.poll(async () => (await state()).filters?.dims.region).toEqual(['EU']);
-    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
+    for (const name of ['Invalid mixed', 'Invalid toggle', 'Unknown dimension']) {
+      await page.getByRole('button', {name}).click();
+      await expect.poll(async () => (await state()).filters?.dims.region).toEqual(['EU']);
+      await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
+    }
+    await page.getByRole('button', {name: 'Clear dimension'}).click();
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}, {region: 'US', reading: 11}]);
+  }, config);
+});
+
+test('clearing a range restores all rows', async ({page}) => {
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  const set = host.appendChild(document.createElement('button'));
+  const clear = host.appendChild(document.createElement('button'));
+  set.textContent = 'Set range'; clear.textContent = 'Clear range';
+  set.onclick = () => api.range('counter', '9007199254740993', null);
+  clear.onclick = () => api.range('counter', null, null);
+  return {update({results}) { output.textContent = JSON.stringify(results.selected.rows); }};
+}`, async () => {
+    const rows = async () => JSON.parse((await page.locator('pre').textContent()) || '[]');
+    await page.getByRole('button', {name: 'Set range'}).click();
+    await expect.poll(rows).toEqual([{counter: '9007199254740993', reading: 11}]);
+    await page.getByRole('button', {name: 'Clear range'}).click();
+    await expect.poll(rows).toEqual([{counter: '9007199254740992', reading: 7}, {counter: '9007199254740993', reading: 11}]);
+  });
+});
+
+test('a reported custom error is attributed while a built-in tile remains usable', async ({page}) => {
+  const config = `title: Isolation
+name: isolation
+sources:
+  t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, amount)"}
+dims:
+  region: {col: region}
+explore: false
+tiles:
+  - type: custom
+    title: Broken custom
+    entry: ./tile.mjs
+    queries: {values: "SELECT region FROM t"}
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Report failure';
+  button.onclick = () => api.reportError(new Error('custom async failure'));
+  return {update() {}};
+}`, async () => {
+    await page.getByRole('button', {name: 'Report failure'}).click();
+    await expect(page.getByText(/Broken custom/).first()).toBeVisible();
+    await expect(page.getByText(/custom async failure/).first()).toBeVisible();
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'EU', exact: true}).click();
+    await expect(total.getByText('7', {exact: true})).toBeVisible();
   }, config);
 });
 
@@ -178,7 +247,8 @@ export function mount(host) {
   return {update({results}) { output.textContent = JSON.stringify(results.values); }};
 }`;
 
-test('E1 exact integer boundaries also identify dimension options', async ({page}) => {
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+test(`E1 exact integer boundaries also identify dimension options (${engine})`, async ({page}) => {
   const config = `title: Integer identity
 name: integer-identity
 sources:
@@ -198,11 +268,14 @@ tiles:
 export const manifest = {customTile: 1};
 export function mount(host, api) {
   const output = host.appendChild(document.createElement('pre'));
-  const button = host.appendChild(document.createElement('button'));
-  button.textContent = 'Select boundary';
+  const buttons = Array.from({length: 4}, (_, i) => {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = 'Select boundary ' + i;
+    return button;
+  });
   return {update({results, filters}) {
     output.textContent = JSON.stringify({results, filters});
-    button.onclick = () => api.dim('counter', [results.all.rows[2].counter]);
+    buttons.forEach((button, i) => { button.onclick = () => api.dim('counter', [results.all.rows[i].counter]); });
   }};
 }`, async () => {
     const output = page.locator('pre');
@@ -211,13 +284,15 @@ export function mount(host, api) {
       {counter: '-9007199254740993'}, {counter: 9007199254740991},
       {counter: '9007199254740992'}, {counter: '9007199254740993'},
     ]);
-    await page.getByRole('button', {name: 'Select boundary'}).click();
-    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{counter: '9007199254740992'}]);
-    await expect.poll(async () => (await state()).filters?.dims.counter).toEqual(['9007199254740992']);
-  }, config);
+    for (const [i, counter] of ['-9007199254740993', 9007199254740991, '9007199254740992', '9007199254740993'].entries()) {
+      await page.getByRole('button', {name: `Select boundary ${i}`}).click();
+      await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{counter}]);
+      await expect.poll(async () => (await state()).filters?.dims.counter).toEqual([counter]);
+    }
+  }, `engine: ${engine}\n${config}`);
 });
 
-test('E4 UBIGINT results identify text-valued dimension options', async ({page}) => {
+test(`E4 UBIGINT results identify text-valued dimension options (${engine})`, async ({page}) => {
   const config = `title: Unsigned identity
 name: unsigned-identity
 sources:
@@ -239,9 +314,12 @@ export function mount(host, api) {
   const output = host.appendChild(document.createElement('pre'));
   const button = host.appendChild(document.createElement('button'));
   button.textContent = 'Select seven';
+  const max = host.appendChild(document.createElement('button'));
+  max.textContent = 'Select maximum';
   return {update({results, filters}) {
     output.textContent = JSON.stringify({results, filters});
     button.onclick = () => api.dim('counter', [results.all.rows[0].counter]);
+    max.onclick = () => api.dim('counter', [results.all.rows[1].counter]);
   }};
 }`, async () => {
     const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
@@ -249,8 +327,12 @@ export function mount(host, api) {
     await page.getByRole('button', {name: 'Select seven'}).click();
     await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{counter: '7'}]);
     await expect.poll(async () => (await state()).filters?.dims.counter).toEqual(['7']);
-  }, config);
+    await page.getByRole('button', {name: 'Select maximum'}).click();
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{counter: '18446744073709551615'}]);
+    await expect.poll(async () => (await state()).filters?.dims.counter).toEqual(['18446744073709551615']);
+  }, `engine: ${engine}\n${config}`);
 });
+}
 
 for (const engine of ['duckdb-wasm', 'haybarn']) {
  test(`E3 E5 E6 retain exact nested values and all three rows (${engine})`, async ({page}) => {
@@ -308,8 +390,13 @@ for (const [zone, expected] of [
   }
 }
 
-test('E4 zoned dimension selection identifies the instant across viewer offsets', async ({browser}) => {
-  const context = await browser.newContext({timezoneId: 'Asia/Kolkata'});
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+for (const [zone, first, second] of [
+  ['Asia/Kolkata', '2025-10-26 06:00:00+05:30', '2025-10-26 07:00:00+05:30'],
+  ['Europe/Paris', '2025-10-26 02:30:00+02', '2025-10-26 02:30:00+01'],
+]) {
+test(`E4 zoned dimension selection identifies the instant in ${zone} (${engine})`, async ({browser}) => {
+  const context = await browser.newContext({timezoneId: zone});
   try {
     const page = await context.newPage();
     const config = `title: Zoned identity
@@ -340,14 +427,16 @@ export function mount(host, api) {
 }`, async () => {
       const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
       await expect.poll(async () => (await state()).results?.all.rows).toEqual([
-        {moment: '2025-10-26 06:00:00+05:30'}, {moment: '2025-10-26 07:00:00+05:30'},
+        {moment: first}, {moment: second},
       ]);
       await page.getByRole('button', {name: 'Select second instant'}).click();
-      await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{moment: '2025-10-26 07:00:00+05:30'}]);
+      await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{moment: second}]);
       await expect.poll(async () => (await state()).filters?.dims.moment).toEqual(['2025-10-26 02:30:00+01']);
-    }, config, {...process.env, TZ: 'Europe/Berlin'});
+    }, `engine: ${engine}\n${config}`, {...process.env, TZ: 'Europe/Berlin'});
   } finally { await context.close(); }
 });
+}
+}
 
 test('E7 duplicate and UNION columns fail before overwriting output', async () => {
   for (const [sql, column] of [

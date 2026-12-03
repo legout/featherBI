@@ -124,14 +124,20 @@ for (const [name, contents] of [
     try {
       const shell = path.join(dir, 'shell.js'), out = path.join(dir, 'dashboard.html');
       if (contents !== null) fs.writeFileSync(shell, contents);
+      const customConfig = path.join(dir, 'custom.yaml');
+      fs.writeFileSync(path.join(dir, 'tile.mjs'), 'export const manifest = {customTile: 1}; export function mount() { return {update() {}}; }');
+      fs.writeFileSync(customConfig, `title: Custom\nname: custom\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\nexplore: false\ntiles:\n  - type: custom\n    title: Custom tile\n    entry: ./tile.mjs\n    queries: {value: "SELECT n FROM t"}\n`);
+      for (const dashboardConfig of name === 'version 2' ? [config, customConfig] : [config]) {
       for (const existing of [false, true]) {
         if (existing) fs.writeFileSync(out, 'keep this file');
-        const result = spawnSync(command, buildArgs([config, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
+        else fs.rmSync(out, {force: true});
+        const result = spawnSync(command, buildArgs([dashboardConfig, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
         expect(result.status).not.toBe(0);
         expect(result.stderr + result.stdout).toContain(shell);
         expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 3 };');
         if (existing) expect(fs.readFileSync(out, 'utf8')).toBe('keep this file');
         else expect(fs.existsSync(out)).toBe(false);
+      }
       }
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });

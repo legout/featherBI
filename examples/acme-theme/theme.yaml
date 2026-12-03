@@ -4,7 +4,7 @@ name: Acme
 light:
   primary: "#0b5fff"            # Acme Blue, the brand colour
   primary-content: "#ffffff"    # 5.13:1 on Acme Blue
-  accent: "#ff7a00"             # Acme Orange
+  accent: "#e05c00"             # Acme Orange, darkened for 3:1 on white
   accent-content: "#1a1a1a"
   base-100: "#ffffff"
   base-200: "#f4f6fa"
@@ -17,7 +17,7 @@ dark:
   base-100: "#111418"
   base-200: "#0b0d10"
   base-content: "#e8eaed"
-palette: ["#0b5fff", "#ff7a00", "#00a37a"]
+palette: ["#0b5fff", "#e05c00", "#00a37a"]
 radius: 0.5rem
 font:
   # Inter Regular, Latin subset: SIL Open Font License 1.1 (Inter-LICENSE.txt)

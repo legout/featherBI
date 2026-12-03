@@ -51,18 +51,25 @@
     },
     "duckdb-wasm": {
       "package": "@duckdb/duckdb-wasm",
-      "version": "1.33.1-dev57.0",
+      "version": "1.33.1-dev127.0",
       "module": {
-        "url": "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/dist/duckdb-browser.mjs",
-        "integrity": "sha384-RF03w8tOAjB/EQNjGGUEKpOIypX5Zxl4HqZZFRA1ji5N0Uf+HMhcy2iUF5a+c73k"
+        "url": "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev127.0/dist/duckdb-browser.mjs",
+        "integrity": "sha384-q9Dumq9irll+UeaP7Hp5DyxYJkBVAdoWmeYwq1BCemB4WkmmlMyZmL5y6zHxWo2Q"
       },
       "worker": {
-        "url": "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/dist/duckdb-browser-eh.worker.js",
-        "integrity": "sha384-616ymE4xmFpn8c7NJx5YCDbQBvj6bc2GNXzyHXAzpLKY67eSN+ny6C7NpivVDaJN"
+        "url": "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev127.0/dist/duckdb-browser-base.worker.js",
+        "integrity": "sha384-yBKXYhIPUJXX7TFJLgJwNwjn/M1Vy0tbG432FuB4JS8g7grL2X+WNRjdjLrbl5vC"
       },
       "wasm": {
-        "url": "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/dist/duckdb-eh.wasm",
-        "integrity": "sha384-hx7/cUA4WjZ97FbdvatGLCDFALBPaJCD5SVBRElBsqfOQI+z/MtkWq69oZLd7C/M"
+        "url": "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev127.0/dist/duckdb-base.wasm",
+        "integrity": "sha384-TvwY41AyqDiNsLEk+3tPSFfTlMJ6hjGAgpTpEX3WY9UcjW1VhKwcveB3Ev21SneM"
+      },
+      "extensions": {
+        "parquet": {
+          "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/parquet.duckdb_extension.wasm",
+          "integrity": "sha384-RrVAWLN4XXR3Hj2L6VN0DF+jyiMkd48fjtghRPIPtSl+M+tDdK9BXChTeozc35zy",
+          "note": "The engine autoloads Parquet from this URL at the first query. The page supplies the pinned copy (assets/renderer.js); an offline build inlines it. It must stay the URL the engine itself asks for."
+        }
       }
     }
   },

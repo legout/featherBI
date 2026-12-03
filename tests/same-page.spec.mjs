@@ -24,7 +24,7 @@ const configs = [
   "fixtures/hand/acceptance.yaml",
   "fixtures/hand/pivot-table.yaml",
   "fixtures/hand/presets.yaml",
-  "fixtures/hand/upstream.yaml",
+  "fixtures/hand/haybarn.yaml",
   "fixtures/hand/sections.yaml",
   "fixtures/formats/dashboard.yaml",
   "fixtures/volume/dashboard.yaml",

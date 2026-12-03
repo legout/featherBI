@@ -5,7 +5,7 @@
   "properties": {
     "title": { "type": "string", "minLength": 1 },
     "name": { "type": "string" },
-    "engine": { "enum": ["haybarn", "duckdb-wasm"] },
+    "engine": { "enum": ["duckdb-wasm", "haybarn"] },
     "design": { "enum": ["classic-bi", "market-desk", "timetable-board", "visible-grid"] },
     "theme": { "type": "string", "minLength": 1 },
     "locale": { "type": "string", "minLength": 1 },

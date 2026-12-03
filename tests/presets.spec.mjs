@@ -1,9 +1,12 @@
 // Presets journey: every preset on the hand data, opened over file://. Expected values are hand-computed in fixtures/hand/README.md.
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { cliArgs, cliCommand } from "./cli.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { filterButton, filterOptions } from "./filter-control.mjs";
+import { filterButton, filterOptions, setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // Spec 0001 §Tile types: the 17 presets of v1; spec 0004 §Four new presets.
@@ -108,6 +111,113 @@ test("a click on a bar, a donut slice or a heatmap cell sets the filter, and the
   await revenue(page, "$2,260.50");
   await expect(chips).toBeEmpty();
   expect(errors).toEqual([]);
+});
+
+// Samples the real canvas from before its first paint; the click timestamp comes from the actual EU option click.
+async function sampleChartMotion(page) {
+  await page.addInitScript(() => {
+    const motion = (window.__chartMotion = { click: null, frames: [] });
+    document.addEventListener(
+      "click",
+      event => {
+        if (event.target.closest('[role="option"]')?.textContent.trim() === "EU") motion.click = performance.now();
+      },
+      true,
+    );
+    let wasPainted = false;
+    const sample = time => {
+      const heading = [...document.querySelectorAll("h2")].find(node => node.textContent === "Revenue by channel");
+      const canvas = heading?.closest('[role="group"]')?.querySelector("canvas");
+      if (canvas?.width && canvas.height) {
+        if (!wasPainted) {
+          const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+          for (let i = 3; i < pixels.length; i += 4)
+            if (pixels[i]) {
+              wasPainted = true;
+              break;
+            }
+        }
+        motion.frames.push({ time, painted: wasPainted, image: wasPainted ? canvas.toDataURL() : null });
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+}
+
+for (const reducedMotion of ["no-preference", "reduce"]) {
+  test(`chart motion (${reducedMotion}): no entrance, updates settle within 250 ms`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await sampleChartMotion(page);
+    const errors = await open(page);
+    const chart = tile(page, "Revenue by channel");
+    await expect.poll(() => painted(chart)).toBe(true);
+    await page.waitForTimeout(1100); // the old entrance lasted 1000 ms: enough real frames to expose it
+    await setFilter(page, "region", "EU");
+    await revenue(page, "$850.00");
+    await expect(chart).not.toHaveAttribute("aria-busy", "true");
+    await expect.poll(async () => {
+      const { click, frames } = await page.evaluate(() => window.__chartMotion);
+      const before = frames.filter(frame => frame.painted && frame.time < click).at(-1)?.image;
+      return before && frames.some(frame => frame.painted && frame.time >= click && frame.image !== before);
+    }).toBe(true);
+    await page.waitForTimeout(1600); // T was sampled before this poll returned, so this covers T + 1.5 s
+
+    const { click, frames } = await page.evaluate(() => window.__chartMotion);
+    const before = frames.filter(frame => frame.painted && frame.time < click);
+    const after = frames.filter(frame => frame.painted && frame.time >= click);
+    expect(before.length).toBeGreaterThan(1);
+    expect(new Set(before.map(frame => frame.image)).size, "the first painted frame is the only frame before the click").toBe(1);
+    const changed = after.findIndex(frame => frame.image !== before.at(-1).image);
+    expect(changed, "the EU data reaches the canvas").toBeGreaterThanOrEqual(0);
+    const T = after[changed].time;
+    const settled = after.find(frame => frame.time >= T + 1500);
+    expect(settled, "a real frame at T + 1.5 s").toBeDefined();
+    if (reducedMotion === "reduce") {
+      for (const frame of after.slice(changed)) expect(frame.image, `frame at ${frame.time - T} ms after T`).toBe(settled.image);
+    } else {
+      const at250 = after.find(frame => frame.time >= T + 250);
+      expect(at250, "a real frame at T + 250 ms").toBeDefined();
+      expect(at250.image === settled.image, `frame at ${at250.time - T} ms is settled`).toBe(true);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a tile's own animation durations override the defaults", async ({ page }) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "presets-motion-"));
+  try {
+    fs.copyFileSync(`${root}fixtures/hand/sales.parquet`, path.join(tmp, "sales.parquet"));
+    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify({
+      title: "Motion options",
+      name: "motion-options",
+      sources: { sales: { read: "read_parquet('sales.parquet')" } },
+      tiles: [{
+        type: "echarts",
+        preset: "donut",
+        title: "Revenue by channel",
+        option: { animationDuration: 800, animationDurationUpdate: 650 },
+        sql: "SELECT channel AS name, SUM(revenue) AS value FROM sales GROUP BY 1",
+      }],
+    }));
+    const html = path.join(tmp, "motion.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", html]), { cwd: tmp, stdio: "pipe" });
+    await page.goto(pathToFileURL(html).href);
+    const chart = tile(page, "Revenue by channel");
+    await expect.poll(() => painted(chart)).toBe(true);
+    const option = await chart.getByRole("img").evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const echarts = await import(charts.url);
+      return echarts.getInstanceByDom(node).getOption();
+    });
+    expect({ animation: option.animation, animationDuration: option.animationDuration, animationDurationUpdate: option.animationDurationUpdate }).toEqual({
+      animation: true,
+      animationDuration: 800,
+      animationDurationUpdate: 650,
+    });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 // The canvas colour [r, g, b, a] at a data point of a chart, with the pixel it was read at.

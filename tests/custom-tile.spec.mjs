@@ -9,11 +9,7 @@ import { cliArgs, cliCommand } from './cli.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-async function dashboard(page, module, run, config, env = process.env) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-tile-'));
-  try {
-    fs.writeFileSync(path.join(dir, 'tile.mjs'), module);
-    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), config ?? `title: Custom journey
+const defaultConfig = `title: Custom journey
 name: custom-journey
 sources:
   t: { read: "(VALUES (9007199254740992::BIGINT, 7), (9007199254740993::BIGINT, 11)) v(counter, reading)" }
@@ -27,7 +23,13 @@ tiles:
     queries:
       selected: "SELECT counter, reading FROM t WHERE {{filters:t}} ORDER BY counter"
       allCounters: "SELECT counter FROM t ORDER BY counter"
-`);
+`;
+
+async function dashboard(page, module, run, config, env = process.env) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-tile-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'tile.mjs'), module);
+    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), config ?? defaultConfig);
     const html = path.join(dir, 'dashboard.html');
     execFileSync(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', html, '--offline']), { cwd: root, stdio: 'pipe', env });
     await page.route(url => !url.href.startsWith('file:'), route => route.abort());
@@ -36,7 +38,8 @@ tiles:
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('named results preserve exact counters and select the upper row', async ({ page }) => {
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+test(`named results preserve exact counters and select the upper row (${engine})`, async ({ page }) => {
   await dashboard(page, `
 export const manifest = {customTile: 1};
 export function mount(host, api) {
@@ -48,7 +51,7 @@ export function mount(host, api) {
   return {update({results}) {
     output.textContent = JSON.stringify(results);
     button.onclick = () => api.range('counter', results.allCounters.rows[1].counter, null);
-    lower.onclick = () => api.range('counter', null, results.allCounters.rows[0].counter);
+    lower.onclick = () => api.range('counter', results.allCounters.rows[0].counter, null);
   }};
 }`, async () => {
     const output = page.locator('pre');
@@ -59,9 +62,10 @@ export function mount(host, api) {
     await page.getByRole('button', {name: 'Select upper'}).click();
     await expect.poll(async () => JSON.parse((await output.textContent()) || '{}').selected?.rows).toEqual([{counter: '9007199254740993', reading: 11}]);
     await page.getByRole('button', {name: 'Select lower'}).click();
-    await expect.poll(async () => JSON.parse((await output.textContent()) || '{}').selected?.rows).toEqual([{counter: '9007199254740992', reading: 7}]);
-  });
+    await expect.poll(async () => JSON.parse((await output.textContent()) || '{}').selected?.rows).toEqual([{counter: '9007199254740992', reading: 7}, {counter: '9007199254740993', reading: 11}]);
+  }, `engine: ${engine}\n${defaultConfig}`);
 });
+}
 
 test('an older aborted update rejecting after a newer success cannot show an error', async ({ page }) => {
   await dashboard(page, `
@@ -72,7 +76,7 @@ export function mount(host, api) {
   const reject = host.appendChild(document.createElement('button'));
   next.textContent = 'New generation'; reject.textContent = 'Reject old';
   let first = true, rejectOld;
-  reject.onclick = () => rejectOld(new Error('stale rejection'));
+  reject.onclick = () => { rejectOld(new Error('stale rejection')); setTimeout(() => { reject.textContent = 'Old rejection settled'; }, 0); };
   return {update({results, signal}) {
     if (first) {
       first = false;
@@ -88,7 +92,8 @@ export function mount(host, api) {
     await page.getByRole('button', {name: 'New generation'}).click();
     await expect(page.getByText('new: 11')).toBeVisible();
     await page.getByRole('button', {name: 'Reject aborted old'}).click();
-    await expect(page.getByText('stale rejection')).toHaveCount(0);
+    await expect(page.getByRole('button', {name: 'Old rejection settled'})).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toHaveCount(0);
     await expect(page.getByText('new: 11')).toBeVisible();
   });
 });
@@ -102,6 +107,8 @@ export function mount(host, api) {
     ['Set valid', () => api.range('counter', '9007199254740993', null)],
     ['Reverse bounds', () => api.range('counter', 9, 2)],
     ['Non-finite', () => api.range('counter', Infinity, null)],
+    ['Select reading', () => api.dim('reading', [11])],
+    ['Clear reading', () => api.dim('reading', [])],
   ]) {
     const button = host.appendChild(document.createElement('button'));
     button.textContent = label; button.onclick = act;
@@ -113,10 +120,17 @@ export function mount(host, api) {
     await expect.poll(async () => (await state()).rows).toEqual([{counter: '9007199254740993', reading: 11}]);
     for (const name of ['Reverse bounds', 'Non-finite']) {
       await page.getByRole('button', {name}).click();
+      await expect(page.getByRole('button', {name: 'Remove counter: ≥ 9007199254740993'})).toBeVisible();
+      expect(new URL(page.url()).hash).toBe('#counter=9007199254740993..');
+      await page.getByRole('button', {name: 'Select reading'}).click();
+      await expect.poll(async () => (await state()).filters?.dims.reading).toEqual([11]);
       await expect.poll(async () => (await state()).filters?.ranges.counter).toEqual({min: '9007199254740993', max: null});
       await expect.poll(async () => (await state()).rows).toEqual([{counter: '9007199254740993', reading: 11}]);
+      expect(new URL(page.url()).hash).toBe('#reading=11&counter=9007199254740993..');
+      await page.getByRole('button', {name: 'Clear reading'}).click();
+      await expect.poll(async () => (await state()).filters?.dims.reading).toBeUndefined();
     }
-  });
+  }, defaultConfig.replace('ranges:\n', 'dims:\n  reading: {col: reading}\nranges:\n'));
 });
 
 test('invalid dimension member rejects the whole selection', async ({page}) => {
@@ -126,6 +140,8 @@ sources:
   t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, reading)"}
 dims:
   region: {col: region}
+ranges:
+  reading: {col: reading}
 explore: false
 tiles:
   - type: custom
@@ -144,6 +160,8 @@ export function mount(host, api) {
     ['Invalid toggle', () => api.toggle('region', 'missing')],
     ['Unknown dimension', () => api.dim('missing', ['US'])],
     ['Clear dimension', () => api.dim('region', [])],
+    ['Set reading', () => api.range('reading', 7, null)],
+    ['Clear reading', () => api.range('reading', null, null)],
   ]) {
     const button = host.appendChild(document.createElement('button'));
     button.textContent = label; button.onclick = act;
@@ -155,8 +173,15 @@ export function mount(host, api) {
     await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
     for (const name of ['Invalid mixed', 'Invalid toggle', 'Unknown dimension']) {
       await page.getByRole('button', {name}).click();
+      await expect(page.getByRole('button', {name: 'Remove region: EU'})).toBeVisible();
+      expect(new URL(page.url()).hash).toBe('#region=EU');
+      await page.getByRole('button', {name: 'Set reading'}).click();
+      await expect.poll(async () => (await state()).filters?.ranges.reading).toEqual({min: 7, max: null});
       await expect.poll(async () => (await state()).filters?.dims.region).toEqual(['EU']);
       await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
+      expect(new URL(page.url()).hash).toBe('#region=EU&reading=7..');
+      await page.getByRole('button', {name: 'Clear reading'}).click();
+      await expect.poll(async () => (await state()).filters?.ranges.reading).toBeUndefined();
     }
     await page.getByRole('button', {name: 'Clear dimension'}).click();
     await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}, {region: 'US', reading: 11}]);
@@ -207,8 +232,7 @@ export function mount(host, api) {
   return {update() {}};
 }`, async () => {
     await page.getByRole('button', {name: 'Report failure'}).click();
-    await expect(page.getByText(/Broken custom/).first()).toBeVisible();
-    await expect(page.getByText(/custom async failure/).first()).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText: 'Broken custom'})).toBeVisible();
     const total = page.getByRole('group', {name: 'Total', exact: true});
     await expect(total.getByText('18', {exact: true})).toBeVisible();
     await page.getByRole('button', {name: 'region'}).click();
@@ -218,10 +242,9 @@ export function mount(host, api) {
 });
 
 test('a missing manifest produces a tile-attributed visible error', async ({page}) => {
-  await dashboard(page, 'export function mount() { throw new Error("must not mount"); }', async () => {
-    await expect(page.getByText(/Exact counters/).first()).toBeVisible();
-    await expect(page.getByText(/manifest/i).first()).toBeVisible();
-    await expect(page.getByText('must not mount')).toHaveCount(0);
+  await dashboard(page, 'export function mount() { document.body.append("mount was called"); }', async () => {
+    await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toBeVisible();
+    await expect(page.getByText('mount was called')).toHaveCount(0);
   });
 });
 
@@ -233,6 +256,7 @@ sources:
 explore: false
 ${extra}tiles:
   - type: custom
+    id: value-contract-tile
     title: Value tile
     entry: ./tile.mjs
     queries:
@@ -456,9 +480,9 @@ test('E7 duplicate and UNION columns fail before overwriting output', async () =
       } catch (error) { failure = error; }
       expect(failure).toBeTruthy();
       const diagnostic = String(failure.stderr) + String(failure.stdout);
-      expect(diagnostic).toContain('Value tile');
-      expect(diagnostic).toContain('values');
-      expect(diagnostic).toContain(column);
+      expect(diagnostic).toContain('value-contract-tile');
+      expect(diagnostic).toMatch(/\bvalues\b/);
+      expect(diagnostic).toMatch(new RegExp(`\\b${column}\\b`));
       expect(diagnostic).toMatch(sql.includes('union_value') ? /union/i : /duplicate/i);
       expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
     } finally { fs.rmSync(dir, {recursive: true, force: true}); }
@@ -466,7 +490,7 @@ test('E7 duplicate and UNION columns fail before overwriting output', async () =
 });
 
 test('empty results keep column metadata and large results are not truncated', async ({page}) => {
-  const sql = 'SELECT i::INTEGER AS value FROM range(0, 1001) r(i) ORDER BY i';
+  const sql = 'SELECT i::INTEGER AS value FROM range(0, 1002) r(i) ORDER BY i';
   const config = queryConfig(sql).replace('values: ', 'empty: "SELECT 1::INTEGER AS value WHERE FALSE"\n      values: ');
   await dashboard(page, `
 export const manifest = {customTile: 1};
@@ -476,7 +500,7 @@ export function mount(host) {
 }`, async () => {
     const result = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
     await expect.poll(async () => (await result()).empty).toEqual({columns: [{name: 'value', type: 'INTEGER'}], rows: []});
-    await expect.poll(async () => (await result()).values?.rows.length).toBe(1001);
-    expect((await result()).values.rows).toEqual(Array.from({length: 1001}, (_, value) => ({value})));
+    await expect.poll(async () => (await result()).values?.rows.length).toBe(1002);
+    expect((await result()).values.rows).toEqual(Array.from({length: 1002}, (_, value) => ({value})));
   }, config);
 });

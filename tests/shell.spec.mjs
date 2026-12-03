@@ -114,10 +114,10 @@ for (const offline of [false, true]) {
 
 for (const [name, contents] of [
   ['missing', null],
-  ['no declaration', '// not a manifest\nexport const manifest = { shell: 2 };\nexport function mount() {}\n'],
+  ['no declaration', '// not a manifest\nexport const manifest = { shell: 3 };\nexport function mount() {}\n'],
   ['wrong version', 'export const manifest = { shell: 4 };\n'],
   ['version 2', 'export const manifest = { shell: 2 };\nexport function mount() {}\n'],
-  ['version 1', fs.readFileSync(fixture, 'utf8').replace('{ shell: 3 }', '{ shell: 1 }')],
+  ['version 1', 'export const manifest = { shell: 1 };\nexport function mount() {}\n'],
 ]) {
   test(`rejects ${name} shell without creating or replacing output`, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bad-shell-'));

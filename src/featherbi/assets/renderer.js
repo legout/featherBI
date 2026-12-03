@@ -112,7 +112,7 @@ function stampTexts(vector, type) {
 // A custom result reads Arrow's raw integer slots: the row getters round timestamps and decimals.
 function rawChunk(vector, index) {
   for (const chunk of vector.data) {
-    if (index < chunk.length) return { chunk, at: chunk.offset + index };
+    if (index < chunk.length) return { chunk, at: chunk.offset + index, row: index };
     index -= chunk.length;
   }
   throw new RangeError("Arrow row is outside its chunks");
@@ -188,16 +188,19 @@ function customValue(vector, index) {
   if (/^Uint64/.test(kind)) return String(value);
   if (/^(Binary|LargeBinary|FixedSizeBinary)/.test(kind)) return binaryText(value);
   if (/^(List|FixedSizeList)/.test(kind)) {
-    const child = vector.getChildAt(0);
-    if (kind.startsWith("FixedSizeList")) return Array.from({ length: type.listSize }, (_, i) => customValue(child, index * type.listSize + i));
-    const { chunk, at } = rawChunk(vector, index);
+    const { chunk, at, row } = rawChunk(vector, index);
+    const child = new vector.constructor([chunk.children[0]]);
+    if (kind.startsWith("FixedSizeList")) return Array.from({ length: type.listSize }, (_, i) => customValue(child, row * type.listSize + i));
     const offsets = chunk.valueOffsets;
     return Array.from({ length: offsets[at + 1] - offsets[at] }, (_, i) => customValue(child, offsets[at] + i));
   }
-  if (/^Struct/.test(kind)) return Object.fromEntries(type.children.map((field, i) => [field.name, customValue(vector.getChildAt(i), index)]));
+  if (/^Struct/.test(kind)) {
+    const { chunk, row } = rawChunk(vector, index);
+    return Object.fromEntries(type.children.map((field, i) => [field.name, customValue(new vector.constructor([chunk.children[i]]), row)]));
+  }
   if (/^Map/.test(kind)) {
     const { chunk, at } = rawChunk(vector, index);
-    const entries = vector.getChildAt(0);
+    const entries = new vector.constructor([chunk.children[0]]);
     const offsets = chunk.valueOffsets;
     return Array.from({ length: offsets[at + 1] - offsets[at] }, (_, i) => {
       const row = offsets[at] + i;

@@ -107,6 +107,65 @@ export function mount(host, api) {
   });
 });
 
+test('a queued filter change immediately aborts and invalidates the previous custom update', async ({page}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-queued-'));
+  try {
+    const config = `title: Queued filters
+name: queued-filters
+sources:
+  t: {read: "(VALUES (7), (11)) v(amount)"}
+ranges:
+  amount: {col: amount}
+explore: false
+tiles:
+  - type: custom
+    title: Queued custom
+    entry: ./tile.mjs
+    queries: {values: "SELECT amount FROM t WHERE {{filters:t}} ORDER BY amount"}
+  - type: custom
+    title: Pending sibling
+    entry: ./blocker.mjs
+    queries: {values: "SELECT amount FROM t"}
+`;
+    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), config);
+    fs.writeFileSync(path.join(dir, 'tile.mjs'), `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('p'));
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Supersede pending';
+  let rejectOld;
+  button.onclick = () => { api.range('amount', 11, null); rejectOld(new Error('stale queued rejection')); };
+  let first = true;
+  return {update({results, signal}) {
+    if (first) {
+      first = false;
+      output.textContent = 'old ready';
+      signal.addEventListener('abort', () => { output.textContent = 'old aborted'; }, {once: true});
+      return new Promise((resolve, reject) => { rejectOld = reject; });
+    }
+    output.textContent = 'new: ' + results.values.rows.map(row => row.amount).join(',');
+  }};
+}`);
+    fs.writeFileSync(path.join(dir, 'blocker.mjs'), `
+await new Promise(resolve => { window.releaseBlocker = resolve; });
+export const manifest = {customTile: 1};
+export function mount() { return {update() {}}; }
+`);
+    const html = path.join(dir, 'dashboard.html');
+    execFileSync(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', html, '--offline']), {cwd: root, stdio: 'pipe'});
+    await page.route(url => !url.href.startsWith('file:'), route => route.abort());
+    await page.goto(pathToFileURL(html).href, {waitUntil: 'commit'});
+    await expect(page.getByText('old ready')).toBeVisible();
+    await page.getByRole('button', {name: 'Supersede pending'}).click();
+    await expect(page.getByText('old aborted')).toBeVisible();
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await expect(page.getByRole('alert').and(page.locator(':visible'))).toHaveCount(0);
+    await page.evaluate(() => window.releaseBlocker());
+    await expect(page.getByText('new: 11')).toBeVisible();
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
 test('invalid range actions do not replace the current valid filter', async ({page}) => {
   await dashboard(page, `
 export const manifest = {customTile: 1};

@@ -1194,6 +1194,10 @@ function mountCustom(tile, handle) {
     handle.update({ busy: false, error: null });
     invoke(owner, owner.callbacks.update, { results: Object.fromEntries(pairs), filters: filterSnapshot(), theme: { dark }, signal: controller.signal }, mine);
   };
+  fill.invalidate = () => {
+    seq++;
+    instance?.controller?.abort();
+  };
   fill.hide = () => {
     const owner = instance;
     instance = null;
@@ -1521,6 +1525,7 @@ const passes = groups.map((tiles, s) => latestWins(async newest => {
 }));
 refresh = () => {
   sync();
+  for (const [s, tiles] of groups.entries()) if (isOpen(s)) for (const [, , fill] of tiles) fill.invalidate?.();
   return Promise.all(passes.filter((_, s) => isOpen(s)).map(pass => pass.change()));
 };
 barReady = true;

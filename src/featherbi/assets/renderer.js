@@ -19,9 +19,9 @@ const LEVEL = config.layout === "stack" ? 3 : 2;
 // is assembled by hand from vendor.lock.json because Haybarn has no bundle selector.
 async function startEngine({ module, worker, wasm, extensions = {} }) {
   const duckdb = await import(module.url); // integrity: the page's import map
-  // Haybarn reads Parquet through its parquet extension, which its worker would otherwise download without a hash at the
-  // first query. The page supplies the pinned copy instead (default: fetched with its hash; offline: inlined): the worker's
-  // own prefetchExtensions() fetches it from this shim and the engine loads it from that store, whatever the network.
+  // Each engine reads Parquet through its parquet extension, which its worker would otherwise download without a hash at
+  // the first query. The page supplies the pinned copy instead (default: fetched with its hash; offline: inlined): the shim
+  // below answers the worker's fetch of that URL, so the engine loads the pinned bytes, whatever the network.
   const base64 = async entry => {
     const bytes = await (await fetch(entry.data ?? entry.url, { integrity: entry.integrity })).arrayBuffer();
     const url = await new Promise(resolve => Object.assign(new FileReader(), { onload: e => resolve(e.target.result) }).readAsDataURL(new Blob([bytes])));
@@ -30,8 +30,12 @@ async function startEngine({ module, worker, wasm, extensions = {} }) {
   const [text, ...pinned] = await Promise.all([fetch(worker.url, { integrity: worker.integrity }).then(r => r.text()), ...Object.values(extensions).map(base64)]);
   // The worker fetches the wasm itself, so its hash rides on the Request the worker builds (a no-op if a bundle no longer has that line).
   // (The directive keeps the bundle strict: it must stay the first statement of the worker script.)
+  // Upstream reads the extension with a synchronous XMLHttpRequest, Haybarn with fetch: both land on the pinned copy.
   const shim = `"use strict";
 const __fbExt = ${JSON.stringify(Object.fromEntries(Object.values(extensions).map((entry, i) => [entry.url, pinned[i]])))}, __fbFetch = fetch;
+const __fbBlob = Object.fromEntries(Object.entries(__fbExt).map(([url, b64]) => [url, URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: "application/wasm" }))]));
+const __fbOpen = XMLHttpRequest.prototype.open;
+XMLHttpRequest.prototype.open = function (method, url, ...rest) { return __fbOpen.call(this, method, __fbBlob[url] ?? url, ...rest); };
 self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Array.from(atob(__fbExt[url]), c => c.charCodeAt(0)), { status: 200, headers: { "content-type": "application/wasm" } })) : __fbFetch(url, init);
 `;
   const source = shim + text.replaceAll("new Request(this.mainModuleURL)", `new Request(this.mainModuleURL,{integrity:${JSON.stringify(wasm.integrity)}})`);
@@ -42,8 +46,9 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
   URL.revokeObjectURL(workerUrl);
   // No db.open(): on Haybarn it mounts OPFS, which a file:// page is not allowed to use.
   const conn = await db.connect();
+  // Haybarn loads its extensions up front (prefetchExtensions); upstream fetches each one at its first use, through the shim.
   const names = Object.keys(extensions);
-  if (names.length && (await db.prefetchExtensions(names)).length !== names.length) throw new Error("the Parquet extension could not be loaded");
+  if (names.length && typeof db.prefetchExtensions === "function" && (await db.prefetchExtensions(names)).length !== names.length) throw new Error("the Parquet extension could not be loaded");
   // Without open()'s cast options BIGINT arrives as BigInt and DECIMAL as an unscaled integer.
   // `exact` (SQL tables) keeps an integer a double cannot hold as a BigInt, so an identifier is shown digit for digit.
   const plain = (value, type, exact) => (typeof value === "bigint" ? (exact && !Number.isSafeInteger(Number(value)) ? value : Number(value)) : value != null && type.scale != null ? value.valueOf(type.scale) : value);
@@ -336,7 +341,8 @@ function chartOption(tile, preset, rows) {
       else if (axis.axisLabel.formatter === "{value} %") axis.axisLabel.formatter = v => PERCENT.format(v / 100);
     }
   }
-  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches, ...bound }, tile.option);
+  // Immediate by default; explicit durations opt back into ECharts motion.
+  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, tile.option);
   // Local view only: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
   if (zoomable(tile)) {
     option.grid = { ...option.grid, bottom: 36 };
@@ -903,10 +909,12 @@ function mountTable(tile, handle) {
       const dateColumn = filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
       const options = {
         theme: "legacy",
+        enableBrowserTooltips: true,
         columnDefs: tile.columns.map(field => ({
           field,
           headerName: field,
           valueFormatter: params => cellText(latest, field, params.value, field === dateColumn),
+          tooltipValueGetter: params => cellText(latest, field, params.value, field === dateColumn),
         })),
         defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
         rowModelType: "infinite",
@@ -951,10 +959,12 @@ function mountSqlTable(tile, handle) {
       };
       api = agGrid.createGrid(body, {
         theme: "legacy",
+        enableBrowserTooltips: true,
         columnDefs: rows.columns.map(field => ({
           field,
           headerName: field,
           valueFormatter: params => cellText(rows, field, params.value),
+          tooltipValueGetter: params => cellText(rows, field, params.value),
         })),
         defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
         suppressFieldDotNotation: true, // a result column may be named `sum(s.revenue)`

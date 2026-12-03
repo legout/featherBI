@@ -96,15 +96,19 @@ def patch(name, source):
 
 
 # Firefox compiles an inlined (data: URL) wasm lazily when it is streamed; instantiating from an ArrayBuffer compiles it
-# eagerly (same bytes). The pinned Haybarn worker has no option for it: a build-time patch.
-WORKER_FIND = "WebAssembly.instantiateStreaming(i,e)"
-WORKER_REPLACE = "i.then(a=>a.arrayBuffer()).then(b=>WebAssembly.instantiate(b,e))"
+# eagerly (same bytes). No pinned worker has an option for it: a build-time patch, at the call each worker streams its
+# main module with. An upgrade that moves the call fails the build.
+WORKER_STREAMING = {
+    "haybarn": ("WebAssembly.instantiateStreaming(i,e)", "i.then(a=>a.arrayBuffer()).then(b=>WebAssembly.instantiate(b,e))"),
+    "duckdb-wasm": ("WebAssembly.instantiateStreaming(m,r)", "m.then(a=>a.arrayBuffer()).then(b=>WebAssembly.instantiate(b,r))"),
+}
 
 
-def patch_worker(source):
-    if source.count(WORKER_FIND) != 1:
-        raise ValueError(f"Haybarn worker: `{WORKER_FIND}` was not found exactly once; the Haybarn worker changed")
-    return source.replace(WORKER_FIND, WORKER_REPLACE)
+def patch_worker(engine, source):
+    find, replace = WORKER_STREAMING[engine]
+    if source.count(find) != 1:
+        raise ValueError(f"{engine} worker: `{find}` was not found exactly once; the {engine} worker changed")
+    return source.replace(find, replace)
 
 
 def utf8(data):
@@ -148,7 +152,7 @@ def offline_assets(config, lock):
 
     return {
         "imports": imports,
-        "worker": data_url("text/javascript", patch_worker(utf8(get(engine["worker"]["url"], pins.get(engine["worker"]["url"]))))),
+        "worker": data_url("text/javascript", patch_worker(config["engine"], utf8(get(engine["worker"]["url"], pins.get(engine["worker"]["url"]))))),
         "wasm": inline(engine["wasm"], "application/wasm"),
         "extensions": {name: inline(entry, "application/wasm") for name, entry in (engine.get("extensions") or {}).items()},
         "grid": inline(lock["ag-grid"], "text/javascript") if "table" in types else None,

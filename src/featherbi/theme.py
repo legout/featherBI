@@ -203,7 +203,8 @@ def load_theme(value, config_dir):
     t = read(value, BUILT_IN / f"{value}.yaml" if built_in else Path(os.path.normpath(Path(config_dir) / value)))
     fallback = read("default", BUILT_IN / "default.yaml")
     # Contrast of each pair as the page paints it: tokens the file leaves out come from the default theme, and a
-    # translucent colour is composited over what lies under it.
+    # translucent colour is composited over what lies under it. A palette colour is a chart mark on the tile (base-100),
+    # a graphic: 3:1 (spec 0011 §5); text needs 4.5:1 (spec 0003).
     for scheme in t["schemes"]:
 
         def token(name, scheme=scheme):
@@ -215,6 +216,10 @@ def load_theme(value, config_dir):
             ratio = contrast(over(token(text), under), under)
             if ratio < 4.5:
                 print(f"featherbi: warning: theme {value}: {text} on {surface} ({scheme}) has a contrast of {ratio:.2f}:1, below 4.5:1", file=sys.stderr)
+        for i, entry in enumerate(t.get("palette", [])):
+            ratio = contrast(over(parse_colour(entry), page), page)
+            if ratio < 3:
+                print(f"featherbi: warning: theme {value}: palette[{i}] ({entry}) on base-100 ({scheme}) has a contrast of {ratio:.2f}:1, below 3:1", file=sys.stderr)
     radius = [] if "radius" not in t else [f"--radius-{part}:{js_str(t['radius'])}" for part in ["box", "field", "selector"]]
     # Every token of a scheme is written: the light rule also matches in dark, so a token only light sets would leak there.
     rules = [f"{SELECTOR[s]}{{{';'.join([*(f'--color-{k}:{c}' for k, c in {**fallback[s], **t[s]}.items()), *radius])}}}" for s in t["schemes"]]

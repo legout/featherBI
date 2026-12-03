@@ -10,7 +10,7 @@ from ruamel.yaml.constructor import SafeConstructor
 from .sources import CREDENTIAL_KEY
 from .theme import load_theme
 
-ENGINES = ["haybarn", "duckdb-wasm"]
+ENGINES = ["duckdb-wasm", "haybarn"]  # the first is the default
 KEYS = ["title", "name", "engine", "design", "theme", "locale", "subtitle", "source_label", "sources", "dims", "ranges", "date", "explore", "tiles", "layout", "sections"]
 
 
@@ -57,7 +57,7 @@ def load_config(file):
     raw = c.get("name")
     name = kebab(c["title"] if raw is None else str(raw).lower() if isinstance(raw, bool) else str(raw))
     need(name, "`name` needs at least one letter or digit")
-    engine = c.get("engine") if c.get("engine") is not None else "haybarn"
+    engine = c.get("engine") if c.get("engine") is not None else ENGINES[0]
     need(engine in ENGINES, f"`engine` must be one of: {', '.join(ENGINES)}")
 
     sources = list((c.get("sources") or {}).items()) if isinstance(c.get("sources"), dict) else []

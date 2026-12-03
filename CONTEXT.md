@@ -18,7 +18,7 @@
 | **Cross-filter** | A filter set by clicking an element of a tile: a plain click replaces the dimension's set with the clicked value, Ctrl/Cmd+click toggles it in the set. It applies to all tiles, except where a tile `exclude`s that dimension. |
 | **Brush** | A selection made by dragging over a `line`, `area` or `scatter` tile that sets `brush`: a span along x, on a scatter also a rectangle. Releasing the drag sets the tile's target: the date range (`date`), a range filter, or a dimension's set. The brushing tile is not filtered by its own target and marks the selection instead (spec 0008 §2). |
 | **Zoom** | A chart-local view window on `line`, `area` and `scatter`, on by default and disabled by `zoom: false`. Box zoom, the x slider, Ctrl/Cmd+wheel and pinch change neither filters nor the URL; page Reset restores the full view (spec 0008 §3). |
-| **Engine adapter** | The small layer that hides which browser DuckDB build runs (Haybarn-Wasm by default, upstream duckdb-wasm as an alternative). |
+| **Engine adapter** | The small layer that hides which browser DuckDB build runs (upstream duckdb-wasm by default, Haybarn-Wasm as an alternative). |
 | **Remote snapshot** | Snapshot tables uploaded to an S3-compatible bucket by `build --remote` and reached from the HTML through presigned GET URLs that expire (spec 0002). |
 | **Theme** | The look of a dashboard: a built-in name or a theme file, selected with `theme:` in the dashboard config and embedded in the HTML (spec 0003). |
 | **Theme file** | The author's YAML with colours for light and dark, chart palette, corner radius, font and logo. Built-in themes are theme files shipped with the builder. |

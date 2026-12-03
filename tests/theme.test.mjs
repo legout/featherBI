@@ -10,6 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
+import { withReferenceEngine } from "./same-page.mjs";
 import { parse } from "./vendor/yaml/index.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,6 +36,8 @@ const LIGHT = 'light: { base-100: "#ffffff", base-content: "#1a1a1a" }\n';
 // purpose and are no longer pinned here (tests/design.spec.mjs checks the new layout); the JSON still is. The JSON embeds
 // the snapshot Parquet, whose bytes belong to the DuckDB version that wrote them: the reference is DuckDB 2.0.1's (the
 // version CI pins). Under another DuckDB only `dataWithoutParquet` can be compared.
+// #219 switched the default engine: the build's `engine` entry is checked against the lock and swapped for the reference's
+// (tests/same-page.mjs) before either hash; every other byte is still compared.
 const MAIN = {
   data: "ae7b82e22690ebf1dd4f7aa7df0e1b4854a30c3ab69ebc4989e3e5a033c6e8bf",
   dataWithoutParquet: "d33fc4cad59a20da8ce37f46a05305b21fe0ace59940522db9fe22691a071a9a",
@@ -51,7 +54,8 @@ test("without `theme` the hand fixture embeds the same data as main before theme
     const r = build(["fixtures/hand/dashboard.yaml", "--out", out], root);
     assert.equal(r.status, 0, r.stderr);
     const html = fs.readFileSync(out, "utf8");
-    const data = html.match(/<script type="application\/json" id="dashboard">([\s\S]*?)<\/script>/)[1];
+    const built = html.match(/<script type="application\/json" id="dashboard">([\s\S]*?)<\/script>/)[1];
+    const data = withReferenceEngine(built, "fixtures/hand/dashboard.yaml");
     const duckdb = spawnSync("duckdb", ["-no-agent", "--version"], { encoding: "utf8" }).stdout.trim();
     if (duckdb.startsWith("v2.0.1 ")) assert.equal(sha256(data), MAIN.data, "complete #dashboard JSON");
     else {
@@ -176,6 +180,21 @@ for (const [name, tokens, expected] of CONTRAST) {
   });
 }
 
+// Spec 0011 §5: a `palette` entry below 3:1 on base-100 (chart marks on the tile) warns, once per scheme the page uses,
+// and the build succeeds. Oracle: the Faded file of §5 and its sentence. By hand, #ffe08a has L = 0.7642: on white
+// 1.05 / 0.8142 = 1.29; on #111111 (L = 0.0056) 0.8142 / 0.0556 = 14.64, which is above 3:1, so dark says nothing.
+test("a palette entry below 3:1 on base-100 warns with its ratio and nothing else does, and the build succeeds", () => {
+  const dir = project("./faded.yaml", { "faded.yaml": 'name: Faded\nlight: { base-100: "#ffffff" }\ndark: { base-100: "#111111" }\npalette: ["#ffe08a"]\n' }, { data: true });
+  try {
+    const r = build(["dashboard.yaml"], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.stderr.split("\n").filter(line => line.includes("warning")), ["featherbi: warning: theme ./faded.yaml: palette[0] (#ffe08a) on base-100 (light) has a contrast of 1.29:1, below 3:1"]);
+    assert.ok(fs.existsSync(path.join(dir, "dist", "themed.html")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // WCAG 2.x contrast of two opaque sRGB colours ([r, g, b], 0..255), written out here so that it is independent of the build's.
 const luminance = rgb => rgb.map(c => c / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
 const ratio = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
@@ -262,6 +281,8 @@ test("without `theme` and with `theme: default` the hand fixture has the same co
   }
 });
 
+// Its palette's #e05c00 is 3.68:1 on white (spec 0011 §5): above the palette's 3:1 and below the text's 4.5:1, so a warning
+// here would mean the palette is held to 4.5:1 (or the orange went back to #ff7a00, 2.61:1).
 test("the Acme example builds without a warning", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-acme-"));
   try {

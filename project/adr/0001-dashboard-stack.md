@@ -1,6 +1,6 @@
 # ADR 0001: Dashboard stack (snapshot + Haybarn + ECharts/DaisyUI/AG Grid, Perspective on demand)
 
-Status: accepted. The owner adopted it on 2026-11-24 ("So übernehmen") after the round-3 probe.
+Status: accepted. The owner adopted it on 2026-11-24 ("So übernehmen") after the round-3 probe. Amended 2026-12-03: decision 2 now names upstream duckdb-wasm as the default browser engine (the owner chose the switch over a spike, #219).
 Evidence: [research/2026-11-24-dashboard-stack.md](../research/2026-11-24-dashboard-stack.md)
 
 ## Context
@@ -12,8 +12,10 @@ No browser DuckDB can read Postgres or Delta, and SharePoint needs OAuth and COR
 ## Decision
 
 1. **Snapshot at build time.** Native DuckDB 2.0.x on the author's machine reads every source. Data goes into the HTML as Parquet. The browser never needs credentials or reachable sources.
-2. **Browser engine: Haybarn-Wasm 2.x** (`@haybarn/haybarn-wasm`, pinned).
-   - The engine sits behind one small adapter, so upstream `@duckdb/duckdb-wasm` 2.x can replace it by changing configuration.
+2. **Browser engine: upstream `@duckdb/duckdb-wasm` 2.x** (pinned).
+   - Amended 2026-12-03: Haybarn-Wasm 2.0.1-rc3 was the default from 2026-11-24 and stays selectable with `engine: haybarn`. Upstream's `next` build 1.33.1-dev127.0 runs DuckDB v2.0.1, the version the build validates with, ships the same `base` bundle layout and is smaller to download (7.5 MB + 0.7 MB compressed, against 9.2 MB).
+   - Both engines autoload a Parquet extension at the first query. The page hands each its pinned copy, so `--offline` works with either and no build downloads the extension without a hash.
+   - The engine sits behind one small adapter. The swap changed configuration, one lock entry and that hand-over.
    - One engine instance is shared by all tiles.
 3. **Charts and KPIs: ECharts** (pinned major version).
    - The heatmap is an ECharts tile.
@@ -36,7 +38,7 @@ No browser DuckDB can read Postgres or Delta, and SharePoint needs OAuth and COR
 - **Plotly, Vega-Lite, Observable Plot:** they overlap with ECharts and add a second config model.
 - **TanStack Table or Tabulator instead of AG Grid:** viable, but would mean more of our own code to reach the same sort, filter and infinite-scroll features.
 - **Mosaic/vgplot:** strong cross-filtering on DuckDB-Wasm, but it is a second chart model. Revisit only if our own filter path cannot stay under 1 s.
-- **Upstream duckdb-wasm as default:** not on DuckDB 2.x on npm yet. Kept as the swap-in.
+- **Upstream duckdb-wasm as default:** not on DuckDB 2.x on npm until 2026-12-01. It became the default on 2026-12-03, once its `next` build carried DuckDB 2.0.1.
 - **Live loading in v1:** postponed. Postgres and Delta are impossible in the browser. Iceberg, DuckLake (pg_lake, pg_ducklake via S3) and Grainlift are candidates for a later per-source live mode.
 
 ## Consequences
@@ -44,5 +46,5 @@ No browser DuckDB can read Postgres or Delta, and SharePoint needs OAuth and COR
 - Delta, Postgres and SharePoint work in v1, but only as snapshots.
 - The file size is dominated by the data. Large datasets need build-time aggregation or sampling, which the spec decides.
 - Libraries come from a CDN, so opening a dashboard needs network access unless the offline option is used. The offline option makes the file larger by tens of MB.
-- Haybarn is a release candidate with its own signed extension CDN. The engine adapter is the way out.
+- Both engines are pre-release builds on a moving channel: upstream publishes 2.0.1 under `next`, Haybarn as a release candidate with its own signed extension CDN. The lock pins every file by hash; the engine adapter is the way out.
 - The Perspective patch can break on upgrades. The build fails loudly when its anchors are not found.

@@ -137,8 +137,9 @@ test("--offline: with every non-file: request blocked, every tile renders and Ex
     expect(network).toEqual([]); // nothing outside the file was even requested
     expect(errors).toEqual([]);
 
-    // Explore off: the engine module imports apache-arrow whatever the config says, so Arrow must still be inlined.
-    fs.writeFileSync(path.join(dir, "plain.yaml"), `${ALL_TILES}explore: false\n`);
+    // Explore off, on the alternative engine: the engine module imports apache-arrow whatever the config says, so Arrow must
+    // still be inlined, and Haybarn reads its snapshot through the Parquet extension the page inlines instead of its CDN.
+    fs.writeFileSync(path.join(dir, "plain.yaml"), `${ALL_TILES}explore: false\nengine: haybarn\n`);
     const plain = path.join(dir, "offline-plain.html");
     build(["plain.yaml", "--offline", "--out", plain], dir);
     const plainErrors = await open(page, pathToFileURL(plain).href);

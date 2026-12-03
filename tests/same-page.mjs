@@ -19,7 +19,7 @@ const references = {
   "fixtures/hand/acceptance.yaml": "95260c9891cd3983d90e6217f216eee825376fa58cab62c50e44cd60994c9b8a",
   "fixtures/hand/pivot-table.yaml": "139c92b4c3fffb1f4aa22b1c12989cedcef6605481b50c731424a8ed1daa0e79",
   "fixtures/hand/presets.yaml": "157e48f6c214dc3da3720d9d80fec7387e277150a4a88e6b09f60bf7c83009d4",
-  "fixtures/hand/upstream.yaml": "804def18753da954ab1bce67e3985667592b3dcd47710fba1748d65a1eb19566",
+  "fixtures/hand/haybarn.yaml": "39c61c9b80b7637ab8af7690d606eae810ceab7e11a153bb44e00a8eab45b247",
   "fixtures/hand/sections.yaml": "fbe426c35dcfd2230bef682fcbe45ea94c9f0acb0fdb0058a41648b453ed620b",
   "fixtures/formats/dashboard.yaml": "5e5048e5316b070aac34bb9c4bc1c4ae8f3edaae766cdab8f1dfdb05b365c172",
   "fixtures/volume/dashboard.yaml": "6ce0cd4b9810292aa384e26ab8bd31dad4f103f2dab5d2fcc679f01842b6a4d9",

@@ -121,7 +121,6 @@ const cases = [
   ["a scatter brush whose y target is no range", tile({ type: "echarts", preset: "scatter", brush: ["date", "region"], sql: "SELECT order_date AS x, revenue AS y FROM sales" }), [], /tile "?t1"?.*brush.*region.*y.*range/is],
   ["a scatter brush whose y is no number", c => ((c.ranges = { amount: { col: "revenue" } }), tile({ type: "echarts", preset: "scatter", brush: ["date", "amount"], sql: "SELECT order_date AS x, region AS y FROM sales" })(c)), [], /tile "?t1"?.*brush.*amount.*y.*VARCHAR.*numeric/is],
   ["--offline with --split", () => {}, ["--offline", "--split"], /--offline.*--split|--split.*--offline/is],
-  ["--offline with engine duckdb-wasm", c => (c.engine = "duckdb-wasm"), ["--offline"], /--offline.*duckdb-wasm/is],
   ...["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"].map(k => [
     `option key binds data: ${k}`,
     tile({ type: "echarts", preset: "bar", sql: "SELECT region AS x, 1 AS y FROM sales", option: { [k]: [] } }),

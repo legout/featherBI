@@ -352,6 +352,48 @@ test.describe("desktop 1440×900", () => {
   });
 });
 
+// Spec 0011 acceptance 7: the smallest phone and a desktop with doubled text keep every filter available without page overflow.
+for (const design of ["default", ...OTHER_DESIGNS])
+test(`${design} design: 320 px and doubled text keep the filters reachable and operable without horizontal scroll`, async ({ page }) => {
+  const errors = watch(page);
+  const noOverflow = width => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto(built(design === "default" ? "dashboard.yaml" : `${design}.yaml`));
+  await settled(page);
+  await noOverflow(320);
+  const disclosure = page.getByRole("button", { name: /^Filters/ });
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  await disclosure.click();
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+  for (const control of controls(page)) {
+    await expect(control).toBeVisible();
+    await expect(control).toBeEnabled();
+  }
+  await setFilter(page, "region", "EU");
+  await revenueIs(page, "$850.00");
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await revenueIs(page, "$2,260.50");
+  await noOverflow(320);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await expect(disclosure).toBeHidden(); // the desktop layout still docks or shows its filters
+  for (const control of controls(page)) {
+    await expect(control).toBeVisible();
+    await expect(control).toBeEnabled();
+  }
+  await setFilter(page, "region", "EU");
+  await setFilter(page, "channel", "Online");
+  await revenueIs(page, "$360.00"); // hand README: EU Online, January through March
+  await page.getByLabel("From").fill("2025-02-01");
+  await page.getByLabel("To").fill("2025-02-28");
+  await revenueIs(page, "$120.00"); // hand README: EU Online in February
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await revenueIs(page, "$2,260.50");
+  await noOverflow(1280);
+  expect(errors).toEqual([]);
+});
+
 test.describe("narrow 390×844", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

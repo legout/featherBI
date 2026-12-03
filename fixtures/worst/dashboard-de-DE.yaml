@@ -1,0 +1,22 @@
+title: Worst-case values
+name: worst-de-DE
+locale: de-DE
+sources:
+  worst:
+    read: "read_parquet('worst.parquet')"
+dims:
+  audience: {col: label}
+tiles:
+  - type: kpi
+    title: Large integer
+    sql: "SELECT 1234567890123::DECIMAL(20,0) AS value"
+  - type: kpi
+    title: Negative currency
+    format: currency
+    sql: "SELECT -1234.5::DECIMAL(10,1) AS value"
+  - type: kpi
+    title: Empty KPI
+    sql: "SELECT 1 AS value WHERE FALSE"
+  - type: table
+    title: One unbreakable row
+    sql: "SELECT repeat('0123456789abcdef', 4) AS unbreakable"

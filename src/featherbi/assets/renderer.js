@@ -909,10 +909,12 @@ function mountTable(tile, handle) {
       const dateColumn = filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
       const options = {
         theme: "legacy",
+        enableBrowserTooltips: true,
         columnDefs: tile.columns.map(field => ({
           field,
           headerName: field,
           valueFormatter: params => cellText(latest, field, params.value, field === dateColumn),
+          tooltipValueGetter: params => cellText(latest, field, params.value, field === dateColumn),
         })),
         defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
         rowModelType: "infinite",
@@ -957,10 +959,12 @@ function mountSqlTable(tile, handle) {
       };
       api = agGrid.createGrid(body, {
         theme: "legacy",
+        enableBrowserTooltips: true,
         columnDefs: rows.columns.map(field => ({
           field,
           headerName: field,
           valueFormatter: params => cellText(rows, field, params.value),
+          tooltipValueGetter: params => cellText(rows, field, params.value),
         })),
         defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
         suppressFieldDotNotation: true, // a result column may be named `sum(s.revenue)`

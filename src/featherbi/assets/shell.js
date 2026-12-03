@@ -58,7 +58,7 @@ const CLASSIC = {
   field: "flex min-w-0 flex-col gap-1 text-xs",
   on: "", // added to the control of a dimension that has a value
   chips: "col-span-full flex flex-wrap items-center gap-2 empty:hidden",
-  chip: "badge badge-neutral gap-1",
+  chip: "badge badge-neutral h-auto max-w-full min-w-0 gap-1 whitespace-normal wrap-anywhere",
   reset: "btn btn-sm col-span-full",
   rail: RAIL,
   railItem: RAIL_ITEM,
@@ -71,7 +71,7 @@ const CLASSIC = {
   grid: GRID,
   span: SPAN,
   kpi: "stat rounded-box bg-base-100 shadow-sm",
-  kpiValue: "stat-value tabular-nums",
+  kpiValue: "stat-value min-w-0 whitespace-normal leading-tight tabular-nums wrap-anywhere",
   card: "card bg-base-100 shadow-sm",
   cardBody: "card-body gap-3 p-4",
   cardTitle: "card-title text-sm font-medium text-base-content/80",
@@ -100,7 +100,7 @@ const DESIGNS = {
     context: "border-base-300 max-xl:border-b max-lg:order-first max-lg:hidden lg:max-xl:col-span-2 lg:max-xl:row-start-1 xl:w-56 xl:shrink-0 xl:border-l", // narrow: opens with the filters
     reset: "btn btn-sm btn-outline col-span-full", // the panel has the page's colour: a filled button would not show
     on: " border-4 border-double border-base-content",
-    chip: "badge h-auto gap-1 border-4 border-double border-base-content bg-transparent py-0.5",
+    chip: "badge h-auto max-w-full min-w-0 gap-1 border-4 border-double border-base-content bg-transparent py-0.5 whitespace-normal wrap-anywhere",
     railTop: true,
     rail: STRIP,
     railItem: STRIP_ITEM,
@@ -108,11 +108,11 @@ const DESIGNS = {
     railClosed: " border-transparent text-base-content/80 hover:text-base-content",
     railJump: " border-transparent hover:border-base-content",
     heading: "text-xl font-bold tracking-tight",
-    kpis: "grid grid-cols-12 gap-x-6 gap-y-4",
-    grid: "grid grid-cols-12 gap-x-6 gap-y-5",
+    kpis: "grid grid-cols-12 gap-x-6 gap-y-4 @max-md:gap-x-2",
+    grid: "grid grid-cols-12 gap-x-6 gap-y-5 @max-md:gap-x-2",
     span: { ...SPAN, small: "col-span-12 @md:col-span-6 @4xl:col-span-3", medium: "col-span-12 @2xl:col-span-6" }, // the canvas is narrow between two rails
     kpi: `stat px-0 py-2 ${RULED}`,
-    kpiValue: "stat-value tabular-nums text-4xl",
+    kpiValue: "stat-value min-w-0 whitespace-normal leading-tight text-4xl tabular-nums wrap-anywhere",
     card: `card ${RULED}`,
     cardBody: "card-body gap-2 px-0 pb-2 pt-2",
     cardTitle: "card-title text-base font-bold",
@@ -140,7 +140,7 @@ const DESIGNS = {
     kpis: "grid grid-cols-12 gap-x-8 border-t-2 border-base-content bg-base-100 px-4",
     span: { ...SPAN, small: "col-span-12 @3xl:col-span-6" },
     kpi: "stat grid-cols-[1fr_auto] items-center rounded-box border-x-0 border-t-0 border-b border-solid border-base-300 bg-base-100 px-0 py-2 max-lg:px-4",
-    kpiValue: "stat-value col-start-2 row-span-3 row-start-1 text-right text-4xl tabular-nums",
+    kpiValue: "stat-value col-start-2 row-span-3 row-start-1 min-w-0 whitespace-normal leading-tight text-right text-4xl tabular-nums wrap-anywhere",
     card: "card border border-base-300 bg-base-100",
     cardTitle: "card-title border-b border-base-300 pb-2 text-sm font-bold",
   },
@@ -168,7 +168,7 @@ const DESIGNS = {
     grid: "fb-columns grid grid-cols-12 gap-px",
     span: { ...SPAN, small: "col-span-12 @md:col-span-6 @5xl:col-span-3" },
     kpi: `stat min-h-40 content-between rounded-box border-0 p-4 ${CELL}`,
-    kpiValue: "stat-value text-4xl tabular-nums tracking-tight",
+    kpiValue: "stat-value min-w-0 whitespace-normal leading-tight text-4xl tabular-nums tracking-tight wrap-anywhere",
     card: `card ${CELL}`,
     cardTitle: "card-title text-sm font-bold",
   },
@@ -319,7 +319,7 @@ export function mount(root, page, actions) {
     for (const tile of group.tiles) {
       const i = index++;
       const kpi = tile.type === "kpi";
-      const box = el("div", `${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
+      const box = el("div", `min-w-0 ${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
       sizes.set(box, tile.size);
       const height = tile.size === "large" ? D.tall : tile.type === "table" ? D.table : (tile.size === "wide" && D.wideChart) || D.chart;
       const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : D.cardTitle, tile.title);
@@ -708,7 +708,7 @@ export function mount(root, page, actions) {
         for (const value of sets[i]) {
           filterValues.push([name, optionText(value)]);
           const chip = el("span", D.chip, `${name}: ${optionText(value)}`);
-          const x = el("button", "cursor-pointer", "×");
+          const x = el("button", "shrink-0 cursor-pointer", "×");
           x.type = "button";
           x.setAttribute("aria-label", `Remove ${name}: ${optionText(value)}`);
           x.onclick = () => actions.toggle(name, value);
@@ -721,7 +721,7 @@ export function mount(root, page, actions) {
         if (bands[i].min == null && bands[i].max == null) continue;
         filterValues.push([name, rangeText(bands[i])]);
         const chip = el("span", D.chip, `${name}: ${rangeText(bands[i])}`);
-        const x = el("button", "cursor-pointer", "×");
+        const x = el("button", "shrink-0 cursor-pointer", "×");
         x.type = "button";
         x.setAttribute("aria-label", `Remove ${name}: ${rangeText(bands[i])}`);
         x.onclick = () => actions.range(name, null, null);
@@ -734,7 +734,7 @@ export function mount(root, page, actions) {
         filterValues.push(["date", value]);
         const text = `date: ${value}`;
         const chip = el("span", D.chip, text);
-        const x = el("button", "cursor-pointer", "×");
+        const x = el("button", "shrink-0 cursor-pointer", "×");
         x.type = "button";
         x.setAttribute("aria-label", `Remove ${text}`);
         x.onclick = () => {

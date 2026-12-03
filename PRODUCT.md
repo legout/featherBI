@@ -33,7 +33,7 @@ Recipients open generated files from local storage or shared links in a desktop 
 
 - The default colours meet WCAG AA text contrast (4.5:1), and the build warns when a theme's text pair falls below ([spec 0003](project/specs/2026-11-26-0003-themes.md) r3).
 - No design scrolls horizontally at 320 px wide or at doubled text.
-- Nothing animates under `prefers-reduced-motion: reduce`; charts draw still and update within 250 ms (spec 0011 §4).
+- Nothing animates under `prefers-reduced-motion: reduce` (spec 0011 §4).
 
 ## Evidence on Hand
 

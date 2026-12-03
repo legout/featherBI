@@ -178,6 +178,8 @@ export function mount(root, page, actions) {
   const D = DESIGNS[page.design] ?? CLASSIC;
   if (D !== CLASSIC) document.documentElement.dataset.design = page.design; // the design's tokens (tools/app.css)
   root.className = D.root;
+  const status = root.appendChild(el("div", "sr-only"));
+  status.setAttribute("role", "status");
   // Header: logo, title, Explore, "Data available until", theme toggle, subtitle and header line.
   const header = root.appendChild(el("header", D.header));
   if (page.logo) header.append(Object.assign(el("img", "fb-logo"), { src: page.logo, alt: "" }));
@@ -311,12 +313,14 @@ export function mount(root, page, actions) {
 
   // Tiles: a KPI card or a card around the renderer's host, each with one handle in config order.
   const handles = [];
+  const sizes = new WeakMap();
   let index = 0;
   for (const [s, group] of page.groups.entries()) {
     for (const tile of group.tiles) {
       const i = index++;
       const kpi = tile.type === "kpi";
       const box = el("div", `${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
+      sizes.set(box, tile.size);
       const height = tile.size === "large" ? D.tall : tile.type === "table" ? D.table : (tile.size === "wide" && D.wideChart) || D.chart;
       const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : D.cardTitle, tile.title);
       title.id = `tile-${i}-title`;
@@ -391,6 +395,19 @@ export function mount(root, page, actions) {
 
   // The same tile nodes are moved, never rebuilt: the renderer's hosts and the handles stay.
   const wide = matchMedia(WIDE);
+  const closeRow = grid => {
+    const last = grid.lastElementChild;
+    if (!wide.matches || grid.hidden || !grid.clientWidth || sizes.get(last) !== "medium") return;
+    last.style.gridColumn = ""; // measure natural placement, not the span forced by an earlier width
+    const top = last.getBoundingClientRect().top;
+    const row = [...grid.children].filter(box => Math.abs(box.getBoundingClientRect().top - top) <= 1);
+    if (row.length === 1) last.style.gridColumn = "1 / -1";
+  };
+  const closeRows = () => {
+    for (const { tiles } of slots) if (tiles) closeRow(tiles);
+  };
+  const observer = new ResizeObserver(entries => entries.forEach(({ target }) => closeRow(target)));
+  for (const { tiles } of slots) if (tiles) observer.observe(tiles);
   const place = () => {
     for (const { kpis, tiles, boxes } of slots) {
       const grids = [kpis, tiles].filter(Boolean);
@@ -398,6 +415,7 @@ export function mount(root, page, actions) {
       if (wide.matches) for (const box of boxes) (box.classList.contains("stat") ? kpis : tiles).append(box);
       else grids[0].before(...boxes);
     }
+    closeRows();
   };
   wide.addEventListener("change", place);
   place();
@@ -642,6 +660,13 @@ export function mount(root, page, actions) {
   let dates = [];
   const chips = el("div", D.chips);
   const reset = el("button", D.reset, "Reset");
+  const filterSentence = () => {
+    const active = new Map();
+    for (const [name, value] of filterValues) active.set(name, [...(active.get(name) ?? []), value]);
+    return active.size ? `Filters applied: ${[...active].map(([name, values]) => `${name} ${values.join(", ")}`).join("; ")}.` : "Filters reset.";
+  };
+  let filterValues = [];
+  let announced;
 
   let until = null;
   let progress = null;
@@ -678,8 +703,10 @@ export function mount(root, page, actions) {
       // One chip per selected value; its × removes that value only. The keyboard's place among the chips survives a removal.
       const focused = [...chips.querySelectorAll("button")].indexOf(document.activeElement);
       chips.replaceChildren();
+      filterValues = [];
       for (const [i, { name }] of page.dimensions.entries()) {
         for (const value of sets[i]) {
+          filterValues.push([name, optionText(value)]);
           const chip = el("span", D.chip, `${name}: ${optionText(value)}`);
           const x = el("button", "cursor-pointer", "×");
           x.type = "button";
@@ -692,6 +719,7 @@ export function mount(root, page, actions) {
       // One chip per active range; its × opens both ends.
       for (const [i, { name }] of page.ranges.entries()) {
         if (bands[i].min == null && bands[i].max == null) continue;
+        filterValues.push([name, rangeText(bands[i])]);
         const chip = el("span", D.chip, `${name}: ${rangeText(bands[i])}`);
         const x = el("button", "cursor-pointer", "×");
         x.type = "button";
@@ -702,7 +730,9 @@ export function mount(root, page, actions) {
       }
       // One chip for dates other than the default; its × restores the default range and leaves the other filters.
       if (dated) {
-        const text = `date: ${from ?? "…"} – ${to ?? "…"}`;
+        const value = `${from ?? "…"} – ${to ?? "…"}`;
+        filterValues.push(["date", value]);
+        const text = `date: ${value}`;
         const chip = el("span", D.chip, text);
         const x = el("button", "cursor-pointer", "×");
         x.type = "button";
@@ -718,6 +748,13 @@ export function mount(root, page, actions) {
       const range = !dated && (from ?? to) ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null; // other dates are the chip
       if (activeFilters) activeFilters.replaceChildren(...(active || range ? [chips, range].filter(Boolean) : [el("p", "text-base-content/80", "None")]));
       if (focused >= 0) ([...chips.querySelectorAll("button")].at(Math.min(focused, chips.childElementCount - 1)) ?? reset).focus();
+      announced ??= filterSentence(); // the first load is silent, including one opened from a filtered link
+    },
+    round() {
+      const sentence = filterSentence();
+      if (sentence === announced) return;
+      announced = sentence;
+      status.textContent = sentence;
     },
     tab(n, focus) {
       if (!tabbed) return;
@@ -729,6 +766,7 @@ export function mount(root, page, actions) {
         tab.tabIndex = open ? 0 : -1; // roving focus: the tab list is one stop in the page's Tab order
         tab.className = D.railItem + (open ? D.railOpen : D.railClosed);
       }
+      closeRows();
       if (focus === true) tabs[n - 1].focus();
     },
     theme(dark) {

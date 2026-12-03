@@ -1292,6 +1292,16 @@ refresh = () => {
 };
 barReady = true;
 drawFilters();
+// Install before the first query so a change during it is seen. Only the latest settled generation signals; the first
+// invocation itself stays silent, and an alternate shell may omit the optional method (spec 0011 §3).
+const settled = refresh;
+let generation = 0;
+refresh = () => {
+  const mine = ++generation;
+  return settled().then(() => {
+    if (mine === generation && mine > 1) view.round?.();
+  });
+};
 await refresh();
 
 // Explore (spec 0001 §Explore): the shell's launcher opens Perspective on one table in the shell's host. Perspective loads

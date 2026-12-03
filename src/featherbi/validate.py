@@ -387,7 +387,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     if duplicate is not None:
                         fail(f'query "{query}": duplicate result column "{duplicate}"')
                     def has_union(t):
-                        return t.id == "union" or (t.id in {"list", "array", "struct", "map"} and any(has_union(child) for _, child in t.children))
+                        return t.id == "union" or (t.id in {"list", "array", "struct", "map"} and any(has_union(child) for key, child in t.children if key != "size"))
                     for column in description:
                         if has_union(column[1]):
                             fail(f'query "{query}": column "{column[0]}" has the UNION data type, which custom tiles do not support')

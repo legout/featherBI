@@ -500,6 +500,7 @@ for (const engine of ['duckdb-wasm', 'haybarn']) {
  test(`E3 E5 E6 retain exact nested values and all three rows (${engine})`, async ({page}) => {
   const sql = `SELECT i,
     CASE i WHEN 1 THEN NULL::BIGINT[] WHEN 2 THEN []::BIGINT[] ELSE [1::BIGINT, NULL, 9007199254740993::BIGINT] END AS list,
+    [i::INTEGER, (i + 10)::INTEGER, (i + 20)::INTEGER]::INTEGER[3] AS fixed,
     {'a': i::INTEGER, 'b': 'x', 'c': 100::DECIMAL(10,2)} AS record,
     MAP(['z' || i::VARCHAR, i::VARCHAR], [i::INTEGER, (i + 10)::INTEGER]) AS text_map,
     MAP([(i + 10)::BIGINT, i::BIGINT], [i::INTEGER, (i + 10)::INTEGER]) AS integer_map,
@@ -513,9 +514,9 @@ for (const engine of ['duckdb-wasm', 'haybarn']) {
     const output = page.locator('pre');
     const rows = async () => JSON.parse((await output.textContent()) || '{}').rows;
     await expect.poll(rows).toEqual([
-      {i: 1, list: null, record: {a: 1, b: 'x', c: '100.00'}, text_map: [['z1', 1], ['1', 11]], integer_map: [[11, 1], [1, 11]], bytes: 'AP9B', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '100.00', wide: '12345678901234567890.1234567891'},
-      {i: 2, list: [], record: {a: 2, b: 'x', c: '100.00'}, text_map: [['z2', 2], ['2', 12]], integer_map: [[12, 2], [2, 12]], bytes: 'QUI=', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
-      {i: 3, list: [1, null, '9007199254740993'], record: {a: 3, b: 'x', c: '100.00'}, text_map: [['z3', 3], ['3', 13]], integer_map: [[13, 3], [3, 13]], bytes: '', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
+      {i: 1, list: null, fixed: [1, 11, 21], record: {a: 1, b: 'x', c: '100.00'}, text_map: [['z1', 1], ['1', 11]], integer_map: [[11, 1], [1, 11]], bytes: 'AP9B', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '100.00', wide: '12345678901234567890.1234567891'},
+      {i: 2, list: [], fixed: [2, 12, 22], record: {a: 2, b: 'x', c: '100.00'}, text_map: [['z2', 2], ['2', 12]], integer_map: [[12, 2], [2, 12]], bytes: 'QUI=', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
+      {i: 3, list: [1, null, '9007199254740993'], fixed: [3, 13, 23], record: {a: 3, b: 'x', c: '100.00'}, text_map: [['z3', 3], ['3', 13]], integer_map: [[13, 3], [3, 13]], bytes: '', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
     ]);
     expect(Object.keys((await rows())[0].record)).toEqual(['a', 'b', 'c']);
   }, `engine: ${engine}\n${queryConfig(sql)}`);
@@ -644,6 +645,7 @@ test('E7 duplicate and UNION columns fail before overwriting output', async () =
     ['SELECT 1 AS repeated_metric, 2 AS repeated_metric', 'repeated_metric'],
     ["SELECT union_value(a := 1) AS choice", 'choice'],
     ["SELECT {'nested': union_value(a := 1)} AS record", 'record'],
+    ["SELECT [union_value(a := 1)]::UNION(a INTEGER)[1] AS choice", 'choice'],
   ]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-invalid-'));
     try {

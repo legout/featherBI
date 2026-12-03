@@ -115,8 +115,9 @@ for (const offline of [false, true]) {
 for (const [name, contents] of [
   ['missing', null],
   ['no declaration', '// not a manifest\nexport const manifest = { shell: 2 };\nexport function mount() {}\n'],
-  ['wrong version', 'export const manifest = { shell: 3 };\n'],
-  ['version 1', fs.readFileSync(fixture, 'utf8').replace('{ shell: 2 }', '{ shell: 1 }')], // spec 0007 §7: v1 is no longer built
+  ['wrong version', 'export const manifest = { shell: 4 };\n'],
+  ['version 2', 'export const manifest = { shell: 2 };\nexport function mount() {}\n'],
+  ['version 1', fs.readFileSync(fixture, 'utf8').replace('{ shell: 3 }', '{ shell: 1 }')],
 ]) {
   test(`rejects ${name} shell without creating or replacing output`, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bad-shell-'));
@@ -128,7 +129,7 @@ for (const [name, contents] of [
         const result = spawnSync(command, buildArgs([config, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
         expect(result.status).not.toBe(0);
         expect(result.stderr + result.stdout).toContain(shell);
-        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 2 };');
+        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 3 };');
         if (existing) expect(fs.readFileSync(out, 'utf8')).toBe('keep this file');
         else expect(fs.existsSync(out)).toBe(false);
       }
@@ -189,7 +190,7 @@ test('a navigation while the shell module loads wins over the hash read before i
 test('a sparse tile handle array stops the page with the contract diagnostic on the root', async ({ page }) => scratch(async dir => {
   const url = variant(dir, source => source.replace('    tiles, exploreHost,', '    tiles: Object.assign(new Array(tiles.length), { 0: tiles[0] }), exploreHost,'));
   await page.goto(url);
-  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v2 \(tile 2 \(echarts\)/);
+  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v3 \(tile 2 \(echarts\)/);
 }));
 
 test('a nonexistent day from a date control changes nothing', async ({ page }) => scratch(async dir => {

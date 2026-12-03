@@ -36,7 +36,7 @@ dark:
   base-100: "#111418"
   base-200: "#0b0d10"
   base-content: "#e8eaed"
-palette: ["#0b5fff", "#ff7a00", "#00a37a"]   # chart series colours, both schemes
+palette: ["#0b5fff", "#e05c00", "#00a37a"]   # chart series colours, both schemes
 radius: 0.5rem                  # corners of tiles and controls: px, rem or em, or 0
 font:
   family: "Acme Sans, system-ui, sans-serif"
@@ -51,6 +51,18 @@ logo: ./logo.svg                # SVG or PNG, embedded, up to 200 KB, shown left
 - File paths are relative to the theme file.
 - A mistake stops the build: `theme <file>: <key>: <problem>`. Fix that key.
 - **Contrast warning:** when `base-content` on `base-100` or `primary-content` on `primary` is below 4.5:1, the build warns with the ratio. Darken or lighten one of the two until the warning is gone, and pass any remaining warning on to the user.
+- A `palette` entry is a chart mark on the tile, a graphic, so its floor is 3:1 on `base-100` in each scheme the page uses. This theme builds and prints one warning, for light only (the same yellow is 14.64:1 on `#111111`):
+
+  ```yaml
+  name: Faded
+  light: { base-100: "#ffffff" }
+  dark: { base-100: "#111111" }
+  palette: ["#ffe08a"]
+  ```
+
+  ```text
+  featherbi: warning: theme ./faded.yaml: palette[0] (#ffe08a) on base-100 (light) has a contrast of 1.29:1, below 3:1
+  ```
 
 ## Worked example: Acme
 
@@ -60,7 +72,7 @@ logo: ./logo.svg                # SVG or PNG, embedded, up to 200 KB, shown left
 2. **Text on it → `primary-content`.** White or near-black, whichever reaches 4.5:1. White on Acme Blue is 5.13:1.
 3. **Surfaces and text.** `base-100` is the paper colour (usually white), `base-200` a slightly darker page background, `base-content` the guide's text colour (`#1a1a1a`).
 4. **Dark scheme.** Do not reuse the light colours: take a dark surface (`#111418`), light text (`#e8eaed`), and a lighter tint of the brand colour (`#6ea0ff`), because the original is too dark on a dark surface. Leave `dark` out when the brand has no dark look.
-5. **Secondary brand colours → `accent` and `palette`.** List the palette in the order the guide ranks them; the first series gets `palette[0]`.
+5. **Secondary brand colours → `accent` and `palette`.** List the palette in the order the guide ranks them; the first series gets `palette[0]`. Acme Orange `#ff7a00` is 2.61:1 on white, so it drew `featherbi: warning: theme ./theme.yaml: palette[1] (#ff7a00) on base-100 (light) has a contrast of 2.61:1, below 3:1`; the theme uses `#e05c00` instead: 3.68:1 on white and 5.01:1 on the dark `base-100` (`#111418`).
 6. **Corners, font and logo.** `radius` from the guide's shapes (0 for square). `font.family` with fallbacks; add `font.file` only when the licence allows it (below).
 7. **Build** and fix any contrast warning.
 

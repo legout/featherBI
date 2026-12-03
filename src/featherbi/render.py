@@ -26,7 +26,34 @@ def to_json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
 
 
-def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, folder=None):
+def custom_entries(config, folder):
+    """Checked entry bytes, read before snapshot/upload: local relative regular files inside the resolved config tree."""
+    root = folder.resolve()
+    entries = {}
+    for tile in tiles_of(config):
+        entry = tile.get("entry")
+        if tile.get("type") != "custom" or not isinstance(entry, str) or not entry:
+            continue
+        source = folder / entry
+        name = tile.get("id", tile.get("title", "custom"))
+        try:
+            resolved = source.resolve()
+        except (OSError, RuntimeError) as e:
+            raise ValueError(f'tile "{name}": entry {source} cannot be resolved ({e})') from None
+        if Path(entry).is_absolute():
+            raise ValueError(f'tile "{name}": entry {resolved} must be a relative path')
+        if not resolved.is_relative_to(root):
+            raise ValueError(f'tile "{name}": entry {resolved} resolves outside the config directory {root}')
+        if not resolved.is_file():
+            raise ValueError(f'tile "{name}": entry {resolved} is not a regular file')
+        try:
+            entries[entry] = resolved.read_bytes()
+        except OSError as e:
+            raise ValueError(f'tile "{name}": entry {resolved} cannot be read ({e.strerror or e})') from None
+    return entries
+
+
+def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, *, entries):
     """`shell`: the checked shell bytes. Modes (spec 0001 §Outputs): default embeds the snapshot and loads the libraries from
     the CDN with SRI; offline inlines every library too; split ships the snapshot as Parquet files next to the page."""
     # pi-lens-ignore: unchecked-throwing-call-python
@@ -46,12 +73,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     for declared in tiles_of(config):
         tile = dict(declared)
         if tile["type"] == "custom":
-            source = Path(folder or ".", tile["entry"])
-            try:
-                code = source.read_bytes()
-            except OSError as e:
-                raise ValueError(f'tile "{tile.get("id", tile.get("title", "custom"))}": entry {source} cannot be read ({e.strerror or e})') from None
-            tile["entry"] = "data:text/javascript;base64," + base64.b64encode(code).decode()
+            tile["entry"] = "data:text/javascript;base64," + base64.b64encode(entries[tile["entry"]]).decode()
         tiles.append(tile)
     page = {
         "shell": "data:text/javascript;base64," + base64.b64encode(shell).decode(),

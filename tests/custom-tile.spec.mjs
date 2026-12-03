@@ -1,5 +1,5 @@
 // Spec 0009 revision 2: public custom tile lifecycle and exact adjacent BIGINT filtering.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -600,6 +600,43 @@ export function mount(host, api) {
 });
 }
 }
+
+test('custom entries are contained regular files checked before snapshot and upload', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-entry-'));
+  try {
+    const project = path.join(dir, 'project');
+    fs.mkdirSync(project);
+    const secret = path.join(dir, 'temporary-secret-sentinel');
+    fs.writeFileSync(secret, 'temporary secret bytes');
+    fs.writeFileSync(path.join(project, 'tile.mjs'), displayResults);
+    fs.mkdirSync(path.join(project, 'directory.mjs'));
+    fs.symlinkSync(secret, path.join(project, 'linked.mjs'));
+    for (const [entry, invalidSource] of [
+      ['../temporary-secret-sentinel', false],
+      [secret, false],
+      ['./linked.mjs', false],
+      ['./directory.mjs', true],
+    ]) {
+      const config = path.join(project, 'dashboard.yaml');
+      const output = path.join(project, 'dashboard.html');
+      let yaml = queryConfig('SELECT 1 AS value').replace('entry: ./tile.mjs', `entry: ${JSON.stringify(entry)}`);
+      if (invalidSource) yaml = yaml.replace('(VALUES (1))', '(SELECT * FROM missing_source)');
+      fs.writeFileSync(config, yaml);
+      fs.writeFileSync(output, 'existing output');
+      const args = ['build', config, '--out', output];
+      if (invalidSource) args.push('--remote', 's3://unused-bucket/unused-prefix');
+      else args.push('--offline');
+      const result = spawnSync(cliCommand, cliArgs(args), {cwd: root, encoding: 'utf8'});
+      const diagnostic = result.stderr + result.stdout;
+      expect(result.status, diagnostic).not.toBe(0);
+      expect(diagnostic).toContain('value-contract-tile');
+      expect(diagnostic).toContain('entry');
+      expect(diagnostic).toContain(fs.realpathSync(path.resolve(project, entry)));
+      expect(diagnostic).toMatch(/outside|regular file|relative/);
+      expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
+    }
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
 
 test('E7 duplicate and UNION columns fail before overwriting output', async () => {
   for (const [sql, column] of [

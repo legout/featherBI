@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { setFilter } from "./filter-control.mjs";
+import { filterOptions, setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const DESIGNS = ["classic-bi", "market-desk", "timetable-board", "visible-grid"];
@@ -89,6 +89,8 @@ for (const design of DESIGNS) {
         }
         await expect(chips(page)).toHaveCount(5);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+        const optionOrder = await filterOptions(page, "audience").allTextContents();
+        const settled = values => `Filters applied: audience ${optionOrder.filter(option => values.includes(option)).join(", ")}.`;
 
         // Every remove button is really operated. Restore its value through the public filter before trying the next.
         for (const [index, value] of VALUES.entries()) {
@@ -98,8 +100,11 @@ for (const design of DESIGNS) {
           await remove.click();
           await expect(remove).toHaveCount(0);
           await expect(chips(page)).toHaveCount(4);
-          await setFilter(page, "audience", ...VALUES.filter((_, i) => i !== index), value);
+          const remaining = VALUES.filter((_, i) => i !== index);
+          await expect(page.getByRole("status")).toHaveText(settled(remaining));
+          await setFilter(page, "audience", ...remaining, value);
           await expect(chips(page)).toHaveCount(5);
+          await expect(page.getByRole("status")).toHaveText(settled(VALUES));
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
         }
 

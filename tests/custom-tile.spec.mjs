@@ -1007,7 +1007,9 @@ test('E0 unsupported imports and unresolved dependencies fail before snapshot in
         if (label === 'cycle') {
           expect(diagnostic.replace(/cycle\.mjs/g, '')).toMatch(/\b(?:cycle|cyclic|circular)\b/i);
           const separator = String.raw`\s*(?:->|=>|→|,|;|:|\bimports?\b|\bdepends on\b)\s*(?:[^\s,()\[\]<>]+/)?`;
-          expect(diagnostic).toMatch(new RegExp(`(?:tile\\.mjs${separator}cycle\\.mjs${separator}tile\\.mjs|cycle\\.mjs${separator}tile\\.mjs${separator}cycle\\.mjs)`, 'i'));
+          const edge = String.raw`\s*(?:->|=>|→|\bimports?\b|\bdepends on\b)\s*(?:[^\s,()\[\]<>]+/)?`;
+          const closing = `(?:${edge}|${separator}(?![^\\s,()\\[\\]<>]*\\.mjs:\\d))`;
+          expect(diagnostic).toMatch(new RegExp(`(?:tile\\.mjs${separator}cycle\\.mjs${closing}tile\\.mjs|cycle\\.mjs${separator}tile\\.mjs${closing}cycle\\.mjs)`, 'i'));
         }
         if (mode === 'split') {
           expect(fs.readFileSync(outputFile)).toEqual(splitIndex);

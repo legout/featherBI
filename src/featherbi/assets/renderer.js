@@ -64,20 +64,15 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
       }
     },
     async query(sql, params = [], exact = false) {
-      const statement = await conn.prepare(sql);
-      try {
-        const result = await statement.query(...params);
-        const rows = result.toArray().map(row => Object.fromEntries(result.schema.fields.map(f => [f.name, plain(row[f.name], f.type, exact)])));
-        rows.columns = result.schema.fields.map(f => f.name); // in SQL order, also when there are no rows
-        rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns
-        // The TIMESTAMP columns, each with a function that returns its values as exact text, row by row.
-        rows.stamps = Object.fromEntries(result.schema.fields.filter(f => String(f.type).startsWith("Timestamp")).map(f => [f.name, () => stampTexts(result.getChild(f.name), f.type)]));
-        // The numeric columns, each with its DECIMAL scale (null for the other number types), for table cells.
-        rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
-        return rows;
-      } finally {
-        await statement.close();
-      }
+      const result = await this.arrow(sql, params);
+      const rows = result.toArray().map(row => Object.fromEntries(result.schema.fields.map(f => [f.name, plain(row[f.name], f.type, exact)])));
+      rows.columns = result.schema.fields.map(f => f.name); // in SQL order, also when there are no rows
+      rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns
+      // The TIMESTAMP columns, each with a function that returns its values as exact text, row by row.
+      rows.stamps = Object.fromEntries(result.schema.fields.filter(f => String(f.type).startsWith("Timestamp")).map(f => [f.name, () => stampTexts(result.getChild(f.name), f.type)]));
+      // The numeric columns, each with its DECIMAL scale (null for the other number types), for table cells.
+      rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
+      return rows;
     },
     async custom(sql, params, columns) {
       return customResult(await this.arrow(sql, params), columns);
@@ -270,9 +265,11 @@ const asOption = (dim, value, exactIdentity = false) => {
   return options.find(o => o === exact) ?? (typeof value === "number" ? options.find(o => Number(o) === value) : undefined) ?? value;
 };
 
+// SQL with the current state's filters expanded and bound, leaving out `exclude`.
+const filtered = (sql, exclude) => expand(sql, state, filters.dims, filters.date, filters.tableColumns, exclude, filters.ranges);
 // One tile query: the tile's SQL with the active filters expanded and bound.
 function run(engine, tile, sql) {
-  const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+  const x = filtered(sql, excluded(tile));
   // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
   return engine.query(x.sql, x.params, tile.brush !== undefined);
 }
@@ -599,8 +596,7 @@ function applyBrush(selection) {
     else if (brushKind(target) === "dim") setDim(target, value);
     else put(state.ranges, target, { min: numeral(String(value.min)), max: numeral(String(value.max)) }); // exact digits beyond 2^53 (revision 3)
   }
-  drawFilters();
-  refresh();
+  changed();
 }
 
 // The chart toolbar's icons (spec 0008 §4): drawn, 24 units, one stroke.
@@ -686,8 +682,7 @@ function mountTools(tile, host, getChart) {
   });
   const clearSelection = () => {
     targets.forEach(clearBrush);
-    drawFilters();
-    refresh();
+    changed();
   };
   if (clear) clear.onclick = clearSelection;
   brushTools.push(sync);
@@ -972,6 +967,14 @@ function gridTheme(body) {
   body.classList.toggle("ag-theme-quartz-dark", dark);
 }
 
+// A table tile's grid node, themed now and on every scheme change.
+function gridBody(handle) {
+  const body = handle.host.appendChild(el("div", "size-full"));
+  gridBodies.push(body);
+  gridTheme(body);
+  return body;
+}
+
 function loadGrid({ url, integrity }) {
   return new Promise((resolve, reject) => {
     const script = el("script", "");
@@ -987,9 +990,7 @@ function loadGrid({ url, integrity }) {
 // AG Grid owns scrolling and sorting; every block is a filtered SQL page with __row as its stable tie-breaker.
 function mountTable(tile, handle) {
   if (tile.sql) return mountSqlTable(tile, handle);
-  const body = handle.host.appendChild(el("div", "size-full"));
-  gridBodies.push(body);
-  gridTheme(body);
+  const body = gridBody(handle);
   let api;
   let latest = { dates: [], numbers: {} }; // the newest page: its column types format the cells
   const source = (engine, current, count) => ({
@@ -997,7 +998,7 @@ function mountTable(tile, handle) {
       try {
         const selected = ["__row", ...tile.columns].map(ident).join(", ");
         const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
-        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+        const x = filtered(sql, excluded(tile));
         const sort = params.sortModel.map(({ colId, sort }) => `${ident(colId)} ${sort.toUpperCase()}`);
         sort.push(ident("__row"));
         // pi-lens-ignore: no-sql-in-code-js
@@ -1052,14 +1053,12 @@ function mountTable(tile, handle) {
 
 // A `sql` table (spec 0005 §1): the result's columns in SQL order, at most 1 000 rows, sorted by the grid in the browser.
 function mountSqlTable(tile, handle) {
-  const body = handle.host.appendChild(el("div", "size-full"));
-  gridBodies.push(body);
-  gridTheme(body);
+  const body = gridBody(handle);
   let api;
   return async (engine, current) => {
     try {
       if (!engine || !agGrid) return;
-      const x = expand(tile.sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+      const x = filtered(tile.sql, excluded(tile));
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
@@ -1200,7 +1199,7 @@ function mountCustom(tile, handle) {
     owner.controller = controller;
     const pairs = await Promise.all(Object.entries(tile.queries).map(async ([name, sql]) => {
       try {
-        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+        const x = filtered(sql, excluded(tile));
         return [name, await engine.custom(x.sql, x.params, tile.queryTypes[name])];
       } catch (error) {
         throw Object.assign(new Error("named custom query failed", { cause: error }), { queryName: name });
@@ -1295,6 +1294,11 @@ const drawFilters = () => {
 };
 const filterSnapshot = () => ({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])) });
 const drawBar = () => view.filters(filterSnapshot());
+// After a change of the filter state: repaint the filters, then query.
+const changed = () => {
+  drawFilters();
+  return refresh();
+};
 // Every change of a dimension's set ends here: options only, in option order; an empty set is no entry.
 const setDim = (name, values) => {
   const kept = inOptionOrder(values, filters.options[name]);
@@ -1316,8 +1320,7 @@ function pick(dims, clicked, toggle = false) {
   if (values.includes(undefined)) return;
   const only = dims.every((dim, i) => selected(state.dims, dim).length === 1 && selected(state.dims, dim)[0] === values[i]);
   dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : only ? [] : [values[i]]));
-  drawFilters();
-  refresh();
+  changed();
 }
 
 // The shell's inputs (references/shell.md): plain text and values, never SQL, source paths or library objects.
@@ -1371,23 +1374,20 @@ const actions = Object.freeze({
   dim(name, values) {
     if (!Object.hasOwn(filters.dims, name) || !Array.isArray(values) || !values.every(value => filters.options[name].includes(value))) return;
     setDim(name, values);
-    drawFilters();
-    refresh();
+    changed();
   },
   // Adds one option to the dimension's set, or removes it.
   toggle(name, value) {
     if (!Object.hasOwn(filters.dims, name) || !filters.options[name].includes(value)) return;
     setDim(name, toggled(name, value));
-    drawFilters();
-    refresh();
+    changed();
   },
   date(key, value) {
     if (!filters.date || (key !== "from" && key !== "to")) return;
     // Only the build's own default can bypass ISO-day validation (for example DuckDB's infinity).
     if (value !== filters.range[key] && value !== null && !(typeof value === "string" && isoDate(value))) return;
     state[key] = value;
-    drawFilters();
-    refresh();
+    changed();
   },
   // Sets a range filter's endpoints, each a finite number, exact integer digits or null (open); both null clears it.
   // Inclusive (spec 0008 §1).
@@ -1396,8 +1396,7 @@ const actions = Object.freeze({
     if (!Object.hasOwn(filters.ranges ?? {}, name) || !isRange(min, max)) return;
     if (min === null && max === null) delete state.ranges[name];
     else put(state.ranges, name, { min, max });
-    drawFilters();
-    refresh();
+    changed();
   },
   // The global defaults; the open tab stays.
   reset() {
@@ -1405,8 +1404,7 @@ const actions = Object.freeze({
     state.ranges = {};
     Object.assign(state, filters.range);
     zoomResets.forEach(reset => reset());
-    drawFilters();
-    refresh();
+    changed();
   },
   // Opens tab `n` and queries its tiles for the current state; a closed tab does not query.
   tab(n) {
@@ -1589,7 +1587,7 @@ if (config.explore && !expired) {
   openExplore = () => {
     if (phase !== "closed") return; // already open or loading: not a second load
     const mine = ++seq;
-    const x = expand(`SELECT * FROM ${ident(name)} WHERE {{filters:${name}}}`, state, filters.dims, filters.date, filters.tableColumns, [], filters.ranges);
+    const x = filtered(`SELECT * FROM ${ident(name)} WHERE {{filters:${name}}}`, []);
     show("loading");
     chain = chain.then(async () => {
       if (mine !== seq) return; // closed again before its turn

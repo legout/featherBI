@@ -22,6 +22,8 @@ Custom tiles (#190, #191) took about a dozen review rounds each. The last rounds
 - A custom tile module that parses cleanly but is not valid browser JavaScript fails in the page, not in the build.
 - The import parser pair was run on Linux ARM64 and x86_64 only.
 - Result and asset sizes have no limit; a very large tile makes a large page.
+- A custom tile stylesheet is read for `url(...)` and `@import` only: a name written with CSS escapes and an `image-set()` candidate given as a plain string are not embedded or rejected.
+- A module that starts with a hashbang line ended by a lone CR, U+2028 or U+2029 is not read correctly.
 
 ## Consequences
 

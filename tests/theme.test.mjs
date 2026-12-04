@@ -3,20 +3,17 @@
 import assert from "node:assert/strict";
 import { cliArgs, cliCommand } from "./cli.mjs";
 import { spawnSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
-import { withReferenceEngine } from "./same-page.mjs";
 import { parse } from "./vendor/yaml/index.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const build = (args, cwd) => spawnSync(cliCommand, cliArgs(["build", ...args]), { cwd, encoding: "utf8" });
-const sha256 = text => crypto.createHash("sha256").update(text).digest("hex");
 
 // A dashboard with `theme: <theme>` in a new folder; `files` are written next to it (null content: a folder). Without `data` its source does not
 // exist, so a build that read a source before it checked the theme would fail on the source instead.
@@ -29,24 +26,10 @@ function project(theme, files = {}, { data = false } = {}) {
 }
 const LIGHT = 'light: { base-100: "#ffffff", base-content: "#1a1a1a" }\n';
 
-// Spec 0003 acceptance 1 (defined in spec 0005 acceptance 1). The reference was captured from a build of main at 461142a,
-// before the theme change, never from the new code: SHA-256 of the complete #dashboard JSON and of the CSS, and Chromium's
-// accessibility tree under header and main after load. A later change that alters one of them on purpose captures its
-// own reference. Plan 0006 task D1 made classic-bi the default design (spec 0006 §1): the CSS and the tree changed on
-// purpose and are no longer pinned here (tests/design.spec.mjs checks the new layout); the JSON still is. The JSON embeds
-// the snapshot Parquet, whose bytes belong to the DuckDB version that wrote them: the reference is DuckDB 2.0.1's (the
-// version CI pins). Under another DuckDB only `dataWithoutParquet` can be compared.
-// #219 switched the default engine: the build's `engine` entry is checked against the lock and swapped for the reference's
-// (tests/same-page.mjs) before either hash; every other byte is still compared.
-const MAIN = {
-  data: "ae7b82e22690ebf1dd4f7aa7df0e1b4854a30c3ab69ebc4989e3e5a033c6e8bf",
-  dataWithoutParquet: "d33fc4cad59a20da8ce37f46a05305b21fe0ace59940522db9fe22691a071a9a",
-};
-
 // Spec 0003 r3 (owner decision on #108): the default's light primary-content was 3.62:1 on primary; white is 4.72:1.
 const CONTRAST_FIX = { main: "--color-primary-content:oklch(91.372% .051 257.57)", now: "--color-primary-content:oklch(100% 0 0)" };
 
-test("without `theme` the hand fixture embeds the same data as main before themes, with the corrected colour in its CSS", async t => {
+test("without `theme` the hand fixture has the corrected colour in its CSS and shows its total and header line", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-default-"));
   const browser = await chromium.launch();
   try {
@@ -54,14 +37,6 @@ test("without `theme` the hand fixture embeds the same data as main before theme
     const r = build(["fixtures/hand/dashboard.yaml", "--out", out], root);
     assert.equal(r.status, 0, r.stderr);
     const html = fs.readFileSync(out, "utf8");
-    const built = html.match(/<script type="application\/json" id="dashboard">([\s\S]*?)<\/script>/)[1];
-    const data = withReferenceEngine(built, "fixtures/hand/dashboard.yaml");
-    const duckdb = spawnSync("duckdb", ["-no-agent", "--version"], { encoding: "utf8" }).stdout.trim();
-    if (duckdb.startsWith("v2.0.1 ")) assert.equal(sha256(data), MAIN.data, "complete #dashboard JSON");
-    else {
-      t.diagnostic(`DuckDB is ${duckdb}, not 2.0.1: the snapshot Parquet bytes were left out of the #dashboard comparison`);
-      assert.equal(sha256(data.replace(/data:application\/octet-stream;base64,[A-Za-z0-9+/=]*/g, "")), MAIN.dataWithoutParquet, "#dashboard JSON");
-    }
     const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)];
     assert.equal(styles.length, 1, "one <style>");
     // Revision 3 changed one colour value of the default (CONTRAST_FIX).

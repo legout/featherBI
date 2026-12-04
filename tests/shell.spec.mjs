@@ -119,6 +119,7 @@ test('build help advertises shell contract v3', () => {
   expect(result.stdout).not.toContain('contract v2');
 });
 
+test('rejects a missing, undeclared or wrong-version shell without creating or replacing output', async () => {
 for (const [name, contents] of [
   ['missing', null],
   ['no declaration', '// not a manifest\nexport const manifest = { shell: 3 };\nexport function mount() {}\n'],
@@ -126,7 +127,7 @@ for (const [name, contents] of [
   ['version 2', 'export const manifest = { shell: 2 };\nexport function mount() {}\n'],
   ['version 1', 'export const manifest = { shell: 1 };\nexport function mount() {}\n'],
 ]) {
-  test(`rejects ${name} shell without creating or replacing output`, async () => {
+  {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bad-shell-'));
     try {
       const shell = path.join(dir, 'shell.js'), out = path.join(dir, 'dashboard.html');
@@ -139,16 +140,17 @@ for (const [name, contents] of [
         if (existing) fs.writeFileSync(out, 'keep this file');
         else fs.rmSync(out, {force: true});
         const result = spawnSync(command, buildArgs([dashboardConfig, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
-        expect(result.status).not.toBe(0);
-        expect(result.stderr + result.stdout).toContain(shell);
+        expect(result.status, name).not.toBe(0);
+        expect(result.stderr + result.stdout, name).toContain(shell);
         expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 3 };');
         if (existing) expect(fs.readFileSync(out, 'utf8')).toBe('keep this file');
         else expect(fs.existsSync(out)).toBe(false);
       }
       }
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  });
+  }
 }
+});
 
 // Review of #143: contract paths the hand journey does not reach. Each builds the hand fixture with a variant of the plain
 // shell (its declaration line kept first) or with the default shell, and drives the page through its widgets.

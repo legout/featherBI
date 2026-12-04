@@ -45,13 +45,7 @@ def specifier_reason(spec):
 def edges(source):
     """-> [(specifier, start, end)]: each accepted declaration's specifier and the UTF-8 byte range of its quoted literal,
     in source order. Raises ValueError for the first unsupported form; a rejected file yields no edges at all."""
-    # ECMAScript ends a hashbang at CR, U+2028 or U+2029 too; the pinned grammar only at LF and would hide the next line.
-    # Only the parser's copy gets an LF, padded to the terminator's byte length, so every byte offset stays the original's.
-    bang = re.match(rb"(?:\xef\xbb\xbf)?#!.*?(\r\n|\n|\r|\xe2\x80[\xa8\xa9])", source, re.S)
-    scanned = source
-    if bang and bang[1] != b"\r\n" and bang[1] != b"\n":
-        scanned = source[:bang.start(1)] + b" " * (len(bang[1]) - 1) + b"\n" + source[bang.end(1):]
-    root = PARSER.parse(scanned).root_node
+    root = PARSER.parse(source).root_node
 
     def raw(node):
         return source[node.start_byte:node.end_byte].decode("utf-8", "replace")
@@ -189,80 +183,23 @@ class Tile:
                 raise self.fail(f"{what} is absolute; use a ./ or ../ path")
             return self.image(self.local(path.parent / value, what), what)
 
-        out, i, parens = [], 0, []
-        while i < len(text):
-            if text.startswith("/*", i):
-                end = text.find("*/", i + 2)
-                end = len(text) if end < 0 else end + 2
-                out.append(text[i:end])
-                i = end
-                continue
-            if text[i] in "\"'":
-                end = string_end(text, i)
-                url = ref(text[i + 1:end - 1]) if parens and parens[-1] else None  # an image-set() candidate may be a plain string
-                out.append(json.dumps(url) if url else text[i:end])
-                i = end
-                continue
-            # A whole identifier, at-keyword or hash at a time, compared by its CSS value: escapes spell names as browsers read them.
-            m = WORD.match(text, i)
-            if m:
-                name, j = css_unescape(m[2]).lower(), m.end()
-                if m[1] == "@" and name == "import":
-                    raise self.fail(f"{label}: @import is not supported; list the stylesheet in `styles`")
-                if m[1] or text[j:j + 1] != "(":
-                    out.append(m[0])
-                    i = j
-                    continue
-                if name == "url":
-                    j = len(text) - len(text[j + 1:].lstrip(" \t\n\r\f"))
-                    if j < len(text) and text[j] in "\"'":
-                        end = string_end(text, j)
-                        value, j = text[j + 1:end - 1], end
-                    else:
-                        end = text.find(")", j)
-                        end = len(text) if end < 0 else end
-                        value, j = text[j:end].rstrip(), end
-                    close = re.compile(r"\s*\)").match(text, j)
-                    if not close:
-                        raise self.fail(f"{label}: unterminated url( at character {i}")
-                    url = ref(value)
-                    out.append(f"url({json.dumps(url)})" if url else text[i:close.end()])
-                    i = close.end()
-                    continue
-                if name == "src":
-                    raise self.fail(f"{label}: src() is not supported; use url() with a relative image path")
-                # Strings in type() and other functions are not candidates; a var() fallback takes its place's role.
-                parens.append(name in ("image-set", "-webkit-image-set") or (name == "var" and bool(parens) and parens[-1]))
-                out.append(text[i:j + 1])
-                i = j + 1
-                continue
-            if text[i] == "(":
-                parens.append(False)
-            elif text[i] == ")" and parens:
-                parens.pop()
-            out.append(text[i])
-            i += 1
-        return "".join(out)
+        if re.search(r"@import\b", strip_comments(text), re.I):
+            raise self.fail(f"{label}: @import is not supported; list the stylesheet in `styles`")
+
+        def embed(m):
+            url = ref(m[2].strip())
+            return f"url({json.dumps(url)})" if url else m[0]
+
+        # Comments are left as they are; a url() inside one is not a reference.
+        return "".join(part if part.startswith("/*") else URL.sub(embed, part) for part in re.split(r"(/\*.*?\*/)", text, flags=re.S))
 
 
-ESCAPE = r"\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\n\r\f0-9a-fA-F])"
-WORD = re.compile(rf"([@#]?)((?:[\w-]|[^\x00-\x7f]|{ESCAPE})+)")
+# url("x"), url('x') or url(x). Known gaps (ADR 0008): CSS escapes in names and image-set() strings are not read.
+URL = re.compile(r"""\burl\(\s*(["']?)(.*?)\1\s*\)""", re.I | re.S)
 
 
-def css_unescape(name):
-    def code(m):
-        if m[1] is None:
-            return m[2]
-        n = int(m[1], 16)
-        return chr(n) if 0 < n <= 0x10FFFF and not 0xD800 <= n <= 0xDFFF else "\ufffd"
-    return re.sub(r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(.))", code, name, flags=re.S)
-
-
-def string_end(text, i):
-    j = i + 1
-    while j < len(text) and text[j] != text[i]:
-        j += 2 if text[j] == "\\" else 1
-    return min(j + 1, len(text))
+def strip_comments(text):
+    return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
 
 
 def custom_inputs(config, folder):

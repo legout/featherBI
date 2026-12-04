@@ -181,16 +181,15 @@ def check_config(config):
     # pi-lens-ignore: unchecked-throwing-call-python
     check(config, json.loads(PACKAGE.joinpath("schema/dashboard.schema.json").read_text(encoding="utf-8")), "config", errors)
     dims = config.get("dims") or {}
-    if "date" in dims:
-        errors.append("dims: `date` is reserved for the date range in the URL hash; name the dimension differently")
-    if "tab" in dims:
-        errors.append("dims: `tab` is reserved for the open tab in the URL hash; name the dimension differently")
+    reserved = {"date": "date range", "tab": "open tab"}
+    for name in [n for n in reserved if n in dims]:
+        errors.append(f"dims: `{name}` is reserved for the {reserved[name]} in the URL hash; name the dimension differently")
     # Spec 0008 §1: a range filter shares the URL hash's names with the dimensions, the date range and the open tab.
     for name in config.get("ranges") or {} if isinstance(config.get("ranges"), dict) else []:
         if name in dims:
             errors.append(f"ranges: `{name}` is also a dimension; name the range filter differently")
-        if name in ("date", "tab"):
-            errors.append(f"ranges: `{name}` is reserved for the {'date range' if name == 'date' else 'open tab'} in the URL hash; name the range filter differently")
+        if name in reserved:
+            errors.append(f"ranges: `{name}` is reserved for the {reserved[name]} in the URL hash; name the range filter differently")
     if ("tiles" in config) == ("sections" in config):
         errors.append("give either `tiles` or `sections`, not both" if "tiles" in config else "give `tiles` or `sections`")
     if "layout" in config and "sections" not in config:
@@ -286,6 +285,25 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         except duckdb.Error as e:
             raise _SqlError(re.sub(r"^[A-Za-z ]*Error: ", "", str(e).strip().split("\n")[0] or "DuckDB failed")) from None
 
+    def described(sql, exclude, where, wrap=True):
+        """The result columns of `sql`, run with no filter and then with a sample value per filter: [(mode, description)].
+        A failure raises, prefixed with `where` (the tile, and the query of a custom tile)."""
+        out = []
+        for mode, state in [("noop", noop), ("sample", sample)]:
+            try:
+                x, params = expand(sql, state, model["dims"], model["date"], columns, exclude, model.get("ranges"))
+            except ValueError as e:
+                raise ValueError(f"{where}: {e}") from None
+            try:
+                # Unwrapped, a result keeps duplicate column names, which a subquery would rename.
+                cur = run(f"SELECT * FROM ({x})" if wrap else x, params)
+                description = cur.description
+                cur.fetchall()
+            except (_SqlError, duckdb.Error) as e:
+                raise ValueError(f"{where}: SQL failed{' with sample filter values' if mode == 'sample' else ''}: {e}") from None
+            out.append((mode, description))
+        return out
+
     for tile, name in tiles:
 
         def fail(msg, name=name) -> NoReturn:
@@ -367,17 +385,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     fail(f'query "{query}": the name must match ^[A-Za-z_][A-Za-z0-9_]{{0,63}}$')
                 if not isinstance(sql, str):
                     fail(f'query "{query}": SQL must be a string')
-                for mode, state in [("noop", noop), ("sample", sample)]:
-                    try:
-                        x, params = expand(sql, state, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
-                    except ValueError as e:
-                        fail(f'query "{query}": {e}')
-                    try:
-                        cur = run(x, params)
-                        description = cur.description
-                        cur.fetchall()
-                    except (_SqlError, duckdb.Error) as e:
-                        fail(f'query "{query}": SQL failed{" with sample filter values" if mode == "sample" else ""}: {e}')
+                for mode, description in described(sql, excluded(tile), f'{name}: query "{query}"', wrap=False):
                     names = [d[0] for d in description]
                     duplicate = next((c for c in dict.fromkeys(names) if names.count(c) > 1), None)
                     if duplicate is not None:
@@ -401,17 +409,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         if tile.get("spark"):
             queries.append((tile["spark"], ["x", "y"]))
         for sql, need in queries:
-            for mode, state in [("noop", noop), ("sample", sample)]:
-                try:
-                    x, params = expand(sql, state, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
-                except ValueError as e:
-                    fail(str(e))
-                try:
-                    cur = run(f"SELECT * FROM ({x})", params)
-                    have = [d[0] for d in cur.description]
-                    cur.fetchall()
-                except (_SqlError, duckdb.Error) as e:
-                    fail(f"SQL failed{' with sample filter values' if mode == 'sample' else ''}: {e}")
+            for _, description in described(sql, excluded(tile), name):
+                have = [d[0] for d in description]
                 missing = [c for c in need if c not in have]
                 if missing:
                     fail(f"missing result column{'s' if len(missing) > 1 else ''} {', '.join(f'\"{c}\"' for c in missing)} (got {', '.join(have) or 'none'})")

@@ -80,15 +80,25 @@ def build(args):
     if not expires or expires < 3600 or expires > 7 * 86400:
         raise ValueError(f"--expires must be <n>h or <n>d, from 1h to 7d, not {args.expires}")
     shell = read_shell(args.shell) if args.shell is not None else read_shell(str(PACKAGE.joinpath("assets/shell.js")))
-    config, theme = load_config(args.config)
-    mode = "offline" if args.offline else "split" if args.split else "default"
     # Source paths and the default output are relative to the config file, not to the caller's cwd.
     # Lexical, like Node's path.resolve: a symlinked config keeps the directory it was supplied from.
     folder = Path(os.path.abspath(args.config)).parent
+    # Held from before the config is read until custom discovery ends: custom tile files come from this directory even if
+    # its name is pointed elsewhere meanwhile.
+    try:
+        anchor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    except (OSError, AttributeError):
+        anchor = None  # load_config reports a missing folder; a custom tile then fails closed
+    try:
+        config, theme = load_config(args.config)
+        custom = custom_inputs(config, folder, anchor)  # before snapshot, upload or output, in every mode
+    finally:
+        if anchor is not None:
+            os.close(anchor)
+    mode = "offline" if args.offline else "split" if args.split else "default"
     target = config["name"] if mode == "split" else f"{config['name']}.html"
     out = Path(os.path.abspath(args.out)) if args.out else folder / "dist" / target
     replace = earlier_build(out) if mode == "split" else []
-    custom = custom_inputs(config, folder)  # before snapshot, upload or output, in every mode
     snapshots = snapshot(config["sources"], folder)
     model, period = validate(config, snapshots)
     mb = sum(len(b) for b in snapshots.values()) / 2**20

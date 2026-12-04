@@ -121,7 +121,7 @@ export function mount(host, api) {
       'shared.mjs': 'export const shared = {};',
       'twin-a.mjs': 'export const state = {};',
       'twin-b.mjs': 'export const state = {};',
-      'styles/tile.css': `#asset-result { background-image: url(./picture.svg); border-image-source: url("./picture.svg"); list-style-image: url(data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E); filter: url(#local-filter); } #asset-result + button { background-image: image-set(\\75rl(./picture.svg) type("image/svg+xml") 1x); }`,
+      'styles/tile.css': `#asset-result { background-image: url(./picture.svg); border-image-source: url("./picture.svg"); list-style-image: url(data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E); filter: url(#local-filter); } #asset-result + button { background-image: image-set(\\75rl(./picture.svg) type("image/svg+xml") 1x); } #asset-result + button + p { background-image: image-set(var(--icon, "./picture.svg") 1x); }`,
       'styles/picture.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"><rect width="7" height="5" fill="blue"/></svg>',
       'logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>',
     };
@@ -156,6 +156,7 @@ export function mount(host, api) {
     expect(await result.evaluate(el => getComputedStyle(el).listStyleImage)).toContain('data:image/');
     expect(await result.evaluate(el => getComputedStyle(el).filter)).toContain('#local-filter');
     expect(await page.getByRole('button', {name: 'Filter upper'}).evaluate(el => getComputedStyle(el).backgroundImage)).toContain('data:image/svg+xml');
+    expect(await page.getByText('equal files stay distinct', {exact: true}).evaluate(el => getComputedStyle(el).backgroundImage), 'an image-set var() fallback string').toContain('data:image/svg+xml');
     expect(await result.evaluate(el => getComputedStyle(el).outlineColor), 'a built-in tile carries no stylesheet').not.toBe('rgb(1, 2, 3)');
     await expect(page.getByText('equal files stay distinct', {exact: true})).toBeVisible();
     await page.getByRole('button', {name: 'Filter upper'}).click();
@@ -882,7 +883,7 @@ export function mount(host, api) {
 }
 }
 
-test('custom entries are contained regular files checked before snapshot and upload', () => {
+test('custom entries are contained regular files checked before snapshot and upload', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-entry-'));
   try {
     const project = path.join(dir, 'project');
@@ -942,6 +943,23 @@ for (;;) { fs.renameSync(real, hold); fs.symlinkSync(outside, real); fs.unlinkSy
         if (fs.existsSync(output)) expect(fs.readFileSync(output, 'utf8')).not.toContain(base64('export const b = "temporary secret bytes";'));
       }
     } finally { swapper.kill(); }
+    // A contributor who can write the config directory's parent replaces the directory itself after the config is loaded:
+    // a theme FIFO holds the build between config load and discovery, so the swap lands there every time.
+    const decoy = path.join(dir, 'private'); fs.mkdirSync(decoy);
+    fs.writeFileSync(path.join(decoy, 'tile.mjs'), `export const leaked = "root swap secret";${displayResults}`);
+    fs.writeFileSync(path.join(project, 'tile.mjs'), displayResults);
+    fs.writeFileSync(config, queryConfig('SELECT 1 AS value', 'theme: ./theme.yaml\n'));
+    fs.writeFileSync(output, 'existing output');
+    spawnSync('mkfifo', [path.join(project, 'theme.yaml')]);
+    const held = path.join(dir, 'held');
+    const swapped = new Promise(resolve => spawn(cliCommand, cliArgs(['build', config, '--out', output, '--offline']), {cwd: root}).on('close', resolve));
+    const fifo = fs.openSync(path.join(project, 'theme.yaml'), 'w'); // returns once the build has opened the theme
+    fs.renameSync(project, held); fs.symlinkSync(decoy, project);
+    fs.writeSync(fifo, 'light: { base-100: "#ffffff", base-content: "#1a1a1a" }\n'); fs.closeSync(fifo);
+    expect(await swapped).not.toBe(0);
+    expect(fs.existsSync(path.join(decoy, 'dashboard.html'))).toBe(false);
+    expect(fs.readFileSync(path.join(held, 'dashboard.html'), 'utf8')).toBe('existing output');
+    fs.unlinkSync(project); fs.renameSync(held, project); fs.rmSync(path.join(project, 'theme.yaml'));
     fs.writeFileSync(config, 'title: Malformed\nname: malformed\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\ntiles: null\n');
     fs.writeFileSync(output, 'existing output');
     const malformed = spawnSync(cliCommand, cliArgs(['build', config, '--out', output]), {cwd: root, encoding: 'utf8'});

@@ -107,9 +107,10 @@ def edges(source):
 class Tile:
     """One custom tile's checked inputs; every message names the tile."""
 
-    def __init__(self, tile, root, folder):
+    def __init__(self, tile, root, folder, anchor):
         self.name = tile.get("id", tile.get("title", "custom"))
         self.root = root
+        self.anchor = anchor
         self.folder = folder
 
     def fail(self, message):
@@ -140,25 +141,19 @@ class Tile:
         return resolved
 
     def read(self, path, what):
-        """The bytes of `path` (a resolved path from local()), opened one component at a time from the config root without
-        following any link: a parent or file swapped after the check fails the build instead of shipping bytes from outside."""
-        if os.open not in os.supports_dir_fd:
-            raise self.fail(f"{what}: this platform cannot open files relative to a directory, so custom tile files cannot be read safely")
+        """The bytes of `path` (a resolved path from local()), opened one component at a time from the retained config
+        directory handle without following any link: a parent, file or the directory itself swapped after the check fails
+        the build or yields that tree's own bytes, never bytes from outside."""
         names = path.relative_to(self.root).parts
-        fd = None
+        fd = self.anchor
         try:
-            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
-            for name in names[:-1]:
-                parent, fd = fd, None
-                try:
-                    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-                finally:
-                    os.close(parent)
-            parent, fd = fd, None
-            try:
-                fd = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-            finally:
-                os.close(parent)
+            for i, name in enumerate(names):
+                last = i == len(names) - 1
+                flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_NONBLOCK if last else os.O_DIRECTORY)
+                child = os.open(name, flags, dir_fd=fd)
+                if fd != self.anchor:
+                    os.close(fd)
+                fd = child
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise self.fail(f"{what}: {path} is not a regular file")
             with os.fdopen(fd, "rb") as file:
@@ -167,7 +162,7 @@ class Tile:
         except OSError as e:
             raise self.fail(f"{what}: {path} cannot be read ({e.strerror or e}); it changed during the build or is not a regular file inside the config directory") from None
         finally:
-            if fd is not None:
+            if fd is not None and fd != self.anchor:
                 os.close(fd)
 
     def graph(self, entry, modules):
@@ -258,7 +253,8 @@ class Tile:
                     continue
                 if name == "src":
                     raise self.fail(f"{label}: src() is not supported; use url() with a relative image path")
-                parens.append(name in ("image-set", "-webkit-image-set"))  # strings in type() and other functions are not candidates
+                # Strings in type() and other functions are not candidates; a var() fallback takes its place's role.
+                parens.append(name in ("image-set", "-webkit-image-set") or (name == "var" and bool(parens) and parens[-1]))
                 out.append(text[i:j + 1])
                 i = j + 1
                 continue
@@ -291,9 +287,10 @@ def string_end(text, i):
     return min(j + 1, len(text))
 
 
-def custom_inputs(config, folder):
+def custom_inputs(config, folder, anchor):
     """-> {"modules": {path: (bytes, [(start, end, path)])}, "tiles": {tile position: {entry, styles, assets}}}: every
-    custom tile's checked local inputs, read before snapshot, upload or output. Paths never reach the page."""
+    custom tile's checked local inputs, read before snapshot, upload or output. Paths never reach the page. `anchor`: an
+    open handle of `folder`, the directory the config was read from; every file is read through it."""
     root = folder.resolve()
     modules, tiles = {}, {}
     try:
@@ -305,7 +302,12 @@ def custom_inputs(config, folder):
     for position, tile in enumerate(declared):
         if not isinstance(tile, dict) or tile.get("type") != "custom" or not isinstance(tile.get("entry"), str) or not tile["entry"]:
             continue
-        t = Tile(tile, root, folder)
+        if anchor is None or os.open not in os.supports_dir_fd:
+            raise ValueError(f"{folder}: this platform cannot open files relative to a directory, so custom tile files cannot be read safely")
+        here, held = os.stat(root), os.fstat(anchor)
+        if (here.st_dev, here.st_ino) != (held.st_dev, held.st_ino):
+            raise ValueError(f"{folder}: the config directory was replaced during the build; nothing was written")
+        t = Tile(tile, root, folder, anchor)
         entry = t.local(folder / tile["entry"], "entry", declared=tile["entry"])
         t.graph(entry, modules)
         styles = tile.get("styles", [])

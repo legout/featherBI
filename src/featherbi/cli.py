@@ -65,6 +65,50 @@ def read_shell(file):
     return data
 
 
+def config_dirs(config, opened):
+    """-> (handle of the config's parent as the OS resolves it, where the YAML is read; handle of its lexical directory,
+    the custom tile root), or (None, None). Fds go to `opened`. Both come from one walk below one held prefix: each name
+    is looked up once, and while the two paths name the same directory they share its handle, so a rename cannot pair
+    one directory's YAML with another's tiles. They split only where `..` follows a link, into distinct directories."""
+    parts = [p for p in os.path.join(os.getcwd(), os.path.dirname(config)).split("/") if p not in ("", ".")]
+    survivors = []  # indices of the components left after lexical `..` collapse, as os.path.abspath does
+    for i, p in enumerate(parts):
+        if p != "..":
+            survivors.append(i)
+        elif survivors:
+            survivors.pop()
+    first = parts.index("..") if ".." in parts else len(parts)
+    n = next((k for k in range(first) if k >= len(survivors) or survivors[k] != k), first)
+    flags = os.O_RDONLY | os.O_DIRECTORY
+
+    def open_(name, fd=None):
+        opened.append(os.open(name, flags, dir_fd=fd))
+        return opened[-1]
+
+    def same(a, b):
+        return os.path.samestat(os.fstat(a), os.fstat(b))
+
+    try:
+        phys = open_("/" + "/".join(parts[:n]))
+        lexical = [phys]  # None marks a lexical component that a later `..` cancels and that was never opened
+        for i in range(n, len(parts)):
+            if parts[i] == "..":
+                phys = open_("..", phys)
+                if len(lexical) > 1:
+                    lexical.pop()
+                if lexical[-1] is not None and same(phys, lexical[-1]):
+                    phys = lexical[-1]
+            elif phys is lexical[-1]:
+                phys = open_(parts[i], phys)
+                lexical.append(phys)
+            else:
+                phys = open_(parts[i], phys)
+                lexical.append(open_(parts[i], lexical[-1]) if i in survivors else None)
+        return phys, lexical[-1]
+    except (OSError, AttributeError, NotImplementedError):  # no O_DIRECTORY or dir_fd: not Linux
+        return None, None  # load_config reports a missing folder; a custom tile then fails closed
+
+
 def build(args):
     if args.offline and args.split:
         raise ValueError("--offline and --split cannot be combined")
@@ -83,19 +127,16 @@ def build(args):
     # Source paths and the default output are relative to the config file, not to the caller's cwd.
     # Lexical, like Node's path.resolve: a symlinked config keeps the directory it was supplied from.
     folder = Path(os.path.abspath(args.config)).parent
-    # Held from before the config is read until custom discovery ends: custom tile files come from this directory even if
-    # its name is pointed elsewhere meanwhile.
-    # The handle is the supplied parent as the OS resolves it (`..` after a symlink included), where the YAML is read.
+    # Held from before the config is read until custom discovery ends: the YAML and custom tile files come from these
+    # directories even if their names are pointed elsewhere meanwhile.
+    opened = []
     try:
-        anchor = os.open(os.path.dirname(args.config) or ".", os.O_RDONLY | os.O_DIRECTORY)
-    except (OSError, AttributeError):
-        anchor = None  # load_config reports a missing folder; a custom tile then fails closed
-    try:
-        config, theme = load_config(args.config, anchor if os.open in os.supports_dir_fd else None)
+        parent, anchor = config_dirs(args.config, opened)
+        config, theme = load_config(args.config, parent)
         custom = custom_inputs(config, folder, anchor)  # before snapshot, upload or output, in every mode
     finally:
-        if anchor is not None:
-            os.close(anchor)
+        for fd in opened:
+            os.close(fd)
     mode = "offline" if args.offline else "split" if args.split else "default"
     target = config["name"] if mode == "split" else f"{config['name']}.html"
     out = Path(os.path.abspath(args.out)) if args.out else folder / "dist" / target

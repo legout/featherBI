@@ -8,7 +8,7 @@ One **foreman** agent session runs this project. It triages GitHub issues, route
 - Setup: `npm ci` and `uv sync --locked` (dev only; tests need Node >= 22, uv and the DuckDB CLI >= 2.0 on PATH). The builder is the Python CLI `uv run --locked featherbi`; Node is for tests and asset tools only.
 - Python candidate checks: `npm run test:python` (node:test against the Python CLI).
 - Focused test: `node --test tests/<file>.test.mjs` or `npx playwright test tests/<file>.spec.mjs`
-- Full gate (CI): `npm test` (node:test + Playwright, Chrome and Firefox)
+- Full gate (CI): `npm test` (node:test + Playwright: everything in Chrome, a smoke run in Firefox)
 - Sources of truth: `project`, `CONTEXT.md`. If they conflict with each other or with an issue, stop and ask the foreman.
 
 ## Authority (owner grant)

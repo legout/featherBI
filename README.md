@@ -41,7 +41,7 @@ With an agent, install the skill (`npx skills add legout/featherbi`) and ask: "b
 
 ## Development
 
-Python package: `uv run --locked featherbi …` from the checkout. The tests and asset tools use Node >= 22 and the DuckDB CLI >= 2.0: `npm ci`, then `npm test` (node:test and Playwright, Chrome and Firefox; builds go through the Python CLI). Rebuild the CSS with `npm run build:css`. Specs and decisions are in `project/`; terms in `CONTEXT.md`.
+Python package: `uv run --locked featherbi …` from the checkout. The tests and asset tools use Node >= 22 and the DuckDB CLI >= 2.0: `npm ci`, then `npm test` (node:test and Playwright: everything in Chrome, a smoke run in Firefox; builds go through the Python CLI). Rebuild the CSS with `npm run build:css`. Specs and decisions are in `project/`; terms in `CONTEXT.md`.
 
 ## The old npm package
 

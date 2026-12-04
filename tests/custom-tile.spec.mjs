@@ -79,6 +79,7 @@ test(`E8 static graph, CSS image and named asset work in ${mode} (${engine})`, a
     }
     const object = objects.get(key);
     if (!object) return res.writeHead(404).end();
+    if (req.method === 'GET' && !new URL(req.url, 'http://localhost').searchParams.has('X-Amz-Signature')) return res.writeHead(403).end();
     res.writeHead(req.headers.range ? 206 : 200, {'Access-Control-Allow-Origin': '*'}).end(req.headers.range ? object.subarray(0, 1) : object);
   });
   try {
@@ -87,13 +88,15 @@ test(`E8 static graph, CSS image and named asset work in ${mode} (${engine})`, a
     const files = {
       'tile.mjs': `import './side.mjs';
 import defaultValue from './default.mjs';
-import {named as renamed} from './named.mjs';
+import {
+  named as renamed
+} from './nested/named.mjs';
 import * as ns from './namespace.mjs';
 import {viaNamed, viaStar, viaNamespace} from './exports.mjs';
 import {left} from './left.mjs'; import {right} from './right.mjs';
 // import './missing-comment.mjs';
 const text = "import './missing-string.mjs'"; const template = \`import.meta\`;
-const divide = 12 / 3; if (/ok/.test('ok')) { (() => divide)(); } (()=>{const x=1;return x})();
+const divide = 12 / 3; if (divide) /ok/.test('ok'); (()=>{const x=1;return x})();
 export const manifest = {customTile: 1};
 export function mount(host, api) {
   const image = host.appendChild(document.createElement('img')); image.alt = 'Declared logo'; image.src = api.asset('logo');
@@ -105,6 +108,7 @@ export function mount(host, api) {
 }`,
       'side.mjs': 'globalThis.sideCount = (globalThis.sideCount || 0) + 1;',
       'default.mjs': "export default 'default';",
+      'nested/named.mjs': "export {named} from '../named.mjs';",
       'named.mjs': "export const named = 'named';",
       'namespace.mjs': "export const value = 'namespace';",
       'exports.mjs': `export {value as viaNamed} from './named-export.mjs'; export * from './star.mjs'; export * as viaNamespace from './namespace.mjs';`,
@@ -113,32 +117,44 @@ export function mount(host, api) {
       'left.mjs': "export {shared as left} from './shared.mjs';",
       'right.mjs': "export {shared as right} from './shared.mjs';",
       'shared.mjs': 'export const shared = {};',
-      'tile.css': `#asset-result { background-image: url(./logo.svg); border-image-source: url("./logo.svg"); list-style-image: url(data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E); filter: url(#local-filter); }`,
+      'styles/tile.css': `#asset-result { background-image: url(./picture.svg); border-image-source: url("./picture.svg"); list-style-image: url(data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E); filter: url(#local-filter); }`,
+      'styles/picture.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"><rect width="7" height="5" fill="blue"/></svg>',
       'logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>',
     };
-    for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), content);
-    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), `engine: ${engine}\n` + defaultConfig.replace('    entry: ./tile.mjs', '    entry: ./tile.mjs\n    styles: [./tile.css]\n    assets: {logo: ./logo.svg}'));
+    for (const [name, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), {recursive: true});
+      fs.writeFileSync(path.join(dir, name), content);
+    }
+    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), `engine: ${engine}\n` + defaultConfig.replace('    entry: ./tile.mjs', '    entry: ./tile.mjs\n    styles: [./styles/tile.css]\n    assets: {logo: ./logo.svg}'));
     const out = path.join(dir, mode === 'split' ? 'split' : 'dashboard.html');
     const modeArgs = {offline: ['--offline'], default: [], split: ['--split'], remote: ['--remote', 's3://bucket/prefix']}[mode];
     await promisify(execFile)(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', out, ...modeArgs]), {
       cwd: root, env: {...process.env, AWS_ACCESS_KEY_ID: 'test-access', AWS_SECRET_ACCESS_KEY: 'test-secret', AWS_SESSION_TOKEN: '', AWS_ENDPOINT_URL: origin},
     });
     if (mode === 'split') expect(fs.readdirSync(out).sort()).toEqual(['index.html', 't.parquet']);
-    if (mode === 'remote') expect(requests.some(r => r.startsWith('PUT '))).toBe(true);
+    const uploaded = [...objects.keys()].find(key => key.endsWith('.parquet'));
+    if (mode === 'remote') { expect(uploaded).toBeTruthy(); expect(requests.some(r => r.startsWith('PUT '))).toBe(true); requests.length = 0; }
     for (const name of Object.keys(files)) fs.rmSync(path.join(dir, name));
     if (mode === 'offline') await page.route(url => !url.href.startsWith('file:'), route => route.abort());
     await page.goto(mode === 'split' ? `${origin}/index.html` : pathToFileURL(out).href);
     const result = page.locator('#asset-result');
     await expect(result).toHaveText('default|named|namespace|reexport|star|namespace|true|1:2,2');
     await expect.poll(() => page.getByAltText('Declared logo').evaluate(img => img.complete && img.naturalWidth)).toBe(2);
-    expect(await result.evaluate(el => getComputedStyle(el).backgroundImage)).toContain('data:image/');
+    expect(await result.evaluate(async el => {
+      const css = getComputedStyle(el).backgroundImage;
+      const url = css.match(/^url\(["']?(.*?)["']?\)$/)?.[1];
+      if (!url?.startsWith('data:image/')) return null;
+      const image = new Image(); image.src = url;
+      try { await image.decode(); } catch { return null; }
+      return [image.naturalWidth, image.naturalHeight];
+    })).toEqual([7, 5]);
     expect(await result.evaluate(el => getComputedStyle(el).borderImageSource)).toContain('data:image/');
     expect(await result.evaluate(el => getComputedStyle(el).listStyleImage)).toContain('data:image/');
     expect(await result.evaluate(el => getComputedStyle(el).filter)).toContain('#local-filter');
     await page.getByRole('button', {name: 'Filter upper'}).click();
     await expect(result).toHaveText('default|named|namespace|reexport|star|namespace|true|1:1,2');
     if (mode === 'split') expect(requests).toContain('GET /t.parquet');
-    if (mode === 'remote') expect(requests.some(r => r.startsWith('GET ') && /X-Amz-Signature=/i.test(r))).toBe(true);
+    if (mode === 'remote') expect(requests.some(r => r.startsWith(`GET ${uploaded}?`) && /[?&]X-Amz-Signature=/i.test(r))).toBe(true);
   } finally { await new Promise(resolve => server.close(resolve)); fs.rmSync(dir, {recursive: true, force: true}); }
 });
 }
@@ -913,6 +929,13 @@ test('E0 unsupported imports and unresolved dependencies fail before snapshot in
     const project = path.join(dir, 'project'); fs.mkdirSync(project);
     fs.writeFileSync(path.join(dir, 'outside.mjs'), 'export const x = 1;');
     fs.symlinkSync(path.join(dir, 'outside.mjs'), path.join(project, 'link.mjs'));
+    const split = path.join(dir, 'out-split');
+    const seedConfig = path.join(project, 'dashboard.yaml');
+    fs.writeFileSync(path.join(project, 'tile.mjs'), displayResults);
+    fs.writeFileSync(seedConfig, defaultConfig);
+    execFileSync(cliCommand, cliArgs(['build', seedConfig, '--out', split, '--split']), {cwd: root, stdio: 'pipe'});
+    const splitIndex = fs.readFileSync(path.join(split, 'index.html'));
+    const splitParquet = fs.readFileSync(path.join(split, 't.parquet'));
     const cases = [
       ['dynamic', `import('./word.mjs');`, './word.mjs'],
       ['meta', 'console.log(import.meta.url);', 'import.meta'],
@@ -927,6 +950,9 @@ test('E0 unsupported imports and unresolved dependencies fail before snapshot in
       ['attribute', `import './word.mjs' with {};`, './word.mjs'],
       ['combined', `import x, {y} from './word.mjs';`, './word.mjs'],
       ['escaped specifier', String.raw`import './wo\x72d.mjs';`, String.raw`./wo\x72d.mjs`],
+      ['line continuation', "import './wo\\\nrd.mjs';", "./wo\\\nrd.mjs"],
+      ['source phase', `import source x from './word.mjs';`, './word.mjs'],
+      ['deferred', `import defer * as x from './word.mjs';`, './word.mjs'],
       ['jsx', 'const el = <div />;', null],
       ['parse error', `import './word.mjs'; const broken = ;`, null],
       ['cycle', `import './cycle.mjs';`, './cycle.mjs'],
@@ -959,9 +985,8 @@ test('E0 unsupported imports and unresolved dependencies fail before snapshot in
       const configPath = path.join(project, 'dashboard.yaml'); fs.writeFileSync(configPath, config);
       for (const mode of ['default', 'offline', 'split', 'remote']) {
         const out = path.join(dir, `out-${mode}`);
-        if (mode === 'split') fs.mkdirSync(out, {recursive: true});
         const outputFile = mode === 'split' ? path.join(out, 'index.html') : out;
-        fs.writeFileSync(outputFile, 'existing output');
+        if (mode !== 'split') fs.writeFileSync(outputFile, 'existing output');
         const modeArgs = {default: [], offline: ['--offline'], split: ['--split'], remote: ['--remote', 's3://unused-bucket/prefix']}[mode];
         const result = spawnSync(cliCommand, cliArgs(['build', configPath, '--out', out, ...modeArgs]), {cwd: root, encoding: 'utf8'});
         const diagnostic = result.stderr + result.stdout;
@@ -970,7 +995,12 @@ test('E0 unsupported imports and unresolved dependencies fail before snapshot in
         expect(diagnostic, `${label}/${mode}`).toContain(label.startsWith('css ') ? 'tile.css' : label === 'missing asset' ? 'logo' : 'tile.mjs');
         if (specifier) expect(diagnostic, `${label}/${mode}`).toContain(specifier);
         expect(diagnostic, `${label}/${mode}`).not.toContain('missing_source');
-        expect(fs.readFileSync(outputFile, 'utf8')).toBe('existing output');
+        if (label === 'parse error') expect(diagnostic).toMatch(/(?:byte[^\n]*\d+\s*(?:-|\.\.|:|,|to)\s*\d+|\d+\s*(?:-|\.\.|:|,|to)\s*\d+[^\n]*byte)/i);
+        if (label === 'cycle') expect(diagnostic).toMatch(/(?:tile\.mjs[\s\S]*cycle\.mjs[\s\S]*tile\.mjs|cycle\.mjs[\s\S]*tile\.mjs[\s\S]*cycle\.mjs)/);
+        if (mode === 'split') {
+          expect(fs.readFileSync(outputFile)).toEqual(splitIndex);
+          expect(fs.readFileSync(path.join(out, 't.parquet'))).toEqual(splitParquet);
+        } else expect(fs.readFileSync(outputFile, 'utf8')).toBe('existing output');
       }
     }
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
@@ -987,16 +1017,37 @@ test('E8 missing and escaping dependencies never upload or replace remote output
     fs.symlinkSync(path.join(dir, 'outside.mjs'), path.join(project, 'link.mjs'));
     const config = path.join(project, 'dashboard.yaml');
     const output = path.join(project, 'dashboard.html');
-    fs.writeFileSync(config, defaultConfig);
-    const env = {...process.env, AWS_ACCESS_KEY_ID: 'test-access', AWS_SECRET_ACCESS_KEY: 'test-secret', AWS_SESSION_TOKEN: '', AWS_ENDPOINT_URL: `http://127.0.0.1:${server.address().port}`};
-    for (const specifier of ['./missing.mjs', './link.mjs']) {
-      fs.writeFileSync(path.join(project, 'tile.mjs'), `import '${specifier}'; export const manifest = {customTile: 1}; export function mount() { return {update(){}}; }`);
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const env = {...process.env, AWS_ACCESS_KEY_ID: 'test-access', AWS_SECRET_ACCESS_KEY: 'test-secret', AWS_SESSION_TOKEN: '', AWS_ENDPOINT_URL: origin};
+    for (const [name, content] of [['outside.css', 'p { color: red; }'], ['outside.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>']]) {
+      fs.writeFileSync(path.join(dir, name), content);
+      fs.symlinkSync(path.join(dir, name), path.join(project, name));
+    }
+    const cases = [
+      {input: './missing.mjs', module: `import './missing.mjs';`, declaration: 'tile.mjs'},
+      {input: './link.mjs', module: `import './link.mjs';`, declaration: 'tile.mjs', contained: true},
+      {input: './outside.css', extra: 'styles: [./outside.css]', declaration: 'styles', contained: true},
+      {input: './outside.svg', extra: 'styles: [./tile.css]', css: 'p { background: url(./outside.svg); }', declaration: 'tile.css', contained: true},
+      {input: './outside.svg', extra: 'assets: {logo: ./outside.svg}', declaration: 'logo', contained: true},
+      {input: `${origin}/remote.mjs`, module: `import '${origin}/remote.mjs';`, declaration: 'tile.mjs'},
+      {input: `${origin}/remote.css`, extra: `styles: [${origin}/remote.css]`, declaration: 'styles'},
+      {input: `${origin}/image.svg`, extra: 'styles: [./tile.css]', css: `p { background: url(${origin}/image.svg); }`, declaration: 'tile.css'},
+    ];
+    for (const {input, module = '', extra, css, declaration, contained} of cases) {
+      fs.writeFileSync(config, extra ? defaultConfig.replace('entry: ./tile.mjs', `entry: ./tile.mjs\n    ${extra}`) : defaultConfig);
+      fs.writeFileSync(path.join(project, 'tile.mjs'), `${module} export const manifest = {customTile: 1}; export function mount() { return {update(){}}; }`);
+      if (css) fs.writeFileSync(path.join(project, 'tile.css'), css);
       fs.writeFileSync(output, 'existing output');
       let failure;
       try { await promisify(execFile)(cliCommand, cliArgs(['build', config, '--out', output, '--remote', 's3://bucket/prefix']), {cwd: root, env}); }
       catch (error) { failure = error; }
       expect(failure).toBeTruthy();
-      expect(String(failure.stderr) + String(failure.stdout)).toContain(specifier);
+      const diagnostic = String(failure.stderr) + String(failure.stdout);
+      expect(diagnostic).toContain('Exact counters');
+      if (declaration === 'styles') expect(diagnostic).toMatch(/styles|dashboard\.yaml/i);
+      else expect(diagnostic).toContain(declaration);
+      expect(diagnostic).toContain(contained && declaration !== 'tile.mjs' && declaration !== 'tile.css' ? path.basename(input) : input);
+      if (contained) expect(diagnostic).toMatch(/outside (?:the )?(?:config|project|root|directory|tree)|contain|escap/i);
       expect(requests).toEqual([]);
       expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
     }

@@ -249,7 +249,8 @@ test.describe("desktop 1440×900", () => {
     });
 
     // Spec 0005 acceptance 7 in this design.
-    test(`${design}: tabs query only when open, carry a filter and the hash, and switch by keyboard`, async ({ page, context }) => {
+    // Tabs are shared shell code: sections.spec covers the default design, one other design here (ADR 0008).
+    if (design === "market-desk") test(`${design}: tabs query only when open, carry a filter and the hash, and switch by keyboard`, async ({ page, context }) => {
       await recordSql(context);
       const errors = watch(page);
       await page.goto(built(`${design}-tabs.yaml`));
@@ -397,7 +398,8 @@ test(`${design} design: 320 px and doubled text keep the filters reachable and o
 test.describe("narrow 390×844", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  for (const design of ["default", ...OTHER_DESIGNS])
+  // The 320 px test checks overflow and the disclosure in every design; the stacking order is checked here in two.
+  for (const design of ["default", "market-desk"])
   test(`${design} design: tiles stack in config order without horizontal overflow; the filters open from a disclosure`, async ({ page }) => {
     const errors = watch(page);
     await page.goto(built(design === "default" ? "dashboard.yaml" : `${design}.yaml`));

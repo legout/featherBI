@@ -1,8 +1,8 @@
-// Filter model, shared by build validation (Node) and the page (render inlines this file, minus `export`). Spec 0001 §Filters.
+// Filter model of the page (render inlines this file, minus `export`); the build's half is filters.py. Spec 0001 §Filters.
 const ident = s => `"${String(s).replaceAll('"', '""')}"`;
 const PLACEHOLDER = /\{\{\s*filters:\s*([A-Za-z_]\w*)(?:\s+AS\s+([A-Za-z_]\w*))?\s*\}\}/gi;
 const colOf = (spec, table) => spec.cols?.[table] ?? spec.col;
-// Tile `option` keys that bind chart data; rejected at build time and ignored at render time. Single source for both renderer.js and validate.mjs.
+// Tile `option` keys that bind chart data; rejected at build time and ignored at render time. filters.py keeps the build's copy.
 export const DATA_KEYS = ["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"];
 
 // A dimension's selected values in the order of its options, each once (spec 0007). A set holds options only.
@@ -137,54 +137,6 @@ export function defaultRange(date, bounds) {
   const [y, m] = max.split("-").map(Number); // last_12_months: first day of the month 11 months before the latest date's month
   const first = new Date(Date.UTC(y, m - 12, 1));
   return { from: first.toISOString().slice(0, 10), to: max };
-}
-
-// Each range with the type of its column per table, for `expand`; own entries, as a range may be named `__proto__`.
-const typed = (ranges, tableColumns, types) =>
-  Object.fromEntries(Object.entries(ranges).map(([name, spec]) => [name, { ...spec, types: Object.fromEntries(Object.keys(tableColumns).filter(t => types[t]?.[colOf(spec, t)]).map(t => [t, types[t][colOf(spec, t)]])) }]));
-
-// Build side: select options and the default range. query(sql) -> rows; the snapshot is only read.
-export function buildModel(config, tableColumns, query, types = {}) {
-  const options = {};
-  for (const [name, spec] of Object.entries(config.dims ?? {})) {
-    const parts = Object.keys(tableColumns).filter(t => tableColumns[t].includes(colOf(spec, t))).map(t => `SELECT ${ident(colOf(spec, t))} AS v FROM ${ident(t)}`);
-    options[name] = parts.length ? query(`SELECT DISTINCT v FROM (${parts.join(" UNION ALL ")}) WHERE v IS NOT NULL ORDER BY v`).map(r => r.v) : [];
-  }
-  const bounds = [];
-  for (const t of config.date ? Object.keys(tableColumns) : []) {
-    const c = colOf(config.date, t);
-    if (!tableColumns[t].includes(c)) continue;
-    // `first`/`last` leave out DATE 'infinity' and '-infinity' (an open-ended validity date): they are the header line's dates.
-    const d = `CAST(${ident(c)} AS DATE)`;
-    const [row] = query(`SELECT min(${d})::VARCHAR AS min, max(${d})::VARCHAR AS max, (min(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS first, (max(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS last FROM ${ident(t)}`);
-    if (row.min) bounds.push(row);
-  }
-  // Each range filter's smallest and largest finite value over its tables, for its inputs' bounds (spec 0008 §1); null
-  // without a value. Read table by table as text, in the column's own type, so an integer keeps every digit.
-  // shortcut: a value with a fraction beyond 2^53 (a wide DECIMAL) is rounded to a double; upgrade when one needs exact decimals.
-  // A FLOAT or DOUBLE prints as its shortest spelling (`1.0000000000000001e+18`), not its digits: read as the double it
-  // stores, which beyond 2^53 is an integer whose exact digits BigInt gives.
-  const float = text => {
-    const d = Number(text);
-    return Math.abs(d) < 2 ** 53 ? d : String(BigInt(d));
-  };
-  const limits = Object.fromEntries(Object.entries(config.ranges ?? {}).map(([name, spec]) => {
-    const found = Object.keys(tableColumns).filter(t => tableColumns[t].includes(colOf(spec, t))).flatMap(t => {
-      const isFloat = /^(FLOAT|DOUBLE)$/.test(types[t]?.[colOf(spec, t)] ?? "");
-      const c = isFloat ? `CAST(${ident(colOf(spec, t))} AS DOUBLE)` : ident(colOf(spec, t));
-      const [row] = query(`SELECT min(${c})::VARCHAR AS min, max(${c})::VARCHAR AS max FROM ${ident(t)} WHERE isfinite(CAST(${c} AS DOUBLE))`);
-      const bound = isFloat ? float : numeral;
-      return row?.min == null ? [] : [{ min: bound(row.min), max: bound(row.max) }];
-    });
-    const pick = (key, wins) => found.map(b => b[key]).reduce((a, b) => (a === null || wins(exact(b), exact(a)) ? b : a), null);
-    return [name, { min: pick("min", (b, a) => b < a), max: pick("max", (b, a) => b > a) }];
-  }));
-  // `ranges` and `limits` only with range filters: a config without them embeds the model it always did.
-  const model = { dims: config.dims ?? {}, date: config.date ?? null, tableColumns, options, range: defaultRange(config.date, bounds), ...(config.layout === "tabs" && { tabs: config.sections.length }), ...(config.ranges && { ranges: typed(config.ranges, tableColumns, types), limits }) };
-  // The first and last real date of all dated tables, for the header line (spec 0005 §4). Not enumerable: the model is
-  // embedded in the page as written, and the header line gets its dates from the template.
-  const real = bounds.filter(b => b.first);
-  return Object.defineProperty(model, "period", { value: real.length ? { min: real.map(b => b.first).sort()[0], max: real.map(b => b.last).sort().at(-1) } : null });
 }
 
 // URL hash (spec 0001 §Filters, spec 0007 §6): `#<dim>=<value>&…&date=<from>..<to>`, dims in config order, one part per selected

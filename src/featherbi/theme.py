@@ -1,5 +1,5 @@
 """Themes (spec 0003): a built-in theme or the author's theme file becomes one <style> block that overrides the DaisyUI
-tokens of the prebuilt CSS, plus an embedded font and logo. Everything is checked before any source is read (port of theme.mjs)."""
+tokens of the prebuilt CSS, plus an embedded font and logo. Everything is checked before any source is read."""
 
 import base64
 import math
@@ -96,12 +96,6 @@ def contrast(a, b):
 
 def is_map(v):
     return isinstance(v, dict)
-
-
-def js_float(text):
-    """JS parseFloat: the longest leading number."""
-    m = re.match(r"\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?", text, re.IGNORECASE)
-    return float(m[0]) if m else math.nan
 
 
 def read(file, location):

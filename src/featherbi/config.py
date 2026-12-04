@@ -1,4 +1,4 @@
-"""Loads dashboard.yaml and checks the few things the build relies on (port of config.mjs)."""
+"""Loads dashboard.yaml and checks the few things the build relies on."""
 
 import os
 import re

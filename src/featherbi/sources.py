@@ -1,4 +1,4 @@
-"""Source phase: the DuckDB binding reads each source and writes one snapshot table as Parquet (port of sources.mjs)."""
+"""Source phase: the DuckDB binding reads each source and writes one snapshot table as Parquet."""
 
 import contextlib
 import datetime

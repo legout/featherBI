@@ -64,20 +64,15 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
       }
     },
     async query(sql, params = [], exact = false) {
-      const statement = await conn.prepare(sql);
-      try {
-        const result = await statement.query(...params);
-        const rows = result.toArray().map(row => Object.fromEntries(result.schema.fields.map(f => [f.name, plain(row[f.name], f.type, exact)])));
-        rows.columns = result.schema.fields.map(f => f.name); // in SQL order, also when there are no rows
-        rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns
-        // The TIMESTAMP columns, each with a function that returns its values as exact text, row by row.
-        rows.stamps = Object.fromEntries(result.schema.fields.filter(f => String(f.type).startsWith("Timestamp")).map(f => [f.name, () => stampTexts(result.getChild(f.name), f.type)]));
-        // The numeric columns, each with its DECIMAL scale (null for the other number types), for table cells.
-        rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
-        return rows;
-      } finally {
-        await statement.close();
-      }
+      const result = await this.arrow(sql, params);
+      const rows = result.toArray().map(row => Object.fromEntries(result.schema.fields.map(f => [f.name, plain(row[f.name], f.type, exact)])));
+      rows.columns = result.schema.fields.map(f => f.name); // in SQL order, also when there are no rows
+      rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns
+      // The TIMESTAMP columns, each with a function that returns its values as exact text, row by row.
+      rows.stamps = Object.fromEntries(result.schema.fields.filter(f => String(f.type).startsWith("Timestamp")).map(f => [f.name, () => stampTexts(result.getChild(f.name), f.type)]));
+      // The numeric columns, each with its DECIMAL scale (null for the other number types), for table cells.
+      rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
+      return rows;
     },
     async custom(sql, params, columns) {
       return customResult(await this.arrow(sql, params), columns);
@@ -99,17 +94,21 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
 // nine digits), and `+00` for a TIMESTAMP WITH TIME ZONE (always UTC). Read from the column's raw integers, because the
 // number a row carries is in milliseconds and cannot hold more than microseconds. A NULL row gets a text nobody reads.
 function stampTexts(vector, type) {
-  const digits = type.unit * 3; // Arrow's TimeUnit: 0 seconds, 1 milli-, 2 micro-, 3 nanoseconds
-  const scale = 10n ** BigInt(digits);
   return vector.data.flatMap(chunk =>
     Array.from({ length: chunk.length }, (_, i) => {
-      const raw = chunk.values[i]; // as the library's own getter indexes a chunk
-      const part = ((raw % scale) + scale) % scale; // the fraction, also before 1970
-      const date = new Date(Number((raw - part) / scale) * 1000);
-      const fraction = digits ? String(part).padStart(digits, "0").replace(/0+$/, "") : "";
-      return `${date.toISOString().slice(0, 19).replace("T", " ")}${fraction && `.${fraction}`}${type.timezone == null ? "" : "+00"}`;
+      const [date, tail] = splitStamp(chunk.values[i], type.unit); // as the library's own getter indexes a chunk
+      return `${date.toISOString().slice(0, 19).replace("T", " ")}${tail}${type.timezone == null ? "" : "+00"}`;
     }),
   );
+}
+// A raw TIMESTAMP integer in Arrow's TimeUnit (0 seconds, 1 milli-, 2 micro-, 3 nanoseconds) as its whole second, a Date,
+// and its fraction as `.5` text without trailing zeros ("" for none), also before 1970.
+function splitStamp(raw, unit) {
+  const digits = unit * 3;
+  const scale = 10n ** BigInt(digits);
+  const part = ((BigInt(raw) % scale) + scale) % scale;
+  const fraction = digits ? String(part).padStart(digits, "0").replace(/0+$/, "") : "";
+  return [new Date(Number((BigInt(raw) - part) / scale) * 1000), fraction && `.${fraction}`];
 }
 // A custom result reads Arrow's raw integer slots: the row getters round timestamps and decimals.
 function rawChunk(vector, index) {
@@ -135,18 +134,13 @@ function decimalText(vector, index, type) {
 const viewerClock = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZoneName: "longOffset" });
 function timestampText(vector, index, type) {
   const { chunk, at } = rawChunk(vector, index);
-  const raw = BigInt(chunk.values[at]);
-  const digits = type.unit * 3;
-  const scale = 10n ** BigInt(digits);
-  const fraction = ((raw % scale) + scale) % scale;
-  const whole = (raw - fraction) / scale;
-  const tail = digits ? String(fraction).padStart(digits, "0").replace(/0+$/, "") : "";
-  if (type.timezone == null) return `${new Date(Number(whole) * 1000).toISOString().slice(0, 19).replace("T", " ")}${tail && `.${tail}`}`;
-  const parts = viewerClock.formatToParts(new Date(Number(whole) * 1000));
+  const [date, tail] = splitStamp(chunk.values[at], type.unit);
+  if (type.timezone == null) return `${date.toISOString().slice(0, 19).replace("T", " ")}${tail}`;
+  const parts = viewerClock.formatToParts(date);
   const part = name => parts.find(p => p.type === name)?.value;
   const zone = part("timeZoneName");
   const offset = zone === "GMT" ? "+00" : zone.slice(3).replace(/:00$/, "");
-  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}${tail && `.${tail}`}${offset}`;
+  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}${tail}${offset}`;
 }
 
 function dateText(vector, index, type) {
@@ -252,27 +246,29 @@ function cellText(rows, field, value, isDate = rows.dates.includes(field)) {
 }
 
 // A clicked value in the form of its embedded filter option. An integer beyond a double is embedded as its exact digits
-// (validate.mjs), while a tile's rows carry it as a number, or as a BigInt in a SQL table.
+// (the build's filter options), while a tile's rows carry it as a number, or as a BigInt in a SQL table.
 // shortcut: two such ids that round to the same number pick the option with the number's exact digits, else the first;
 // upgrade when chart and pivot rows keep BigInt.
+// A TIMESTAMP WITH TIME ZONE text as the option of the same instant, whatever offset that one is written with; else undefined.
+const sameInstant = (dim, value) => {
+  const options = filters.options[dim] ?? [];
+  const instant = zoned(value);
+  return instant != null && !options.includes(value) ? options.find(o => typeof o === "string" && zoned(o) === instant) : undefined;
+};
 const asOption = (dim, value, exactIdentity = false) => {
-  if (exactIdentity) {
-    const options = filters.options[dim] ?? [];
-    const instant = typeof value === "string" && filters.zoned?.includes(dim) ? zoned(value) : null;
-    if (instant != null && !options.includes(value)) return options.find(o => typeof o === "string" && zoned(o) === instant) ?? value;
-    return value;
-  }
-  // A TIMESTAMP WITH TIME ZONE category is the option of the same instant, whatever offset that one is written with.
-  if (typeof value === "string") return (zoned(value) != null && !(filters.options[dim] ?? []).includes(value) && filters.options[dim]?.find(o => typeof o === "string" && zoned(o) === zoned(value))) || value;
+  if (exactIdentity) return (typeof value === "string" && filters.zoned?.includes(dim) && sameInstant(dim, value)) || value;
+  if (typeof value === "string") return sameInstant(dim, value) || value;
   if (typeof value !== "bigint" && !(typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value))) return value;
   const options = (filters.options[dim] ?? []).filter(o => typeof o === "string");
   const exact = String(BigInt(value)); // the integer the number holds, not its rounded print
   return options.find(o => o === exact) ?? (typeof value === "number" ? options.find(o => Number(o) === value) : undefined) ?? value;
 };
 
+// SQL with the current state's filters expanded and bound, leaving out `exclude`.
+const filtered = (sql, exclude) => expand(sql, state, filters.dims, filters.date, filters.tableColumns, exclude, filters.ranges);
 // One tile query: the tile's SQL with the active filters expanded and bound.
 function run(engine, tile, sql) {
-  const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+  const x = filtered(sql, excluded(tile));
   // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
   return engine.query(x.sql, x.params, tile.brush !== undefined);
 }
@@ -599,8 +595,7 @@ function applyBrush(selection) {
     else if (brushKind(target) === "dim") setDim(target, value);
     else put(state.ranges, target, { min: numeral(String(value.min)), max: numeral(String(value.max)) }); // exact digits beyond 2^53 (revision 3)
   }
-  drawFilters();
-  refresh();
+  changed();
 }
 
 // The chart toolbar's icons (spec 0008 §4): drawn, 24 units, one stroke.
@@ -686,8 +681,7 @@ function mountTools(tile, host, getChart) {
   });
   const clearSelection = () => {
     targets.forEach(clearBrush);
-    drawFilters();
-    refresh();
+    changed();
   };
   if (clear) clear.onclick = clearSelection;
   brushTools.push(sync);
@@ -703,10 +697,7 @@ function mountTools(tile, host, getChart) {
   // ECharts 6.1 cancels even its disabled wheel behavior. Stop only its propagation for a plain wheel, never the native
   // page-scroll default; modified wheels are cancelled below to avoid the browser's own zoom and change only dataZoom.
   if (zoom) plot.addEventListener("wheel", event => {
-    if (!event.ctrlKey && !event.metaKey) event.stopImmediatePropagation();
-  }, { capture: true });
-  if (zoom) plot.addEventListener("wheel", event => {
-    if (!event.ctrlKey && !event.metaKey) return;
+    if (!event.ctrlKey && !event.metaKey) return event.stopImmediatePropagation();
     const chart = getChart();
     const current = chart?.getOption()?.dataZoom?.[0];
     const rect = area();
@@ -972,6 +963,14 @@ function gridTheme(body) {
   body.classList.toggle("ag-theme-quartz-dark", dark);
 }
 
+// A table tile's grid node, themed now and on every scheme change.
+function gridBody(handle) {
+  const body = handle.host.appendChild(el("div", "size-full"));
+  gridBodies.push(body);
+  gridTheme(body);
+  return body;
+}
+
 function loadGrid({ url, integrity }) {
   return new Promise((resolve, reject) => {
     const script = el("script", "");
@@ -987,9 +986,7 @@ function loadGrid({ url, integrity }) {
 // AG Grid owns scrolling and sorting; every block is a filtered SQL page with __row as its stable tie-breaker.
 function mountTable(tile, handle) {
   if (tile.sql) return mountSqlTable(tile, handle);
-  const body = handle.host.appendChild(el("div", "size-full"));
-  gridBodies.push(body);
-  gridTheme(body);
+  const body = gridBody(handle);
   let api;
   let latest = { dates: [], numbers: {} }; // the newest page: its column types format the cells
   const source = (engine, current, count) => ({
@@ -997,7 +994,7 @@ function mountTable(tile, handle) {
       try {
         const selected = ["__row", ...tile.columns].map(ident).join(", ");
         const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
-        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+        const x = filtered(sql, excluded(tile));
         const sort = params.sortModel.map(({ colId, sort }) => `${ident(colId)} ${sort.toUpperCase()}`);
         sort.push(ident("__row"));
         // pi-lens-ignore: no-sql-in-code-js
@@ -1052,14 +1049,12 @@ function mountTable(tile, handle) {
 
 // A `sql` table (spec 0005 §1): the result's columns in SQL order, at most 1 000 rows, sorted by the grid in the browser.
 function mountSqlTable(tile, handle) {
-  const body = handle.host.appendChild(el("div", "size-full"));
-  gridBodies.push(body);
-  gridTheme(body);
+  const body = gridBody(handle);
   let api;
   return async (engine, current) => {
     try {
       if (!engine || !agGrid) return;
-      const x = expand(tile.sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+      const x = filtered(tile.sql, excluded(tile));
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
@@ -1200,7 +1195,7 @@ function mountCustom(tile, handle) {
     owner.controller = controller;
     const pairs = await Promise.all(Object.entries(tile.queries).map(async ([name, sql]) => {
       try {
-        const x = expand(sql, state, filters.dims, filters.date, filters.tableColumns, excluded(tile), filters.ranges);
+        const x = filtered(sql, excluded(tile));
         return [name, await engine.custom(x.sql, x.params, tile.queryTypes[name])];
       } catch (error) {
         throw Object.assign(new Error("named custom query failed", { cause: error }), { queryName: name });
@@ -1295,6 +1290,11 @@ const drawFilters = () => {
 };
 const filterSnapshot = () => ({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])) });
 const drawBar = () => view.filters(filterSnapshot());
+// After a change of the filter state: repaint the filters, then query.
+const changed = () => {
+  drawFilters();
+  return refresh();
+};
 // Every change of a dimension's set ends here: options only, in option order; an empty set is no entry.
 const setDim = (name, values) => {
   const kept = inOptionOrder(values, filters.options[name]);
@@ -1316,8 +1316,7 @@ function pick(dims, clicked, toggle = false) {
   if (values.includes(undefined)) return;
   const only = dims.every((dim, i) => selected(state.dims, dim).length === 1 && selected(state.dims, dim)[0] === values[i]);
   dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : only ? [] : [values[i]]));
-  drawFilters();
-  refresh();
+  changed();
 }
 
 // The shell's inputs (references/shell.md): plain text and values, never SQL, source paths or library objects.
@@ -1371,23 +1370,20 @@ const actions = Object.freeze({
   dim(name, values) {
     if (!Object.hasOwn(filters.dims, name) || !Array.isArray(values) || !values.every(value => filters.options[name].includes(value))) return;
     setDim(name, values);
-    drawFilters();
-    refresh();
+    changed();
   },
   // Adds one option to the dimension's set, or removes it.
   toggle(name, value) {
     if (!Object.hasOwn(filters.dims, name) || !filters.options[name].includes(value)) return;
     setDim(name, toggled(name, value));
-    drawFilters();
-    refresh();
+    changed();
   },
   date(key, value) {
     if (!filters.date || (key !== "from" && key !== "to")) return;
     // Only the build's own default can bypass ISO-day validation (for example DuckDB's infinity).
     if (value !== filters.range[key] && value !== null && !(typeof value === "string" && isoDate(value))) return;
     state[key] = value;
-    drawFilters();
-    refresh();
+    changed();
   },
   // Sets a range filter's endpoints, each a finite number, exact integer digits or null (open); both null clears it.
   // Inclusive (spec 0008 §1).
@@ -1396,8 +1392,7 @@ const actions = Object.freeze({
     if (!Object.hasOwn(filters.ranges ?? {}, name) || !isRange(min, max)) return;
     if (min === null && max === null) delete state.ranges[name];
     else put(state.ranges, name, { min, max });
-    drawFilters();
-    refresh();
+    changed();
   },
   // The global defaults; the open tab stays.
   reset() {
@@ -1405,8 +1400,7 @@ const actions = Object.freeze({
     state.ranges = {};
     Object.assign(state, filters.range);
     zoomResets.forEach(reset => reset());
-    drawFilters();
-    refresh();
+    changed();
   },
   // Opens tab `n` and queries its tiles for the current state; a closed tab does not query.
   tab(n) {
@@ -1589,7 +1583,7 @@ if (config.explore && !expired) {
   openExplore = () => {
     if (phase !== "closed") return; // already open or loading: not a second load
     const mine = ++seq;
-    const x = expand(`SELECT * FROM ${ident(name)} WHERE {{filters:${name}}}`, state, filters.dims, filters.date, filters.tableColumns, [], filters.ranges);
+    const x = filtered(`SELECT * FROM ${ident(name)} WHERE {{filters:${name}}}`, []);
     show("loading");
     chain = chain.then(async () => {
       if (mine !== seq) return; // closed again before its turn

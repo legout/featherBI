@@ -328,7 +328,7 @@ export function mount(root, page, actions) {
       title.id = `tile-${i}-title`;
       box.setAttribute("role", "group");
       box.setAttribute("aria-labelledby", title.id);
-      let error = null; // one alert per tile, in today's place for a tile failure: the top of the page
+      let error = null; // one alert per tile, at the top of the page
       const common = patch => {
         if ("title" in patch) title.textContent = patch.title;
         if ("error" in patch) {
@@ -669,6 +669,18 @@ export function mount(root, page, actions) {
   };
   let filterValues = [];
   let announced;
+  // One active-filter chip: `name: value` and a × that runs `remove`.
+  const chip = (name, value, remove) => {
+    filterValues.push([name, value]);
+    const text = `${name}: ${value}`;
+    const node = el("span", D.chip, text);
+    const x = el("button", "shrink-0 cursor-pointer", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", `Remove ${text}`);
+    x.onclick = remove;
+    node.append(x);
+    chips.append(node);
+  };
 
   let until = null;
   let progress = null;
@@ -707,44 +719,18 @@ export function mount(root, page, actions) {
       chips.replaceChildren();
       filterValues = [];
       for (const [i, { name }] of page.dimensions.entries()) {
-        for (const value of sets[i]) {
-          filterValues.push([name, optionText(value)]);
-          const chip = el("span", D.chip, `${name}: ${optionText(value)}`);
-          const x = el("button", "shrink-0 cursor-pointer", "×");
-          x.type = "button";
-          x.setAttribute("aria-label", `Remove ${name}: ${optionText(value)}`);
-          x.onclick = () => actions.toggle(name, value);
-          chip.append(x);
-          chips.append(chip);
-        }
+        for (const value of sets[i]) chip(name, optionText(value), () => actions.toggle(name, value));
       }
       // One chip per active range; its × opens both ends.
       for (const [i, { name }] of page.ranges.entries()) {
-        if (bands[i].min == null && bands[i].max == null) continue;
-        filterValues.push([name, rangeText(bands[i])]);
-        const chip = el("span", D.chip, `${name}: ${rangeText(bands[i])}`);
-        const x = el("button", "shrink-0 cursor-pointer", "×");
-        x.type = "button";
-        x.setAttribute("aria-label", `Remove ${name}: ${rangeText(bands[i])}`);
-        x.onclick = () => actions.range(name, null, null);
-        chip.append(x);
-        chips.append(chip);
+        if (bands[i].min != null || bands[i].max != null) chip(name, rangeText(bands[i]), () => actions.range(name, null, null));
       }
       // One chip for dates other than the default; its × restores the default range and leaves the other filters.
       if (dated) {
-        const value = `${from ?? "…"} – ${to ?? "…"}`;
-        filterValues.push(["date", value]);
-        const text = `date: ${value}`;
-        const chip = el("span", D.chip, text);
-        const x = el("button", "shrink-0 cursor-pointer", "×");
-        x.type = "button";
-        x.setAttribute("aria-label", `Remove ${text}`);
-        x.onclick = () => {
+        chip("date", `${from ?? "…"} – ${to ?? "…"}`, () => {
           actions.date("from", page.defaultDates.from);
           actions.date("to", page.defaultDates.to);
-        };
-        chip.append(x);
-        chips.append(chip);
+        });
       }
       // The date range is a filter too: the rail never says "None" over a narrowed period.
       const range = !dated && (from ?? to) ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null; // other dates are the chip

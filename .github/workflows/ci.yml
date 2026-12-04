@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   detect:
+    # TEMPORARY #191, never merged: a dispatch of this branch runs only x86-191
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -49,6 +51,8 @@ jobs:
           path: impeccable.sarif
 
   test:
+    # TEMPORARY #191, never merged: a dispatch of this branch runs only x86-191
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -88,3 +92,393 @@ jobs:
           name: test-results
           path: test-results/
           if-no-files-found: ignore
+
+  # TEMPORARY (#191, foreman-authorized E0/E8 gate): hosted Linux x86_64
+  # qualification of PR #229's head through the installed wheel. Lives only
+  # on issue/191-x86-qualification; never merged. Builds the PR head, never
+  # this branch's tree.
+  x86-191:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/issue/191-x86-qualification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CANDIDATE: 32691decfbf2203dc840afbb224ec49fd83332a7
+      E0: tmp-191-x86-qualification/e0.py
+      E0_SHA256: >-
+        d5e2ccc627a72b03389b703e322dd818c05b7e29c6b1b622aa8c7c4bb98aedfe
+      DUCKDB_VERSION: 2.0.1
+      DUCKDB_URL: https://github.com/duckdb/duckdb/releases/download
+      DUCKDB_SHA256: >-
+        b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
+      VENV: /tmp/x86-191/venv
+      WHEEL: /tmp/x86-191/wheel
+      EVIDENCE: /tmp/x86-191/evidence
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - name: Identity (PR head plus the workflow and the E0 script only)
+        run: |
+          test "$(git rev-parse HEAD~1)" = "$CANDIDATE"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git -C candidate status --porcelain)"
+          changed="$(git diff --name-only "$CANDIDATE" HEAD)"
+          test "$(echo "$changed" | sort | tr '\n' ' ')" = \
+            ".github/workflows/ci.yml $E0 "
+          echo "$E0_SHA256  $E0" | sha256sum -c -
+          echo "PR head $CANDIDATE; diagnostic commit $(git rev-parse HEAD)"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: 0.13.12
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Platform (fails unless x86_64)
+        run: |
+          uname -a
+          echo "runner image ${ImageOS} ${ImageVersion}"
+          test "$(uname -m)" = x86_64
+      - name: Install the DuckDB CLI (the test job's pin)
+        run: |
+          curl -fsSL -o duckdb.tar.gz \
+            "${DUCKDB_URL}/v${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz"
+          echo "${DUCKDB_SHA256}  duckdb.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf duckdb.tar.gz -C "$HOME/.local/bin" duckdb
+          rm duckdb.tar.gz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: duckdb --version
+      - name: The lock's interpreter, then the PR head's wheel
+        run: |
+          mkdir -p "$EVIDENCE"
+          uv sync --locked --project candidate
+          uv build --wheel --out-dir "$WHEEL" candidate
+          uv export --locked --no-dev --no-emit-project --project candidate \
+            > "$RUNNER_TEMP/requirements.txt"
+          test "$(ls "$WHEEL"/*.whl | wc -l)" = 1
+          ls -l "$WHEEL"
+          sha256sum "$WHEEL"/*.whl | tee "$EVIDENCE/wheel-sha256.txt"
+          unzip -p "$WHEEL"/*.whl '*.dist-info/METADATA' \
+            | grep -E '^(Name|Version|Requires-Python|Requires-Dist):' \
+            | tee "$EVIDENCE/wheel-metadata.txt"
+          grep -q '^Requires-Dist: tree-sitter==0.27.0$' \
+            "$EVIDENCE/wheel-metadata.txt"
+          grep -q '^Requires-Dist: tree-sitter-javascript==0.25.0$' \
+            "$EVIDENCE/wheel-metadata.txt"
+      - name: Clean isolated venv with the wheel and the locked dependencies
+        run: |
+          uv venv "$VENV" --python candidate/.venv/bin/python
+          uv pip install --python "$VENV/bin/python" \
+            -r "$RUNNER_TEMP/requirements.txt" "$WHEEL"/*.whl
+          uv pip freeze --python "$VENV/bin/python" \
+            | tee "$EVIDENCE/installed-versions.txt"
+          for pin in tree-sitter==0.27.0 \
+              tree-sitter-javascript==0.25.0 duckdb==2.0.1; do
+            grep -qx "$pin" "$EVIDENCE/installed-versions.txt"
+          done
+          cd "$RUNNER_TEMP"
+          WHL="$(ls "$WHEEL"/*.whl)"
+          export WHL
+          "$VENV/bin/python" -I - <<'PY' | tee "$EVIDENCE/identity.txt"
+          import importlib.metadata as md
+          import json, os, platform, sys
+          from pathlib import Path
+          import featherbi.custom as custom
+          dist = md.distribution('featherbi')
+          url = json.loads(dist.read_text('direct_url.json'))['url']
+          print('python', sys.version.split()[0], platform.platform(),
+            platform.machine(), sys.executable)
+          print('featherbi', md.version('featherbi'), custom.__file__)
+          print('direct_url', url)
+          assert platform.machine() == 'x86_64', platform.machine()
+          site = os.sep + 'site-packages' + os.sep
+          inside = custom.__file__.startswith(sys.prefix + os.sep)
+          assert inside and site in custom.__file__, custom.__file__
+          assert url == Path(os.environ['WHL']).resolve().as_uri(), url
+          PY
+      - name: E0 table through the installed wheel's shipped policy
+        run: |
+          cd "$RUNNER_TEMP"
+          "$VENV/bin/python" -I "$GITHUB_WORKSPACE/$E0" \
+            | tee "$EVIDENCE/e0.out"
+          grep -Eq "^x86_64 \S+: 17 accept/range, 30 reject, failures 0$" \
+            "$EVIDENCE/e0.out"
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: E8 through the installed CLI (negatives, offline page)
+        env:
+          FEATHERBI: ${{ env.VENV }}/bin/featherbi
+        run: |
+          node --input-type=module <<'E8' | tee "$EVIDENCE/e8-journey.log"
+          // E8 (plan 0009) through the installed CLI, never the source tree.
+          // Sources live under RUNNER_TEMP, away from both checkouts. Expected
+          // values are hand-worked from the sources written here and the two
+          // rows of source t.
+          import { spawnSync } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import fs from 'node:fs';
+          import { createServer } from 'node:http';
+          import path from 'node:path';
+          import { pathToFileURL } from 'node:url';
+          import { chromium, expect as baseExpect } from '@playwright/test';
+
+          // the first offline open parses a ~50 MB page
+          const expect = baseExpect.configure({ timeout: 60_000 });
+          const cli = process.env.FEATHERBI;
+          const sha = file => createHash('sha256').update(fs.readFileSync(file))
+            .digest('hex');
+          const work = fs.mkdtempSync(
+            path.join(process.env.RUNNER_TEMP, 'e8-'));
+          const project = path.join(work, 'project');
+          const evidence = process.env.EVIDENCE;
+          const write = (dir, files) => {
+            for (const [name, content] of Object.entries(files)) {
+              const file = path.join(dir, name);
+              fs.mkdirSync(path.dirname(file), { recursive: true });
+              fs.writeFileSync(file, content);
+            }
+          };
+          const build = (args, options) => spawnSync(cli, ['build', ...args],
+            { cwd: work, encoding: 'utf8', ...options });
+          const head = `title: Custom journey
+          name: custom-journey
+          sources:
+            t: { read: "SOURCE v(counter, reading)" }
+          ranges:
+            counter: {col: counter}
+          explore: false
+          tiles:
+            - type: custom
+              title: Exact counters
+              entry: ./tile.mjs
+          EXTRA    queries:
+                selected: "SELECT counter, reading FROM t WHERE {{filters:t}}"
+                allCounters: "SELECT counter FROM t"
+          `;
+          const config = (source, extra = '') => head
+            .replace('SOURCE', source)
+            .replace('EXTRA', extra ? `    ${extra}\n` : '');
+          const good = '(VALUES (9007199254740992::BIGINT, 7),'
+            + ' (9007199254740993::BIGINT, 11))';
+          const inert = 'export const manifest = {customTile: 1};'
+            + ' export function mount() { return {update(){}}; }';
+          console.log('installed CLI', cli, '->', fs.realpathSync(cli));
+
+          // The negatives plan 0009 names, each in every output mode: a
+          // diagnostic that names the tile and the input before the snapshot
+          // (the source fails if it is ever read), nothing uploaded, the
+          // existing output untouched.
+          const requests = [];
+          const server = createServer((req, res) => {
+            requests.push(`${req.method} ${req.url}`);
+            res.writeHead(404).end();
+          });
+          await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+          const aws = { ...process.env, AWS_ACCESS_KEY_ID: 'test-access',
+            AWS_SECRET_ACCESS_KEY: 'test-secret', AWS_SESSION_TOKEN: '',
+            AWS_ENDPOINT_URL: `http://127.0.0.1:${server.address().port}` };
+          try {
+            const outside = path.join(work, 'outside.mjs');
+            write(project, { 'tile.mjs': inert, 'word.mjs': 'export default 1;',
+              'cycle.mjs': "import './tile.mjs';", 'styles/tile.css': '',
+              'seed.yaml': config(good) });
+            fs.writeFileSync(outside, 'export const x = 1;');
+            fs.symlinkSync(outside, path.join(project, 'link.mjs'));
+            const split = path.join(work, 'split');
+            const seed = path.join(project, 'seed.yaml');
+            const seeded = build([seed, '--out', split, '--split']);
+            // an existing output that a failed build must leave byte-identical
+            expect(seeded.status, seeded.stderr).toBe(0);
+            const kept = Object.fromEntries(['index.html', 't.parquet']
+              .map(name => [name, fs.readFileSync(path.join(split, name))]));
+            const output = path.join(work, 'dashboard.html');
+            const cases = [
+              ['cycle', "import './cycle.mjs';", '',
+                [/tile\.mjs → cycle\.mjs → tile\.mjs/]],
+              ['dynamic import()', 'import("./word.mjs");', '',
+                ['import("./word.mjs")', 'dynamic import']],
+              ['bare', "import 'd3';", '', ['import d3', 'bare']],
+              ['missing', "import '../words.mjs';", '', ['../words.mjs']],
+              ['css @import', '', 'styles: [./styles/tile.css]',
+                ['styles/tile.css', '@import']],
+              ['missing asset', '', 'assets: {logo: ./missing.svg}',
+                ['logo', './missing.svg']],
+              ['symlink outside', "import './link.mjs';", '',
+                ['link.mjs', fs.realpathSync(outside), 'outside']],
+            ];
+            for (const [label, module, extra, expected] of cases) {
+              fs.writeFileSync(path.join(project, 'tile.mjs'),
+                `${module}\n${inert}`);
+              if (label === 'css @import') {
+                fs.writeFileSync(path.join(project, 'styles/tile.css'),
+                  '@import "./other.css";');
+              }
+              const dashboard = path.join(project, 'dashboard.yaml');
+              fs.writeFileSync(dashboard,
+                config('(SELECT * FROM missing_source)', extra));
+              const modes = [['default', []], ['offline', ['--offline']],
+                ['split', ['--split']],
+                ['remote', ['--remote', 's3://bucket/prefix']]];
+              for (const [mode, flags] of modes) {
+                const out = mode === 'split' ? split : output;
+                if (mode !== 'split') {
+                  fs.writeFileSync(output, 'existing output');
+                }
+                requests.length = 0;
+                const run = build([dashboard, '--out', out, ...flags],
+                  { env: mode === 'remote' ? aws : process.env });
+                const diagnostic = `${run.stdout}${run.stderr}`;
+                const at = `${label}/${mode}`;
+                expect(run.status, `${at}: ${diagnostic}`).not.toBe(0);
+                expect(diagnostic, at).toContain('Exact counters');
+                for (const text of expected) {
+                  if (typeof text === 'string') {
+                    expect(diagnostic, at).toContain(text);
+                  } else {
+                    expect(diagnostic, `${at} chain`).toMatch(text);
+                  }
+                }
+                // the preflight comes first: the source is never read
+                expect(diagnostic, `${at} reached the snapshot`)
+                  .not.toContain('missing_source');
+                expect(requests, `${at} uploaded`).toEqual([]);
+                if (mode === 'split') {
+                  for (const [name, bytes] of Object.entries(kept)) {
+                    const now = fs.readFileSync(path.join(out, name));
+                    expect(now.equals(bytes), `${at} replaced ${name}`)
+                      .toBe(true);
+                  }
+                } else {
+                  const text = fs.readFileSync(output, 'utf8');
+                  expect(text, `${at} replaced the output`)
+                    .toBe('existing output');
+                }
+                console.log(`PASS ${at}: ${diagnostic.trim()}`);
+              }
+            }
+          } finally {
+            await new Promise(resolve => server.close(resolve));
+          }
+          console.log('E8 NEGATIVES PASS:',
+            '7 cases in 4 modes through the installed CLI');
+
+          // The offline page: a side-effect import, a diamond on shared.mjs and
+          // a nested re-export; an unquoted CSS url() image; a named asset.
+          fs.rmSync(project, { recursive: true, force: true });
+          const graph = {
+            'tile.mjs': `import './side.mjs';
+          import {left} from './left.mjs'; import {right} from './right.mjs';
+          import {named} from './nested/named.mjs';
+          // import './comment-only.mjs';
+          export const manifest = {customTile: 1};
+          export function mount(host, api) {
+            const image = host.appendChild(document.createElement('img'));
+            image.alt = 'Declared logo';
+            image.src = api.asset('logo');
+            const p = host.appendChild(document.createElement('p'));
+            p.id = 'asset-result';
+            const prefix = [named, left === right, globalThis.sideCount]
+              .join('|');
+            p.textContent = prefix;
+            return {update({results}) {
+              p.textContent = prefix + ':' + results.selected.rows.length
+                + ',' + results.allCounters.rows.length;
+            }};
+          }`,
+            'side.mjs': 'globalThis.sideCount'
+              + ' = (globalThis.sideCount || 0) + 1;',
+            'left.mjs': "export {shared as left} from './shared.mjs';",
+            'right.mjs': "export {shared as right} from './shared.mjs';",
+            'shared.mjs': 'export const shared = {};',
+            'nested/named.mjs': "export {named} from '../named.mjs';",
+            'named.mjs': "export const named = 'named';",
+            'styles/tile.css': '#asset-result'
+              + ' { background-image: url(./picture.svg); }',
+            'styles/picture.svg': '<svg xmlns="http://www.w3.org/2000/svg"'
+              + ' width="7" height="5">'
+              + '<rect width="7" height="5" fill="blue"/></svg>',
+            'logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="2"'
+              + ' height="2"><rect width="2" height="2" fill="red"/></svg>',
+          };
+          write(project, graph);
+          const dashboard = path.join(project, 'dashboard.yaml');
+          const extras = 'styles: [./styles/tile.css]'
+            + '\n    assets: {logo: ./logo.svg}';
+          fs.writeFileSync(dashboard, config(good, extras));
+          const copy = path.join(evidence, 'sources');
+          fs.cpSync(project, copy, { recursive: true }); // kept as evidence
+          const page = path.join(work, 'dashboard.html');
+          const built = build([dashboard, '--out', page, '--offline']);
+          expect(built.status, built.stderr).toBe(0);
+          fs.rmSync(project, { recursive: true }); // no source needed
+          const warned = built.stderr.trim().split('\n').at(-1)
+            || 'no warnings';
+          console.log('offline page', fs.statSync(page).size, 'bytes; sha256',
+            sha(page), '| built with', warned, '| sources removed:',
+            !fs.existsSync(project));
+
+          // One browser, one page: Chromium opens the page over file://; every
+          // other request is aborted.
+          const browser = await chromium.launch();
+          try {
+            const context = await browser.newContext(
+              { serviceWorkers: 'block' });
+            const tab = await context.newPage();
+            tab.setDefaultNavigationTimeout(120_000);
+            const errors = [], network = [];
+            tab.on('pageerror', error => errors.push(String(error)));
+            tab.on('request', request => {
+              if (!/^(file|data|blob):/.test(request.url())) {
+                network.push(request.url());
+              }
+            });
+            await tab.route(url => !url.href.startsWith('file:'),
+              route => route.abort('internetdisconnected'));
+            await tab.goto(pathToFileURL(page).href);
+            const result = tab.locator('#asset-result');
+            // named: through the nested re-export; true: one shared instance
+            // (the diamond); 1: the side-effect module ran once; 2,2: both
+            // named queries over the two rows of t.
+            await expect(result).toHaveText('named|true|1:2,2');
+            await expect.poll(() => tab.getByAltText('Declared logo')
+              .evaluate(img => img.complete && img.naturalWidth)).toBe(2);
+            const size = await result.evaluate(async el => {
+              const css = getComputedStyle(el).backgroundImage;
+              const url = css.match(/^url\(["']?(.*?)["']?\)$/)?.[1];
+              if (!url?.startsWith('data:image/')) return null;
+              const image = new Image();
+              image.src = url;
+              try { await image.decode(); } catch { return null; }
+              return [image.naturalWidth, image.naturalHeight];
+            });
+            expect(size).toEqual([7, 5]);
+            console.log('page errors', JSON.stringify(errors),
+              '| non-file requests', JSON.stringify(network));
+            expect(errors).toEqual([]);
+            expect(network).toEqual([]);
+            const probe = await tab.evaluate(() => fetch('https://example.com/')
+              .then(() => 'fetched', error => `blocked (${error.message})`));
+            console.log('network probe after the journey:', probe);
+          } finally {
+            await browser.close();
+          }
+          console.log('E8 OFFLINE PAGE PASS:',
+            'file://, network blocked, duckdb-wasm, Chromium');
+          E8
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: x86-191-evidence
+          path: |
+            ${{ env.WHEEL }}
+            ${{ env.EVIDENCE }}
+          if-no-files-found: warn

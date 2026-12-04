@@ -1,7 +1,6 @@
 """Render phase: template + prebuilt CSS + renderer + config + snapshot -> one HTML string."""
 
 import base64
-import hashlib
 import json
 import re
 from importlib.resources import files
@@ -113,7 +112,6 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     html = re.sub(r"\{\{(\w+)\}\}", lambda m: parts[m.group(1)], read("templates/dashboard.html"))
     if mode != "split":
         return html
-    # A split page lists the files of its folder with their digests, so the next build into it can tell its own files
-    # (still byte-identical) from anyone else's (cli.earlier_build).
-    digests = to_json({f"{name}.parquet": hashlib.sha256(b).hexdigest() for name, b in snapshots.items()})
-    return html.replace("</head>", f"<meta name=\"featherbi-split\" content='{digests}'>\n</head>", 1)
+    # A split page lists the files of its folder, so the next build into it can tell its own files from anyone else's (cli.earlier_build).
+    files = to_json([f"{name}.parquet" for name in snapshots])
+    return html.replace("</head>", f"<meta name=\"featherbi-split\" content='{files}'>\n</head>", 1)

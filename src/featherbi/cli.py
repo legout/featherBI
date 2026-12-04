@@ -1,7 +1,6 @@
 """featherBI: `build <dashboard.yaml>` turns a dashboard config into one HTML file (or a --split folder); `profile` describes sources."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -31,18 +30,13 @@ def earlier_build(out):
     present = sorted(p.name for p in out.iterdir())
     m = re.search(r"<meta name=\"featherbi-split\" content='([^']*)'>", (out / "index.html").read_text(encoding="utf-8", errors="replace")) if "index.html" in present else None
     try:
-        meta = json.loads(m[1]) if m else {}  # {"<file>": sha-256} of what the earlier build wrote there
+        meta = json.loads(m[1]) if m else []  # the files the earlier build wrote there (older builds: {"<file>": sha-256})
     except json.JSONDecodeError:
         raise ValueError(f"--split: {out}/index.html has a damaged featherbi-split list; nothing was written. Build into another folder, or remove it yourself") from None
     ours = ["index.html", *meta] if m else []
     foreign = [f for f in present if f not in ours]
     if foreign:
         raise ValueError(f"--split: {out} holds files a featherBI build did not write ({', '.join(foreign)}); nothing was written. Build into another folder, or remove them yourself")
-    # A listed file is only ours if its bytes still match the digest the earlier build recorded.
-    for file, digest in meta.items():
-        p = out / file
-        if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != digest:
-            raise ValueError(f"--split: {out} holds {file}, which a featherBI build did not write (its bytes do not match the digest in index.html); nothing was written. Build into another folder, or remove it yourself")
     return [out / f for f in present]
 
 

@@ -98,12 +98,6 @@ def is_map(v):
     return isinstance(v, dict)
 
 
-def js_float(text):
-    """JS parseFloat: the longest leading number."""
-    m = re.match(r"\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?", text, re.IGNORECASE)
-    return float(m[0]) if m else math.nan
-
-
 def read(file, location):
     """The checked content of one theme file. `file` is how the config names it, for the error messages."""
     from .config import parse

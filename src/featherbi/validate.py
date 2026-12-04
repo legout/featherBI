@@ -176,10 +176,6 @@ def locale_supported(tag):
     return True
 
 
-def lit(v):
-    return str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else quote(v)
-
-
 def check_config(config):
     errors = []
     # pi-lens-ignore: unchecked-throwing-call-python

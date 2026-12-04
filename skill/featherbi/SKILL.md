@@ -7,17 +7,25 @@ description: Build a single-file BI dashboard (filters, cross-filtering, KPIs, 2
 
 You write one `dashboard.yaml`; `build` turns it into one HTML file. Never write HTML, JS or chart code.
 
-Runs the featherBI CLI version that matches this skill, 0.1.0, through [uv](https://docs.astral.sh/uv/): `uvx featherbi@0.1.0 …`. Always pin that version. No Node, npm or DuckDB executable is needed. Until 0.1.0 is published, use `uv run --locked --project <featherBI checkout> featherbi …` instead of `uvx featherbi@0.1.0`.
+## The `featherbi` command
+
+Every command below is written as `featherbi …`. Before the first one, find out how to run it and use that form for the whole task:
+
+1. `command -v featherbi` finds a command: use `featherbi …`.
+2. Otherwise `command -v uvx` finds [uv](https://docs.astral.sh/uv/): use `uvx --from git+https://github.com/legout/featherBI@947da0bbd90dd2316a9fed5419442347c9e79620 featherbi …`. Keep the commit; it is the CLI this skill was written for. featherBI is not on PyPI yet.
+3. Neither: stop and tell the user "featherBI needs an installed `featherbi` command or uv (https://docs.astral.sh/uv/). Install uv and ask again." Do not install anything yourself and do not build the page by hand.
+
+No Node, npm or DuckDB executable is needed. An installed `featherbi` can be older than this skill: if it rejects an option or a config key that this skill documents, say so and suggest updating it (`references/troubleshooting.md`).
 
 ## Workflow
 
 1. **Profile** the data. Pass files or DuckDB table expressions:
-   `uvx featherbi@0.1.0 profile data/sales.parquet "read_xlsx('data/targets.xlsx')"`
+   `featherbi profile data/sales.parquet "read_xlsx('data/targets.xlsx')"`
    It prints schema, row counts and sample values as JSON. Remote or credentialed sources: read `references/sources.md` first; never put credentials in the config.
 2. **Pick tiles.** For each question choose a tile type and, for charts, one of the 21 presets in `references/presets.md` (it lists each preset's required result columns).
 3. **Write `dashboard.yaml`** following `references/config.md`. Source paths are relative to the config file. Another look (brand colours, logo, font, high contrast): `theme:`, see `references/themes.md`.
 4. **Build**:
-   `uvx featherbi@0.1.0 build dashboard.yaml`
+   `featherbi build dashboard.yaml`
    Add `--out <path>`, `--offline` (everything inlined, opens with no network) or `--split` (folder, needs a web server). The page runs on upstream `duckdb-wasm` unless the config sets `engine: haybarn`; both work with `--offline`. Details in `references/config.md`. `--remote s3://<bucket>/<prefix>` puts the data in a bucket behind expiring links; it is **unqualified**, read `references/remote.md` before using or recommending it.
 5. **On error**, the message names the tile (`tile "<id or number>": …`) or source. Fix that tile or source in the config and rebuild. See `references/troubleshooting.md`. Do not change the CLI or its assets.
 6. **Report** to the user the output path and its size, as the build prints them, plus any warning. Say how to open it (double-click; `--split` via `python3 -m http.server`).

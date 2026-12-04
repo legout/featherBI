@@ -44,7 +44,7 @@ sources:
 
 ```sh
 # the password stays in the shell, never in the config
-PGPASSWORD="$(cat /path/to/secret-file)" uvx featherbi@0.1.0 build dashboard.yaml
+PGPASSWORD="$(cat /path/to/secret-file)" featherbi build dashboard.yaml
 ```
 
 Notes: the attached database is called `src`; with `sql`, refer to tables as `src.<table>` (add the schema if it is not `public`: `src.sales.orders`). Use a read-only database role.

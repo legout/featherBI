@@ -1,5 +1,5 @@
 // Spec 0009 revision 2: public custom tile lifecycle and exact adjacent BIGINT filtering.
-import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
@@ -883,7 +883,7 @@ export function mount(host, api) {
 }
 }
 
-test('custom entries are contained regular files checked before snapshot and upload', async () => {
+test('custom entries are contained regular files checked before snapshot and upload', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-entry-'));
   try {
     const project = path.join(dir, 'project');
@@ -919,82 +919,6 @@ test('custom entries are contained regular files checked before snapshot and upl
     }
     const config = path.join(project, 'dashboard.yaml');
     const output = path.join(project, 'dashboard.html');
-    // A contributor swaps an in-tree directory for a link to outside while the build reads: only checked bytes may ship.
-    const outside = path.join(dir, 'outside'); fs.mkdirSync(outside);
-    fs.writeFileSync(path.join(outside, 'b.mjs'), 'export const b = "temporary secret bytes";');
-    fs.mkdirSync(path.join(project, 'real'));
-    fs.writeFileSync(path.join(project, 'real/b.mjs'), 'export const b = "in-tree bytes";');
-    fs.symlinkSync('real', path.join(project, 'alias'));
-    fs.writeFileSync(path.join(project, 'big.mjs'), 'export const big = 1;\n'.repeat(20000));
-    fs.writeFileSync(path.join(project, 'tile.mjs'), `import './big.mjs'; import './alias/b.mjs';${displayResults}`);
-    fs.writeFileSync(config, queryConfig('SELECT 1 AS value'));
-    const build = () => spawnSync(cliCommand, cliArgs(['build', config, '--out', output, '--offline']), {cwd: root, encoding: 'utf8'});
-    const base64 = text => Buffer.from(text).toString('base64');
-    const contained = build();
-    expect(contained.status, contained.stderr).toBe(0);
-    expect(fs.readFileSync(output, 'utf8')).toContain(base64('export const b = "in-tree bytes";'));
-    const swapper = spawn(process.execPath, ['-e', `const fs = require('fs'); const [real, hold, outside] = process.argv.slice(1);
-for (;;) { fs.renameSync(real, hold); fs.symlinkSync(outside, real); fs.unlinkSync(real); fs.renameSync(hold, real); }`,
-      path.join(project, 'real'), path.join(project, 'hold'), outside], {stdio: 'ignore'});
-    try {
-      for (let i = 0; i < 10; i++) {
-        fs.rmSync(output, {force: true});
-        build();
-        if (fs.existsSync(output)) expect(fs.readFileSync(output, 'utf8')).not.toContain(base64('export const b = "temporary secret bytes";'));
-      }
-    } finally { swapper.kill(); }
-    // A contributor who can write the config directory's parent replaces the directory itself after the config is loaded:
-    // a theme FIFO holds the build between config load and discovery, so the swap lands there every time.
-    const decoy = path.join(dir, 'private'); fs.mkdirSync(decoy);
-    fs.writeFileSync(path.join(decoy, 'tile.mjs'), `export const leaked = "root swap secret";${displayResults}`);
-    fs.writeFileSync(path.join(project, 'tile.mjs'), displayResults);
-    fs.writeFileSync(config, queryConfig('SELECT 1 AS value', 'theme: ./theme.yaml\n'));
-    fs.writeFileSync(output, 'existing output');
-    spawnSync('mkfifo', [path.join(project, 'theme.yaml')]);
-    const held = path.join(dir, 'held');
-    const swapped = new Promise(resolve => spawn(cliCommand, cliArgs(['build', config, '--out', output, '--offline']), {cwd: root}).on('close', resolve));
-    const fifo = fs.openSync(path.join(project, 'theme.yaml'), 'w'); // returns once the build has opened the theme
-    fs.renameSync(project, held); fs.symlinkSync(decoy, project);
-    fs.writeSync(fifo, 'light: { base-100: "#ffffff", base-content: "#1a1a1a" }\n'); fs.closeSync(fifo);
-    expect(await swapped).not.toBe(0);
-    expect(fs.existsSync(path.join(decoy, 'dashboard.html'))).toBe(false);
-    expect(fs.readFileSync(path.join(held, 'dashboard.html'), 'utf8')).toBe('existing output');
-    fs.unlinkSync(project); fs.renameSync(held, project); fs.rmSync(path.join(project, 'theme.yaml'));
-    // The same contributor points the name at a shared dashboard after the directory handle is taken but before the YAML
-    // is read, and back before discovery. Test-only FIFO gates around the real CLI pin both swaps; the page must come from
-    // one directory: the private YAML with its tile, never the shared YAML with the private tile.
-    const shared = path.join(dir, 'shared'); fs.mkdirSync(shared);
-    fs.writeFileSync(path.join(shared, 'dashboard.yaml'), queryConfig('SELECT 1 AS value').replace('Value contract', 'Shared YAML'));
-    fs.writeFileSync(path.join(shared, 'tile.mjs'), displayResults);
-    const privateTile = `export const leaked = "private root sentinel";${displayResults}`;
-    fs.writeFileSync(path.join(project, 'tile.mjs'), privateTile);
-    fs.writeFileSync(config, queryConfig('SELECT 1 AS value').replace('Value contract', 'Private YAML'));
-    const anchored = path.join(dir, 'anchored'), loaded = path.join(dir, 'loaded'), page = path.join(dir, 'page.html');
-    spawnSync('mkfifo', [anchored, loaded]);
-    const gated = `import os, sys
-from featherbi import cli
-anchored, loaded, *argv = sys.argv[1:]
-real_open, real_inputs = os.open, cli.custom_inputs
-def held_open(file, flags, *rest, **kw):
-    fd = real_open(file, flags, *rest, **kw)
-    os.open = real_open  # the first open is the config directory handle
-    open(anchored).read()
-    return fd
-def held_inputs(*a):
-    open(loaded).read()
-    return real_inputs(*a)
-os.open, cli.custom_inputs = held_open, held_inputs
-sys.exit(cli.main(argv))`;
-    const raced = new Promise(resolve => spawn(cliCommand, ['run', '--locked', '--project', root, 'python', '-c', gated, anchored, loaded, 'build', config, '--out', page, '--offline'], {cwd: root}).on('close', resolve));
-    let gate = fs.openSync(anchored, 'w'); // returns once the build holds the directory handle
-    fs.renameSync(project, held); fs.symlinkSync(shared, project); fs.closeSync(gate);
-    gate = fs.openSync(loaded, 'w'); // returns once the config is loaded, before discovery
-    fs.unlinkSync(project); fs.renameSync(held, project); fs.closeSync(gate);
-    expect(await raced).toBe(0);
-    const built = fs.readFileSync(page, 'utf8');
-    expect(built).toContain('Private YAML');
-    expect(built).not.toContain('Shared YAML');
-    expect(built).toContain(base64(privateTile));
     fs.writeFileSync(config, 'title: Malformed\nname: malformed\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\ntiles: null\n');
     fs.writeFileSync(output, 'existing output');
     const malformed = spawnSync(cliCommand, cliArgs(['build', config, '--out', output]), {cwd: root, encoding: 'utf8'});

@@ -45,23 +45,8 @@ def tiles_of(config):
     return [t for section in config["sections"] for t in section["tiles"]]
 
 
-def read_config(file, folder_fd=None):
-    """The config's text; with `folder_fd`, the open handle of its directory, the name is opened relative to that handle,
-    so the YAML comes from the directory the build holds (a config symlink is still followed)."""
-    name = os.path.basename(file)
-    if folder_fd is None or not name:
-        return Path(file).read_text(encoding="utf-8")
-    try:
-        # opener: the stream owns the fd, so it is closed even if the stream cannot be made (e.g. a directory)
-        with open(name, encoding="utf-8", opener=lambda n, flags: os.open(n, flags, dir_fd=folder_fd)) as f:
-            return f.read()
-    except OSError as e:
-        e.filename = file  # same message as a read by path
-        raise
-
-
-def load_config(file, folder_fd=None):
-    c = parse(read_config(file, folder_fd))
+def load_config(file):
+    c = parse(Path(file).read_text(encoding="utf-8"))
 
     def need(ok, message):
         if not ok:

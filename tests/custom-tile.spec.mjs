@@ -993,10 +993,23 @@ test('E0 unsupported imports and unresolved dependencies fail before snapshot in
         expect(result.status, `${label}/${mode}: ${diagnostic}`).not.toBe(0);
         expect(diagnostic, `${label}/${mode}`).toContain('Exact counters');
         expect(diagnostic, `${label}/${mode}`).toContain(label.startsWith('css ') ? 'tile.css' : label === 'missing asset' ? 'logo' : 'tile.mjs');
-        if (specifier) expect(diagnostic, `${label}/${mode}`).toContain(specifier);
+        if (specifier && label !== 'cycle') expect(diagnostic, `${label}/${mode}`).toContain(specifier);
         expect(diagnostic, `${label}/${mode}`).not.toContain('missing_source');
-        if (label === 'parse error') expect(diagnostic).toMatch(/(?:byte[^\n]*\d+\s*(?:-|\.\.|:|,|to)\s*\d+|\d+\s*(?:-|\.\.|:|,|to)\s*\d+[^\n]*byte)/i);
-        if (label === 'cycle') expect(diagnostic).toMatch(/(?:tile\.mjs[\s\S]*cycle\.mjs[\s\S]*tile\.mjs|cycle\.mjs[\s\S]*tile\.mjs[\s\S]*cycle\.mjs)/);
+        if (label === 'escape' || label === 'symlink') expect(diagnostic).toContain(fs.realpathSync(path.join(dir, 'outside.mjs')));
+        if (label === 'parse error') {
+          // In the ASCII fixture, the broken declaration occupies bytes 21..37.
+          const range = diagnostic.match(/byte[^\n\d]*(\d+)\s*(?:-|\.\.|:|,|to)\s*(\d+)|(\d+)\s*(?:-|\.\.|:|,|to)\s*(\d+)[^\n]*byte/i);
+          expect(range, diagnostic).toBeTruthy();
+          const start = Number(range[1] ?? range[3]);
+          const end = Number(range[2] ?? range[4]);
+          expect(start).toBeGreaterThanOrEqual(21);
+          expect(end).toBeGreaterThanOrEqual(start);
+          expect(end).toBeLessThanOrEqual(37);
+        }
+        if (label === 'cycle') {
+          expect(diagnostic.replace(/cycle\.mjs/g, '')).toMatch(/\b(?:cycle|cyclic|circular)\b/i);
+          expect(diagnostic).toMatch(/(?:tile\.mjs[\s\S]*cycle\.mjs[\s\S]*tile\.mjs|cycle\.mjs[\s\S]*tile\.mjs[\s\S]*cycle\.mjs)/);
+        }
         if (mode === 'split') {
           expect(fs.readFileSync(outputFile)).toEqual(splitIndex);
           expect(fs.readFileSync(path.join(out, 't.parquet'))).toEqual(splitParquet);
@@ -1047,7 +1060,10 @@ test('E8 missing and escaping dependencies never upload or replace remote output
       if (declaration === 'styles') expect(diagnostic).toMatch(/styles|dashboard\.yaml/i);
       else expect(diagnostic).toContain(declaration);
       expect(diagnostic).toContain(contained && declaration !== 'tile.mjs' && declaration !== 'tile.css' ? path.basename(input) : input);
-      if (contained) expect(diagnostic).toMatch(/outside (?:the )?(?:config|project|root|directory|tree)|contain|escap/i);
+      if (contained) {
+        expect(diagnostic).toMatch(/outside (?:the )?(?:config|project|root|directory|tree)|contain|escap/i);
+        expect(diagnostic).toContain(fs.realpathSync(path.resolve(project, input)));
+      }
       expect(requests).toEqual([]);
       expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
     }

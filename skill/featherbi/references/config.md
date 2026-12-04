@@ -179,8 +179,8 @@ Without the marker columns no totals are shown. A `click` on a pivot sets that d
 ## Build command
 
 ```sh
-uvx featherbi@0.1.0 build dashboard.yaml [--out <path>] [--offline | --split]
-uvx featherbi@0.1.0 profile <file or table expression>…
+featherbi build dashboard.yaml [--out <path>] [--offline | --split]
+featherbi profile <file or table expression>…
 ```
 
 | Mode | Writes | Opens |

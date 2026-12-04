@@ -40,3 +40,10 @@ Build errors start with `featherbi:` and exit 1; nothing is written (a `--split`
 - **A tile shows `–`**: its `sql` returned no row or NULL.
 - **A chart is empty after a click**: the tile filters itself. Add `exclude: [<dim>]`.
 - **Different bytes between builds**: source SQL uses a clock or `random()`, the data changed, or the DuckDB version differs.
+
+## The installed `featherbi` is older than this skill
+
+Signs: `unknown command`, an unrecognised option such as `--remote`, or a config key from `config.md` reported as not allowed (`type: custom`, `engine`). The command on `PATH` was installed before this skill was written. Tell the user, and offer one of:
+
+- update it: `uv tool install --force git+https://github.com/legout/featherBI@947da0bbd90dd2316a9fed5419442347c9e79620`
+- or run this task with `uvx --from git+https://github.com/legout/featherBI@947da0bbd90dd2316a9fed5419442347c9e79620 featherbi …` instead.

@@ -4,17 +4,20 @@ A command-line builder that turns a short `dashboard.yaml` into one HTML file: K
 
 ## Install
 
-featherBI is a Python package with a `featherbi` command. It needs [uv](https://docs.astral.sh/uv/) (or any Python >= 3.13 installer); no Node, npm or DuckDB executable. The DuckDB engine and the page assets come with the package. Pin the version, in CI as well:
+featherBI is a Python package with a `featherbi` command. It needs [uv](https://docs.astral.sh/uv/) (or any Python >= 3.13 installer); no Node, npm or DuckDB executable. The DuckDB engine and the page assets come with the package. Install it with uv:
 
 ```sh
-uvx featherbi@0.1.0 build dashboard.yaml
+uv tool install git+https://github.com/legout/featherBI      # installs the `featherbi` command
+featherbi build dashboard.yaml
 ```
 
-**Not yet published:** 0.1.0 is the first planned release and is not on PyPI yet, so the command above works only after that release. Until then, run the CLI from a checkout of this repository:
+Without installing, run a fixed commit with `uvx`:
 
 ```sh
-uv run --locked --project /path/to/featherBI featherbi build dashboard.yaml
+uvx --from git+https://github.com/legout/featherBI@947da0bbd90dd2316a9fed5419442347c9e79620 featherbi build dashboard.yaml
 ```
+
+featherBI is not on PyPI yet; `uvx featherbi@<version>` will work once it is.
 
 ## Use
 
@@ -30,14 +33,14 @@ tiles:
 ```
 
 ```sh
-uvx featherbi@0.1.0 profile sales.parquet       # schema, row count and samples as JSON
-uvx featherbi@0.1.0 build dashboard.yaml
-uvx featherbi@0.1.0 --help
+featherbi profile sales.parquet       # schema, row count and samples as JSON
+featherbi build dashboard.yaml
+featherbi --help
 ```
 
 Output modes: default (one file in `dist/`, JS from a CDN), `--offline` (everything inlined), `--split` (folder, serve it over HTTP). The page runs on upstream `duckdb-wasm` unless the config sets `engine: haybarn`; both work with `--offline`. The config reference is `skill/featherbi/references/config.md`; worked examples are in `examples/`.
 
-With an agent, install the skill (`npx skills add legout/featherbi`) and ask: "build a dashboard of revenue by region and month from `data/sales.parquet`". It profiles the data, writes `dashboard.yaml` and runs the pinned CLI. The skill is authoring guidance only; the CLI does not need it.
+With an agent, install the skill (`npx skills add legout/featherbi`) and ask: "build a dashboard of revenue by region and month from `data/sales.parquet`". It profiles the data, writes `dashboard.yaml` and runs the CLI. The skill is authoring guidance only; the CLI does not need it.
 
 ## Development
 

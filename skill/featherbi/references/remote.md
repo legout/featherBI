@@ -6,7 +6,7 @@ The HTML holds presigned GET URLs instead of the Parquet bytes. The snapshot tab
 
 ```sh
 AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… \
-  uvx featherbi@0.1.0 build dashboard.yaml --remote s3://reports/q4 --expires 3d
+  featherbi build dashboard.yaml --remote s3://reports/q4 --expires 3d
 ```
 
 ## Flags

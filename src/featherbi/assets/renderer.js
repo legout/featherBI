@@ -94,17 +94,21 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
 // nine digits), and `+00` for a TIMESTAMP WITH TIME ZONE (always UTC). Read from the column's raw integers, because the
 // number a row carries is in milliseconds and cannot hold more than microseconds. A NULL row gets a text nobody reads.
 function stampTexts(vector, type) {
-  const digits = type.unit * 3; // Arrow's TimeUnit: 0 seconds, 1 milli-, 2 micro-, 3 nanoseconds
-  const scale = 10n ** BigInt(digits);
   return vector.data.flatMap(chunk =>
     Array.from({ length: chunk.length }, (_, i) => {
-      const raw = chunk.values[i]; // as the library's own getter indexes a chunk
-      const part = ((raw % scale) + scale) % scale; // the fraction, also before 1970
-      const date = new Date(Number((raw - part) / scale) * 1000);
-      const fraction = digits ? String(part).padStart(digits, "0").replace(/0+$/, "") : "";
-      return `${date.toISOString().slice(0, 19).replace("T", " ")}${fraction && `.${fraction}`}${type.timezone == null ? "" : "+00"}`;
+      const [date, tail] = splitStamp(chunk.values[i], type.unit); // as the library's own getter indexes a chunk
+      return `${date.toISOString().slice(0, 19).replace("T", " ")}${tail}${type.timezone == null ? "" : "+00"}`;
     }),
   );
+}
+// A raw TIMESTAMP integer in Arrow's TimeUnit (0 seconds, 1 milli-, 2 micro-, 3 nanoseconds) as its whole second, a Date,
+// and its fraction as `.5` text without trailing zeros ("" for none), also before 1970.
+function splitStamp(raw, unit) {
+  const digits = unit * 3;
+  const scale = 10n ** BigInt(digits);
+  const part = ((BigInt(raw) % scale) + scale) % scale;
+  const fraction = digits ? String(part).padStart(digits, "0").replace(/0+$/, "") : "";
+  return [new Date(Number((BigInt(raw) - part) / scale) * 1000), fraction && `.${fraction}`];
 }
 // A custom result reads Arrow's raw integer slots: the row getters round timestamps and decimals.
 function rawChunk(vector, index) {
@@ -130,18 +134,13 @@ function decimalText(vector, index, type) {
 const viewerClock = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZoneName: "longOffset" });
 function timestampText(vector, index, type) {
   const { chunk, at } = rawChunk(vector, index);
-  const raw = BigInt(chunk.values[at]);
-  const digits = type.unit * 3;
-  const scale = 10n ** BigInt(digits);
-  const fraction = ((raw % scale) + scale) % scale;
-  const whole = (raw - fraction) / scale;
-  const tail = digits ? String(fraction).padStart(digits, "0").replace(/0+$/, "") : "";
-  if (type.timezone == null) return `${new Date(Number(whole) * 1000).toISOString().slice(0, 19).replace("T", " ")}${tail && `.${tail}`}`;
-  const parts = viewerClock.formatToParts(new Date(Number(whole) * 1000));
+  const [date, tail] = splitStamp(chunk.values[at], type.unit);
+  if (type.timezone == null) return `${date.toISOString().slice(0, 19).replace("T", " ")}${tail}`;
+  const parts = viewerClock.formatToParts(date);
   const part = name => parts.find(p => p.type === name)?.value;
   const zone = part("timeZoneName");
   const offset = zone === "GMT" ? "+00" : zone.slice(3).replace(/:00$/, "");
-  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}${tail && `.${tail}`}${offset}`;
+  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}${tail}${offset}`;
 }
 
 function dateText(vector, index, type) {
@@ -250,15 +249,15 @@ function cellText(rows, field, value, isDate = rows.dates.includes(field)) {
 // (validate.mjs), while a tile's rows carry it as a number, or as a BigInt in a SQL table.
 // shortcut: two such ids that round to the same number pick the option with the number's exact digits, else the first;
 // upgrade when chart and pivot rows keep BigInt.
+// A TIMESTAMP WITH TIME ZONE text as the option of the same instant, whatever offset that one is written with; else undefined.
+const sameInstant = (dim, value) => {
+  const options = filters.options[dim] ?? [];
+  const instant = zoned(value);
+  return instant != null && !options.includes(value) ? options.find(o => typeof o === "string" && zoned(o) === instant) : undefined;
+};
 const asOption = (dim, value, exactIdentity = false) => {
-  if (exactIdentity) {
-    const options = filters.options[dim] ?? [];
-    const instant = typeof value === "string" && filters.zoned?.includes(dim) ? zoned(value) : null;
-    if (instant != null && !options.includes(value)) return options.find(o => typeof o === "string" && zoned(o) === instant) ?? value;
-    return value;
-  }
-  // A TIMESTAMP WITH TIME ZONE category is the option of the same instant, whatever offset that one is written with.
-  if (typeof value === "string") return (zoned(value) != null && !(filters.options[dim] ?? []).includes(value) && filters.options[dim]?.find(o => typeof o === "string" && zoned(o) === zoned(value))) || value;
+  if (exactIdentity) return (typeof value === "string" && filters.zoned?.includes(dim) && sameInstant(dim, value)) || value;
+  if (typeof value === "string") return sameInstant(dim, value) || value;
   if (typeof value !== "bigint" && !(typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value))) return value;
   const options = (filters.options[dim] ?? []).filter(o => typeof o === "string");
   const exact = String(BigInt(value)); // the integer the number holds, not its rounded print
@@ -698,10 +697,7 @@ function mountTools(tile, host, getChart) {
   // ECharts 6.1 cancels even its disabled wheel behavior. Stop only its propagation for a plain wheel, never the native
   // page-scroll default; modified wheels are cancelled below to avoid the browser's own zoom and change only dataZoom.
   if (zoom) plot.addEventListener("wheel", event => {
-    if (!event.ctrlKey && !event.metaKey) event.stopImmediatePropagation();
-  }, { capture: true });
-  if (zoom) plot.addEventListener("wheel", event => {
-    if (!event.ctrlKey && !event.metaKey) return;
+    if (!event.ctrlKey && !event.metaKey) return event.stopImmediatePropagation();
     const chart = getChart();
     const current = chart?.getOption()?.dataZoom?.[0];
     const rect = area();

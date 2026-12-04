@@ -85,8 +85,9 @@ def build(args):
     folder = Path(os.path.abspath(args.config)).parent
     # Held from before the config is read until custom discovery ends: custom tile files come from this directory even if
     # its name is pointed elsewhere meanwhile.
+    # The handle is the supplied parent as the OS resolves it (`..` after a symlink included), where the YAML is read.
     try:
-        anchor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        anchor = os.open(os.path.dirname(args.config) or ".", os.O_RDONLY | os.O_DIRECTORY)
     except (OSError, AttributeError):
         anchor = None  # load_config reports a missing folder; a custom tile then fails closed
     try:

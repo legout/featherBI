@@ -48,11 +48,12 @@ def tiles_of(config):
 def read_config(file, folder_fd=None):
     """The config's text; with `folder_fd`, the open handle of its directory, the name is opened relative to that handle,
     so the YAML comes from the directory the build holds (a config symlink is still followed)."""
-    if folder_fd is None:
+    name = os.path.basename(file)
+    if folder_fd is None or not name:
         return Path(file).read_text(encoding="utf-8")
     try:
-        fd = os.open(os.path.basename(os.path.abspath(file)), os.O_RDONLY, dir_fd=folder_fd)
-        with open(fd, encoding="utf-8") as f:
+        # opener: the stream owns the fd, so it is closed even if the stream cannot be made (e.g. a directory)
+        with open(name, encoding="utf-8", opener=lambda n, flags: os.open(n, flags, dir_fd=folder_fd)) as f:
             return f.read()
     except OSError as e:
         e.filename = file  # same message as a read by path

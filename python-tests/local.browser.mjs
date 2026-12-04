@@ -100,6 +100,21 @@ test("symlinked config uses the supplied directory for input and default output"
     const output = path.join(report, "dist/linked.html");
     expect(fs.existsSync(output)).toBe(true);
     expect(fs.existsSync(path.join(target, "dist/linked.html"))).toBe(false);
+    // `current/../dashboard.yaml` with current -> releases/v2 names releases/dashboard.yaml, as the OS resolves it;
+    // sources and the default output stay relative to the supplied (lexical) directory.
+    fs.mkdirSync(path.join(tmp, "releases/v2"), { recursive: true });
+    fs.symlinkSync(path.join(tmp, "releases/v2"), path.join(tmp, "current"));
+    const yaml = name => JSON.stringify({ title: name, name, sources: { sales: { read: "read_csv('report/data.csv')" } },
+      tiles: [{ type: "kpi", title: "Total", sql: "SELECT SUM(amount) AS value FROM sales" }] });
+    fs.writeFileSync(path.join(tmp, "releases/dashboard.yaml"), yaml("physical"));
+    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), yaml("lexical"));
+    execFileSync("uv", ["run", "--locked", "--project", root, "featherbi", "build", "current/../dashboard.yaml"], { cwd: tmp, encoding: "utf8", stdio: "pipe" });
+    expect(fs.existsSync(path.join(tmp, "dist/physical.html"))).toBe(true);
+    expect(fs.existsSync(path.join(tmp, "dist/lexical.html"))).toBe(false);
+    // A missing directory before `..` fails like any unreadable config and leaves existing output untouched.
+    fs.writeFileSync(path.join(tmp, "page.html"), "existing output");
+    expect(() => execFileSync("uv", ["run", "--locked", "--project", root, "featherbi", "build", "missing/../dashboard.yaml", "--out", "page.html"], { cwd: tmp, stdio: "pipe" })).toThrow();
+    expect(fs.readFileSync(path.join(tmp, "page.html"), "utf8")).toBe("existing output");
     browser = await chromium.launch();
     const page = await browser.newPage();
     await page.goto(pathToFileURL(output).href);

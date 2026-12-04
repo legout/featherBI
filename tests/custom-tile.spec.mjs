@@ -1,5 +1,5 @@
 // Spec 0009 revision 2: public custom tile lifecycle and exact adjacent BIGINT filtering.
-import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
@@ -918,6 +918,30 @@ test('custom entries are contained regular files checked before snapshot and upl
     }
     const config = path.join(project, 'dashboard.yaml');
     const output = path.join(project, 'dashboard.html');
+    // A contributor swaps an in-tree directory for a link to outside while the build reads: only checked bytes may ship.
+    const outside = path.join(dir, 'outside'); fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'b.mjs'), 'export const b = "temporary secret bytes";');
+    fs.mkdirSync(path.join(project, 'real'));
+    fs.writeFileSync(path.join(project, 'real/b.mjs'), 'export const b = "in-tree bytes";');
+    fs.symlinkSync('real', path.join(project, 'alias'));
+    fs.writeFileSync(path.join(project, 'big.mjs'), 'export const big = 1;\n'.repeat(20000));
+    fs.writeFileSync(path.join(project, 'tile.mjs'), `import './big.mjs'; import './alias/b.mjs';${displayResults}`);
+    fs.writeFileSync(config, queryConfig('SELECT 1 AS value'));
+    const build = () => spawnSync(cliCommand, cliArgs(['build', config, '--out', output, '--offline']), {cwd: root, encoding: 'utf8'});
+    const base64 = text => Buffer.from(text).toString('base64');
+    const contained = build();
+    expect(contained.status, contained.stderr).toBe(0);
+    expect(fs.readFileSync(output, 'utf8')).toContain(base64('export const b = "in-tree bytes";'));
+    const swapper = spawn(process.execPath, ['-e', `const fs = require('fs'); const [real, hold, outside] = process.argv.slice(1);
+for (;;) { fs.renameSync(real, hold); fs.symlinkSync(outside, real); fs.unlinkSync(real); fs.renameSync(hold, real); }`,
+      path.join(project, 'real'), path.join(project, 'hold'), outside], {stdio: 'ignore'});
+    try {
+      for (let i = 0; i < 10; i++) {
+        fs.rmSync(output, {force: true});
+        build();
+        if (fs.existsSync(output)) expect(fs.readFileSync(output, 'utf8')).not.toContain(base64('export const b = "temporary secret bytes";'));
+      }
+    } finally { swapper.kill(); }
     fs.writeFileSync(config, 'title: Malformed\nname: malformed\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\ntiles: null\n');
     fs.writeFileSync(output, 'existing output');
     const malformed = spawnSync(cliCommand, cliArgs(['build', config, '--out', output]), {cwd: root, encoding: 'utf8'});

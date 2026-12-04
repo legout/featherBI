@@ -2,7 +2,9 @@
 the config tree after symlink resolution and checked before snapshot, upload or output. No author code runs here."""
 
 import json
+import os
 import re
+import stat
 
 import tree_sitter
 import tree_sitter_javascript
@@ -138,10 +140,35 @@ class Tile:
         return resolved
 
     def read(self, path, what):
+        """The bytes of `path` (a resolved path from local()), opened one component at a time from the config root without
+        following any link: a parent or file swapped after the check fails the build instead of shipping bytes from outside."""
+        if os.open not in os.supports_dir_fd:
+            raise self.fail(f"{what}: this platform cannot open files relative to a directory, so custom tile files cannot be read safely")
+        names = path.relative_to(self.root).parts
+        fd = None
         try:
-            return path.read_bytes()
+            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            for name in names[:-1]:
+                parent, fd = fd, None
+                try:
+                    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                finally:
+                    os.close(parent)
+            parent, fd = fd, None
+            try:
+                fd = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            finally:
+                os.close(parent)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise self.fail(f"{what}: {path} is not a regular file")
+            with os.fdopen(fd, "rb") as file:
+                fd = None
+                return file.read()
         except OSError as e:
-            raise self.fail(f"{what}: {path} cannot be read ({e.strerror or e})") from None
+            raise self.fail(f"{what}: {path} cannot be read ({e.strerror or e}); it changed during the build or is not a regular file inside the config directory") from None
+        finally:
+            if fd is not None:
+                os.close(fd)
 
     def graph(self, entry, modules):
         """Adds every module reachable from `entry` to `modules` ({path: (bytes, [(start, end, path)])}), once each."""

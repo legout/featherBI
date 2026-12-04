@@ -45,7 +45,13 @@ def specifier_reason(spec):
 def edges(source):
     """-> [(specifier, start, end)]: each accepted declaration's specifier and the UTF-8 byte range of its quoted literal,
     in source order. Raises ValueError for the first unsupported form; a rejected file yields no edges at all."""
-    root = PARSER.parse(source).root_node
+    # ECMAScript ends a hashbang at CR, U+2028 or U+2029 too; the pinned grammar only at LF and would hide the next line.
+    # Only the parser's copy gets an LF, padded to the terminator's byte length, so every byte offset stays the original's.
+    bang = re.match(rb"(?:\xef\xbb\xbf)?#!.*?(\r\n|\n|\r|\xe2\x80[\xa8\xa9])", source, re.S)
+    scanned = source
+    if bang and bang[1] != b"\r\n" and bang[1] != b"\n":
+        scanned = source[:bang.start(1)] + b" " * (len(bang[1]) - 1) + b"\n" + source[bang.end(1):]
+    root = PARSER.parse(scanned).root_node
 
     def raw(node):
         return source[node.start_byte:node.end_byte].decode("utf-8", "replace")

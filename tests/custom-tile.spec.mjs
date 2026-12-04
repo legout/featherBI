@@ -959,6 +959,7 @@ test('E0 unsupported imports and unresolved dependencies fail before snapshot in
       ['line continuation', "import './wo\\\nrd.mjs';", "./wo\\\nrd.mjs"],
       ['source phase', `import source x from './word.mjs';`, './word.mjs'],
       ['deferred', `import defer * as x from './word.mjs';`, './word.mjs'],
+      ['hashbang line end', "#!/usr/bin/env node\rimport './missing.mjs';", './missing.mjs'],
       ['jsx', 'const el = <div />;', null],
       ['parse error', `import './word.mjs'; const broken = ;`, null],
       ['cycle', `import './cycle.mjs';`, './cycle.mjs'],

@@ -882,6 +882,7 @@ export function mount(host, api) {
     await page.getByRole('option', {name: 'EU', exact: true}).click();
     await expect(total.getByText('7', {exact: true})).toBeVisible();
     const titledError = page.getByRole('alert').filter({hasText: 'Paired results'});
+    await expect(titledError).toBeVisible();
     await expect(titledError).toContainText('checked');
     await expect(titledError).not.toContainText('SQL_SECRET_SENTINEL');
     const fallbackError = page.getByRole('alert').filter({hasText: 'fallback-tile'});

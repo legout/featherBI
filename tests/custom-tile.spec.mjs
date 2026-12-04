@@ -960,6 +960,41 @@ for (;;) { fs.renameSync(real, hold); fs.symlinkSync(outside, real); fs.unlinkSy
     expect(fs.existsSync(path.join(decoy, 'dashboard.html'))).toBe(false);
     expect(fs.readFileSync(path.join(held, 'dashboard.html'), 'utf8')).toBe('existing output');
     fs.unlinkSync(project); fs.renameSync(held, project); fs.rmSync(path.join(project, 'theme.yaml'));
+    // The same contributor points the name at a shared dashboard after the directory handle is taken but before the YAML
+    // is read, and back before discovery. Test-only FIFO gates around the real CLI pin both swaps; the page must come from
+    // one directory: the private YAML with its tile, never the shared YAML with the private tile.
+    const shared = path.join(dir, 'shared'); fs.mkdirSync(shared);
+    fs.writeFileSync(path.join(shared, 'dashboard.yaml'), queryConfig('SELECT 1 AS value').replace('Value contract', 'Shared YAML'));
+    fs.writeFileSync(path.join(shared, 'tile.mjs'), displayResults);
+    const privateTile = `export const leaked = "private root sentinel";${displayResults}`;
+    fs.writeFileSync(path.join(project, 'tile.mjs'), privateTile);
+    fs.writeFileSync(config, queryConfig('SELECT 1 AS value').replace('Value contract', 'Private YAML'));
+    const anchored = path.join(dir, 'anchored'), loaded = path.join(dir, 'loaded'), page = path.join(dir, 'page.html');
+    spawnSync('mkfifo', [anchored, loaded]);
+    const gated = `import os, sys
+from featherbi import cli
+anchored, loaded, *argv = sys.argv[1:]
+real_open, real_inputs = os.open, cli.custom_inputs
+def held_open(file, flags, *rest, **kw):
+    fd = real_open(file, flags, *rest, **kw)
+    os.open = real_open  # the first open is the config directory handle
+    open(anchored).read()
+    return fd
+def held_inputs(*a):
+    open(loaded).read()
+    return real_inputs(*a)
+os.open, cli.custom_inputs = held_open, held_inputs
+sys.exit(cli.main(argv))`;
+    const raced = new Promise(resolve => spawn(cliCommand, ['run', '--locked', '--project', root, 'python', '-c', gated, anchored, loaded, 'build', config, '--out', page, '--offline'], {cwd: root}).on('close', resolve));
+    let gate = fs.openSync(anchored, 'w'); // returns once the build holds the directory handle
+    fs.renameSync(project, held); fs.symlinkSync(shared, project); fs.closeSync(gate);
+    gate = fs.openSync(loaded, 'w'); // returns once the config is loaded, before discovery
+    fs.unlinkSync(project); fs.renameSync(held, project); fs.closeSync(gate);
+    expect(await raced).toBe(0);
+    const built = fs.readFileSync(page, 'utf8');
+    expect(built).toContain('Private YAML');
+    expect(built).not.toContain('Shared YAML');
+    expect(built).toContain(base64(privateTile));
     fs.writeFileSync(config, 'title: Malformed\nname: malformed\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\ntiles: null\n');
     fs.writeFileSync(output, 'existing output');
     const malformed = spawnSync(cliCommand, cliArgs(['build', config, '--out', output]), {cwd: root, encoding: 'utf8'});

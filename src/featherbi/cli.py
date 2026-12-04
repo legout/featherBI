@@ -90,7 +90,7 @@ def build(args):
     except (OSError, AttributeError):
         anchor = None  # load_config reports a missing folder; a custom tile then fails closed
     try:
-        config, theme = load_config(args.config)
+        config, theme = load_config(args.config, anchor if os.open in os.supports_dir_fd else None)
         custom = custom_inputs(config, folder, anchor)  # before snapshot, upload or output, in every mode
     finally:
         if anchor is not None:

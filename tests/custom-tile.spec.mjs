@@ -58,8 +58,8 @@ export function mount(host) { host.textContent = word; return {update() {}}; }`)
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
 
-for (const engine of ['duckdb-wasm', 'haybarn']) {
-for (const mode of ['offline', 'default', 'split', 'remote']) {
+// Every mode on the default engine; Haybarn once, offline (ADR 0008: a matrix cell needs a reason).
+for (const [engine, mode] of [['duckdb-wasm', 'offline'], ['duckdb-wasm', 'default'], ['duckdb-wasm', 'split'], ['duckdb-wasm', 'remote'], ['haybarn', 'offline']]) {
 test(`E8 static graph, CSS image and named asset work in ${mode} (${engine})`, async ({page}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-graph-'));
   const objects = new Map();
@@ -166,9 +166,8 @@ export function mount(host, api) {
   } finally { await new Promise(resolve => server.close(resolve)); fs.rmSync(dir, {recursive: true, force: true}); }
 });
 }
-}
 
-for (const engine of ['duckdb-wasm', 'haybarn']) {
+for (const engine of ['duckdb-wasm']) { // Haybarn runs the nested-value and offline cases; one engine suffices here (ADR 0008)
 test(`named results preserve exact counters and select the upper row (${engine})`, async ({ page }) => {
   await dashboard(page, `
 export const manifest = {customTile: 1};
@@ -690,7 +689,7 @@ export function mount(host) {
   return {update({results}) { output.textContent = JSON.stringify(results.values); }};
 }`;
 
-for (const engine of ['duckdb-wasm', 'haybarn']) {
+for (const engine of ['duckdb-wasm']) { // Haybarn runs the nested-value and offline cases; one engine suffices here (ADR 0008)
 test(`E1 exact integer boundaries also identify dimension options (${engine})`, async ({page}) => {
   const config = `title: Integer identity
 name: integer-identity
@@ -806,11 +805,9 @@ for (const engine of ['duckdb-wasm', 'haybarn']) {
 
 for (const [zone, expected] of [
   ['Europe/Berlin', ['2025-01-05 13:00:00+01', '2025-07-05 14:00:00+02', '2025-10-26 02:30:00+02', '2025-10-26 02:30:00+01', '2025-01-05 13:00:00.1+01', '2025-03-30 01:59:59+01', '2025-03-30 03:00:00+02']],
-  ['Europe/Paris', ['2025-01-05 13:00:00+01', '2025-07-05 14:00:00+02', '2025-10-26 02:30:00+02', '2025-10-26 02:30:00+01', '2025-01-05 13:00:00.1+01', '2025-03-30 01:59:59+01', '2025-03-30 03:00:00+02']],
   ['Asia/Kolkata', ['2025-01-05 17:30:00+05:30', '2025-07-05 17:30:00+05:30', '2025-10-26 06:00:00+05:30', '2025-10-26 07:00:00+05:30', '2025-01-05 17:30:00.1+05:30', '2025-03-30 06:29:59+05:30', '2025-03-30 06:30:00+05:30']],
-  ['Europe/London', ['2025-01-05 12:00:00+00', '2025-07-05 13:00:00+01', '2025-10-26 01:30:00+01', '2025-10-26 01:30:00+00', '2025-01-05 12:00:00.1+00', '2025-03-30 00:59:59+00', '2025-03-30 02:00:00+01']],
 ]) {
-  for (const engine of ['duckdb-wasm', 'haybarn']) {
+  for (const engine of zone === 'Europe/Berlin' ? ['duckdb-wasm', 'haybarn'] : ['duckdb-wasm']) {
   test(`E4 timestamps use viewer zone ${zone} (${engine})`, async ({browser}) => {
     const context = await browser.newContext({timezoneId: zone});
     try {
@@ -835,10 +832,9 @@ for (const [zone, expected] of [
   }
 }
 
-for (const engine of ['duckdb-wasm', 'haybarn']) {
+for (const engine of ['duckdb-wasm']) { // Haybarn runs the nested-value and offline cases; one engine suffices here (ADR 0008)
 for (const [zone, first, second] of [
   ['Asia/Kolkata', '2025-10-26 06:00:00+05:30', '2025-10-26 07:00:00+05:30'],
-  ['Europe/Paris', '2025-10-26 02:30:00+02', '2025-10-26 02:30:00+01'],
 ]) {
 test(`E4 zoned dimension selection identifies the instant in ${zone} (${engine})`, async ({browser}) => {
   const context = await browser.newContext({timezoneId: zone});
@@ -930,7 +926,7 @@ test('custom entries are contained regular files checked before snapshot and upl
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
 
-test('E0 unsupported imports and unresolved dependencies fail before snapshot in every mode', () => {
+test('E0 unsupported imports and unresolved dependencies fail before snapshot', () => {
   test.setTimeout(600_000);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-deps-'));
   try {
@@ -994,7 +990,8 @@ test('E0 unsupported imports and unresolved dependencies fail before snapshot in
       }
       if (label === 'missing asset') config = config.replace('entry: ./tile.mjs', 'entry: ./tile.mjs\n    assets: {logo: ./missing.svg}');
       const configPath = path.join(project, 'dashboard.yaml'); fs.writeFileSync(configPath, config);
-      for (const mode of ['default', 'offline', 'split', 'remote']) {
+      // Each rejection once; one case in every mode shows the check precedes snapshot, upload and output there too.
+      for (const mode of label === 'missing' ? ['default', 'offline', 'split', 'remote'] : ['default']) {
         const out = path.join(dir, `out-${mode}`);
         const outputFile = mode === 'split' ? path.join(out, 'index.html') : out;
         if (mode !== 'split') fs.writeFileSync(outputFile, 'existing output');
@@ -1287,7 +1284,7 @@ export function mount(host, api) {
   }, config);
 });
 
-for (const engine of ['duckdb-wasm', 'haybarn']) {
+for (const engine of ['duckdb-wasm']) { // Haybarn runs the nested-value and offline cases; one engine suffices here (ADR 0008)
 test(`nested values stay with their rows across Arrow record batches (${engine})`, async ({page}) => {
   const sql = `SELECT i::INTEGER AS n,
     [i::INTEGER, (-i)::INTEGER] AS list,

@@ -24,6 +24,9 @@ Custom tiles (#190, #191) took about a dozen review rounds each. The last rounds
 - Result and asset sizes have no limit; a very large tile makes a large page.
 - A custom tile stylesheet is read for `url(...)` and `@import` only: a name written with CSS escapes and an `image-set()` candidate given as a plain string are not embedded or rejected.
 - A module that starts with a hashbang line ended by a lone CR, U+2028 or U+2029 is not read correctly.
+- `AWS_ENDPOINT_URL` is checked only for http(s) and a host: a user name and password in it are dropped silently, and an endpoint with a stray space or a bad port fails at the first request with a less clear message.
+- A file in a `--split` folder that was edited by hand is overwritten by the next build into that folder, as long as `index.html` lists its name.
+- A theme's font and logo are checked by file extension only: a `.png` or `.woff2` that holds something else is embedded and simply does not show in the page.
 
 ## Consequences
 

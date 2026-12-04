@@ -246,7 +246,7 @@ function cellText(rows, field, value, isDate = rows.dates.includes(field)) {
 }
 
 // A clicked value in the form of its embedded filter option. An integer beyond a double is embedded as its exact digits
-// (validate.mjs), while a tile's rows carry it as a number, or as a BigInt in a SQL table.
+// (the build's filter options), while a tile's rows carry it as a number, or as a BigInt in a SQL table.
 // shortcut: two such ids that round to the same number pick the option with the number's exact digits, else the first;
 // upgrade when chart and pivot rows keep BigInt.
 // A TIMESTAMP WITH TIME ZONE text as the option of the same instant, whatever offset that one is written with; else undefined.

@@ -1,5 +1,5 @@
 """Themes (spec 0003): a built-in theme or the author's theme file becomes one <style> block that overrides the DaisyUI
-tokens of the prebuilt CSS, plus an embedded font and logo. Everything is checked before any source is read (port of theme.mjs)."""
+tokens of the prebuilt CSS, plus an embedded font and logo. Everything is checked before any source is read."""
 
 import base64
 import math

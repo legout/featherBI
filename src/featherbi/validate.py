@@ -1,4 +1,4 @@
-"""Build-time validation: schema, then every tile SQL against the snapshot only, in a locked read-only session (port of validate.mjs)."""
+"""Build-time validation: schema, then every tile SQL against the snapshot only, in a locked read-only session."""
 
 import json
 import re

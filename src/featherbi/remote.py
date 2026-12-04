@@ -1,4 +1,4 @@
-"""Remote snapshot (spec 0002): upload each snapshot table by content hash, presign GET URLs, check bucket CORS (port of s3.mjs).
+"""Remote snapshot (spec 0002): upload each snapshot table by content hash, presign GET URLs, check bucket CORS.
 AWS SigV4 query signing with hashlib/hmac and urllib; no SDK. Messages name buckets and keys, never URLs or credentials."""
 
 import datetime

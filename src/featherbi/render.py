@@ -1,4 +1,4 @@
-"""Render phase: template + prebuilt CSS + renderer + config + snapshot -> one HTML string (port of render.mjs, default mode)."""
+"""Render phase: template + prebuilt CSS + renderer + config + snapshot -> one HTML string."""
 
 import base64
 import hashlib

@@ -1,5 +1,5 @@
 """--offline: fetches the pinned CDN files at build time (cached per user, every one checked against the hash the lock pins)
-so the build can inline them (port of assets.mjs)."""
+so the build can inline them."""
 
 import base64
 import hashlib

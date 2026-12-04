@@ -1,4 +1,4 @@
-"""Build side of the filter model (port of the build half of filters.mjs; the page keeps assets/filters.mjs)."""
+"""Build side of the filter model (the page keeps assets/filters.mjs)."""
 
 import datetime
 import math

@@ -67,8 +67,9 @@ async function fullyVisible(locator, canvas) {
   }
 }
 
+// Every design at its narrowest size, one design at every size (ADR 0008: a matrix cell needs a reason).
 for (const design of DESIGNS) {
-  for (const viewport of VIEWPORTS) {
+  for (const viewport of design === "classic-bi" ? VIEWPORTS : VIEWPORTS.filter(v => v.width === 320)) {
     const size = `${viewport.width}×${viewport.height}${viewport.fontSize ? ", doubled text" : ""}`;
     test(`${design} at ${size}: extreme values, all five chips and the unbreakable table cell remain readable`, async ({ page }) => {
       const errors = watch(page);

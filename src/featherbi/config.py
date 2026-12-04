@@ -18,7 +18,7 @@ class _Constructor(SafeConstructor):
     pass
 
 
-# YAML 1.2 core schema, as the Node builder read it: a date stays the text the author wrote.
+# YAML 1.2 core schema: a date stays the text the author wrote.
 _Constructor.add_constructor("tag:yaml.org,2002:timestamp", SafeConstructor.construct_yaml_str)
 
 

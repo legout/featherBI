@@ -997,18 +997,17 @@ test('E0 unsupported imports and unresolved dependencies fail before snapshot in
         expect(diagnostic, `${label}/${mode}`).not.toContain('missing_source');
         if (label === 'escape' || label === 'symlink') expect(diagnostic).toContain(fs.realpathSync(path.join(dir, 'outside.mjs')));
         if (label === 'parse error') {
-          // In the ASCII fixture, the broken declaration occupies bytes 21..37.
+          // The pinned JavaScript parser reports ERROR on '=' at bytes [34, 35).
           const range = diagnostic.match(/byte[^\n\d]*(\d+)\s*(?:-|\.\.|:|,|to)\s*(\d+)|(\d+)\s*(?:-|\.\.|:|,|to)\s*(\d+)[^\n]*byte/i);
           expect(range, diagnostic).toBeTruthy();
           const start = Number(range[1] ?? range[3]);
           const end = Number(range[2] ?? range[4]);
-          expect(start).toBeGreaterThanOrEqual(21);
-          expect(end).toBeGreaterThanOrEqual(start);
-          expect(end).toBeLessThanOrEqual(37);
+          expect([start, end]).toEqual([34, 35]);
         }
         if (label === 'cycle') {
           expect(diagnostic.replace(/cycle\.mjs/g, '')).toMatch(/\b(?:cycle|cyclic|circular)\b/i);
-          expect(diagnostic).toMatch(/(?:tile\.mjs[\s\S]*cycle\.mjs[\s\S]*tile\.mjs|cycle\.mjs[\s\S]*tile\.mjs[\s\S]*cycle\.mjs)/);
+          const separator = String.raw`\s*(?:->|=>|→|,|;|:|\bimports?\b|\bdepends on\b)\s*(?:[^\s,()\[\]<>]+/)?`;
+          expect(diagnostic).toMatch(new RegExp(`(?:tile\\.mjs${separator}cycle\\.mjs${separator}tile\\.mjs|cycle\\.mjs${separator}tile\\.mjs${separator}cycle\\.mjs)`, 'i'));
         }
         if (mode === 'split') {
           expect(fs.readFileSync(outputFile)).toEqual(splitIndex);

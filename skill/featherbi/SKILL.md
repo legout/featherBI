@@ -1,6 +1,6 @@
 ---
 name: featherbi
-description: Build a single-file BI dashboard (filters, cross-filtering, KPIs, 17 chart presets, pivot, table, Explore) from CSV, JSON, Parquet, Excel, SQLite, Delta, Iceberg, DuckLake, Postgres or S3 data. Use when the user wants a dashboard, report or BI view of data files that they can open by double-click or share.
+description: Build a single-file BI dashboard (filters, cross-filtering, KPIs, 21 chart presets, pivot, table, Explore) from CSV, JSON, Parquet, Excel, SQLite, Delta, Iceberg, DuckLake, Postgres or S3 data. Use when the user wants a dashboard, report or BI view of data files that they can open by double-click or share.
 ---
 
 # featherBI
@@ -14,7 +14,7 @@ Runs the featherBI CLI version that matches this skill, 0.1.0, through [uv](http
 1. **Profile** the data. Pass files or DuckDB table expressions:
    `uvx featherbi@0.1.0 profile data/sales.parquet "read_xlsx('data/targets.xlsx')"`
    It prints schema, row counts and sample values as JSON. Remote or credentialed sources: read `references/sources.md` first; never put credentials in the config.
-2. **Pick tiles.** For each question choose a tile type and, for charts, one of the 17 presets in `references/presets.md` (it lists each preset's required result columns).
+2. **Pick tiles.** For each question choose a tile type and, for charts, one of the 21 presets in `references/presets.md` (it lists each preset's required result columns).
 3. **Write `dashboard.yaml`** following `references/config.md`. Source paths are relative to the config file. Another look (brand colours, logo, font, high contrast): `theme:`, see `references/themes.md`.
 4. **Build**:
    `uvx featherbi@0.1.0 build dashboard.yaml`

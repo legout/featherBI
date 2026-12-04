@@ -1,6 +1,6 @@
 # Spec 0006: selectable dashboard designs and tile sizes
 
-Status: **approved**, revision 1 (owner, 2026-11-28, "approved" in the foreman session).
+Status: **approved**, revision 1 (owner, 2026-11-28, "approved" in the foreman session). Changed by [spec 0011](2026-12-02-0011-ui-craft-from-design-skill-review.md) in §3 and §4 (its §2): a design's grid closes a lone last row, so a last row that would hold exactly one `medium` tile shows that tile across the full row; tile order, the other sizes and the narrow-screen layouts are unchanged.
 Builds on: [spec 0001](2026-11-24-0001-featherbi-v1.md), [spec 0003](2026-11-26-0003-themes.md), [spec 0005](2026-11-26-0005-tables-locale-sections-shell.md) r3.
 Architecture: [ADR 0003](../adr/0003-replaceable-page-shell.md), amended by proposed [ADR 0004](../adr/0004-built-in-dashboard-designs.md).
 Contract: planning-contract v1.

@@ -8,7 +8,7 @@ One **foreman** agent session runs this project. It triages GitHub issues, route
 - Setup: `npm ci` and `uv sync --locked` (dev only; tests need Node >= 22, uv and the DuckDB CLI >= 2.0 on PATH). The builder is the Python CLI `uv run --locked featherbi`; Node is for tests and asset tools only.
 - Python candidate checks: `npm run test:python` (node:test against the Python CLI).
 - Focused test: `node --test tests/<file>.test.mjs` or `npx playwright test tests/<file>.spec.mjs`
-- Full gate (CI): `npm test` (node:test + Playwright, Chrome and Firefox)
+- Full gate (CI): `npm test` (node:test + Playwright: everything in Chrome, a smoke run in Firefox)
 - Sources of truth: `project`, `CONTEXT.md`. If they conflict with each other or with an issue, stop and ask the foreman.
 
 ## Authority (owner grant)
@@ -61,6 +61,13 @@ One issue produces one branch (`issue/<n>-<slug>`) and one PR, whose body says `
 - **Talking to the foreman** happens on GitHub: post the comment your role asks for, run the wake-up step if your brief specifies one, then end your turn.
 - Workers are child sessions. Do not run `memo` or write shared memory, wiki, or knowledge notes; global "parent session" rules do not apply to you.
 - Workers never start other factory workers, merge, push to `main`, edit labels, or close issues.
+
+## UI work (the built dashboard, the themes, the shell, the authoring playbook)
+
+- Dashboards are **Operate** surfaces: earned familiarity, standard controls, and a visual world that lends only type, palette, density and one signature move; the design still owns its layout (ADR 0004). Work in impeccable's Operate mode when it is installed; `project/research/2026-12-02-ui-design-skills-review.md` states the rules either way.
+- Rules come in tiers (ADR 0007). **Floor**, never waived: WCAG 2.2 A and AA, including a single-pointer path for every drag; one self-contained file; no horizontal scroll at 320 px or at doubled text; visible focus; reduced motion; no state by colour alone; tile order as configured within each group and in full on narrow screens. **Reflex**, waivable in the PR with guard evidence and a reason: soft-shadow card walls, equal tile sizes, bare KPIs, entrance animation, decorative colour, nested cards. **Finish**, answered in the PR, never blocking. The same Reflex waiver on three merged PRs is a house style: raise `needs:owner` to record it in `DESIGN.md` or an ADR.
+- A reviewer of a `ui` issue gets Appendix A of the review pasted into the brief, with the issue's criteria.
+- No marketing-page skill (Hallmark, taste-skill) directs a dashboard. The header line, the KPI tile, the `pie`, `donut` and `gauge` presets and the `pareto` second axis are deliberate (ADR 0007).
 
 ## Writing workers (builder, tester, writer)
 

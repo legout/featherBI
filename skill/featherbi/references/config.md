@@ -58,7 +58,7 @@ A **range filter** (`ranges`) holds a minimum and a maximum, each a number or em
 | `table` | `source`, `columns` | none: the renderer pages the source table; every column must exist in it |
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
 | `text` | `markdown` | none |
-| `custom` | `entry`, `queries`, optional `exclude` | one named `{columns, rows}` result per query; see below |
+| `custom` | `entry`, `queries`, optional `styles`, `assets`, `exclude` | one named `{columns, rows}` result per query; see below |
 
 ### Custom tiles
 
@@ -68,6 +68,8 @@ A custom tile is a separately authored, **trusted** browser ES module. It is not
 - type: custom
   title: Sales by region
   entry: ./tiles/map.mjs
+  styles: [./tiles/map.css]      # optional, applied in this order after the app CSS
+  assets: { logo: ./img/logo.svg } # optional; api.asset("logo") returns it
   queries:
     byRegion: >-
       SELECT region, SUM(revenue) AS total FROM sales
@@ -77,6 +79,12 @@ A custom tile is a separately authored, **trusted** browser ES module. It is not
 ```
 
 `entry` is relative to the config. Query names match `^[A-Za-z_][A-Za-z0-9_]{0,63}$`. Each query follows the same placeholders, `exclude` and validation as built-in tile SQL. The build records column names and DuckDB types, and rejects duplicate column names and a UNION data type at any nesting depth before output. (The SQL `UNION` set operation is not rejected.)
+
+**Local inputs.** Every input is embedded in the page in every output mode (default, `--offline`, `--split` in `index.html`, `--remote`); data snapshots stay where the mode puts them. Each path — `entry`, every style and asset, every import and CSS `url()` — must be an existing regular file that, after resolving symlinks, lies inside the config's directory tree. The build checks all of them before reading sources, uploading or writing, and on failure names the tile and the input and leaves an existing output unchanged.
+
+- **Imports**: only static, top-level, relative ones, resolved against the importing file: `import "./x.mjs"`, `import a from …`, `import {a as b, c} from …`, `import * as ns from …`, `export {a} from …`, `export * from …`, `export * as ns from …`. The specifier is a plain quoted literal starting `./` or `../` and ending `.js` or `.mjs`. Rejected: bare names (`d3`), remote, `//host`, absolute, `data:` and `blob:` specifiers, `import()`, `import.meta`, import attributes, JSON/CSS/WASM imports, escapes in a specifier, a default binding combined with named or namespace bindings, source-phase and deferred imports, nested declarations, JSX, import cycles, and any file the parser cannot parse cleanly (with its byte range). Nothing remote is fetched: bundle a library into a local module first. A module imported twice runs once. Module bodies are not restricted, and a clean build does not prove the module loads in a browser.
+- **Styles**: global to the page, so prefix selectors. A relative `url(…)` image is embedded; `url(data:…)` and `url(#…)` pass through; `@import`, remote URLs and non-image files (fonts) fail the build.
+- **Assets**: names match `^[a-z][a-z0-9_-]{0,63}$`; images only (`png jpg jpeg gif webp avif svg`). `api.asset(name)` returns the embedded `data:` URL.
 
 The module declares contract version 1 and mounts synchronously. `update` is required; the other callbacks are optional:
 

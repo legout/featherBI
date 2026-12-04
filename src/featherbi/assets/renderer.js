@@ -3,6 +3,8 @@
 const config = JSON.parse(document.getElementById("dashboard").textContent);
 // The build's inputs for the shell: the shell module, title, logo, subtitle, period and source label, theme toggle.
 const boot = JSON.parse(document.getElementById("featherbi-page").textContent);
+// Custom tile styles: global, after the app and theme CSS, in tile and declared order (spec 0009, Dependencies).
+for (const css of config.tiles.flatMap(t => t.type === "custom" ? t.styles : [])) document.head.append(Object.assign(document.createElement("style"), { textContent: css }));
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -1161,6 +1163,7 @@ function mountCustom(tile, handle) {
           id: tile.id ?? tile.title ?? "custom",
           asset(name) {
             if (!live()) return "";
+            if (typeof name === "string" && Object.hasOwn(tile.assets ?? {}, name)) return tile.assets[name];
             const error = new Error(`custom tile asset “${name}” is not declared`);
             owner.reported = true;
             tileFailed(tile, handle, error);

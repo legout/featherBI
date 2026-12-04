@@ -5,10 +5,10 @@ import hashlib
 import json
 import re
 from importlib.resources import files
-from pathlib import Path
 
 from .assets import offline_assets
 from .config import preset_key, tiles_of
+from .custom import page_modules
 
 PACKAGE = files("featherbi")
 
@@ -26,42 +26,7 @@ def to_json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
 
 
-def custom_entries(config, folder):
-    """Checked entry bytes, read before snapshot/upload: local relative regular files inside the resolved config tree."""
-    root = folder.resolve()
-    entries = {}
-    try:
-        declared = tiles_of(config)
-    except (KeyError, TypeError):
-        return {}  # Malformed tile structure still reaches validate() for its established diagnostic.
-    if not isinstance(declared, list):
-        return {}
-    for tile in declared:
-        if not isinstance(tile, dict):
-            continue
-        entry = tile.get("entry")
-        if tile.get("type") != "custom" or not isinstance(entry, str) or not entry:
-            continue
-        source = folder / entry
-        name = tile.get("id", tile.get("title", "custom"))
-        try:
-            resolved = source.resolve()
-        except (OSError, RuntimeError) as e:
-            raise ValueError(f'tile "{name}": entry {source} cannot be resolved ({e})') from None
-        if Path(entry).is_absolute():
-            raise ValueError(f'tile "{name}": entry {resolved} must be a relative path')
-        if not resolved.is_relative_to(root):
-            raise ValueError(f'tile "{name}": entry {resolved} resolves outside the config directory {root}')
-        if not resolved.is_file():
-            raise ValueError(f'tile "{name}": entry {resolved} is not a regular file')
-        try:
-            entries[entry] = resolved.read_bytes()
-        except OSError as e:
-            raise ValueError(f'tile "{name}": entry {resolved} cannot be read ({e.strerror or e})') from None
-    return entries
-
-
-def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, *, entries):
+def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, *, custom):
     """`shell`: the checked shell bytes. Modes (spec 0001 §Outputs): default embeds the snapshot and loads the libraries from
     the CDN with SRI; offline inlines every library too; split ships the snapshot as Parquet files next to the page."""
     # pi-lens-ignore: unchecked-throwing-call-python
@@ -77,11 +42,15 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     # Explore: on unless `explore: false`; the table defaults to the first source.
     ex = config.get("explore")
     explore = None if ex is False else {"table": (ex if isinstance(ex, dict) else {}).get("table", next(iter(config["sources"]))), "perspective": psp, "charts": read("assets/perspective-charts.patched.js")}
+    # Custom tile modules go through the import map, one entry per module: a diamond is one instance, nested imports are
+    # not re-encoded per level, and no local path reaches the page (carrier experiment, #191).
+    keys, modules = page_modules(custom["modules"])
     tiles = []
-    for declared in tiles_of(config):
+    for position, declared in enumerate(tiles_of(config)):
         tile = dict(declared)
         if tile["type"] == "custom":
-            tile["entry"] = "data:text/javascript;base64," + base64.b64encode(entries[tile["entry"]]).decode()
+            inputs = custom["tiles"][position]
+            tile.update(entry=keys[inputs["entry"]], styles=inputs["styles"], assets=inputs["assets"])
         tiles.append(tile)
     page = {
         "shell": "data:text/javascript;base64," + base64.b64encode(shell).decode(),
@@ -93,7 +62,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "source": config.get("source_label") or None,
         "canToggleTheme": not (theme and len(theme["schemes"]) == 1),
     }
-    importmap = {"imports": {"apache-arrow": (off["imports"].get(lock["apache-arrow"]["url"]) if off else None) or lock["apache-arrow"]["url"], **(off["imports"] if off else {})}}
+    importmap = {"imports": {"apache-arrow": (off["imports"].get(lock["apache-arrow"]["url"]) if off else None) or lock["apache-arrow"]["url"], **(off["imports"] if off else {}), **modules}}
     if not off:
         importmap["integrity"] = {engine["module"]["url"]: engine["module"]["integrity"], lock["echarts"]["url"]: lock["echarts"]["integrity"]}
         if explore:

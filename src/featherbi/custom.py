@@ -1,0 +1,284 @@
+"""Custom tile inputs (spec 0009, Dependencies): each tile's entry module graph, styles and declared assets, resolved inside
+the config tree after symlink resolution and checked before snapshot, upload or output. No author code runs here."""
+
+import json
+import re
+
+import tree_sitter
+import tree_sitter_javascript
+
+from .assets import data_url
+from .config import tiles_of
+
+IMAGES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "avif": "image/avif", "svg": "image/svg+xml"}
+# Static import discovery only (ADR 0005 amendment): the parser is not a browser-ESM validity check.
+PARSER = tree_sitter.Parser(tree_sitter.Language(tree_sitter_javascript.language()))
+REMOTE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
+BUNDLE = "bundle the library into a local module beforehand, or declare the file as a local asset"
+
+
+def preorder(node):
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(reversed(n.children))
+
+
+def specifier_reason(spec):
+    """None for an accepted specifier, else why it is rejected."""
+    if re.match(r"(?i)data:|blob:", spec):
+        return f"{spec.split(',')[0]} specifiers are not supported; {BUNDLE}"
+    if REMOTE.match(spec):
+        return f"remote modules are not fetched; {BUNDLE}"
+    if spec.startswith("/"):
+        return "absolute specifiers are not supported; use a ./ or ../ path"
+    if not spec.startswith(("./", "../")):
+        return f"bare specifiers are not supported; {BUNDLE}"
+    if re.search(r"(?i)\.(json|css|wasm)$", spec):
+        return "JSON, CSS and WASM module imports are not supported"
+    if not spec.endswith((".js", ".mjs")):
+        return "a specifier must end in .js or .mjs"
+    return None
+
+
+def edges(source):
+    """-> [(specifier, start, end)]: each accepted declaration's specifier and the UTF-8 byte range of its quoted literal,
+    in source order. Raises ValueError for the first unsupported form; a rejected file yields no edges at all."""
+    root = PARSER.parse(source).root_node
+
+    def raw(node):
+        return source[node.start_byte:node.end_byte].decode("utf-8", "replace")
+
+    def at(node):
+        line, col = node.start_point
+        return f"bytes [{node.start_byte}, {node.end_byte}) (line {line + 1}, column {col + 1})"
+
+    if root.has_error:
+        bad = next(n for n in preorder(root) if n.is_error or n.is_missing)
+        statement = bad.parent
+        while statement is not None and statement.type not in ("import_statement", "export_statement"):
+            statement = statement.parent
+        source_node = statement.child_by_field_name("source") if statement is not None else None
+        where = f"import {raw(source_node)}: " if source_node else ""
+        what = f"missing {bad.type}" if bad.is_missing else "parse error"
+        raise ValueError(f"{where}{what} at {at(bad)}; the file is rejected whole")
+    found = []
+    for node in preorder(root):
+        kind = node.type
+        if kind.startswith("jsx_"):
+            raise ValueError(f"JSX is not supported, at {at(node)}")
+        source_node = node.child_by_field_name("source") if kind in ("import_statement", "export_statement") else None
+        if source_node:
+            spec = raw(source_node)[1:-1]
+            if node.parent is None or node.parent.type != "program":
+                raise ValueError(f"import {spec}: a static import or re-export must be at module top level, at {at(node)}")
+            allowed = {"import", "import_clause", "from", "string", "comment", ";"} if kind == "import_statement" else {"export", "*", "export_clause", "namespace_export", "from", "string", "comment", ";"}
+            for child in node.children:
+                if child.type == "import_attribute":
+                    raise ValueError(f"import {spec}: import attributes (with {{…}}) are not supported")
+                if child.type not in allowed:
+                    raise ValueError(f"import {spec}: unsupported import form, at {at(child)}")
+                if child.type == "import_clause" and len([c for c in child.children if c.type not in (",", "comment")]) != 1:
+                    raise ValueError(f"import {spec}: a default binding combined with named or namespace bindings is not supported; import them separately")
+            if any(c.type == "escape_sequence" for c in source_node.children):
+                raise ValueError(f"import {spec}: escape sequences and line continuations are not supported in a specifier")
+            reason = specifier_reason(spec)
+            if reason:
+                raise ValueError(f"import {spec}: {reason}")
+            found.append((spec, source_node.start_byte, source_node.end_byte))
+        elif kind == "call_expression" and node.children[0].type == "import":
+            raise ValueError(f"import{raw(node.children[-1])}: dynamic import() is not supported, at {at(node)}")
+        elif kind == "meta_property" and node.children[0].type == "import":
+            raise ValueError(f"import.meta is not supported, at {at(node)}")
+        elif kind == "import" and node.parent is not None and node.parent.type not in ("import_statement", "import", "call_expression", "meta_property"):
+            raise ValueError(f"unsupported use of import, at {at(node)}")
+    return found
+
+
+class Tile:
+    """One custom tile's checked inputs; every message names the tile."""
+
+    def __init__(self, tile, root, folder):
+        self.name = tile.get("id", tile.get("title", "custom"))
+        self.root = root
+        self.folder = folder
+
+    def fail(self, message):
+        return ValueError(f'tile "{self.name}": {message}')
+
+    def rel(self, path):
+        return path.relative_to(self.root).as_posix()
+
+    def local(self, path, what, *, declared=None):
+        """`path` -> its resolved regular file inside the config tree. `declared`: the raw config value, checked first."""
+        if declared is not None:
+            if not isinstance(declared, str) or not declared:
+                raise self.fail(f"{what} must be a non-empty relative path")
+            if REMOTE.match(declared):
+                raise self.fail(f"{what} {declared} is remote; nothing remote is fetched for a custom tile; {BUNDLE}")
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError) as e:
+            raise self.fail(f"{what} {path} cannot be resolved ({e})") from None
+        if declared is not None and declared.startswith("/"):
+            raise self.fail(f"{what} {resolved} must be a relative path")
+        if not resolved.is_relative_to(self.root):
+            raise self.fail(f"{what} resolves to {resolved}, outside the config directory {self.root}")
+        if not resolved.exists():
+            raise self.fail(f"{what}: {resolved} does not exist")
+        if not resolved.is_file():
+            raise self.fail(f"{what}: {resolved} is not a regular file")
+        return resolved
+
+    def read(self, path, what):
+        try:
+            return path.read_bytes()
+        except OSError as e:
+            raise self.fail(f"{what}: {path} cannot be read ({e.strerror or e})") from None
+
+    def graph(self, entry, modules):
+        """Adds every module reachable from `entry` to `modules` ({path: (bytes, [(start, end, path)])}), once each."""
+        def visit(path, chain):
+            if path in chain:
+                cycle = [*chain[chain.index(path):], path]
+                raise self.fail(f"import cycle: {' → '.join(map(self.rel, cycle))}")
+            if path in modules:
+                return
+            data = self.read(path, self.rel(path))
+            try:
+                found = edges(data)
+            except ValueError as e:
+                raise self.fail(f"{self.rel(path)}: {e}") from None
+            deps = [(start, end, self.local(path.parent / spec, f"{self.rel(path)} imports {spec}")) for spec, start, end in found]
+            modules[path] = (data, deps)
+            for _, _, dep in deps:
+                visit(dep, [*chain, path])
+
+        visit(entry, [])
+
+    def image(self, path, what):
+        ext = path.suffix[1:].lower()
+        if ext not in IMAGES:
+            raise self.fail(f"{what} is not an image ({' '.join(IMAGES)}); fonts, audio, video, WASM and workers are not supported")
+        return data_url(IMAGES[ext], self.read(path, what))
+
+    def stylesheet(self, path):
+        """The stylesheet's text with every local url() an embedded image; @import and remote or unresolvable references fail."""
+        label = self.rel(path)
+        try:
+            text = self.read(path, label).decode("utf-8")
+        except UnicodeDecodeError:
+            raise self.fail(f"{label} is not UTF-8 text") from None
+
+        def ref(value):
+            if value.startswith(("data:", "#")):
+                return None  # passes through unchanged
+            what = f"{label}: url({value})"
+            if not value or "\\" in value or "?" in value or "#" in value:
+                raise self.fail(f"{what}: give a plain relative image path")
+            if REMOTE.match(value):
+                raise self.fail(f"{what} is remote; nothing remote is fetched for a custom tile; {BUNDLE}")
+            if value.startswith("/"):
+                raise self.fail(f"{what} is absolute; use a ./ or ../ path")
+            return self.image(self.local(path.parent / value, what), what)
+
+        out, i, parens = [], 0, []
+        while i < len(text):
+            if text.startswith("/*", i):
+                end = text.find("*/", i + 2)
+                end = len(text) if end < 0 else end + 2
+                out.append(text[i:end])
+                i = end
+                continue
+            if text[i] in "\"'":
+                end = string_end(text, i)
+                url = ref(text[i + 1:end - 1]) if any(parens) else None  # an image-set() member may be a plain string
+                out.append(json.dumps(url) if url else text[i:end])
+                i = end
+                continue
+            if text[i:i + 7].lower() == "@import":
+                raise self.fail(f"{label}: @import is not supported; list the stylesheet in `styles`")
+            m = re.compile(r"(?i)url\(\s*").match(text, i)
+            if m and not re.match(r"[\w-]", text[i - 1:i]):
+                j = m.end()
+                if j < len(text) and text[j] in "\"'":
+                    end = string_end(text, j)
+                    value, j = text[j + 1:end - 1], end
+                else:
+                    end = text.find(")", j)
+                    end = len(text) if end < 0 else end
+                    value, j = text[j:end].rstrip(), end
+                close = re.compile(r"\s*\)").match(text, j)
+                if not close:
+                    raise self.fail(f"{label}: unterminated url( at character {i}")
+                url = ref(value)
+                out.append(f"url({json.dumps(url)})" if url else text[i:close.end()])
+                i = close.end()
+                continue
+            m = re.compile(r"(?i)(?:-webkit-)?image-set\(").match(text, i)
+            if m and not re.match(r"[\w-]", text[i - 1:i]):
+                parens.append(True)
+                out.append(m[0])
+                i = m.end()
+                continue
+            if text[i] == "(":
+                parens.append(False)
+            elif text[i] == ")" and parens:
+                parens.pop()
+            out.append(text[i])
+            i += 1
+        return "".join(out)
+
+
+def string_end(text, i):
+    j = i + 1
+    while j < len(text) and text[j] != text[i]:
+        j += 2 if text[j] == "\\" else 1
+    return min(j + 1, len(text))
+
+
+def custom_inputs(config, folder):
+    """-> {"modules": {path: (bytes, [(start, end, path)])}, "tiles": {tile position: {entry, styles, assets}}}: every
+    custom tile's checked local inputs, read before snapshot, upload or output. Paths never reach the page."""
+    root = folder.resolve()
+    modules, tiles = {}, {}
+    try:
+        declared = tiles_of(config)
+    except (KeyError, TypeError):
+        declared = None  # Malformed tile structure still reaches validate() for its established diagnostic.
+    if not isinstance(declared, list):
+        return {"modules": modules, "tiles": tiles}
+    for position, tile in enumerate(declared):
+        if not isinstance(tile, dict) or tile.get("type") != "custom" or not isinstance(tile.get("entry"), str) or not tile["entry"]:
+            continue
+        t = Tile(tile, root, folder)
+        entry = t.local(folder / tile["entry"], "entry", declared=tile["entry"])
+        t.graph(entry, modules)
+        styles = tile.get("styles", [])
+        if not isinstance(styles, list):
+            raise t.fail("`styles` must be a list of relative stylesheet paths")
+        sheets = [t.stylesheet(t.local(folder / str(s), f"styles {s}", declared=s)) for s in styles]
+        assets = tile.get("assets", {})
+        if not isinstance(assets, dict):
+            raise t.fail("`assets` must map names to relative image paths")
+        images = {}
+        for name, file in assets.items():
+            if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+                raise t.fail(f'asset "{name}": the name must match ^[a-z][a-z0-9_-]{{0,63}}$')
+            what = f'asset "{name}" ({file}) of {tile["entry"]}'
+            images[name] = t.image(t.local(folder / str(file), what, declared=file), what)
+        tiles[position] = {"entry": entry, "styles": sheets, "assets": images}
+    return {"modules": modules, "tiles": tiles}
+
+
+def page_modules(modules):
+    """-> {path: import map key}, {key: data: URL}: each module once (a diamond is one instance), its specifiers rewritten
+    to the keys at their byte ranges. Keys carry no path."""
+    keys = {path: f"featherbi-tile/{i}.mjs" for i, path in enumerate(modules)}
+    urls = {}
+    for path, (data, deps) in modules.items():
+        for start, end, dep in sorted(deps, reverse=True):
+            data = data[:start] + json.dumps(keys[dep]).encode() + data[end:]
+        urls[keys[path]] = data_url("text/javascript", data)
+    return keys, urls

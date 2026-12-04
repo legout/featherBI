@@ -12,8 +12,9 @@ from pathlib import Path
 import duckdb
 
 from .config import load_config
+from .custom import custom_inputs
 from .remote import remote
-from .render import PACKAGE, custom_entries, render
+from .render import PACKAGE, render
 from .sources import profile, snapshot
 from .validate import validate
 
@@ -87,7 +88,7 @@ def build(args):
     target = config["name"] if mode == "split" else f"{config['name']}.html"
     out = Path(os.path.abspath(args.out)) if args.out else folder / "dist" / target
     replace = earlier_build(out) if mode == "split" else []
-    entries = custom_entries(config, folder)
+    custom = custom_inputs(config, folder)  # before snapshot, upload or output, in every mode
     snapshots = snapshot(config["sources"], folder)
     model, period = validate(config, snapshots)
     mb = sum(len(b) for b in snapshots.values()) / 2**20
@@ -102,7 +103,7 @@ def build(args):
         remote_data = remote(snapshots, args.remote, expires, os.environ)
     elif mode != "split" and mb > 25:
         print(f"featherbi: warning: the embedded Parquet is {mb:.1f} MB, above 25 MB, which makes the page slow to open and share. Build with --split, or aggregate in the source SQL.", file=sys.stderr)
-    html = render(config, theme, snapshots, model, period, shell, mode, remote_data, entries=entries)
+    html = render(config, theme, snapshots, model, period, shell, mode, remote_data, custom=custom)
     for f in replace:  # only now, after every step that can fail has passed
         f.unlink()
     if mode == "split":

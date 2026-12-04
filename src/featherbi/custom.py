@@ -199,34 +199,41 @@ class Tile:
                 continue
             if text[i] in "\"'":
                 end = string_end(text, i)
-                url = ref(text[i + 1:end - 1]) if any(parens) else None  # an image-set() member may be a plain string
+                url = ref(text[i + 1:end - 1]) if parens and parens[-1] else None  # an image-set() candidate may be a plain string
                 out.append(json.dumps(url) if url else text[i:end])
                 i = end
                 continue
-            if text[i:i + 7].lower() == "@import":
-                raise self.fail(f"{label}: @import is not supported; list the stylesheet in `styles`")
-            m = re.compile(r"(?i)url\(\s*").match(text, i)
-            if m and not re.match(r"[\w-]", text[i - 1:i]):
-                j = m.end()
-                if j < len(text) and text[j] in "\"'":
-                    end = string_end(text, j)
-                    value, j = text[j + 1:end - 1], end
-                else:
-                    end = text.find(")", j)
-                    end = len(text) if end < 0 else end
-                    value, j = text[j:end].rstrip(), end
-                close = re.compile(r"\s*\)").match(text, j)
-                if not close:
-                    raise self.fail(f"{label}: unterminated url( at character {i}")
-                url = ref(value)
-                out.append(f"url({json.dumps(url)})" if url else text[i:close.end()])
-                i = close.end()
-                continue
-            m = re.compile(r"(?i)(?:-webkit-)?image-set\(").match(text, i)
-            if m and not re.match(r"[\w-]", text[i - 1:i]):
-                parens.append(True)
-                out.append(m[0])
-                i = m.end()
+            # A whole identifier, at-keyword or hash at a time, compared by its CSS value: escapes spell names as browsers read them.
+            m = WORD.match(text, i)
+            if m:
+                name, j = css_unescape(m[2]).lower(), m.end()
+                if m[1] == "@" and name == "import":
+                    raise self.fail(f"{label}: @import is not supported; list the stylesheet in `styles`")
+                if m[1] or text[j:j + 1] != "(":
+                    out.append(m[0])
+                    i = j
+                    continue
+                if name == "url":
+                    j = len(text) - len(text[j + 1:].lstrip(" \t\n\r\f"))
+                    if j < len(text) and text[j] in "\"'":
+                        end = string_end(text, j)
+                        value, j = text[j + 1:end - 1], end
+                    else:
+                        end = text.find(")", j)
+                        end = len(text) if end < 0 else end
+                        value, j = text[j:end].rstrip(), end
+                    close = re.compile(r"\s*\)").match(text, j)
+                    if not close:
+                        raise self.fail(f"{label}: unterminated url( at character {i}")
+                    url = ref(value)
+                    out.append(f"url({json.dumps(url)})" if url else text[i:close.end()])
+                    i = close.end()
+                    continue
+                if name == "src":
+                    raise self.fail(f"{label}: src() is not supported; use url() with a relative image path")
+                parens.append(name in ("image-set", "-webkit-image-set"))  # strings in type() and other functions are not candidates
+                out.append(text[i:j + 1])
+                i = j + 1
                 continue
             if text[i] == "(":
                 parens.append(False)
@@ -235,6 +242,19 @@ class Tile:
             out.append(text[i])
             i += 1
         return "".join(out)
+
+
+ESCAPE = r"\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\n\r\f0-9a-fA-F])"
+WORD = re.compile(rf"([@#]?)((?:[\w-]|[^\x00-\x7f]|{ESCAPE})+)")
+
+
+def css_unescape(name):
+    def code(m):
+        if m[1] is None:
+            return m[2]
+        n = int(m[1], 16)
+        return chr(n) if 0 < n <= 0x10FFFF and not 0xD800 <= n <= 0xDFFF else "\ufffd"
+    return re.sub(r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(.))", code, name, flags=re.S)
 
 
 def string_end(text, i):

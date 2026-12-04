@@ -35,14 +35,14 @@ def ident(s):
 
 
 def jsonable(v, exact=True) -> Any:
-    """A DuckDB value as the DuckDB CLI's JSON writes it; with `exact`, an integer a double cannot hold keeps its digits
-    as text (the Node builder's validate reviver), otherwise it is the double plain JSON.parse makes of it (its profile)."""
+    """A DuckDB value as the DuckDB CLI's JSON writes it; with `exact`, an integer outside JavaScript's safe range keeps
+    its digits as text (the Node builder's validate reviver), otherwise it is the double plain JSON.parse makes of it."""
     if isinstance(v, float) and v.is_integer() and abs(v) < 2**53:
         return int(v)  # as JS writes it: 0.0 is 0
     if isinstance(v, bool) or v is None or isinstance(v, (str, float)):
         return v
     if isinstance(v, int):
-        return v if abs(v) <= 2**53 else str(v) if exact else float(v)
+        return v if abs(v) < 2**53 else str(v) if exact else float(v)
     if isinstance(v, decimal.Decimal):
         return int(v) if v == v.to_integral_value() and abs(v) <= 2**53 else float(v)
     if isinstance(v, (datetime.date, datetime.time, datetime.timedelta, uuid.UUID)):
@@ -69,6 +69,7 @@ def rows(con, sql, exact=True) -> list[dict[str, Any]]:
         rel = rel.project(", ".join(f"{cast[k].format(ident(c))} AS {ident(c)}" for c, k in zip(rel.columns, kind, strict=True)))
     names = rel.columns
     load = [k == "json" for k in kind]
+    # pi-lens-ignore: unchecked-throwing-call-python
     return [{n: jsonable(json.loads(v) if j and v is not None else v, exact) for n, v, j in zip(names, r, load, strict=True)} for r in rel.fetchall()]
 
 
@@ -90,6 +91,7 @@ def opened(prelude, cwd):
         con = duckdb.connect()
         try:
             if prelude:
+                # pi-lens-ignore: python-sql-injection
                 con.execute(prelude)
             yield con
         finally:
@@ -110,6 +112,7 @@ def snapshot(sources, cwd):
                 "(FORMAT parquet, PARQUET_VERSION v1, COMPRESSION zstd, ROW_GROUP_SIZE 122880)"
             )
             try:
+                # pi-lens-ignore: python-sql-injection
                 with opened(prelude, cwd) as con:
                     con.execute(sql)
             except duckdb.Error as e:

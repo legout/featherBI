@@ -62,6 +62,8 @@
           "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
           "type": { "type": "string" },
           "title": { "type": "string" },
+          "entry": { "type": "string", "minLength": 1 },
+          "queries": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" } },
           "size": { "enum": ["small", "medium", "large", "wide"] },
           "note": { "type": "string", "maxLength": 200 },
           "sql": { "type": "string" },

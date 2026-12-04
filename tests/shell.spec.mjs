@@ -112,25 +112,39 @@ for (const offline of [false, true]) {
   });
 }
 
+test('build help advertises shell contract v3', () => {
+  const result = spawnSync(command, cliArgs(['build', '--help']), {cwd: root, encoding: 'utf8'});
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('contract v3');
+  expect(result.stdout).not.toContain('contract v2');
+});
+
 for (const [name, contents] of [
   ['missing', null],
-  ['no declaration', '// not a manifest\nexport const manifest = { shell: 2 };\nexport function mount() {}\n'],
-  ['wrong version', 'export const manifest = { shell: 3 };\n'],
-  ['version 1', fs.readFileSync(fixture, 'utf8').replace('{ shell: 2 }', '{ shell: 1 }')], // spec 0007 §7: v1 is no longer built
+  ['no declaration', '// not a manifest\nexport const manifest = { shell: 3 };\nexport function mount() {}\n'],
+  ['wrong version', 'export const manifest = { shell: 4 };\n'],
+  ['version 2', 'export const manifest = { shell: 2 };\nexport function mount() {}\n'],
+  ['version 1', 'export const manifest = { shell: 1 };\nexport function mount() {}\n'],
 ]) {
   test(`rejects ${name} shell without creating or replacing output`, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bad-shell-'));
     try {
       const shell = path.join(dir, 'shell.js'), out = path.join(dir, 'dashboard.html');
       if (contents !== null) fs.writeFileSync(shell, contents);
+      const customConfig = path.join(dir, 'custom.yaml');
+      fs.writeFileSync(path.join(dir, 'tile.mjs'), 'export const manifest = {customTile: 1}; export function mount() { return {update() {}}; }');
+      fs.writeFileSync(customConfig, `title: Custom\nname: custom\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\nexplore: false\ntiles:\n  - type: custom\n    title: Custom tile\n    entry: ./tile.mjs\n    queries: {value: "SELECT n FROM t"}\n`);
+      for (const dashboardConfig of name === 'version 2' ? [config, customConfig] : [config]) {
       for (const existing of [false, true]) {
         if (existing) fs.writeFileSync(out, 'keep this file');
-        const result = spawnSync(command, buildArgs([config, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
+        else fs.rmSync(out, {force: true});
+        const result = spawnSync(command, buildArgs([dashboardConfig, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
         expect(result.status).not.toBe(0);
         expect(result.stderr + result.stdout).toContain(shell);
-        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 2 };');
+        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 3 };');
         if (existing) expect(fs.readFileSync(out, 'utf8')).toBe('keep this file');
         else expect(fs.existsSync(out)).toBe(false);
+      }
       }
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
@@ -189,7 +203,7 @@ test('a navigation while the shell module loads wins over the hash read before i
 test('a sparse tile handle array stops the page with the contract diagnostic on the root', async ({ page }) => scratch(async dir => {
   const url = variant(dir, source => source.replace('    tiles, exploreHost,', '    tiles: Object.assign(new Array(tiles.length), { 0: tiles[0] }), exploreHost,'));
   await page.goto(url);
-  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v2 \(tile 2 \(echarts\)/);
+  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v3 \(tile 2 \(echarts\)/);
 }));
 
 test('a nonexistent day from a date control changes nothing', async ({ page }) => scratch(async dir => {

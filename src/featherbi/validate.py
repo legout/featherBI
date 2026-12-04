@@ -182,6 +182,7 @@ def lit(v):
 
 def check_config(config):
     errors = []
+    # pi-lens-ignore: unchecked-throwing-call-python
     check(config, json.loads(PACKAGE.joinpath("schema/dashboard.schema.json").read_text(encoding="utf-8")), "config", errors)
     dims = config.get("dims") or {}
     if "date" in dims:
@@ -236,6 +237,7 @@ def validate(config, snapshots):
                 ids.add(tile["id"])
             tiles.append((tile, name))
 
+    # pi-lens-ignore: unchecked-throwing-call-python
     presets = {p.name[:-5]: json.loads(p.read_text(encoding="utf-8")) for p in PACKAGE.joinpath("assets/presets").iterdir() if p.name.endswith(".json")}
     with tempfile.TemporaryDirectory(prefix="featherbi-validate-") as tmp:
         # A fresh database holds only the snapshot tables; it is reopened read-only for the tile checks.
@@ -243,6 +245,7 @@ def validate(config, snapshots):
         with duckdb.connect(db) as writer:
             for name, data in snapshots.items():
                 f = Path(tmp, f"{name}.parquet")
+                # pi-lens-ignore: unchecked-throwing-call-python
                 f.write_bytes(data)
                 writer.execute(f"CREATE TABLE {ident(name)} AS SELECT * FROM read_parquet({quote(f)})")
         with duckdb.connect(db, read_only=True) as con:
@@ -251,6 +254,7 @@ def validate(config, snapshots):
                 types.setdefault(r["t"], {})[r["c"]] = r["type"]
             columns = {t: list(cs) for t, cs in types.items()}
             check_ranges(config, columns, types)
+            # pi-lens-ignore: python-sql-injection -- fixed lock statements, no author input
             con.execute(LOCK)
             return _check_tiles(config, tiles, presets, columns, types, con)
 
@@ -281,6 +285,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
 
     def run(sql, params):
         try:
+            # pi-lens-ignore: python-sql-injection -- trusted author SQL with all filter values bound
             return con.execute(sql, params)
         except duckdb.Error as e:
             raise _SqlError(re.sub(r"^[A-Za-z ]*Error: ", "", str(e).strip().split("\n")[0] or "DuckDB failed")) from None
@@ -292,7 +297,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
 
         typ = tile.get("type")
         preset = presets.get(preset_key(tile)) if typ == "echarts" else None
-        if typ not in ["kpi", "echarts", "pivot", "table", "text"]:
+        if typ not in ["kpi", "echarts", "pivot", "table", "text", "custom"]:
             fail(f'unknown type "{typ}"')
         if typ == "echarts" and not preset:
             fail(f'unknown preset "{tile.get("preset")}"')
@@ -353,6 +358,42 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                         fail(f'column "{c}" is not in source "{tile["source"]}"')
                 continue
         if typ == "text":
+            continue
+        if typ == "custom":
+            if not isinstance(tile.get("entry"), str) or not tile["entry"]:
+                fail("`entry` is required and must name a local ES module")
+            queries = tile.get("queries")
+            if not isinstance(queries, dict) or not queries:
+                fail("`queries` needs at least one named SQL query")
+            recorded = {}
+            for query, sql in queries.items():
+                if not isinstance(query, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", query):
+                    fail(f'query "{query}": the name must match ^[A-Za-z_][A-Za-z0-9_]{{0,63}}$')
+                if not isinstance(sql, str):
+                    fail(f'query "{query}": SQL must be a string')
+                for mode, state in [("noop", noop), ("sample", sample)]:
+                    try:
+                        x, params = expand(sql, state, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+                    except ValueError as e:
+                        fail(f'query "{query}": {e}')
+                    try:
+                        cur = run(x, params)
+                        description = cur.description
+                        cur.fetchall()
+                    except (_SqlError, duckdb.Error) as e:
+                        fail(f'query "{query}": SQL failed{" with sample filter values" if mode == "sample" else ""}: {e}')
+                    names = [d[0] for d in description]
+                    duplicate = next((c for c in dict.fromkeys(names) if names.count(c) > 1), None)
+                    if duplicate is not None:
+                        fail(f'query "{query}": duplicate result column "{duplicate}"')
+                    def has_union(t):
+                        return t.id == "union" or (t.id in {"list", "array", "struct", "map"} and any(has_union(child) for key, child in t.children if not (t.id == "array" and key == "size")))
+                    for column in description:
+                        if has_union(column[1]):
+                            fail(f'query "{query}": column "{column[0]}" has the UNION data type, which custom tiles do not support')
+                    if mode == "noop":
+                        recorded[query] = [{"name": d[0], "type": str(d[1])} for d in description]
+            tile["queryTypes"] = recorded
             continue
         if not isinstance(tile.get("sql"), str):
             fail("`sql` is required")

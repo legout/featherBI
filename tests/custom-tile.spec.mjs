@@ -1,0 +1,1020 @@
+// Spec 0009 revision 2: public custom tile lifecycle and exact adjacent BIGINT filtering.
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { expect, test } from '@playwright/test';
+import { cliArgs, cliCommand } from './cli.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+
+const defaultConfig = `title: Custom journey
+name: custom-journey
+sources:
+  t: { read: "(VALUES (9007199254740992::BIGINT, 7), (9007199254740993::BIGINT, 11)) v(counter, reading)" }
+ranges:
+  counter: {col: counter}
+explore: false
+tiles:
+  - type: custom
+    title: Exact counters
+    entry: ./tile.mjs
+    queries:
+      selected: "SELECT counter, reading FROM t WHERE {{filters:t}} ORDER BY counter"
+      allCounters: "SELECT counter FROM t ORDER BY counter"
+`;
+
+async function dashboard(page, module, run, config, env = process.env) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-tile-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'tile.mjs'), module);
+    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), config ?? defaultConfig);
+    const html = path.join(dir, 'dashboard.html');
+    execFileSync(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', html, '--offline']), { cwd: root, stdio: 'pipe', env });
+    await page.route(url => !url.href.startsWith('file:'), route => route.abort());
+    await page.goto(pathToFileURL(html).href);
+    await run();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+test(`named results preserve exact counters and select the upper row (${engine})`, async ({ page }) => {
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Select upper';
+  const lower = host.appendChild(document.createElement('button'));
+  lower.textContent = 'Select lower';
+  return {update({results}) {
+    output.textContent = JSON.stringify(results);
+    button.onclick = () => api.range('counter', results.allCounters.rows[1].counter, null);
+    lower.onclick = () => api.range('counter', results.allCounters.rows[0].counter, null);
+  }};
+}`, async () => {
+    const output = page.locator('pre');
+    await expect.poll(async () => JSON.parse((await output.textContent()) || 'null')).toEqual({
+      selected: { columns: [{name: 'counter', type: 'BIGINT'}, {name: 'reading', type: 'INTEGER'}], rows: [{counter: '9007199254740992', reading: 7}, {counter: '9007199254740993', reading: 11}] },
+      allCounters: { columns: [{name: 'counter', type: 'BIGINT'}], rows: [{counter: '9007199254740992'}, {counter: '9007199254740993'}] },
+    });
+    await page.getByRole('button', {name: 'Select upper'}).click();
+    await expect.poll(async () => JSON.parse((await output.textContent()) || '{}').selected?.rows).toEqual([{counter: '9007199254740993', reading: 11}]);
+    await page.getByRole('button', {name: 'Select lower'}).click();
+    await expect.poll(async () => JSON.parse((await output.textContent()) || '{}').selected?.rows).toEqual([{counter: '9007199254740992', reading: 7}, {counter: '9007199254740993', reading: 11}]);
+  }, `engine: ${engine}\n${defaultConfig}`);
+});
+}
+
+test('an older aborted update rejecting after a newer success cannot show an error', async ({ page }) => {
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const state = host.appendChild(document.createElement('p'));
+  const next = host.appendChild(document.createElement('button'));
+  const reject = host.appendChild(document.createElement('button'));
+  const current = host.appendChild(document.createElement('button'));
+  current.textContent = 'Reject current';
+  current.onclick = () => api.range('counter', '9007199254740992', null);
+  next.textContent = 'New generation'; reject.textContent = 'Reject old';
+  let first = true, rejectOld;
+  reject.onclick = () => { rejectOld(new Error('stale rejection')); setTimeout(() => { reject.textContent = 'Old rejection settled'; }, 0); };
+  return {update({results, signal}) {
+    if (first) {
+      first = false;
+      next.onclick = () => api.range('counter', results.allCounters.rows[1].counter, null);
+      signal.addEventListener('abort', () => { reject.textContent = 'Reject aborted old'; });
+      state.textContent = 'old pending';
+      return new Promise((resolve, fail) => { rejectOld = fail; });
+    }
+    if (results.selected.rows.length === 2) return Promise.reject(new Error('current rejection'));
+    state.textContent = 'new: ' + results.selected.rows.map(r => r.reading).join(',');
+  }};
+}`, async () => {
+    await expect(page.getByText('old pending')).toBeVisible();
+    await page.getByRole('button', {name: 'New generation'}).click();
+    await expect(page.getByText('new: 11')).toBeVisible();
+    await page.getByRole('button', {name: 'Reject aborted old'}).click();
+    await expect(page.getByRole('button', {name: 'Old rejection settled'})).toBeVisible();
+    await expect(page.getByRole('alert').and(page.locator(':visible'))).toHaveCount(0);
+    await expect(page.getByText('new: 11')).toBeVisible();
+    await page.getByRole('button', {name: 'Reject current'}).click();
+    await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toBeVisible();
+    await page.getByRole('button', {name: 'New generation'}).click();
+    await expect(page.getByRole('alert').filter({hasText: 'Exact counters'})).toHaveCount(0);
+    await expect(page.getByText('new: 11')).toBeVisible();
+  });
+});
+
+test('a queued filter change immediately aborts and invalidates the previous custom update', async ({page}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-queued-'));
+  try {
+    const config = `title: Queued filters
+name: queued-filters
+sources:
+  t: {read: "(VALUES (7), (11)) v(amount)"}
+ranges:
+  amount: {col: amount}
+explore: false
+tiles:
+  - type: custom
+    title: Queued custom
+    entry: ./tile.mjs
+    queries: {values: "SELECT amount FROM t WHERE {{filters:t}} ORDER BY amount"}
+  - type: custom
+    title: Pending sibling
+    entry: ./blocker.mjs
+    queries: {values: "SELECT amount FROM t"}
+`;
+    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), config);
+    fs.writeFileSync(path.join(dir, 'tile.mjs'), `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('p'));
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Supersede pending';
+  let rejectOld;
+  button.onclick = () => { api.range('amount', 11, null); rejectOld(new Error('stale queued rejection')); };
+  let first = true;
+  return {update({results, signal}) {
+    if (first) {
+      first = false;
+      output.textContent = 'old ready';
+      signal.addEventListener('abort', () => { output.textContent = 'old aborted'; }, {once: true});
+      return new Promise((resolve, reject) => { rejectOld = reject; });
+    }
+    output.textContent = 'new: ' + results.values.rows.map(row => row.amount).join(',');
+  }};
+}`);
+    fs.writeFileSync(path.join(dir, 'blocker.mjs'), `
+await new Promise(resolve => { window.releaseBlocker = resolve; });
+export const manifest = {customTile: 1};
+export function mount() { return {update() {}}; }
+`);
+    const html = path.join(dir, 'dashboard.html');
+    execFileSync(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', html, '--offline']), {cwd: root, stdio: 'pipe'});
+    await page.route(url => !url.href.startsWith('file:'), route => route.abort());
+    await page.goto(pathToFileURL(html).href, {waitUntil: 'commit'});
+    await expect(page.getByText('old ready')).toBeVisible();
+    await page.getByRole('button', {name: 'Supersede pending'}).click();
+    await expect(page.getByText('old aborted')).toBeVisible();
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await expect(page.getByRole('alert').and(page.locator(':visible'))).toHaveCount(0);
+    await page.evaluate(() => window.releaseBlocker());
+    await expect(page.getByText('new: 11')).toBeVisible();
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('invalid range actions do not replace the current valid filter', async ({page}) => {
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  for (const [label, act] of [
+    ['Set valid', () => api.range('counter', '9007199254740993', null)],
+    ['Reverse bounds', () => api.range('counter', 9, 2)],
+    ['Non-finite', () => api.range('counter', Infinity, null)],
+    ['Select reading', () => api.dim('reading', [11])],
+    ['Clear reading', () => api.dim('reading', [])],
+  ]) {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = label; button.onclick = act;
+  }
+  return {update({results, filters}) { output.textContent = JSON.stringify({rows: results.selected.rows, filters}); }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await page.getByRole('button', {name: 'Set valid'}).click();
+    await expect.poll(async () => (await state()).rows).toEqual([{counter: '9007199254740993', reading: 11}]);
+    for (const name of ['Reverse bounds', 'Non-finite']) {
+      await page.getByRole('button', {name}).click();
+      await expect(page.getByRole('button', {name: 'Remove counter: ≥ 9007199254740993'})).toBeVisible();
+      expect(new URL(page.url()).hash).toBe('#counter=9007199254740993..');
+      await page.getByRole('button', {name: 'Select reading'}).click();
+      await expect.poll(async () => (await state()).filters?.dims.reading).toEqual([11]);
+      await expect.poll(async () => (await state()).filters?.ranges.counter).toEqual({min: '9007199254740993', max: null});
+      await expect.poll(async () => (await state()).rows).toEqual([{counter: '9007199254740993', reading: 11}]);
+      expect(new URL(page.url()).hash).toBe('#reading=11&counter=9007199254740993..');
+      await page.getByRole('button', {name: 'Clear reading'}).click();
+      await expect.poll(async () => {
+        const reading = (await state()).filters?.dims.reading;
+        return reading === undefined ? [] : reading;
+      }).toEqual([]);
+    }
+  }, defaultConfig.replace('ranges:\n', 'dims:\n  reading: {col: reading}\nranges:\n'));
+});
+
+test('invalid dimension member rejects the whole selection', async ({page}) => {
+  const config = `title: Dimension actions
+name: dimension-actions
+sources:
+  t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, reading)"}
+dims:
+  region: {col: region}
+ranges:
+  reading: {col: reading}
+explore: false
+tiles:
+  - type: custom
+    title: Region tile
+    entry: ./tile.mjs
+    queries:
+      selected: "SELECT region, reading FROM t WHERE {{filters:t}} ORDER BY region"
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  for (const [label, act] of [
+    ['Valid EU', () => api.dim('region', ['EU'])],
+    ['Invalid mixed', () => api.dim('region', ['US', 'missing'])],
+    ['Invalid toggle', () => api.toggle('region', 'missing')],
+    ['Unknown dimension', () => api.dim('missing', ['US'])],
+    ['Clear dimension', () => api.dim('region', [])],
+    ['Set reading', () => api.range('reading', 7, null)],
+    ['Clear reading', () => api.range('reading', null, null)],
+  ]) {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = label; button.onclick = act;
+  }
+  return {update({results, filters}) { output.textContent = JSON.stringify({results, filters}); }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await page.getByRole('button', {name: 'Valid EU'}).click();
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
+    for (const name of ['Invalid mixed', 'Invalid toggle', 'Unknown dimension']) {
+      await page.getByRole('button', {name}).click();
+      await expect(page.getByRole('button', {name: 'Remove region: EU'})).toBeVisible();
+      expect(new URL(page.url()).hash).toBe('#region=EU');
+      await page.getByRole('button', {name: 'Set reading'}).click();
+      await expect.poll(async () => (await state()).filters?.ranges.reading).toEqual({min: 7, max: null});
+      await expect.poll(async () => (await state()).filters?.dims).toEqual({region: ['EU']});
+      await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}]);
+      expect(new URL(page.url()).hash).toBe('#region=EU&reading=7..');
+      await page.getByRole('button', {name: 'Clear reading'}).click();
+      await expect.poll(async () => {
+        const reading = (await state()).filters?.ranges.reading;
+        return reading === undefined ? {min: null, max: null} : reading;
+      }).toEqual({min: null, max: null});
+    }
+    await page.getByRole('button', {name: 'Clear dimension'}).click();
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{region: 'EU', reading: 7}, {region: 'US', reading: 11}]);
+  }, config);
+});
+
+test('custom dimension actions require exact options without VARCHAR instant coercion', async ({page}) => {
+  const config = `title: Exact custom actions
+name: exact-custom-actions
+sources:
+  t: {read: "(VALUES (9007199254740993::BIGINT, '2025-01-05 12:00:00+00', 'EU')) v(counter, printed, region)"}
+  empty: {read: "(SELECT '2025-01-05 12:00:00+00'::TIMESTAMPTZ AS printed WHERE FALSE)"}
+dims:
+  counter: {col: counter}
+  printed: {col: printed}
+  region: {col: region}
+explore: false
+tiles:
+  - type: custom
+    title: Exact actions
+    entry: ./tile.mjs
+    queries:
+      selected: "SELECT counter, printed, region FROM t WHERE {{filters:t}}"
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  for (const [label, act] of [
+    ['Rounded dim', () => api.dim('counter', [9007199254740992])],
+    ['Rounded toggle', () => api.toggle('counter', 9007199254740992)],
+    ['VARCHAR instant', () => api.dim('printed', ['2025-01-05 13:00:00+01'])],
+    ['Valid region', () => api.dim('region', ['EU'])],
+    ['Clear region', () => api.dim('region', [])],
+  ]) {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = label; button.onclick = act;
+  }
+  return {update({results, filters}) { output.textContent = JSON.stringify({results, filters}); }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await expect.poll(async () => (await state()).results?.selected.rows).toHaveLength(1);
+    for (const name of ['Rounded dim', 'Rounded toggle', 'VARCHAR instant']) {
+      await page.getByRole('button', {name, exact: true}).click();
+      expect(new URL(page.url()).hash).toBe('');
+      await page.getByRole('button', {name: 'Valid region'}).click();
+      await expect.poll(async () => (await state()).filters?.dims).toEqual({region: ['EU']});
+      await expect.poll(async () => (await state()).results?.selected.rows).toHaveLength(1);
+      await page.getByRole('button', {name: 'Clear region'}).click();
+      await expect.poll(async () => (await state()).filters?.dims).toEqual({});
+    }
+  }, config);
+});
+
+test('custom gestures and shell filters cross-filter a KPI and both excluded queries', async ({page}) => {
+  const config = `title: Cross filter
+name: cross-filter
+sources:
+  t: {read: "(VALUES ('EU', DATE '2025-01-01', 3), ('EU', DATE '2025-01-02', 7), ('EU', DATE '2025-01-02', 9), ('US', DATE '2025-01-02', 11), ('US', DATE '2025-01-03', 20)) v(region, day, amount)"}
+dims:
+  region: {col: region}
+date: {col: day, default: all}
+ranges:
+  amount: {col: amount}
+explore: false
+tiles:
+  - type: custom
+    title: Cross filter tile
+    entry: ./tile.mjs
+    exclude: [region]
+    queries:
+      total: "SELECT SUM(amount)::INTEGER AS value FROM t WHERE {{filters:t}}"
+      count: "SELECT COUNT(*)::INTEGER AS value FROM t WHERE {{filters:t}}"
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  let snapshot;
+  for (const [label, act] of [
+    ['Select EU', () => api.dim('region', ['EU'])],
+    ['Select date', () => { api.date('from', '2025-01-02'); api.date('to', '2025-01-02'); }],
+    ['Invalid date', () => api.date('from', '2025-02-30')],
+    ['Select range', () => api.range('amount', 8, null)],
+    ['Mutate snapshot', () => { try { snapshot.dims.region.splice(0, 1, 'US'); } catch {} }],
+    ['Raise range', () => api.range('amount', 10, null)],
+  ]) {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = label; button.onclick = act;
+  }
+  return {update({results, filters}) { snapshot = filters; output.textContent = JSON.stringify({results, filters}); }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    const kpi = value => expect(total.getByText(String(value), {exact: true})).toBeVisible();
+    const pair = async (sum, count) => {
+      await expect.poll(async () => (await state()).results?.total.rows).toEqual([{value: sum}]);
+      await expect.poll(async () => (await state()).results?.count.rows).toEqual([{value: count}]);
+    };
+    await kpi(50); await pair(50, 5);
+    await page.getByRole('button', {name: 'Select EU'}).click();
+    await kpi(19); await pair(50, 5);
+    await page.getByRole('button', {name: 'Select date'}).click();
+    await kpi(16); await pair(27, 3);
+    await page.getByRole('button', {name: 'Invalid date'}).click();
+    await expect(page.getByLabel('From')).toHaveValue('2025-01-02');
+    await page.getByRole('button', {name: 'Select range'}).click();
+    await kpi(9); await pair(20, 2);
+    await expect.poll(async () => (await state()).filters?.from).toBe('2025-01-02');
+    await page.getByRole('button', {name: 'Mutate snapshot'}).click();
+    await page.getByRole('button', {name: 'Raise range'}).click();
+    await expect.poll(async () => (await state()).filters?.dims.region).toEqual(['EU']);
+    await pair(11, 1);
+    await expect(page.getByRole('button', {name: 'Remove region: EU'})).toBeVisible();
+    await page.getByRole('button', {name: 'Remove region: EU'}).click();
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'US', exact: true}).click();
+    await kpi(11);
+    await expect.poll(async () => (await state()).filters?.dims.region).toEqual(['US']);
+    await pair(11, 1);
+    await page.getByLabel('To', {exact: true}).fill('2025-01-03');
+    await kpi(31); await pair(31, 2);
+    await expect.poll(async () => (await state()).filters?.to).toBe('2025-01-03');
+  }, config);
+});
+
+test('plain v3 shell renders a rebuilt standalone custom tile without its source', async ({page}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plain-custom-'));
+  const recipient = fs.mkdtempSync(path.join(os.tmpdir(), 'plain-recipient-'));
+  try {
+    const entry = path.join(dir, 'tile.mjs');
+    const config = path.join(dir, 'dashboard.yaml');
+    const html = path.join(dir, 'dashboard.html');
+    const shell = path.join(root, 'tests/fixtures/plain-shell.js');
+    const module = label => `export const manifest = {customTile: 1};
+export function mount(host) { return {update({results}) { host.textContent = '${label}: ' + results.values.rows[0].value; }}; }`;
+    fs.writeFileSync(config, queryConfig('SELECT 7 AS value'));
+    const build = () => execFileSync(cliCommand, cliArgs(['build', config, '--shell', shell, '--out', html, '--offline']), {cwd: root, stdio: 'pipe'});
+    fs.writeFileSync(entry, module('First'));
+    build();
+    await page.route(url => !url.href.startsWith('file:'), route => route.abort());
+    await page.goto(pathToFileURL(html).href);
+    await expect(page.getByText('Plain shell', {exact: true})).toBeVisible();
+    await expect(page.getByText('First: 7', {exact: true})).toBeVisible();
+    fs.writeFileSync(entry, module('Rebuilt'));
+    build();
+    const copiedHtml = path.join(recipient, 'dashboard.html');
+    fs.copyFileSync(html, copiedHtml);
+    fs.rmSync(dir, {recursive: true, force: true});
+    await page.goto(pathToFileURL(copiedHtml).href);
+    await expect(page.getByText('Rebuilt: 7', {exact: true})).toBeVisible();
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+    fs.rmSync(recipient, {recursive: true, force: true});
+  }
+});
+
+test('mount APIs are live during setup and revoked after failure', async ({page}) => {
+  const config = `title: Mount API
+name: mount-api
+sources:
+  t: {read: "(VALUES (7), (11)) v(amount)"}
+ranges:
+  amount: {col: amount}
+explore: false
+tiles:
+  - type: custom
+    title: Setup API
+    entry: ./tile.mjs
+    queries: {values: "SELECT amount FROM t"}
+  - type: custom
+    id: failed-mount
+    entry: ./tile.mjs
+    queries: {values: "SELECT amount FROM t"}
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t"}
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  if (api.id === 'failed-mount') {
+    window.failedMountApi = api;
+    throw new Error('mount failed');
+  }
+  api.reportError(new Error('mount report'));
+  const reported = [...document.querySelectorAll('[role=alert]')].some(node => node.textContent.includes('Setup API'));
+  let rejected = false;
+  try { api.asset('missing'); } catch { rejected = true; }
+  host.textContent = 'mount report: ' + reported + '; asset rejected: ' + rejected;
+  return {update() {}};
+}`, async () => {
+    await expect(page.getByText('mount report: true; asset rejected: true', {exact: true})).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText: 'failed-mount'})).toBeVisible();
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    const hash = new URL(page.url()).hash;
+    await page.evaluate(() => window.failedMountApi.range('amount', 11, null));
+    expect(new URL(page.url()).hash).toBe(hash);
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+  }, config);
+});
+
+test('clearing a range restores all rows', async ({page}) => {
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  const set = host.appendChild(document.createElement('button'));
+  const clear = host.appendChild(document.createElement('button'));
+  set.textContent = 'Set range'; clear.textContent = 'Clear range';
+  set.onclick = () => api.range('counter', '9007199254740993', null);
+  clear.onclick = () => api.range('counter', null, null);
+  return {update({results}) { output.textContent = JSON.stringify(results.selected.rows); }};
+}`, async () => {
+    const rows = async () => JSON.parse((await page.locator('pre').textContent()) || '[]');
+    await page.getByRole('button', {name: 'Set range'}).click();
+    await expect.poll(rows).toEqual([{counter: '9007199254740993', reading: 11}]);
+    await page.getByRole('button', {name: 'Clear range'}).click();
+    await expect.poll(rows).toEqual([{counter: '9007199254740992', reading: 7}, {counter: '9007199254740993', reading: 11}]);
+  });
+});
+
+test('a reported custom error is attributed while a built-in tile remains usable', async ({page}) => {
+  const config = `title: Isolation
+name: isolation
+sources:
+  t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, amount)"}
+dims:
+  region: {col: region}
+explore: false
+tiles:
+  - type: custom
+    title: Broken custom
+    entry: ./tile.mjs
+    queries: {values: "SELECT region FROM t"}
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Report failure';
+  button.onclick = () => api.reportError(new Error('custom async failure'));
+  return {update() {}};
+}`, async () => {
+    await page.getByRole('button', {name: 'Report failure'}).click();
+    await expect(page.getByRole('alert').filter({hasText: 'Broken custom'})).toBeVisible();
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'EU', exact: true}).click();
+    await expect(total.getByText('7', {exact: true})).toBeVisible();
+  }, config);
+});
+
+test('a missing manifest cannot mount or stop a sibling KPI', async ({page}) => {
+  const config = `title: Isolation
+name: isolation
+sources:
+  t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, amount)"}
+dims:
+  region: {col: region}
+explore: false
+tiles:
+  - type: custom
+    title: Broken custom
+    entry: ./tile.mjs
+    queries: {values: "SELECT region FROM t"}
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
+  await dashboard(page, 'export function mount() { document.body.append("mount was called"); }', async () => {
+    await expect(page.getByRole('alert').filter({hasText: 'Broken custom'})).toBeVisible();
+    await expect(page.getByText('mount was called')).toHaveCount(0);
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'EU', exact: true}).click();
+    await expect(total.getByText('7', {exact: true})).toBeVisible();
+  }, config);
+});
+
+function queryConfig(sql, extra = '') {
+  return `title: Value contract
+name: value-contract
+sources:
+  t: {read: "(VALUES (1)) v(n)"}
+explore: false
+${extra}tiles:
+  - type: custom
+    id: value-contract-tile
+    title: Value tile
+    entry: ./tile.mjs
+    queries:
+      values: ${JSON.stringify(sql)}
+`;
+}
+
+const displayResults = `
+export const manifest = {customTile: 1};
+export function mount(host) {
+  const output = host.appendChild(document.createElement('pre'));
+  return {update({results}) { output.textContent = JSON.stringify(results.values); }};
+}`;
+
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+test(`E1 exact integer boundaries also identify dimension options (${engine})`, async ({page}) => {
+  const config = `title: Integer identity
+name: integer-identity
+sources:
+  t: {read: "(VALUES (9007199254740991::BIGINT), (9007199254740992::BIGINT), (9007199254740993::BIGINT), (-9007199254740993::BIGINT)) v(counter)"}
+dims:
+  counter: {col: counter}
+explore: false
+tiles:
+  - type: custom
+    title: Boundaries
+    entry: ./tile.mjs
+    queries:
+      all: "SELECT counter FROM t ORDER BY counter"
+      selected: "SELECT counter FROM t WHERE {{filters:t}} ORDER BY counter"
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  const buttons = Array.from({length: 4}, (_, i) => {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = 'Select boundary ' + i;
+    return button;
+  });
+  return {update({results, filters}) {
+    output.textContent = JSON.stringify({results, filters});
+    buttons.forEach((button, i) => { button.onclick = () => api.dim('counter', [results.all.rows[i].counter]); });
+  }};
+}`, async () => {
+    const output = page.locator('pre');
+    const state = async () => JSON.parse((await output.textContent()) || '{}');
+    await expect.poll(async () => (await state()).results?.all.rows).toEqual([
+      {counter: '-9007199254740993'}, {counter: 9007199254740991},
+      {counter: '9007199254740992'}, {counter: '9007199254740993'},
+    ]);
+    for (const [i, counter] of ['-9007199254740993', 9007199254740991, '9007199254740992', '9007199254740993'].entries()) {
+      await page.getByRole('button', {name: `Select boundary ${i}`}).click();
+      await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{counter}]);
+      await expect.poll(async () => (await state()).filters?.dims.counter).toEqual([counter]);
+    }
+  }, `engine: ${engine}\n${config}`);
+});
+
+test(`E4 UBIGINT results identify text-valued dimension options (${engine})`, async ({page}) => {
+  const config = `title: Unsigned identity
+name: unsigned-identity
+sources:
+  t: {read: "(VALUES (7::UBIGINT), (18446744073709551615::UBIGINT)) v(counter)"}
+dims:
+  counter: {col: counter}
+explore: false
+tiles:
+  - type: custom
+    title: Unsigned tile
+    entry: ./tile.mjs
+    queries:
+      all: "SELECT counter FROM t ORDER BY counter"
+      selected: "SELECT counter FROM t WHERE {{filters:t}} ORDER BY counter"
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Select seven';
+  const max = host.appendChild(document.createElement('button'));
+  max.textContent = 'Select maximum';
+  return {update({results, filters}) {
+    output.textContent = JSON.stringify({results, filters});
+    button.onclick = () => api.dim('counter', [results.all.rows[0].counter]);
+    max.onclick = () => api.dim('counter', [results.all.rows[1].counter]);
+  }};
+}`, async () => {
+    const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await expect.poll(async () => (await state()).results?.all.rows).toEqual([{counter: '7'}, {counter: '18446744073709551615'}]);
+    await page.getByRole('button', {name: 'Select seven'}).click();
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{counter: '7'}]);
+    await expect.poll(async () => (await state()).filters?.dims.counter).toEqual(['7']);
+    await page.getByRole('button', {name: 'Select maximum'}).click();
+    await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{counter: '18446744073709551615'}]);
+    await expect.poll(async () => (await state()).filters?.dims.counter).toEqual(['18446744073709551615']);
+  }, `engine: ${engine}\n${config}`);
+});
+}
+
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+ test(`E3 E5 E6 retain exact nested values and all three rows (${engine})`, async ({page}) => {
+  const sql = `SELECT i,
+    CASE i WHEN 1 THEN NULL::BIGINT[] WHEN 2 THEN []::BIGINT[] ELSE [1::BIGINT, NULL, 9007199254740993::BIGINT] END AS list,
+    [i::INTEGER, (i + 10)::INTEGER, (i + 20)::INTEGER]::INTEGER[3] AS fixed,
+    {'a': i::INTEGER, 'b': 'x', 'c': 100::DECIMAL(10,2)} AS record,
+    MAP(['z' || i::VARCHAR, i::VARCHAR], [i::INTEGER, (i + 10)::INTEGER]) AS text_map,
+    MAP([(i + 10)::BIGINT, i::BIGINT], [i::INTEGER, (i + 10)::INTEGER]) AS integer_map,
+    CASE i WHEN 1 THEN '\\x00\\xffA'::BLOB WHEN 2 THEN 'AB'::BLOB ELSE ''::BLOB END AS bytes,
+    ['\\x00\\xffA'::BLOB] AS nested_bytes, NULL::BLOB AS missing_bytes,
+    base64('\\x00\\xffA'::BLOB) AS encoded,
+    CASE i WHEN 1 THEN 100::DECIMAL(10,2) ELSE (-2.5)::DECIMAL(10,2) END AS amount,
+    12345678901234567890.1234567891::DECIMAL(38,10) AS wide
+    FROM range(1, 4) r(i) ORDER BY i`;
+  await dashboard(page, displayResults, async () => {
+    const output = page.locator('pre');
+    const rows = async () => JSON.parse((await output.textContent()) || '{}').rows;
+    await expect.poll(rows).toEqual([
+      {i: 1, list: null, fixed: [1, 11, 21], record: {a: 1, b: 'x', c: '100.00'}, text_map: [['z1', 1], ['1', 11]], integer_map: [[11, 1], [1, 11]], bytes: 'AP9B', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '100.00', wide: '12345678901234567890.1234567891'},
+      {i: 2, list: [], fixed: [2, 12, 22], record: {a: 2, b: 'x', c: '100.00'}, text_map: [['z2', 2], ['2', 12]], integer_map: [[12, 2], [2, 12]], bytes: 'QUI=', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
+      {i: 3, list: [1, null, '9007199254740993'], fixed: [3, 13, 23], record: {a: 3, b: 'x', c: '100.00'}, text_map: [['z3', 3], ['3', 13]], integer_map: [[13, 3], [3, 13]], bytes: '', nested_bytes: ['AP9B'], missing_bytes: null, encoded: 'AP9B', amount: '-2.50', wide: '12345678901234567890.1234567891'},
+    ]);
+    expect(Object.keys((await rows())[0].record)).toEqual(['a', 'b', 'c']);
+  }, `engine: ${engine}\n${queryConfig(sql)}`);
+ });
+}
+
+for (const [zone, expected] of [
+  ['Europe/Berlin', ['2025-01-05 13:00:00+01', '2025-07-05 14:00:00+02', '2025-10-26 02:30:00+02', '2025-10-26 02:30:00+01', '2025-01-05 13:00:00.1+01', '2025-03-30 01:59:59+01', '2025-03-30 03:00:00+02']],
+  ['Europe/Paris', ['2025-01-05 13:00:00+01', '2025-07-05 14:00:00+02', '2025-10-26 02:30:00+02', '2025-10-26 02:30:00+01', '2025-01-05 13:00:00.1+01', '2025-03-30 01:59:59+01', '2025-03-30 03:00:00+02']],
+  ['Asia/Kolkata', ['2025-01-05 17:30:00+05:30', '2025-07-05 17:30:00+05:30', '2025-10-26 06:00:00+05:30', '2025-10-26 07:00:00+05:30', '2025-01-05 17:30:00.1+05:30', '2025-03-30 06:29:59+05:30', '2025-03-30 06:30:00+05:30']],
+  ['Europe/London', ['2025-01-05 12:00:00+00', '2025-07-05 13:00:00+01', '2025-10-26 01:30:00+01', '2025-10-26 01:30:00+00', '2025-01-05 12:00:00.1+00', '2025-03-30 00:59:59+00', '2025-03-30 02:00:00+01']],
+]) {
+  for (const engine of ['duckdb-wasm', 'haybarn']) {
+  test(`E4 timestamps use viewer zone ${zone} (${engine})`, async ({browser}) => {
+    const context = await browser.newContext({timezoneId: zone});
+    try {
+      const page = await context.newPage();
+      const sql = `SELECT value::TIMESTAMPTZ AS zoned, value AS text_value,
+        DATE '2025-01-05' AS day, DATE 'infinity' AS forever,
+        TIMESTAMP '2025-01-05 14:30:00.123456' AS precise,
+        TIMESTAMP '2025-01-05 14:30:00.100000' AS short_fraction
+        FROM (VALUES (1, '2025-01-05 12:00:00+00'), (2, '2025-07-05 12:00:00+00'),
+          (3, '2025-10-26 00:30:00+00'), (4, '2025-10-26 01:30:00+00'),
+          (5, '2025-01-05 12:00:00.1+00'), (6, '2025-03-30 00:59:59+00'),
+          (7, '2025-03-30 01:00:00+00')) v(n, value) ORDER BY n`;
+      await dashboard(page, displayResults, async () => {
+        const result = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+        await expect.poll(async () => (await result()).rows?.map(row => row.zoned)).toEqual(expected);
+        const {columns, rows} = await result();
+        expect(columns.slice(0, 2)).toEqual([{name: 'zoned', type: 'TIMESTAMP WITH TIME ZONE'}, {name: 'text_value', type: 'VARCHAR'}]);
+        expect(rows[0]).toEqual({zoned: expected[0], text_value: '2025-01-05 12:00:00+00', day: '2025-01-05', forever: 'infinity', precise: '2025-01-05 14:30:00.123456', short_fraction: '2025-01-05 14:30:00.1'});
+      }, `engine: ${engine}\n${queryConfig(sql)}`, {...process.env, TZ: 'Europe/Berlin'});
+    } finally { await context.close(); }
+  });
+  }
+}
+
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+for (const [zone, first, second] of [
+  ['Asia/Kolkata', '2025-10-26 06:00:00+05:30', '2025-10-26 07:00:00+05:30'],
+  ['Europe/Paris', '2025-10-26 02:30:00+02', '2025-10-26 02:30:00+01'],
+]) {
+test(`E4 zoned dimension selection identifies the instant in ${zone} (${engine})`, async ({browser}) => {
+  const context = await browser.newContext({timezoneId: zone});
+  try {
+    const page = await context.newPage();
+    const config = `title: Zoned identity
+name: zoned-identity
+sources:
+  t: {read: "(VALUES ('2025-10-26 00:30:00+00'::TIMESTAMPTZ), ('2025-10-26 01:30:00+00'::TIMESTAMPTZ)) v(moment)"}
+dims:
+  moment: {col: moment}
+explore: false
+tiles:
+  - type: custom
+    title: Zoned tile
+    entry: ./tile.mjs
+    queries:
+      all: "SELECT moment FROM t ORDER BY moment"
+      selected: "SELECT moment FROM t WHERE {{filters:t}} ORDER BY moment"
+`;
+    await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  const output = host.appendChild(document.createElement('pre'));
+  const button = host.appendChild(document.createElement('button'));
+  button.textContent = 'Select second instant';
+  return {update({results, filters}) {
+    output.textContent = JSON.stringify({results, filters});
+    button.onclick = () => api.dim('moment', [results.all.rows[1].moment]);
+  }};
+}`, async () => {
+      const state = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+      await expect.poll(async () => (await state()).results?.all.rows).toEqual([
+        {moment: first}, {moment: second},
+      ]);
+      await page.getByRole('button', {name: 'Select second instant'}).click();
+      await expect.poll(async () => (await state()).results?.selected.rows).toEqual([{moment: second}]);
+      await expect.poll(async () => (await state()).filters?.dims.moment).toEqual(['2025-10-26 02:30:00+01']);
+    }, `engine: ${engine}\n${config}`, {...process.env, TZ: 'Europe/Berlin'});
+  } finally { await context.close(); }
+});
+}
+}
+
+test('custom entries are contained regular files checked before snapshot and upload', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-entry-'));
+  try {
+    const project = path.join(dir, 'project');
+    fs.mkdirSync(project);
+    const secret = path.join(dir, 'temporary-secret-sentinel');
+    fs.writeFileSync(secret, 'temporary secret bytes');
+    fs.writeFileSync(path.join(project, 'tile.mjs'), displayResults);
+    fs.mkdirSync(path.join(project, 'directory.mjs'));
+    fs.symlinkSync(secret, path.join(project, 'linked.mjs'));
+    for (const [entry, invalidSource] of [
+      ['../temporary-secret-sentinel', false],
+      [secret, false],
+      ['./linked.mjs', false],
+      ['./directory.mjs', true],
+    ]) {
+      const config = path.join(project, 'dashboard.yaml');
+      const output = path.join(project, 'dashboard.html');
+      let yaml = queryConfig('SELECT 1 AS value').replace('entry: ./tile.mjs', `entry: ${JSON.stringify(entry)}`);
+      if (invalidSource) yaml = yaml.replace('(VALUES (1))', '(SELECT * FROM missing_source)');
+      fs.writeFileSync(config, yaml);
+      fs.writeFileSync(output, 'existing output');
+      const args = ['build', config, '--out', output];
+      if (invalidSource) args.push('--remote', 's3://unused-bucket/unused-prefix');
+      else args.push('--offline');
+      const result = spawnSync(cliCommand, cliArgs(args), {cwd: root, encoding: 'utf8'});
+      const diagnostic = result.stderr + result.stdout;
+      expect(result.status, diagnostic).not.toBe(0);
+      expect(diagnostic).toContain('value-contract-tile');
+      expect(diagnostic).toContain('entry');
+      expect(diagnostic).toContain(fs.realpathSync(path.resolve(project, entry)));
+      expect(diagnostic).toMatch(/outside|regular file|relative/);
+      expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
+    }
+    const config = path.join(project, 'dashboard.yaml');
+    const output = path.join(project, 'dashboard.html');
+    fs.writeFileSync(config, 'title: Malformed\nname: malformed\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\ntiles: null\n');
+    fs.writeFileSync(output, 'existing output');
+    const malformed = spawnSync(cliCommand, cliArgs(['build', config, '--out', output]), {cwd: root, encoding: 'utf8'});
+    const diagnostic = malformed.stderr + malformed.stdout;
+    expect(malformed.status, diagnostic).toBe(1);
+    expect(diagnostic).toContain('config.tiles: must be array');
+    expect(diagnostic).not.toContain('TypeError');
+    expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('E7 duplicate and UNION columns fail before overwriting output', async () => {
+  for (const [sql, column] of [
+    ['SELECT 1 AS a, 2 AS a', 'a'],
+    ['SELECT 1 AS repeated_metric, 2 AS repeated_metric', 'repeated_metric'],
+    ["SELECT union_value(a := 1) AS choice", 'choice'],
+    ["SELECT {'nested': union_value(a := 1)} AS record", 'record'],
+    ["SELECT {'size': union_value(a := 1)} AS record", 'record'],
+    ["SELECT [union_value(a := 1)]::UNION(a INTEGER)[1] AS choice", 'choice'],
+  ]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-invalid-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'tile.mjs'), displayResults);
+      fs.writeFileSync(path.join(dir, 'dashboard.yaml'), queryConfig(sql));
+      const output = path.join(dir, 'dashboard.html');
+      fs.writeFileSync(output, 'existing output');
+      let failure;
+      try {
+        execFileSync(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', output, '--offline']), {cwd: root, stdio: 'pipe'});
+      } catch (error) { failure = error; }
+      expect(failure).toBeTruthy();
+      const diagnostic = String(failure.stderr) + String(failure.stdout);
+      expect(diagnostic).toContain('value-contract-tile');
+      expect(diagnostic).toMatch(/\bvalues\b/);
+      expect(diagnostic).toMatch(new RegExp(`\\b${column}\\b`));
+      expect(diagnostic).toMatch(sql.includes('union_value') ? /union/i : /duplicate/i);
+      expect(fs.readFileSync(output, 'utf8')).toBe('existing output');
+    } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  }
+});
+
+test('a failed named query never delivers a partial generation and recovers beside a KPI', async ({page}) => {
+  const config = `title: Query isolation
+name: query-isolation
+sources:
+  t: {read: "(VALUES ('EU', 'a', 3), ('EU', 'b', 4), ('US', 'a', 5), ('US', 'b', 6)) v(region, channel, amount)"}
+dims:
+  region: {col: region}
+  channel: {col: channel}
+explore: false
+tiles:
+  - type: custom
+    title: Paired results
+    entry: ./tile.mjs
+    queries:
+      total: "SELECT SUM(amount)::INTEGER AS value FROM t WHERE {{filters:t}}"
+      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
+  - type: custom
+    id: fallback-tile
+    title: ""
+    entry: ./tile.mjs
+    queries:
+      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
+  - type: custom
+    entry: ./tile.mjs
+    queries:
+      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
+  - type: custom
+    entry: ./tile.mjs
+    queries:
+      checked: "SELECT (CASE WHEN COUNT(DISTINCT region) = 1 AND MIN(region) = 'EU' AND COUNT(DISTINCT channel) > 1 THEN 'x' ELSE COUNT(*)::VARCHAR END)::INTEGER AS value FROM t WHERE {{filters:t}} /* SQL_SECRET_SENTINEL */"
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  if (api.id !== 'Paired results') return {update() {}};
+  const output = host.appendChild(document.createElement('pre'));
+  let updates = 0;
+  return {update({results}) { output.textContent = JSON.stringify({results, updates: ++updates}); }};
+}`, async () => {
+    const output = page.locator('pre');
+    const state = async () => JSON.parse((await output.textContent()) || '{}');
+    const results = async () => (await state()).results ?? {};
+    await expect.poll(async () => (await results()).total?.rows).toEqual([{value: 18}]);
+    await expect.poll(async () => (await results()).checked?.rows).toEqual([{value: 4}]);
+    expect((await state()).updates).toBe(1);
+    const before = await output.textContent();
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'EU', exact: true}).click();
+    await expect(total.getByText('7', {exact: true})).toBeVisible();
+    const titledError = page.getByRole('alert').filter({hasText: 'Paired results'});
+    await expect(titledError).toBeVisible();
+    await expect(titledError).toContainText('checked');
+    await expect(titledError).not.toContainText('SQL_SECRET_SENTINEL');
+    const fallbackError = page.getByRole('alert').filter({hasText: 'fallback-tile'});
+    await expect(fallbackError).toContainText('checked');
+    await expect(fallbackError).not.toContainText('SQL_SECRET_SENTINEL');
+    for (const position of ['tile 3', 'tile 4']) {
+      const positionedError = page.getByRole('alert').filter({hasText: position});
+      await expect(positionedError).toContainText('checked');
+      await expect(positionedError).not.toContainText('SQL_SECRET_SENTINEL');
+    }
+    expect(await output.textContent()).toBe(before);
+    expect((await state()).updates).toBe(1);
+    await page.getByRole('button', {name: 'Remove region: EU'}).click();
+    await page.getByRole('button', {name: 'region'}).click();
+    await page.getByRole('option', {name: 'US', exact: true}).click();
+    await expect(total.getByText('11', {exact: true})).toBeVisible();
+    await expect.poll(async () => (await results()).total?.rows).toEqual([{value: 11}]);
+    await expect.poll(async () => (await results()).checked?.rows).toEqual([{value: 2}]);
+    await expect(page.getByRole('alert').filter({hasText: 'Paired results'})).toHaveCount(0);
+    await expect(page.getByRole('alert').filter({hasText: 'fallback-tile'})).toHaveCount(0);
+  }, config);
+});
+
+test('instance callbacks follow visible tab lifetime without extra data delivery', async ({page}) => {
+  const config = `title: Lifetime
+name: lifetime
+sources:
+  t: {read: "(VALUES (7), (11)) v(amount)"}
+ranges:
+  amount: {col: amount}
+explore: false
+layout: tabs
+sections:
+  - title: Custom
+    tiles:
+      - type: custom
+        title: Lifetime tile
+        entry: ./tile.mjs
+        queries: {values: "SELECT amount FROM t WHERE {{filters:t}} ORDER BY amount"}
+  - title: Other
+    tiles:
+      - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+`;
+  await page.emulateMedia({colorScheme: 'light'});
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host, api) {
+  let log = document.getElementById('author-log');
+  if (!log) { log = document.body.appendChild(document.createElement('pre')); log.id = 'author-log'; }
+  const add = event => { log.textContent += JSON.stringify(event) + '\\n'; };
+  const instance = log.textContent.trim().split('\\n').filter(Boolean).map(JSON.parse).filter(e => e.event === 'mount').length + 1;
+  const action = document.body.appendChild(document.createElement('button'));
+  action.textContent = 'Retained action';
+  action.onclick = () => api.range('amount', 11, null);
+  add({event: 'mount', instance});
+  return {
+    update({results, theme, signal}) {
+      add({event: 'update', rows: results.values.rows, dark: theme.dark});
+      signal.addEventListener('abort', () => add({event: 'abort'}), {once: true});
+      return new Promise(() => {});
+    },
+    resize({width, height}) { add({event: 'resize', width, height}); },
+    themeChanged({dark}) { add({event: 'theme', dark}); },
+    destroy() { add({event: 'destroy', instance}); }
+  };
+}`, async () => {
+    const events = async () => (await page.locator('#author-log').textContent()).trim().split('\n').map(JSON.parse);
+    await expect.poll(async () => (await events()).some(e => e.event === 'update' && e.dark === false)).toBe(true);
+    await expect.poll(async () => (await events()).some(e => e.event === 'resize' && e.width > 0 && e.height > 0)).toBe(true);
+    const initial = await events();
+    const size = initial.filter(e => e.event === 'resize').at(-1);
+    await page.setViewportSize({width: 1200, height: 700});
+    await expect.poll(async () => (await events()).some(e => e.event === 'resize' && e.width > 0 && e.height > 0 && (e.width !== size.width || e.height !== size.height))).toBe(true);
+    await page.getByRole('checkbox', {name: 'Dark theme'}).check();
+    await expect.poll(async () => (await events()).some(e => e.event === 'theme' && e.dark === true)).toBe(true);
+    expect((await events()).filter(e => e.event === 'update')).toHaveLength(1);
+    await page.getByRole('button', {name: 'Retained action'}).click();
+    await expect.poll(async () => (await events()).filter(e => e.event === 'update').length).toBe(2);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(1);
+    await page.getByRole('tab', {name: 'Other'}).click();
+    await expect.poll(async () => (await events()).filter(e => e.event === 'destroy')).toEqual([{event: 'destroy', instance: 1}]);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(2);
+    const total = page.getByRole('group', {name: 'Total', exact: true});
+    await expect(total.getByText('11', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: 'Remove amount: ≥ 11'}).click();
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    const hash = new URL(page.url()).hash;
+    await page.getByRole('button', {name: 'Retained action'}).click();
+    expect(new URL(page.url()).hash).toBe(hash);
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    expect((await events()).filter(e => e.event === 'update')).toHaveLength(2);
+    await page.getByRole('tab', {name: 'Custom'}).click();
+    await expect.poll(async () => (await events()).filter(e => e.event === 'mount').length).toBe(2);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'update').length).toBe(3);
+    await page.evaluate(() => { location.hash = '#tab=2'; });
+    await expect.poll(async () => (await events()).filter(e => e.event === 'destroy')).toEqual([{event: 'destroy', instance: 1}, {event: 'destroy', instance: 2}]);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(3);
+    await page.getByRole('tab', {name: 'Custom'}).click();
+    await expect.poll(async () => (await events()).filter(e => e.event === 'mount').length).toBe(3);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'update').length).toBe(4);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    await expect.poll(async () => (await events()).filter(e => e.event === 'destroy')).toEqual([{event: 'destroy', instance: 1}, {event: 'destroy', instance: 2}, {event: 'destroy', instance: 3}]);
+    await expect.poll(async () => (await events()).filter(e => e.event === 'abort').length).toBe(4);
+  }, config);
+});
+
+for (const engine of ['duckdb-wasm', 'haybarn']) {
+test(`nested values stay with their rows across Arrow record batches (${engine})`, async ({page}) => {
+  const sql = `SELECT i::INTEGER AS n,
+    [i::INTEGER, (-i)::INTEGER] AS list,
+    MAP([(i + 1)::BIGINT, (-(i + 1))::BIGINT], [(i + 1)::INTEGER, (i + 2)::INTEGER]) AS map
+    FROM range(0, 5000) r(i) ORDER BY i`;
+  await dashboard(page, displayResults, async () => {
+    const rows = async () => JSON.parse((await page.locator('pre').textContent()) || '{}').rows;
+    const expected = Array.from({length: 5000}, (_, n) => ({n, list: [n, n === 0 ? 0 : -n], map: [[n + 1, n + 1], [-n - 1, n + 2]]}));
+    await expect.poll(rows).toEqual(expected);
+  }, `engine: ${engine}\n${queryConfig(sql)}`);
+});
+}
+
+test('empty results keep column metadata and large results are not truncated', async ({page}) => {
+  const sql = 'SELECT i::INTEGER AS value FROM range(0, 1002) r(i) ORDER BY i';
+  const config = queryConfig(sql).replace('values: ', 'empty: "SELECT 1::INTEGER AS value WHERE FALSE"\n      values: ');
+  await dashboard(page, `
+export const manifest = {customTile: 1};
+export function mount(host) {
+  const output = host.appendChild(document.createElement('pre'));
+  return {update({results}) { output.textContent = JSON.stringify(results); }};
+}`, async () => {
+    const result = async () => JSON.parse((await page.locator('pre').textContent()) || '{}');
+    await expect.poll(async () => (await result()).empty).toEqual({columns: [{name: 'value', type: 'INTEGER'}], rows: []});
+    await expect.poll(async () => (await result()).values?.rows.length).toBe(1002);
+    expect((await result()).values.rows).toEqual(Array.from({length: 1002}, (_, value) => ({value})));
+  }, config);
+});

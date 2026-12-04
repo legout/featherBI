@@ -13,7 +13,7 @@ import duckdb
 
 from .config import load_config
 from .remote import remote
-from .render import PACKAGE, render
+from .render import PACKAGE, custom_entries, render
 from .sources import profile, snapshot
 from .validate import validate
 
@@ -45,9 +45,9 @@ def earlier_build(out):
     return [out / f for f in present]
 
 
-# The selected shell, `--shell <file>` or the installed default: its bytes, once its first line declares contract v2.
+# The selected shell, `--shell <file>` or the installed default: its bytes, once its first line declares contract v3.
 # The file is read, never imported or run; anything else stops the build before any output is written or uploaded.
-DECLARATION = "export const manifest = { shell: 2 };"
+DECLARATION = "export const manifest = { shell: 3 };"
 
 
 def read_shell(file):
@@ -60,7 +60,7 @@ def read_shell(file):
     other = re.fullmatch(r"export const manifest = \{ shell: (\d+) \};", first)
     if first != DECLARATION:
         said = f"it declares shell contract v{other[1]}, which this featherBI does not support; " if other else ""
-        raise ValueError(f"shell {at}: {said}the first line must be exactly `{DECLARATION}` (shell contract v2, references/shell.md)")
+        raise ValueError(f"shell {at}: {said}the first line must be exactly `{DECLARATION}` (shell contract v3, references/shell.md)")
     return data
 
 
@@ -87,6 +87,7 @@ def build(args):
     target = config["name"] if mode == "split" else f"{config['name']}.html"
     out = Path(os.path.abspath(args.out)) if args.out else folder / "dist" / target
     replace = earlier_build(out) if mode == "split" else []
+    entries = custom_entries(config, folder)
     snapshots = snapshot(config["sources"], folder)
     model, period = validate(config, snapshots)
     mb = sum(len(b) for b in snapshots.values()) / 2**20
@@ -101,7 +102,7 @@ def build(args):
         remote_data = remote(snapshots, args.remote, expires, os.environ)
     elif mode != "split" and mb > 25:
         print(f"featherbi: warning: the embedded Parquet is {mb:.1f} MB, above 25 MB, which makes the page slow to open and share. Build with --split, or aggregate in the source SQL.", file=sys.stderr)
-    html = render(config, theme, snapshots, model, period, shell, mode, remote_data)
+    html = render(config, theme, snapshots, model, period, shell, mode, remote_data, entries=entries)
     for f in replace:  # only now, after every step that can fail has passed
         f.unlink()
     if mode == "split":
@@ -129,7 +130,7 @@ def main(argv=None):
     b.add_argument("--split", action="store_true", help="write a folder: index.html plus one Parquet file per source")
     b.add_argument("--remote", metavar="s3://<bucket>/<prefix>", help="upload the snapshots and embed presigned links")
     b.add_argument("--expires", metavar="<n>h|<n>d", help="lifetime of the --remote links, 1h to 7d (default 7d)")
-    b.add_argument("--shell", metavar="<file>", help="a shell module (contract v2) in place of the installed default")
+    b.add_argument("--shell", metavar="<file>", help="a shell module (contract v3) in place of the installed default")
     args = parser.parse_args(argv)
     try:
         if args.command == "profile":

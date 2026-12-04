@@ -94,6 +94,7 @@ import {
 import * as ns from './namespace.mjs';
 import {viaNamed, viaStar, viaNamespace} from './exports.mjs';
 import {left} from './left.mjs'; import {right} from './right.mjs';
+import {state as twinA} from './twin-a.mjs'; import {state as twinB} from './twin-b.mjs';
 // import './missing-comment.mjs';
 const text = "import './missing-string.mjs'"; const template = \`import.meta\`;
 const divide = 12 / 3; if (divide) /ok/.test('ok'); (()=>{const x=1;return x})();
@@ -103,6 +104,7 @@ export function mount(host, api) {
   const p = host.appendChild(document.createElement('p')); p.textContent = [defaultValue, renamed, ns.value, viaNamed, viaStar, viaNamespace.value, left === right, globalThis.sideCount].join('|');
   const button = host.appendChild(document.createElement('button')); button.textContent = 'Filter upper';
   button.onclick = () => api.range('counter', '9007199254740993', null);
+  host.appendChild(document.createElement('p')).textContent = twinA === twinB ? 'equal files share one instance' : 'equal files stay distinct';
   const prefix = p.textContent;
   p.id = 'asset-result'; return {update({results}) { p.textContent = prefix + ':' + results.selected.rows.length + ',' + results.allCounters.rows.length; }};
 }`,
@@ -117,6 +119,8 @@ export function mount(host, api) {
       'left.mjs': "export {shared as left} from './shared.mjs';",
       'right.mjs': "export {shared as right} from './shared.mjs';",
       'shared.mjs': 'export const shared = {};',
+      'twin-a.mjs': 'export const state = {};',
+      'twin-b.mjs': 'export const state = {};',
       'styles/tile.css': `#asset-result { background-image: url(./picture.svg); border-image-source: url("./picture.svg"); list-style-image: url(data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E); filter: url(#local-filter); }`,
       'styles/picture.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"><rect width="7" height="5" fill="blue"/></svg>',
       'logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>',
@@ -125,7 +129,7 @@ export function mount(host, api) {
       fs.mkdirSync(path.dirname(path.join(dir, name)), {recursive: true});
       fs.writeFileSync(path.join(dir, name), content);
     }
-    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), `engine: ${engine}\n` + defaultConfig.replace('    entry: ./tile.mjs', '    entry: ./tile.mjs\n    styles: [./styles/tile.css]\n    assets: {logo: ./logo.svg}'));
+    fs.writeFileSync(path.join(dir, 'dashboard.yaml'), `engine: ${engine}\n` + defaultConfig.replace('    entry: ./tile.mjs', '    entry: ./tile.mjs\n    styles: [./styles/tile.css]\n    assets: {logo: ./logo.svg}') + '  - {type: text, title: Note, markdown: Note, styles: ["#asset-result { outline: 3px solid rgb(1, 2, 3); }"]}\n');
     const out = path.join(dir, mode === 'split' ? 'split' : 'dashboard.html');
     const modeArgs = {offline: ['--offline'], default: [], split: ['--split'], remote: ['--remote', 's3://bucket/prefix']}[mode];
     await promisify(execFile)(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', out, ...modeArgs]), {
@@ -151,6 +155,8 @@ export function mount(host, api) {
     expect(await result.evaluate(el => getComputedStyle(el).borderImageSource)).toContain('data:image/');
     expect(await result.evaluate(el => getComputedStyle(el).listStyleImage)).toContain('data:image/');
     expect(await result.evaluate(el => getComputedStyle(el).filter)).toContain('#local-filter');
+    expect(await result.evaluate(el => getComputedStyle(el).outlineColor), 'a built-in tile carries no stylesheet').not.toBe('rgb(1, 2, 3)');
+    await expect(page.getByText('equal files stay distinct', {exact: true})).toBeVisible();
     await page.getByRole('button', {name: 'Filter upper'}).click();
     await expect(result).toHaveText('default|named|namespace|reexport|star|namespace|true|1:1,2');
     if (mode === 'split') expect(requests).toContain('GET /t.parquet');

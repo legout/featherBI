@@ -4,7 +4,7 @@ const config = JSON.parse(document.getElementById("dashboard").textContent);
 // The build's inputs for the shell: the shell module, title, logo, subtitle, period and source label, theme toggle.
 const boot = JSON.parse(document.getElementById("featherbi-page").textContent);
 // Custom tile styles: global, after the app and theme CSS, in tile and declared order (spec 0009, Dependencies).
-for (const css of config.tiles.flatMap(t => t.styles ?? [])) document.head.append(Object.assign(document.createElement("style"), { textContent: css }));
+for (const css of config.tiles.flatMap(t => t.type === "custom" ? t.styles : [])) document.head.append(Object.assign(document.createElement("style"), { textContent: css }));
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);

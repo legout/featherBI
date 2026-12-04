@@ -274,11 +274,12 @@ def custom_inputs(config, folder):
 
 def page_modules(modules):
     """-> {path: import map key}, {key: data: URL}: each module once (a diamond is one instance), its specifiers rewritten
-    to the keys at their byte ranges. Keys carry no path."""
+    to the keys at their byte ranges. Keys and URL fragments carry no path."""
     keys = {path: f"featherbi-tile/{i}.mjs" for i, path in enumerate(modules)}
     urls = {}
     for path, (data, deps) in modules.items():
         for start, end, dep in sorted(deps, reverse=True):
             data = data[:start] + json.dumps(keys[dep]).encode() + data[end:]
-        urls[keys[path]] = data_url("text/javascript", data)
+        # The URL is the browser's module identity: the fragment keeps equal bytes at different paths distinct.
+        urls[keys[path]] = f"{data_url('text/javascript', data)}#{keys[path]}"
     return keys, urls

@@ -1,6 +1,6 @@
 # Pair Mode packaging gate: installed Python builder
 
-Status: **evidence and proposed contract boundaries; not approved for implementation**. Issue [#189](https://github.com/legout/featherBI/issues/189); tested integrated source `e59eb587e0e1cd3ad1506514b32fe5942a80eba0`. This is a draft handoff to the owner, not a replacement for [spec 0009](../specs/2026-11-30-0009-pair-mode-and-custom-tiles.md), [ADR 0005](../adr/0005-custom-tiles-and-pair-mode.md), or their implementation plan. Planning-contract v1; installed provenance unknown.
+Status: **evidence and proposed contract boundaries; not approved for implementation**. Issue [#189](https://github.com/legout/featherBI/issues/189); tested integrated source `e59eb587e0e1cd3ad1506514b32fe5942a80eba0`. This is a draft handoff to the owner, not a replacement for [spec 0009](../../specs/2026-11-30-0009-pair-mode-and-custom-tiles.md), [ADR 0005](../../adr/0005-custom-tiles-and-pair-mode.md), or their implementation plan. Planning-contract v1; installed provenance unknown.
 
 See also the [proposed contract draft](2026-12-03-0009-custom-tile-and-pair-contract-draft.md), which turns these boundaries into concrete proposals and owner decisions (still not approved).
 

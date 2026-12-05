@@ -1,6 +1,6 @@
 # Pair Mode probes: undo conflicts and offline assets
 
-Date: 2026-12-01. Type: disposable local feasibility probes, not product code. Related: proposed [spec 0009](../specs/2026-11-30-0009-pair-mode-and-custom-tiles.md).
+Date: 2026-12-01. Type: disposable local feasibility probes, not product code. Related: proposed [spec 0009](../../specs/2026-11-30-0009-pair-mode-and-custom-tiles.md).
 
 ## Undo: what does a pre-check protect?
 

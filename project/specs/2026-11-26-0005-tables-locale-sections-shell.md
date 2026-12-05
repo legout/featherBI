@@ -152,7 +152,7 @@ If import, `mount` or the handle check fails, the renderer stops that render and
 
 #### 6.7 Constraints from SP1
 
-[SP1](../research/2026-11-26-web-components-shell-spike.md) supports a single base64 module, not arbitrary libraries: Chromium refused relative `file:` ESM, and `new URL(relative, import.meta.url)` in a data module failed in both engines. A shell therefore inlines its JS, CSS, fonts/icons and assets, with no external imports, autoloaders, lazy chunks or default fetched icon sets. The tested Shoelace select/tabs/dialog are feasibility evidence, **not a dependency** and no certification of other components, Safari or CSP.
+[SP1](../archive/research/2026-11-26-web-components-shell-spike.md) supports a single base64 module, not arbitrary libraries: Chromium refused relative `file:` ESM, and `new URL(relative, import.meta.url)` in a data module failed in both engines. A shell therefore inlines its JS, CSS, fonts/icons and assets, with no external imports, autoloaders, lazy chunks or default fetched icon sets. The tested Shoelace select/tabs/dialog are feasibility evidence, **not a dependency** and no certification of other components, Safari or CSP.
 
 #### 6.8 Plain-shell wiring (illustration, excerpts inside the named `mount`; not a second shipped shell)
 

@@ -1,6 +1,6 @@
 # Dashboard stack probes (research, 2026-11-23/24)
 
-Status: evidence. This note decides nothing. The decisions are in [ADR 0001](../adr/0001-dashboard-stack.md) and [spec 0001](../specs/2026-11-24-0001-featherbi-v1.md).
+Status: evidence. This note decides nothing. The decisions are in [ADR 0001](../../adr/0001-dashboard-stack.md) and [spec 0001](../../specs/2026-11-24-0001-featherbi-v1.md).
 
 ## Question
 

@@ -1,6 +1,6 @@
 # Python DuckDB binding: snapshot and validation probe
 
-**Result:** pass for the bounded P0 feasibility question on Linux ARM64. Evidence: [#182 oracle report](https://github.com/legout/featherBI/issues/182#issuecomment-7341706825). This does not qualify the Python builder, the wheel, other extensions or x86_64, and is not an OS-sandbox claim. Source: [spec 0010](../specs/2026-12-01-0010-standalone-python-builder.md) and [plan 0010 P0](../plans/2026-12-01-0010-standalone-python-builder.md).
+**Result:** pass for the bounded P0 feasibility question on Linux ARM64. Evidence: [#182 oracle report](https://github.com/legout/featherBI/issues/182#issuecomment-7341706825). This does not qualify the Python builder, the wheel, other extensions or x86_64, and is not an OS-sandbox claim. Source: [spec 0010](../../specs/2026-12-01-0010-standalone-python-builder.md) and [plan 0010 P0](../../plans/2026-12-01-0010-standalone-python-builder.md).
 
 ## Setup
 

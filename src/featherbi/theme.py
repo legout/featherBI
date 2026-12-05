@@ -25,20 +25,9 @@ OKLCH = re.compile(
 TURN = {"deg": 360, "grad": 400, "rad": 2 * math.pi, "turn": 1}
 
 
-def starts(*magic):
-    return lambda b: any(b.startswith(m.encode("latin1")) for m in magic)
-
-
-# An SVG file's root element is <svg>, after an optional byte order mark, XML declaration, comments and doctype.
-_SVG = re.compile(r"\ufeff?\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE\s+svg[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]", re.IGNORECASE)
-
-
-def svg(b):
-    return bool(_SVG.match(b.decode("utf-8", "replace")))
-
-
-FONT_TYPES = {".woff2": ("font/woff2", starts("wOF2")), ".woff": ("font/woff", starts("wOFF")), ".ttf": ("font/ttf", starts("\x00\x01\x00\x00", "true")), ".otf": ("font/otf", starts("OTTO"))}
-LOGO_TYPES = {".svg": ("image/svg+xml", svg), ".png": ("image/png", starts("\x89PNG\r\n\x1a\n"))}
+# The file's type is its extension; the content is not checked (ADR 0008: one trusted author).
+FONT_TYPES = {".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf"}
+LOGO_TYPES = {".svg": "image/svg+xml", ".png": "image/png"}
 KB = 1024
 CONTRAST_PAIRS = [("base-content", "base-100"), ("primary-content", "primary")]
 
@@ -159,10 +148,7 @@ def read(file, location):
         # The size is checked before the file is read.
         if size > max_kb * KB:
             fail(key, f"{value} is {math.ceil(size / KB)} KB; the limit is {max_kb} KB")
-        data = at.read_bytes()
-        if not kind[1](data):
-            fail(key, f"{value} is not a {at.suffix[1:].upper()} file (its content is something else)")
-        return f"data:{kind[0]};base64,{base64.b64encode(data).decode()}"
+        return f"data:{kind};base64,{base64.b64encode(at.read_bytes()).decode()}"
 
     font = None
     if "font" in t:

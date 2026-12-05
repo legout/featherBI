@@ -70,12 +70,9 @@ const INVALID = [
   ["a palette colour that is not hex or oklch()", "./t.yaml", { "t.yaml": `${LIGHT}palette: ["#0b5fff", "rgb(1,2,3)"]\n` }, "./t.yaml", "palette[1]"],
   ["font file missing", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.woff2 }\n` }, "./t.yaml", "font.file"],
   ["font file of the wrong type", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.txt }\n`, "a.txt": "x" }, "./t.yaml", "font.file"],
-  ["font file with a font suffix that holds no font", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.woff2 }\n`, "a.woff2": "<!doctype html><p>not a font</p>" }, "./t.yaml", "font.file"],
   ["font file larger than 500 KB", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.woff2 }\n`, "a.woff2": Buffer.alloc(501 * KB) }, "./t.yaml", "font.file"],
   ["logo missing", "./t.yaml", { "t.yaml": `${LIGHT}logo: ./logo.svg\n` }, "./t.yaml", "logo"],
   ["logo of the wrong type", "./t.yaml", { "t.yaml": `${LIGHT}logo: ./logo.jpg\n`, "logo.jpg": "x" }, "./t.yaml", "logo"],
-  ["logo.png that holds an HTML page", "./t.yaml", { "t.yaml": `${LIGHT}logo: ./logo.png\n`, "logo.png": "<!doctype html><html><body>not an image</body></html>" }, "./t.yaml", "logo"],
-  ["logo.svg that holds an HTML page", "./t.yaml", { "t.yaml": `${LIGHT}logo: ./logo.svg\n`, "logo.svg": "<!doctype html><html><body><svg></svg></body></html>" }, "./t.yaml", "logo"],
   ["logo.png that is a folder", "./t.yaml", { "t.yaml": `${LIGHT}logo: ./logo.png\n`, "logo.png": null }, "./t.yaml", "logo"],
   ["logo larger than 200 KB", "./t.yaml", { "t.yaml": `${LIGHT}logo: ./logo.png\n`, "logo.png": Buffer.alloc(201 * KB) }, "./t.yaml", "logo"],
 ];

@@ -95,17 +95,9 @@ def remote(snapshots, target, expires, env, now=None):
     region = credentials(env)[3]
     # With an endpoint (SeaweedFS and other non-AWS stores) path-style, otherwise AWS virtual-hosted style.
     endpoint = env.get("AWS_ENDPOINT_URL")
-    if endpoint:
-        try:
-            e = urlsplit(endpoint)
-            _ = e.port  # raises on a malformed port
-            # RFC 3986 authority characters only (userinfo is refused below): a space or control character never reaches the signer.
-            ok = re.fullmatch(r"[A-Za-z0-9._~%!$&'()*+,;=:\[\]-]+", e.netloc) and e.scheme in ("http", "https") and e.hostname and not e.username and not e.password and not e.query and not e.fragment
-        except ValueError:  # a malformed port
-            ok = False
-        # Named only by its rule, never echoed: an endpoint is configuration that may sit next to credentials in a log.
-        if not ok:
-            raise ValueError("AWS_ENDPOINT_URL must be an http:// or https:// URL with a host (and optional port and path)")
+    # Named only by its rule, never echoed: an endpoint is configuration that may sit next to credentials in a log.
+    if endpoint and (urlsplit(endpoint).scheme not in ("http", "https") or not urlsplit(endpoint).hostname):
+        raise ValueError("AWS_ENDPOINT_URL must be an http:// or https:// URL with a host")
     base = f"{endpoint.rstrip('/')}/{bucket}" if endpoint else f"https://{bucket}.s3.{region}.amazonaws.com"
 
     def call(what, method, key, data=None):

@@ -1,0 +1,17 @@
+title: Revenue by channel
+name: custom-tile
+sources:
+  orders: {read: "read_parquet('orders.parquet')"}
+dims:
+  channel: {col: channel}
+explore: false
+tiles:
+  - {type: kpi, title: Revenue, sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"}
+  - type: custom
+    title: Channels, largest first
+    entry: ./tiles/ranking.mjs
+    queries:
+      # The placeholder makes the list follow the channel filter, like every built-in tile.
+      byChannel: >-
+        SELECT channel, SUM(revenue) AS total FROM orders
+        WHERE {{filters:orders}} GROUP BY 1 ORDER BY 2 DESC

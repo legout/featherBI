@@ -1,0 +1,122 @@
+title: Weather observations
+name: weather-observations
+subtitle: Daily temperature and precipitation by station
+source_label: observations.parquet
+design: timetable-board
+layout: tabs
+sources:
+  observations:
+    read: "read_parquet('observations.parquet')"
+dims:
+  station:
+    col: station
+date:
+  col: day
+  default: all
+sections:
+  - title: Overview
+    tiles:
+      - type: kpi
+        title: Average temperature
+        format: {decimals: 1, unit: °C}
+        sql: >-
+          SELECT AVG(temp_c) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: kpi
+        title: Minimum temperature
+        format: {unit: °C}
+        sql: >-
+          SELECT MIN(temp_c) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: kpi
+        title: Maximum temperature
+        format: {unit: °C}
+        sql: >-
+          SELECT MAX(temp_c) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: echarts
+        preset: line
+        title: Daily temperature by station (°C)
+        size: large
+        sql: >-
+          SELECT day AS x, temp_c AS y, station AS series
+          FROM observations WHERE {{filters:observations}} ORDER BY station, day
+      - type: echarts
+        preset: bar
+        title: Precipitation by station (mm)
+        click: station
+        sql: >-
+          SELECT station AS x, SUM(precip_mm) AS y FROM observations
+          WHERE {{filters:observations}} GROUP BY station ORDER BY station
+      - type: echarts
+        preset: bar
+        title: Rainy days by station
+        click: station
+        sql: >-
+          SELECT station AS x, COUNT(*) FILTER (WHERE precip_mm > 0) AS y
+          FROM observations WHERE {{filters:observations}}
+          GROUP BY station ORDER BY station
+  - title: Temperature
+    tiles:
+      - type: kpi
+        title: Minimum temperature
+        format: {unit: °C}
+        sql: >-
+          SELECT MIN(temp_c) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: kpi
+        title: Maximum temperature
+        format: {unit: °C}
+        sql: >-
+          SELECT MAX(temp_c) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: echarts
+        preset: line
+        title: Daily temperature by station (°C)
+        size: large
+        sql: >-
+          SELECT day AS x, temp_c AS y, station AS series
+          FROM observations WHERE {{filters:observations}} ORDER BY station, day
+      - type: echarts
+        preset: bar
+        title: Average temperature by station (°C)
+        click: station
+        sql: >-
+          SELECT station AS x, AVG(temp_c) AS y FROM observations
+          WHERE {{filters:observations}} GROUP BY station ORDER BY station
+      - type: echarts
+        preset: histogram
+        title: Temperature distribution (2 °C bins)
+        sql: >-
+          SELECT FLOOR(temp_c / 2) * 2 AS lo, FLOOR(temp_c / 2) * 2 + 2 AS hi,
+          COUNT(*) AS count FROM observations WHERE {{filters:observations}}
+          GROUP BY 1 ORDER BY 1
+  - title: Rainfall
+    tiles:
+      - type: echarts
+        preset: line
+        title: Daily precipitation by station (mm)
+        size: large
+        sql: >-
+          SELECT day AS x, precip_mm AS y, station AS series
+          FROM observations WHERE {{filters:observations}} ORDER BY station, day
+      - type: echarts
+        preset: bar
+        title: Precipitation by station (mm)
+        click: station
+        sql: >-
+          SELECT station AS x, SUM(precip_mm) AS y FROM observations
+          WHERE {{filters:observations}} GROUP BY station ORDER BY station
+      - type: echarts
+        preset: bar
+        title: Rainy days by station
+        click: station
+        sql: >-
+          SELECT station AS x, COUNT(*) FILTER (WHERE precip_mm > 0) AS y
+          FROM observations WHERE {{filters:observations}}
+          GROUP BY station ORDER BY station
+      - type: table
+        title: Daily observations
+        size: wide
+        source: observations
+        columns: [day, station, precip_mm, temp_c]

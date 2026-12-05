@@ -89,8 +89,6 @@ class Preview:
                 continue
             if seen is not None:
                 time.sleep(self.debounce)  # changes inside the debounce are one build
-                stamp = self.stamp()
-            seen = stamp
             started, out = time.monotonic(), io.StringIO()
             print(f"featherbi: {self.config.name} changed, building" if self.number else f"featherbi: building {self.config}", flush=True)
             status = self.build_quietly(out)
@@ -101,6 +99,7 @@ class Preview:
             else:
                 self.serve_built()
             print(f"featherbi: build {self.number} took {seconds:.2f} s" + ("  (slow: above 2 s; reusing the data snapshot would pay off here)" if seconds > 2 else ""), flush=True)
+            seen = self.stamp()  # after the build: a file written while it ran is a change, not the state it was built from
 
     def build_quietly(self, out):
         """-> 0, or 1 after the error is in `out`. Whatever goes wrong, the watcher lives on: a preview that stops

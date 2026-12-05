@@ -56,3 +56,7 @@ every dry reading are outside:
 |---|---|---|---|---|---|
 | 10 – 20 °C and 1 – 5 mm | all 15 wet days | wet days with m ≤ 6: 9 | none | 24 | 15 · 4 + 9 · 2 = 78 |
 | 1 – 5 mm alone | 15 | 15 | none | 30 | 15 · 4 + 15 · 2 = 90 |
+
+## A second config in this folder
+
+`dashboard-timetable.yaml` is the same data with another look: the `timetable-board` design and `layout: tabs`, one tab per section. Build it with `featherbi build dashboard-timetable.yaml`. It shows that a config, not the data, decides the page.

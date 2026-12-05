@@ -1,0 +1,38 @@
+# Examples
+
+Every folder is a dashboard you can build as it is. Each has a `make.sql` that writes its data next to it (deterministic: no clock, no random, no network), a `dashboard.yaml` and a `README.md` with what it shows and where its figures come from. The data files are not in the repository; `make.sql` makes them.
+
+From any example folder:
+
+    duckdb < make.sql
+    uv run --locked --project ../.. featherbi build dashboard.yaml      # or: featherbi build dashboard.yaml
+
+To work on one, `featherbi serve dashboard.yaml` rebuilds it on every change and serves it on `127.0.0.1`. For a page that opens with no network: `featherbi build dashboard.yaml --offline`. For a folder to serve over HTTP, with the data in Parquet files beside the page: `--split`.
+
+## Domains
+
+Twenty dashboards, one per domain playbook in `skill/featherbi/references/domains/`. Each README names the figures its playbook derives, and the test suite checks that the built page shows them.
+
+`accounting-plan-actual`, `air-quality`, `energy-smart-meter`, `fleet-maintenance`, `hr`, `issue-tracking`, `it-operations-logs`, `logistics`, `oee-downtime`, `saas-subscriptions`, `sales-ecommerce`, `sensor-time-series`, `spc-quality`, `sports-tournament-results`, `stock-ohlcv`, `support-tickets`, `vehicle-telematics`, `weather`, `web-product-analytics`, and `end-of-line-test`.
+
+Two of them carry a second config: `weather/dashboard-timetable.yaml` (another design, tabs) and `sales-ecommerce/dashboard-minimal.yaml` (the smallest useful dashboard on that data).
+
+## Analysis
+
+- **`room-sensors`**: four room sensors over a week, 40,320 readings. Three tabs: the week, the comfort band with its excursions, and the daily rhythm. The excursion logic is SQL over the snapshot. The largest example that is not a domain.
+
+## Themes and shells
+
+- **`acme-theme`**: a theme file with its own colours, a logo and a font (`references/themes.md`).
+- **`shell-v3`**: the smallest complete shell, contract v3, in 151 lines without styling: every part of the shell contract in one file, and how to migrate a v2 shell. Build with `featherbi build dashboard.yaml --shell shell.js`.
+
+## Custom tiles
+
+A custom tile is trusted code of your own inside the page (`references/config.md`). Use the built-in tiles unless you need something they cannot show.
+
+- **`custom-tile`**: the smallest one. A list of channels with their revenue; a click filters the dashboard, and the list follows the filter.
+- **`custom-tile-assets`**: the same list over four files, to show what the build embeds: an imported module, a stylesheet and a declared image. The page works with the source folder gone.
+
+## Tests
+
+`tests/examples.spec.mjs` builds every domain example and checks its README's figures on the page; it builds the feature examples and opens the two custom tiles in the browser. Add an example by adding a folder with `make.sql`, `dashboard.yaml` and `README.md`; a new domain needs its playbook and index row first.

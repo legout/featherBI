@@ -1,0 +1,17 @@
+title: Channel mix
+name: custom-tile-assets
+sources:
+  orders: {read: "read_parquet('orders.parquet')"}
+dims:
+  channel: {col: channel}
+explore: false
+tiles:
+  - type: custom
+    title: Channel mix
+    entry: ./tiles/mix.mjs
+    styles: [./tiles/mix.css]
+    assets: { marker: ./img/marker.svg }
+    queries:
+      byChannel: >-
+        SELECT channel, SUM(revenue) AS total FROM orders
+        WHERE {{filters:orders}} GROUP BY 1 ORDER BY 2 DESC

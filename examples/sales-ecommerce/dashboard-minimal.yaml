@@ -1,0 +1,17 @@
+title: Revenue by month
+sources:
+  orders:
+    read: "read_parquet('orders.parquet')"
+date:
+  col: order_date
+  default: all
+explore: false
+tiles:
+  - type: echarts
+    preset: bar
+    title: Revenue by month
+    size: wide
+    sql: >-
+      SELECT strftime(order_date, '%Y-%m') AS x, SUM(revenue) AS y
+      FROM orders WHERE {{filters:orders}}
+      GROUP BY 1 ORDER BY 1

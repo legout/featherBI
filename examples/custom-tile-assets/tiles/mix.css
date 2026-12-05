@@ -1,0 +1,4 @@
+/* Styles are global to the page: prefix the selectors. */
+.mix { list-style: none; padding: 0; margin: 0; }
+.mix li { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; }
+.mix img { flex: none; }

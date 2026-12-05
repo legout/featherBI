@@ -21,3 +21,7 @@ Store); `category` by i mod 5 (Books, Toys, Garden, Sports, Home); `revenue = 20
 
 Pareto check: category c = i mod 5 collects revenues 20 + 10c and 70 + 10c per ten rows, so 100 · (90 + 20c):
 Books 9 000, Toys 11 000, Garden 13 000, Sports 15 000, Home 17 000 (sum 65 000); `Home` leads.
+
+## A second config in this folder
+
+`dashboard-minimal.yaml` is the smallest useful dashboard on this data: one bar chart of revenue by month, `explore: false`, 17 lines. It is the example to start `featherbi serve` with when trying the preview: `featherbi serve dashboard-minimal.yaml`.

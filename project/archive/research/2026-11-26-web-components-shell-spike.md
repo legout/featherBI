@@ -1,6 +1,6 @@
 # Spike: can a Web Components page chrome run from `file://` and offline?
 
-Date: 2026-11-26. Task SP1 of [plan 0005](../plans/2026-11-26-0005-tables-locale-sections-shell.md), issue #120, epic #119. Throwaway probe in `/tmp/wcspike`; nothing from it is committed. This note records what a scout observed (reports on issue #120) and where that stops.
+Date: 2026-11-26. Task SP1 of [plan 0005](../../plans/2026-11-26-0005-tables-locale-sections-shell.md), issue #120, epic #119. Throwaway probe in `/tmp/wcspike`; nothing from it is committed. This note records what a scout observed (reports on issue #120) and where that stops.
 
 ## Question
 

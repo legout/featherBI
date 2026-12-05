@@ -36,7 +36,7 @@ Spec 0005 acceptance 1–10 hold: SQL table tiles, locale-aware formats, KPI not
 
 - **Question:** can a page chrome built from one Web Components library (for example Shoelace/Web Awesome or Material Web, loaded as one ESM bundle) run from a double-clicked file and from an `--offline` single file with every non-`file:` request blocked, in Chrome and Firefox? What breaks (custom-element registration from data: URLs, `import.meta.url` asset lookups, fonts/icons fetched at runtime, CSP)?
 - **Method:** a throwaway page in a temp dir (not committed) with three components (select, tabs, dialog) inlined as a data-URL module, opened via Playwright from `file://` with the network blocked.
-- **Output:** a research note `project/research/2026-11-26-web-components-shell-spike.md` with the observed result per browser and mode, and the constraints a shell must meet (they go into `references/shell.md` in C5). No product code.
+- **Output:** a research note `../archive/research/2026-11-26-web-components-shell-spike.md` with the observed result per browser and mode, and the constraints a shell must meet (they go into `references/shell.md` in C5). No product code.
 - **Done:** note merged. If §6 cannot work as written, the foreman sets `needs:owner` on C5 and §6 returns to the spec.
 
 ### C1: SQL table tile

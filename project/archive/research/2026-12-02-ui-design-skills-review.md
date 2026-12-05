@@ -1,6 +1,6 @@
 # UI design-skill review (research, 2026-12-02)
 
-Status: evidence. This note decides nothing. The decisions are in [ADR 0007](../adr/0007-ui-craft-rules.md) and the behavior in [spec 0011](../specs/2026-12-02-0011-ui-craft-from-design-skill-review.md). The owner accepted the findings and the recommendations on 2026-12-02 ("include this into featherbi, no matter what old ADRs or Specs says"). Revision 2 (2026-12-02) applies the corrections of two fresh-context reviews and records the Python-builder cutover in §7.
+Status: evidence. This note decides nothing. The decisions are in [ADR 0007](../../adr/0007-ui-craft-rules.md) and the behavior in [spec 0011](../../specs/2026-12-02-0011-ui-craft-from-design-skill-review.md). The owner accepted the findings and the recommendations on 2026-12-02 ("include this into featherbi, no matter what old ADRs or Specs says"). Revision 2 (2026-12-02) applies the corrections of two fresh-context reviews and records the Python-builder cutover in §7.
 
 ## Question
 

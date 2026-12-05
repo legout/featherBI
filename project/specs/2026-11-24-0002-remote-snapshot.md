@@ -3,7 +3,7 @@
 Revision 3 (owner, 2026-11-25, #81): permit the session token inside presigned URLs in the HTML.
 
 Status: **approved**, revision 2 (owner, 2026-11-24, together with plan 0002). Revision 1 was approved by the owner on 2026-11-24 ("approved", `3c7c46f`); the owner chose option 1 (whole file per table) after the range-read spike. Revision 2 changes only step 3 (who uploads), found during planning: DuckDB `COPY` re-encodes the Parquet, so the object would not match the hash in its key. Wording only, 2026-12-03 (#219): step 7 says "the engine" since upstream duckdb-wasm replaced Haybarn-Wasm as the default.
-Builds on: [spec 0001](2026-11-24-0001-featherbi-v1.md) (revision 4). Evidence: [research/2026-11-24-presigned-range-reads-spike.md](../research/2026-11-24-presigned-range-reads-spike.md). SQLRooms does the same for URL sources: it downloads the file whole with progress, then loads it into a table (`@sqlrooms/room-shell` `downloadFile` → `loadFile`, main 1347dd2).
+Builds on: [spec 0001](2026-11-24-0001-featherbi-v1.md) (revision 4). Evidence: [../archive/research/2026-11-24-presigned-range-reads-spike.md](../archive/research/2026-11-24-presigned-range-reads-spike.md). SQLRooms does the same for URL sources: it downloads the file whole with progress, then loads it into a table (`@sqlrooms/room-shell` `downloadFile` → `loadFile`, main 1347dd2).
 
 ## Goal
 

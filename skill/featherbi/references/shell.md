@@ -27,7 +27,7 @@ Most dashboards never need this. Change colours, fonts and the logo with `theme:
 
 ## SP1 constraints (Web Components and `file://`)
 
-The shell is one base64 data module, so it cannot load anything relative to itself: Chromium refuses relative `file:` module imports, and `new URL(relative, import.meta.url)` fails inside a data module in Chromium and Firefox. A shell therefore **inlines** its JS, CSS, fonts, icons and other assets: no external imports, no component autoloaders, no lazy chunks, no default icon sets fetched at run time. A shell that loads from the network does not work with `--offline`. Shoelace select, tabs and dialog worked in the spike (`project/research/2026-11-26-web-components-shell-spike.md`); that is feasibility evidence, not a dependency and no certification of other components, Safari or CSP. A derived shell owns its accessibility, `file://` and `--offline` behaviour.
+The shell is one base64 data module, so it cannot load anything relative to itself: Chromium refuses relative `file:` module imports, and `new URL(relative, import.meta.url)` fails inside a data module in Chromium and Firefox. A shell therefore **inlines** its JS, CSS, fonts, icons and other assets: no external imports, no component autoloaders, no lazy chunks, no default icon sets fetched at run time. A shell that loads from the network does not work with `--offline`. Shoelace select, tabs and dialog worked in the spike (`../../../project/archive/research/2026-11-26-web-components-shell-spike.md`); that is feasibility evidence, not a dependency and no certification of other components, Safari or CSP. A derived shell owns its accessibility, `file://` and `--offline` behaviour.
 
 ## `mount(root, page, actions)`
 

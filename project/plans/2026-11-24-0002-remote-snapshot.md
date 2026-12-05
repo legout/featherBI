@@ -2,7 +2,7 @@
 
 Status: **approved** by the owner on 2026-11-24, together with spec 0002 revision 2.
 Source: [spec 0002 revision 2](../specs/2026-11-24-0002-remote-snapshot.md). The owner approved revision 1 on 2026-11-24 ("approved", commit `3c7c46f`). Revision 2 changes only the upload mechanism (step 3); the owner approved it together with this plan.
-Evidence: [spike report](../research/2026-11-24-presigned-range-reads-spike.md). Architecture: [ADR 0001](../adr/0001-dashboard-stack.md), [ADR 0002](../adr/0002-repository-is-the-skill.md). Vocabulary: [CONTEXT.md](../../CONTEXT.md) ("Remote snapshot").
+Evidence: [spike report](../archive/research/2026-11-24-presigned-range-reads-spike.md). Architecture: [ADR 0001](../adr/0001-dashboard-stack.md), [ADR 0002](../adr/0002-repository-is-the-skill.md). Vocabulary: [CONTEXT.md](../../CONTEXT.md) ("Remote snapshot").
 Contract: planning-contract v1. Installed provenance: legout/skills (installed copy, exact revision unknown).
 Capture checkpoint (from the spec): "Remote snapshot" is in CONTEXT.md; no new ADR (an output mode within ADR 0001); the open uncertainties are real AWS S3, session-token lifetime and Safari.
 

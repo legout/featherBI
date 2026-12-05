@@ -1,7 +1,7 @@
 # ADR 0001: Dashboard stack (snapshot + Haybarn + ECharts/DaisyUI/AG Grid, Perspective on demand)
 
 Status: accepted. The owner adopted it on 2026-11-24 ("So übernehmen") after the round-3 probe. Amended 2026-12-03: decision 2 now names upstream duckdb-wasm as the default browser engine (the owner chose the switch over a spike, #219).
-Evidence: [research/2026-11-24-dashboard-stack.md](../research/2026-11-24-dashboard-stack.md)
+Evidence: [archive/research/2026-11-24-dashboard-stack.md](../archive/research/2026-11-24-dashboard-stack.md)
 
 ## Context
 

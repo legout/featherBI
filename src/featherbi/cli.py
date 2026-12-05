@@ -17,7 +17,7 @@ from .render import PACKAGE, render
 from .sources import profile, snapshot
 from .validate import validate
 
-USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] | profile <table expression or file>…"
+USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--port <n>] [--debounce <s>] | profile <table expression or file>…"
 
 
 def earlier_build(out):
@@ -110,6 +110,9 @@ def build(args):
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(html, encoding="utf-8")
         print(f"{out} ({len(html.encode()) / 2**20:.1f} MB)")
+    if args.notify:
+        from .preview import notify
+        print("featherbi: the preview reloaded" if notify(Path(os.path.abspath(args.config)), args.port) else "featherbi: no preview is running for this config; built only")
 
 
 def main(argv=None):
@@ -126,7 +129,20 @@ def main(argv=None):
     b.add_argument("--remote", metavar="s3://<bucket>/<prefix>", help="upload the snapshots and embed presigned links")
     b.add_argument("--expires", metavar="<n>h|<n>d", help="lifetime of the --remote links, 1h to 7d (default 7d)")
     b.add_argument("--shell", metavar="<file>", help="a shell module (contract v3) in place of the installed default")
+    b.add_argument("--notify", action="store_true", help="also tell a running `featherbi serve` for this config to reload its page")
+    b.add_argument("--port", type=int, default=8790, help="the port of the `serve` to notify (default: 8790)")
+    s = commands.add_parser("serve", help="watch the project folder, rebuild on a change and serve the page on 127.0.0.1")
+    s.add_argument("config")
+    s.add_argument("--port", type=int, help="to serve on (default: 8790, or the next free one)")
+    s.add_argument("--debounce", type=float, default=0.3, help="seconds to wait for further changes before one build (default: 0.3)")
     args = parser.parse_args(argv)
+    if args.command == "serve":
+        from .preview import Preview
+        try:
+            Preview(main, Path(args.config), args.port, args.debounce).run()
+        except KeyboardInterrupt:
+            pass
+        return 0
     try:
         if args.command == "profile":
             print(json.dumps(profile(args.sources, Path.cwd()), indent=2, ensure_ascii=False, allow_nan=False))

@@ -314,8 +314,15 @@ def _check_tiles(config, tiles, presets, columns, types, con):
 
         typ = tile.get("type")
         preset = presets.get(preset_key(tile)) if typ == "echarts" else None
-        if typ not in ["kpi", "echarts", "pivot", "table", "text", "custom"]:
+        if typ not in ["kpi", "echarts", "pivot", "table", "text", "custom", "vega"]:
             fail(f'unknown type "{typ}"')
+        # A Vega-Lite tile (spec 0012 §4): the page puts the query's rows in as `data.values`, and the build checks nothing else
+        # in the spec — Vega-Lite's own message names a wrong field in the tile.
+        if typ == "vega":
+            if not isinstance(tile.get("spec"), dict):
+                fail("`spec` is required and must be a Vega-Lite object")
+            if "data" in tile["spec"]:
+                fail("`spec` must not set `data`; the page puts the tile's query rows in")
         # A free tile (spec 0012 §3) names no preset: its `option` shapes the chart and `bind` says which result column feeds what.
         free = typ == "echarts" and tile.get("preset") is None
         if typ == "echarts" and not preset and not free:
@@ -422,7 +429,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         if not isinstance(tile.get("sql"), str):
             fail("`sql` is required")
 
-        required = preset["columns"] if preset else list(dict.fromkeys(tile["bind"].values())) if free else ["value"] if typ == "kpi" else [] if typ == "table" else ["r", "c", "v"]
+        required = preset["columns"] if preset else list(dict.fromkeys(tile["bind"].values())) if free else ["value"] if typ == "kpi" else [] if typ in ("table", "vega") else ["r", "c", "v"]
         queries = [(tile["sql"], required)]
         if tile.get("compare"):
             queries.append((tile["compare"], ["value"]))

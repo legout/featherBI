@@ -1,0 +1,39 @@
+title: Vega-Lite charts
+name: vega-lite
+subtitle: >-
+  A bar chart and a layered line chart, drawn by Vega-Lite over the tile's SQL
+source_label: revenue.parquet (hand-made demo)
+sources:
+  orders: {read: "read_parquet('revenue.parquet')"}
+dims:
+  channel: {col: channel}
+tiles:
+  - type: kpi
+    title: Revenue
+    format: currency
+    sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"
+  - type: vega
+    title: Revenue by channel
+    sql: >-
+      SELECT channel, SUM(revenue) AS revenue FROM orders
+      WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1
+    click: [channel]
+    spec:
+      mark: {type: bar, tooltip: true}
+      encoding:
+        x: {field: channel, type: nominal}
+        y: {field: revenue, type: quantitative}
+  - type: vega
+    title: Revenue by month and channel
+    sql: >-
+      SELECT month, channel, SUM(revenue) AS revenue FROM orders
+      WHERE {{filters:orders}} GROUP BY 1, 2 ORDER BY 1, 2
+    click: [channel]
+    spec:
+      encoding:
+        x: {field: month, type: temporal}
+        y: {field: revenue, type: quantitative}
+        color: {field: channel, type: nominal, legend: {title: null}}
+      layer:
+        - {mark: line}
+        - {mark: point}

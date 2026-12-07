@@ -1,0 +1,10 @@
+# One KPI and one table: the Query button in the header is the example. It opens a SQL panel over the snapshot's tables.
+title: Query panel
+name: query-panel
+sources:
+  orders: {read: "read_parquet('sales.parquet')"}
+dims:
+  region: {col: region}
+tiles:
+  - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"}
+  - {type: table, title: Orders, source: orders, columns: [order_date, region, channel, revenue]}

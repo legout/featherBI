@@ -424,6 +424,21 @@ function chartTheme() {
   };
 }
 
+// The Vega-Lite tile's theme (spec 0012 §4): the page's tokens, background transparent, as the spec's `config`.
+function vegaTheme() {
+  const css = getComputedStyle(document.documentElement);
+  const token = name => css.getPropertyValue(`--color-${name}`);
+  const mix = (a, percent, b) => resolve(`color-mix(in oklab, ${token(a)} ${percent}%, ${token(b)})`, token(a));
+  const [text, muted, line] = [resolve(token("base-content")), mix("base-content", 75, "base-100"), mix("base-content", 18, "base-100")];
+  return {
+    background: "transparent",
+    title: { color: text, anchor: "start" },
+    axis: { labelColor: muted, titleColor: muted, domainColor: line, tickColor: line, gridColor: line },
+    legend: { labelColor: text, titleColor: muted },
+    view: { stroke: null },
+  };
+}
+
 // Data bindings of a preset: "@name" or "@name:column" strings in its option are replaced by values from the tile's rows.
 const BIND = {
   rows: rows => rows,
@@ -918,6 +933,7 @@ function mountTools(tile, host, getChart) {
 
 let echarts; // the chart library, loaded once when the dashboard has a chart tile
 const charts = [];
+let vegaEmbed; // vega-embed, loaded once when the dashboard has a vega tile
 
 // Mounts a chart tile in its loading state and returns the function that draws it from its rows.
 function mountFreeChart(tile, handle) {
@@ -1035,6 +1051,42 @@ function mountChart(tile, handle) {
   };
 }
 
+// A Vega-Lite tile (spec 0012 §4): the page puts the query's rows in as `data.values`; the page's theme is the spec's
+// `config` unless the spec sets its own. `click: [<dim>]` filters by the clicked mark's row, like a chart tile: the value
+// comes from the row's column of the dimension's name. A spec the page rejects (Vega-Lite's own message) fails the tile.
+function mountVega(tile, handle) {
+  downloadButton(handle, tile);
+  let rows = []; // the last rows, re-embedded when the theme switches
+  const embed = async () => {
+    const spec = { ...tile.spec, data: { values: rows } };
+    if (spec.width == null) spec.width = "container"; // the tile's sized host fills the chart; the spec's own size wins
+    if (spec.height == null) spec.height = "container";
+    const { view } = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) });
+    view.addEventListener("click", (event, item) => {
+      const dims = [].concat(tile.click ?? []);
+      const values = dims.map(dim => asOption(dim, item?.datum?.[dim]));
+      if (!dims.length || values.some(v => v == null)) return;
+      pick(dims, values, Boolean(event?.ctrlKey || event?.metaKey));
+    });
+  };
+  const fill = async (engine, current) => {
+    try {
+      if (!engine || !vegaEmbed) return; // their own alerts are already shown
+      rows = await run(engine, tile, tile.sql);
+      if (!current()) return; // an older state's result is never painted
+      handle.update({ empty: rows.length ? null : NO_DATA });
+      if (rows.length) await embed();
+      else handle.host.replaceChildren(); // an empty chart is the shell's "No data" message
+    } finally {
+      if (current()) handle.update({ busy: false });
+    }
+  };
+  fill.theme = () => {
+    if (vegaEmbed && rows.length) embed();
+  };
+  return fill;
+}
+
 // Pivot totals arrive from SQL as r_total/c_total markers; the renderer only lays them out.
 function mountPivot(tile, handle) {
   const body = handle.host;
@@ -1115,7 +1167,7 @@ function gridBody(handle) {
 
 // Tabulator and its stylesheet, each with its hash.
 function loadGrid({ js, css }) {
-  const tag = (node, { url, integrity }, attrs) => {
+  const tag = (node, { integrity }, attrs) => {
     Object.assign(node, attrs, integrity ? { integrity, crossOrigin: "anonymous" } : {});
     return node;
   };
@@ -1614,7 +1666,7 @@ view.theme(dark);
 view.query("hidden");
 if (tabbed) view.tab(state.tab, false);
 // Tiles first, so the layout stands while the engine loads; a text tile is never busy.
-const MOUNT = { kpi: mountKpi, echarts: (tile, handle) => (tile.preset === undefined ? mountFreeChart : mountChart)(tile, handle), pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
+const MOUNT = { kpi: mountKpi, vega: mountVega, echarts: (tile, handle) => (tile.preset === undefined ? mountFreeChart : mountChart)(tile, handle), pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
 let at = 0;
 const groups = page.groups.map(group =>
   group.tiles.map(() => {
@@ -1641,8 +1693,10 @@ addEventListener("hashchange", () => {
 });
 const library = config.tiles.some(t => t.type === "echarts") ? import(config.charts.url) : null; // integrity: the page's import map
 const gridLibrary = config.tiles.some(t => t.type === "table") ? loadGrid(config.grid) : null;
+const vegaLibrary = config.vega ? loadVega(config.vega) : null;
 library?.catch(() => {}); // reported below, once the engine has had its turn
 gridLibrary?.catch(() => {});
+vegaLibrary?.catch(() => {});
 // A remote page past its expiry (the viewer's clock) loads nothing; otherwise its download runs while the engine starts.
 const EXPIRED = "This dashboard's data link has expired. Ask the author to rebuild it.";
 const remote = config.remote;
@@ -1680,6 +1734,11 @@ try {
   Tab = await gridLibrary;
 } catch (error) {
   fail("The table library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
+}
+try {
+  vegaEmbed = await vegaLibrary;
+} catch (error) {
+  fail("The Vega library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
 }
 // Latest state wins: every change is a new pass; passes paint only while they are the newest, and changes during a pass coalesce.
 // Each group has its own passes, so with tabs the rule holds per tab; only the open tab's tiles run. That is checked when
@@ -1750,6 +1809,12 @@ function loadScript({ js, css }, global) {
     if (css) document.head.append(tag(el("link", ""), css, { rel: "stylesheet", href: css.url }));
     document.head.append(tag(el("script", ""), js, { src: js.url, onload: () => resolve(window[global]), onerror: () => reject(new Error(`${global} failed to load`)) }));
   });
+}
+
+// Vega, Vega-Lite and vega-embed, one UMD file after the other in the order the lock names (each needs the earlier ones
+// on `window`); the last one lands on `window.vegaEmbed`.
+function loadVega(files) {
+  return files.reduce((loaded, js, i) => loaded.then(() => loadScript({ js }, ["vega", "vegaLite", "vegaEmbed"][i])), Promise.resolve());
 }
 
 async function buildQueryPanel() {

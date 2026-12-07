@@ -26,6 +26,12 @@ Two of them carry a second config: `weather/dashboard-timetable.yaml` (another d
 - **`acme-theme`**: a theme file with its own colours, a logo and a font (`references/themes.md`).
 - **`shell-v4`**: the smallest complete shell, contract v4, in 151 lines without styling: every part of the shell contract in one file, and how to migrate a v2 shell. Build with `featherbi build dashboard.yaml --shell shell.js`.
 
+## Interactive tiles
+
+- **`query-panel`**: a KPI and a table; the **Query** button is the example: completion, `Ctrl+Enter`, table and chart views, the page's filters in a statement, Download and Keep as tile.
+- **`free-echarts`**: `echarts` tiles without a preset (`option` + `bind`): a bar, a clickable bar, a ring and a map of Germany.
+- **`vega-lite`**: `type: vega` tiles over the query's rows, with a click that filters.
+
 ## Custom tiles
 
 A custom tile is trusted code of your own inside the page (`references/config.md`). Use the built-in tiles unless you need something they cannot show.
@@ -35,4 +41,4 @@ A custom tile is trusted code of your own inside the page (`references/config.md
 
 ## Tests
 
-`tests/examples.spec.mjs` builds every domain example and checks its README's figures on the page; it builds the feature examples and opens the two custom tiles in the browser. Add an example by adding a folder with `make.sql`, `dashboard.yaml` and `README.md`; a new domain needs its playbook and index row first.
+`tests/examples.spec.mjs` builds every domain example and checks its README's figures on the page; it builds the feature examples and opens the two custom tiles in the browser; `query-panel.spec.mjs`, `free-echarts.spec.mjs` and `vega.spec.mjs` run the interactive ones. Add an example by adding a folder with `make.sql`, `dashboard.yaml` and `README.md`; a new domain needs its playbook and index row first.

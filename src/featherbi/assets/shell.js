@@ -367,11 +367,11 @@ export function mount(root, page, actions) {
       }
       const inner = el("div", D.cardBody);
       tools.append(title, toolbar);
-      const body = el("div", { echarts: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full` }[tile.type] ?? "max-w-prose space-y-2 text-sm leading-relaxed");
-      // The host is the renderer's: a chart and a pivot table get their own node, a grid and a text tile the body itself.
+      const body = el("div", { echarts: `skeleton relative ${height}`, vega: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full` }[tile.type] ?? "max-w-prose space-y-2 text-sm leading-relaxed");
+      // The host is the renderer's: a chart and a Vega tile get their own node, a grid and a text tile the body itself.
       let host = body;
       let empty = null;
-      if (tile.type === "echarts") {
+      if (tile.type === "echarts" || tile.type === "vega") {
         host = body.appendChild(el("div", "size-full"));
         empty = body.appendChild(el("p", `absolute inset-0 grid place-items-center text-sm ${NO_DATA_CLASS}`));
       } else if (tile.type === "pivot") {

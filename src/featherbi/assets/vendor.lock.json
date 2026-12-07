@@ -15,15 +15,6 @@
       }
     ]
   },
-  "tabulator": {
-    "version": "6.7.1",
-    "url": "https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/js/tabulator.min.js",
-    "integrity": "sha384-1M1aGyKpzLZTYIWClgDVwtSkPjR2lvQIkbhZvQ3A3VPKhU2H6EjeXeCBEmyXluer",
-    "css": {
-      "url": "https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/css/tabulator.min.css",
-      "integrity": "sha384-xnEc77Tm0GtDMa5SK6wMci55eU0E+KodAqTli8SS1h1yHo/bRbtEZ+gTgwCEs3d6"
-    }
-  },
   "echarts": {
     "version": "6.1.0",
     "url": "https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.esm.min.mjs",
@@ -85,6 +76,25 @@
           "note": "Loaded at the first Excel download only (spec 0012 \u00a71), never at the start: the page registers it with the worker's shim then. It must stay the URL the engine itself asks for."
         }
       }
+    }
+  },
+  "gridjs": {
+    "version": "6.2.0",
+    "note": "The query panel's result table, loaded when the panel first opens.",
+    "url": "https://cdn.jsdelivr.net/npm/gridjs@6.2.0/dist/gridjs.umd.js",
+    "integrity": "sha384-y62I+ZvjNRolkugL/AMpUZykqrL6oqYxBruObmlDAhDpmapM0s+xgvVK+wGVpza0",
+    "css": {
+      "url": "https://cdn.jsdelivr.net/npm/gridjs@6.2.0/dist/theme/mermaid.min.css",
+      "integrity": "sha384-i8iPOOXHyYKlqvjJjbORq7m/VrfUhgupTg3IZvtXz8M7c0CiTPUUhM5gdjiQiGbv"
+    }
+  },
+  "tabulator": {
+    "version": "6.7.1",
+    "url": "https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/js/tabulator.min.js",
+    "integrity": "sha384-1M1aGyKpzLZTYIWClgDVwtSkPjR2lvQIkbhZvQ3A3VPKhU2H6EjeXeCBEmyXluer",
+    "css": {
+      "url": "https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/css/tabulator.min.css",
+      "integrity": "sha384-xnEc77Tm0GtDMa5SK6wMci55eU0E+KodAqTli8SS1h1yHo/bRbtEZ+gTgwCEs3d6"
     }
   }
 }

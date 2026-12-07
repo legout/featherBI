@@ -90,7 +90,7 @@ def utf8(data):
 
 
 def offline_assets(config, lock):
-    """-> {imports, worker, wasm, extensions, grid}: data: URLs of every file an offline page needs."""
+    """-> {imports, worker, wasm, extensions, grid, gridjs}: data: URLs of every file an offline page needs."""
     pins = pinned(lock)
     imports = {}
     pending = []
@@ -108,7 +108,8 @@ def offline_assets(config, lock):
     module(engine["module"]["url"])
     # The engine module imports apache-arrow by name.
     module(lock["apache-arrow"]["url"])
-    if "echarts" in types:
+    query = config.get("query") is not False
+    if "echarts" in types or query:  # the query panel draws its chart with ECharts
         module(lock["echarts"]["url"])
     while pending:
         module(pending.pop(0))  # the dependencies of the +esm bundles
@@ -122,4 +123,5 @@ def offline_assets(config, lock):
         "wasm": inline(engine["wasm"], "application/wasm"),
         "extensions": {name: inline(entry, "application/wasm") for name, entry in (engine.get("extensions") or {}).items()},
         "grid": {"url": inline(lock["tabulator"], "text/javascript"), "css": inline(lock["tabulator"]["css"], "text/css")} if "table" in types else None,
+        "gridjs": {"url": inline(lock["gridjs"], "text/javascript"), "css": inline(lock["gridjs"]["css"], "text/css")} if query else None,
     }

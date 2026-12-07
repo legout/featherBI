@@ -193,7 +193,7 @@ test('a navigation while the shell module loads wins over the hash read before i
 }));
 
 test('a sparse tile handle array stops the page with the contract diagnostic on the root', async ({ page }) => scratch(async dir => {
-  const url = variant(dir, source => source.replace('    tiles,\n', '    tiles: Object.assign(new Array(tiles.length), { 0: tiles[0] }),\n'));
+  const url = variant(dir, source => source.replace('    tiles, queryHost,', '    tiles: Object.assign(new Array(tiles.length), { 0: tiles[0] }), queryHost,'));
   await page.goto(url);
   await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v4 \(tile 2 \(echarts\)/);
 }));

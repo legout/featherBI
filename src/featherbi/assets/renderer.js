@@ -1112,7 +1112,8 @@ function mountTable(tile, handle) {
       live = { engine, current, count: Number(row.n) };
       handle.update({ title: `${tile.title} · ${live.count} rows (filtered)` });
       const dateColumn = filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
-      if (table) return table.setData(); // the same grid asks the new filter's first page
+      // The same grid asks the new filter's first page. A request it replaces ends in a rejection without a reason; the new one draws.
+      if (table) return void (await table.setData().catch(() => {}));
       table = new Tab(body, {
         height: "100%",
         layout: "fitColumns",
@@ -1154,7 +1155,7 @@ function mountSqlTable(tile, handle) {
       handle.update({ title: `${tile.title} · ${rows.length > 1000 ? "first 1 000" : rows.length} rows` });
       const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, _rowIndex_fb: i })); // a row key of its own: a result column may be named __row
       shown = rows;
-      if (table) return table.setData(rowData);
+      if (table) return void (await table.setData(rowData).catch(() => {}));
       // A row sets the dimension to its value in the first column; the same value again clears it.
       const pickRow = (row, event) => {
         let value = row?.[rows.columns[0]];
@@ -1432,6 +1433,7 @@ const page = {
   headerLine,
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
+  query: Boolean(config.query),
   defaultDates: filters.date ? { ...filters.range } : null,
   dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
   ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),
@@ -1462,6 +1464,8 @@ const hideOtherTabs = n => {
   for (const [s, tiles] of groups.entries()) if (s !== n - 1) for (const [, , fill] of tiles) fill.hide?.();
 };
 // User gestures from the shell. Each is checked: only declared dimensions and their options, declared ranges with numbers, dates, in-range tabs.
+let openQuery = () => {};
+let closeQuery = () => {};
 const actions = Object.freeze({
   // Replaces the dimension's set; an empty array is All.
   dim(name, values) {
@@ -1510,6 +1514,8 @@ const actions = Object.freeze({
   theme(value) {
     if (boot.canToggleTheme && typeof value === "boolean") setTheme(value);
   },
+  openQuery: () => openQuery(),
+  closeQuery: () => closeQuery(),
 });
 
 // Mount once, before any SQL. A shell that cannot be imported or breaks the contract stops the page with a diagnostic.
@@ -1517,12 +1523,12 @@ const frame = document.getElementById("featherbi");
 let view;
 try {
   const shell = await import(boot.shell);
-  if (shell.manifest?.shell !== 4) throw new Error("it does not export manifest = { shell: 4 }; shell contract v4 drops the Explore members (see references/shell.md for the migration)");
+  if (shell.manifest?.shell !== 4) throw new Error("it does not export manifest = { shell: 4 }");
   if (typeof shell.mount !== "function") throw new Error("it does not export a mount function");
   // The hash as it is now, after the import: a navigation while the shell loaded counts.
   Object.assign(state, parseHash(location.hash, filters)); // untrusted: only the valid parts apply
   view = shell.mount(frame, page, actions);
-  const missing = ["filters", "tab", "theme", "remote", "alert"].filter(name => typeof view?.[name] !== "function");
+  const missing = ["filters", "tab", "theme", "query", "remote", "alert"].filter(name => typeof view?.[name] !== "function");
   if (missing.length) throw new Error(`mount() returned no ${missing.join(", ")} function`);
   if (!Array.isArray(view.tiles) || view.tiles.length !== config.tiles.length) throw new Error(`mount() returned ${Array.isArray(view.tiles) ? view.tiles.length : "no"} tile handles for ${config.tiles.length} tiles`);
   // Every index, so a hole in the array is caught here, not at the first patch.
@@ -1531,11 +1537,13 @@ try {
     const host = tile.type === "kpi" ? handle?.host === null : handle?.host instanceof HTMLElement;
     if (typeof handle?.update !== "function" || !host) throw new Error(`tile ${i + 1} (${tile.type}) needs a handle with an update function and ${tile.type === "kpi" ? "host: null" : "a host element"}`);
   }
+  if (page.query ? !(view.queryHost instanceof HTMLElement) : view.queryHost !== null) throw new Error(`mount() must return queryHost as ${page.query ? "an element" : "null (the query panel is off)"}`);
 } catch (error) {
   frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v4 (${error.message}).`);
   throw error;
 }
 view.theme(dark);
+view.query("hidden");
 if (tabbed) view.tab(state.tab, false);
 // Tiles first, so the layout stands while the engine loads; a text tile is never busy.
 const MOUNT = { kpi: mountKpi, echarts: mountChart, pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
@@ -1644,3 +1652,189 @@ refresh = () => {
   });
 };
 await refresh();
+
+// The query panel (spec 0012 §2): the shell's launcher opens a panel in the shell's host. The editor and the result table
+// load on the first open only. A statement runs over the snapshot tables; with a {{filters:<table>}} placeholder it runs
+// under the page's filters.
+if (config.query && !expired) {
+  let panel; // built on the first open
+  let opening;
+  openQuery = async () => {
+    if (!panel) {
+      try {
+        panel = await (opening ??= buildQueryPanel());
+      } catch (error) {
+        opening = undefined;
+        return fail("The query panel could not be loaded from cdn.jsdelivr.net. Check your network connection, then try again.", error);
+      }
+    }
+    view.query("open");
+    panel.focus();
+  };
+  closeQuery = () => view.query("closed");
+  view.query("closed");
+}
+
+// A script (and its stylesheet) with the hash the lock names; an offline page has none left to check.
+function loadScript({ js, css }, global) {
+  return new Promise((resolve, reject) => {
+    const tag = (node, entry, attrs) => Object.assign(node, attrs, entry.integrity ? { integrity: entry.integrity, crossOrigin: "anonymous" } : {});
+    if (css) document.head.append(tag(el("link", ""), css, { rel: "stylesheet", href: css.url }));
+    document.head.append(tag(el("script", ""), js, { src: js.url, onload: () => resolve(window[global]), onerror: () => reject(new Error(`${global} failed to load`)) }));
+  });
+}
+
+async function buildQueryPanel() {
+  const [cm, gridjs, charts] = await Promise.all([
+    import(`data:text/javascript;charset=utf-8,${encodeURIComponent(config.query.editor)}`),
+    loadScript(config.query.grid, "gridjs"),
+    echarts ?? import(config.charts.url),
+  ]);
+  echarts ??= charts;
+  const names = Object.keys(tables);
+  // The snapshot's tables and their columns, for completion and for the first statement.
+  const schema = {};
+  for (const table of names) schema[table] = (await engine.query(`SELECT * EXCLUDE (__row) FROM ${ident(table)} LIMIT 0`)).columns;
+
+  const root = view.queryHost.appendChild(el("div", "flex h-full min-h-0 flex-col gap-2 p-3"));
+  const editorNode = root.appendChild(el("div", "rounded-box border border-base-300"));
+  const bar = root.appendChild(el("div", "flex flex-wrap items-center gap-2"));
+  const runButton = bar.appendChild(el("button", "btn btn-sm btn-primary", "Run"));
+  runButton.title = "Ctrl+Enter";
+  const modes = bar.appendChild(el("div", "join"));
+  const tableMode = modes.appendChild(el("button", "btn btn-sm join-item btn-active", "Table"));
+  const chartMode = modes.appendChild(el("button", "btn btn-sm join-item", "Chart"));
+  const controls = bar.appendChild(el("div", "flex flex-wrap items-center gap-2"));
+  const toolbar = bar.appendChild(el("div", "ml-auto"));
+  const info = root.appendChild(el("p", "text-xs text-base-content/80"));
+  const problem = root.appendChild(el("p", "text-sm text-error"));
+  problem.setAttribute("role", "alert");
+  problem.hidden = true;
+  const result = root.appendChild(el("div", "min-h-0 flex-1 overflow-auto"));
+
+  let last = null; // the last successful run
+  let lastSql = "SELECT 1";
+  let shown = "table";
+  let grid = null;
+  let chart = null;
+
+  const field = (label, options) => {
+    const wrap = controls.appendChild(el("label", "flex items-center gap-1 text-xs"));
+    wrap.append(label);
+    const node = wrap.appendChild(el("select", "select select-xs"));
+    node.setAttribute("aria-label", label);
+    for (const o of options) node.append(new Option(o, o));
+    node.onchange = draw;
+    return { wrap, node };
+  };
+  const kind = field("Chart", ["bar", "line", "area", "scatter", "pie"]);
+  const category = field("Category", []);
+  const value = field("Value", []);
+  const series = field("Series", []);
+  const fields = [kind, category, value, series];
+
+  const editor = new cm.EditorView({
+    parent: editorNode,
+    state: cm.EditorState.create({
+      doc: `SELECT * EXCLUDE (__row) FROM ${names[0]} LIMIT 100`,
+      extensions: [
+        cm.history(),
+        cm.closeBrackets(),
+        cm.bracketMatching(),
+        cm.syntaxHighlighting(cm.defaultHighlightStyle),
+        cm.autocompletion(),
+        cm.sql({ dialect: cm.StandardSQL, schema, upperCaseKeywords: true }),
+        cm.EditorView.lineWrapping,
+        cm.keymap.of([{ key: "Mod-Enter", run: () => (run(), true) }, ...cm.completionKeymap, ...cm.defaultKeymap, ...cm.historyKeymap]),
+        cm.EditorView.theme({ "&": { maxHeight: "40vh", fontSize: "0.875rem" }, ".cm-scroller": { overflow: "auto" } }),
+      ],
+    }),
+  });
+  editor.contentDOM.setAttribute("aria-label", "SQL statement");
+
+  async function run() {
+    const text = editor.state.doc.toString().trim().replace(/;+\s*$/, "");
+    if (!text) return;
+    const x = filtered(text, []);
+    try {
+      // pi-lens-ignore: no-sql-in-code-js
+      await engine.arrow(`EXPLAIN ${x.sql}`, x.params); // the statement alone, so a syntax error names the author's text
+      const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
+      last = rows;
+      lastSql = text;
+      problem.hidden = true;
+      const table = (text.match(/\{\{filters:([^}]+)\}\}/) ?? [])[1];
+      info.textContent = table ? `Runs with the page's filters on ${table}.` : "Runs unfiltered; add {{filters:<table>}} to use the page's filters.";
+      const numeric = rows.columns.filter(c => Object.hasOwn(rows.numbers, c));
+      const fill = (f, options) => f.node.replaceChildren(...options.map(o => new Option(o || "none", o)));
+      fill(category, rows.columns);
+      fill(value, numeric);
+      fill(series, ["", ...rows.columns]);
+      category.node.value = rows.columns.find(c => !numeric.includes(c)) ?? rows.columns[0];
+      chartMode.disabled = numeric.length === 0;
+      if (chartMode.disabled) shown = "table";
+      show(shown);
+    } catch (error) {
+      // The engine's first line names the problem; the last result stays.
+      problem.hidden = false;
+      problem.textContent = String(error.message ?? error).split("\n")[0];
+    }
+  }
+
+  function show(mode) {
+    shown = mode;
+    tableMode.classList.toggle("btn-active", mode === "table");
+    chartMode.classList.toggle("btn-active", mode === "chart");
+    for (const f of fields) f.wrap.hidden = mode !== "chart";
+    draw();
+  }
+
+  function draw() {
+    if (!last) return;
+    grid?.destroy();
+    chart?.dispose();
+    grid = chart = null;
+    result.replaceChildren();
+    if (shown === "table") {
+      grid = new gridjs.Grid({
+        columns: last.columns,
+        data: last.slice(0, 1000).map(r => last.columns.map(c => cellText(last, c, r[c]))),
+        sort: true,
+        fixedHeader: true,
+        height: "100%",
+      }).render(result.appendChild(el("div", "")));
+    } else {
+      chart = echarts.init(result.appendChild(el("div", "h-full min-h-64 w-full")), chartTheme());
+      chart.setOption(chartOption(last));
+    }
+  }
+
+  function chartOption(rows) {
+    const [cat, val, ser, type] = [category.node.value, value.node.value, series.node.value, kind.node.value];
+    if (type === "pie") return { tooltip: {}, series: [{ type: "pie", data: rows.map(r => ({ name: String(r[cat]), value: Number(r[val]) })) }] };
+    const groups = ser ? [...new Set(rows.map(r => String(r[ser])))] : [null];
+    const cats = [...new Set(rows.map(r => String(r[cat])))];
+    const numeric = rows.every(r => Number.isFinite(Number(r[cat])));
+    const data = group =>
+      type === "scatter"
+        ? rows.filter(r => group == null || String(r[ser]) === group).map(r => [numeric ? Number(r[cat]) : String(r[cat]), Number(r[val])])
+        : cats.map(c => Number(rows.find(r => String(r[cat]) === c && (group == null || String(r[ser]) === group))?.[val] ?? 0));
+    return {
+      tooltip: { trigger: type === "scatter" ? "item" : "axis" },
+      legend: groups.length > 1 ? {} : undefined,
+      xAxis: type === "scatter" && numeric ? { type: "value" } : { type: "category", data: cats },
+      yAxis: { type: "value" },
+      series: groups.map(group => ({ name: group ?? val, type: type === "area" ? "line" : type, ...(type === "area" && { areaStyle: {} }), data: data(group) })),
+    };
+  }
+
+  // The download takes the last successful statement, with the page's filters as the run had them.
+  const download = { title: "Query", get sql() { return lastSql; } };
+  downloadButton({ toolbar }, download);
+  runButton.onclick = run;
+  tableMode.onclick = () => show("table");
+  chartMode.onclick = () => show("chart");
+  new ResizeObserver(() => chart?.resize()).observe(result);
+  await run();
+  return { focus: () => editor.focus() };
+}

@@ -185,6 +185,12 @@ export function mount(root, page, actions) {
   if (page.logo) header.append(Object.assign(el("img", "fb-logo"), { src: page.logo, alt: "" }));
   const h1 = header.appendChild(el("h1", D.title, page.title));
   const meta = D.meta ? header.appendChild(el("div", D.meta)) : null;
+  // Query: the launcher in the header (hidden until the renderer says the panel is ready), a modal dialog with the renderer's panel host.
+  const launcher = page.query ? header.appendChild(el("button", "btn btn-sm btn-ghost", "Query")) : null;
+  if (launcher) {
+    launcher.hidden = true;
+    launcher.onclick = () => actions.openQuery();
+  }
   const toggle = header.appendChild(el("label", "flex items-center gap-2"));
   const checkbox = Object.assign(el("input", "toggle toggle-sm theme-controller"), { type: "checkbox", id: "theme", value: "night" });
   checkbox.setAttribute("aria-label", "Dark theme");
@@ -421,6 +427,25 @@ export function mount(root, page, actions) {
   };
   wide.addEventListener("change", place);
   place();
+
+  let dialog = null;
+  let queryHost = null;
+  if (launcher) {
+    dialog = root.appendChild(el("dialog", "rounded-box bg-base-100 shadow-sm"));
+    dialog.setAttribute("aria-label", "Query");
+    dialog.style.cssText = "width:95vw;height:90vh;max-width:none;max-height:none;margin:auto;padding:0"; // preflight drops the dialog's centring
+    const close = el("button", "btn btn-sm btn-ghost", "Close");
+    close.onclick = () => actions.closeQuery();
+    dialog.oncancel = event => {
+      event.preventDefault();
+      actions.closeQuery();
+    };
+    const head = el("div", "flex items-center gap-3 px-4");
+    head.append(el("h2", "flex-1 text-sm font-semibold", "Query"), close);
+    queryHost = el("div", "overflow-auto");
+    queryHost.style.height = "calc(100% - 3rem)";
+    dialog.append(head, queryHost);
+  }
 
   // A dimension's control (spec 0007 §5): a button that says what is selected and opens a list with a checkbox per
   // option, a search field over more than 10 options, Select all and Clear. The list is a popover in the top layer, so
@@ -666,6 +691,7 @@ export function mount(root, page, actions) {
   let progress = null;
   return {
     tiles: handles,
+    queryHost,
     filters({ dims, from, to, ranges = {} }) {
       // The controls are built once and repainted, so an open list and the focus in it outlive a change.
       if (!controls) {
@@ -739,12 +765,19 @@ export function mount(root, page, actions) {
     theme(dark) {
       checkbox.checked = dark;
     },
+    query(phase) {
+      if (!launcher) return;
+      launcher.hidden = phase === "hidden";
+      if (phase === "open") {
+        if (!dialog.open) dialog.showModal();
+      } else if (dialog.open) dialog.close();
+    },
     remote(text, loading) {
       if (text == null) until = (until?.remove(), null);
       else {
         until ??= el("p", "px-3 text-right text-xs text-base-content/80");
         until.textContent = text;
-        if (!until.isConnected) h1.after(until);
+        if (!until.isConnected) (launcher ?? h1).after(until);
       }
       if (loading == null) progress = (progress?.box.remove(), null);
       else {

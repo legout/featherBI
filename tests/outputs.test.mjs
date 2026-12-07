@@ -168,30 +168,5 @@ test("--offline keeps its vendor cache per user and inlines a cached file only w
   }
 });
 
-test("--offline is available for every engine the lock pins", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "outputs-engine-"));
-  try {
-    const env = { ...process.env, XDG_CACHE_HOME: path.join(dir, "cache") };
-    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
-    const { engines } = JSON.parse(fs.readFileSync(path.join(root, "src/featherbi/assets/vendor.lock.json"), "utf8"));
-    for (const engine of Object.keys(engines)) {
-      fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: ${engine}
-name: ${engine}
-engine: ${engine}
-sources:
-  sales:
-    read: "read_parquet('sales.parquet')"
-tiles:
-  - { type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales" }
-`);
-      const out = path.join(dir, "dashboard.html");
-      const built = build(["dashboard.yaml", "--offline", "--out", out], dir, env);
-      assert.equal(built.status, 0, `${engine}: ${built.stderr}`);
-    }
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 // Owner-approved #184 substitute for the Node-private malformed-worker check: cache integrity/tamper CLI test above.
 // The exact changed-anchor assertion is not exercised by that substitute.

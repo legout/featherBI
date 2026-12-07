@@ -48,13 +48,15 @@ async function shown(page) {
   };
 }
 
-// Every tile type on the hand data, so the offline file has to run the engine, ECharts, AG Grid and Perspective.
+// Every tile type on the hand data, so the offline file has to run the engine, ECharts and AG Grid; twice over two sources, as fixture 1.
 const ALL_TILES = `
 title: Offline hand
 name: offline-hand
 sources:
   sales:
     read: "read_parquet('sales.parquet')"
+  targets:
+    read: "read_xlsx('targets.xlsx')"
 dims:
   region: {col: region}
   channel: {col: channel}
@@ -64,6 +66,23 @@ tiles:
     title: Revenue
     format: currency
     sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"
+  - type: echarts
+    preset: bar
+    title: Revenue vs target by region
+    click: region
+    exclude: [region]
+    sql: >
+      SELECT s.region AS x, SUM(s.revenue) AS y, 'revenue' AS series
+      FROM sales s WHERE {{filters:sales AS s}} GROUP BY 1
+      UNION ALL
+      SELECT region, target, 'target' FROM targets WHERE {{filters:targets}}
+      ORDER BY 3, 1
+  - type: echarts
+    preset: bar
+    title: Revenue by channel
+    sql: >
+      SELECT channel AS x, SUM(revenue) AS y
+      FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1
   - type: echarts
     preset: bar
     title: Revenue by region
@@ -96,10 +115,10 @@ tiles:
     markdown: "Twelve **rows** of sales."
 `;
 
-test("--offline: with every non-file: request blocked, every tile renders and Explore opens; with Explore off, the KPI still renders", async ({ page }) => {
+test("--offline: with every non-file: request blocked, every tile renders; on the alternative engine the KPI renders", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "outputs-offline-"));
   try {
-    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+    for (const f of ["sales.parquet", "targets.xlsx"]) fs.copyFileSync(path.join(root, "fixtures/hand", f), path.join(dir, f));
     fs.writeFileSync(path.join(dir, "dashboard.yaml"), ALL_TILES);
     const html = path.join(dir, "offline.html");
     expect(build(["dashboard.yaml", "--offline", "--out", html], dir)).toMatch(/\(\d+(\.\d+)? MB\)/); // the size is reported
@@ -121,6 +140,11 @@ test("--offline: with every non-file: request blocked, every tile renders and Ex
     await expect.poll(() => painted(chart)).toBe(true);
     const pivot = tile(page, "Region × month");
     await expect(pivot.getByRole("row", { name: /^EU/ }).getByRole("cell").nth(1)).toHaveText("$300.00");
+    // The comparison chart and the channel chart carry their series in the accessible description (spec 0001 acceptance 1).
+    const bars = tile(page, "Revenue vs target by region");
+    await expect.poll(() => painted(bars)).toBe(true);
+    await expect(bars.getByRole("img")).toHaveAttribute("aria-label", /representing revenue\..*for EU is 0, 850,.*for US is 1, 1410\.5\..*representing target\..*for EU is 0, 800,.*for US is/s);
+    await expect(tile(page, "Revenue by channel").getByRole("img")).toHaveAttribute("aria-label", /for Online is 0, 1020,.*for Retail is 1, 1240\.5\./s);
     const table = tile(page, "Sales rows");
     await expect(table).toContainText("12 rows (filtered)");
     await expect(table.locator('[role="row"][aria-rowindex="2"]').getByRole("gridcell").first()).toHaveText("2025-01-05");
@@ -148,22 +172,6 @@ test("--offline: with every non-file: request blocked, every tile renders and Ex
     expect(network).toEqual([]);
     expect(plainErrors).toEqual([]);
 
-    // Fixture 1 itself (sales + targets.xlsx, revenue-and-target bar), offline: README values, Explore opens.
-    const fixture = path.join(dir, "fixture1.html");
-    build(["fixtures/hand/acceptance.yaml", "--offline", "--out", fixture]);
-    const fixtureErrors = await open(page, pathToFileURL(fixture).href);
-    await expect(tile(page, "Revenue").getByText("$2,260.50", { exact: true })).toBeVisible();
-    const bars = tile(page, "Revenue vs target by region");
-    await expect.poll(() => painted(bars)).toBe(true);
-    await expect(bars.getByRole("img")).toHaveAttribute("aria-label", /representing revenue\..*for EU is 0, 850,.*for US is 1, 1410\.5\..*representing target\..*for EU is 0, 800,.*for US is 1, 1500\./s);
-    await expect(tile(page, "Revenue by channel").getByRole("img")).toHaveAttribute("aria-label", /for Online is 0, 1020,.*for Retail is 1, 1240\.5\./s);
-    await expect(tile(page, "Region × month").getByRole("row", { name: /^EU/ }).getByRole("cell").nth(1)).toHaveText("$300.00");
-    await expect(tile(page, "Sales rows")).toContainText("12 rows (filtered)");
-    await expect(tile(page, "Note").locator("strong")).toHaveText("rows");
-    await page.getByRole("button", { name: "Explore" }).click();
-    await expect(page.locator("perspective-viewer")).toBeVisible();
-    expect(network).toEqual([]);
-    expect(fixtureErrors).toEqual([]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -18,7 +18,7 @@ const SECTIONS = ["Detection signals", "Interview questions", "Figures", "Tile i
 const INDUSTRY = ["sensor-time-series", "end-of-line-test", "spc-quality", "oee-downtime", "energy-smart-meter"];
 // examples/acme-theme is the theme example of spec 0003 (built in tests/theme.test.mjs), not a domain.
 // The feature examples (custom tiles, a shell) have no playbook; the test at the end of this file builds them.
-const FEATURES = ["custom-tile", "custom-tile-assets", "shell-v4", "room-sensors"];
+const FEATURES = ["custom-tile", "custom-tile-assets", "shell-v4", "room-sensors", "free-echarts"];
 const domains = fs.readdirSync(path.join(root, "examples"), { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== "acme-theme" && !FEATURES.includes(d.name)).map(d => d.name).sort();
 
 test("the industry domains each have an example and a playbook with an index row", () => {

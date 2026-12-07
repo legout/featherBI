@@ -76,7 +76,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "grid": {"js": inlined(off["grid"]["url"]), "css": inlined(off["grid"]["css"])} if off and off["grid"] else {"js": lock["tabulator"], "css": lock["tabulator"]["css"]},
         # Only the presets this dashboard uses.
         # pi-lens-ignore: unchecked-throwing-call-python
-        "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts"},
+        "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts" and preset_key(t)},
         "tiles": tiles,
     }
     if config.get("query") is not False:

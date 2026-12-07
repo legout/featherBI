@@ -489,6 +489,39 @@ const restyle = (base, over, skip = DATA_KEYS) => {
   return out;
 };
 
+// A free ECharts tile (spec 0012 §3): the author's `option` with the result's columns as each series' data, as `bind` says.
+const CARTESIAN = new Set(["bar", "line", "scatter", "boxplot", "candlestick", "effectScatter", "pictorialBar"]);
+function freeOption(tile, rows) {
+  const column = role => tile.bind[role];
+  const cell = (row, role) => {
+    const v = row[column(role)];
+    if (rows.dates.includes(column(role)) && v != null) return new Date(v).toISOString().slice(0, 10);
+    return typeof v === "bigint" ? Number(v) : v;
+  };
+  const series = [].concat(tile.option.series).map(item => {
+    const given = { ...item };
+    if (given.type === "pie" || given.type === "funnel") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name") ?? cell(r, "x")), value: cell(r, "value") ?? cell(r, "y") })) };
+    if (given.type === "map") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name")), value: cell(r, "value") })) };
+    if (given.type === "scatter" && column("lat") && column("lon")) return { ...given, data: rows.map(r => [cell(r, "lon"), cell(r, "lat"), cell(r, "value") ?? cell(r, "size")]) };
+    const data = rows.map(r => ["x", "y", "size"].filter(role => column(role)).map(role => cell(r, role)));
+    return { ...given, data };
+  });
+  const cartesian = series.some(item => CARTESIAN.has(item.type));
+  const named = rows.some(r => typeof cell(r, "x") === "string");
+  const base = {
+    aria: { enabled: true },
+    animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+    tooltip: { trigger: cartesian ? "axis" : "item", confine: true },
+  };
+  if (cartesian) {
+    // An axis the author did not give: categories for text or dates on x, a value axis otherwise.
+    base.xAxis = { type: named ? "category" : "value" };
+    base.yAxis = { type: "value" };
+    base.grid = { containLabel: true };
+  }
+  return restyle(base, { ...tile.option, series });
+}
+
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
 function chartOption(tile, preset, rows) {
   // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
@@ -887,6 +920,39 @@ let echarts; // the chart library, loaded once when the dashboard has a chart ti
 const charts = [];
 
 // Mounts a chart tile in its loading state and returns the function that draws it from its rows.
+function mountFreeChart(tile, handle) {
+  let chart;
+  downloadButton(handle, tile);
+  const start = () => {
+    chart = echarts.init(handle.host, chartTheme());
+    charts.push(chart);
+    new ResizeObserver(() => chart.resize()).observe(handle.host);
+    // A click filters the dashboard by the clicked row's `click` column, which `bind` names by role: `click: [region]` is a
+    // dimension, and the row's value is the one bound to x (or name, for a pie).
+    chart.on("click", p => {
+      const dims = [].concat(tile.click ?? []);
+      const raw = p.data;
+      const value = Array.isArray(raw) ? raw[0] : raw?.name ?? p.name;
+      if (!dims.length || value == null) return;
+      const mouse = p.event?.event;
+      pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey));
+    });
+  };
+  return async (engine, current) => {
+    try {
+      if (!engine || !echarts) return;
+      const rows = await run(engine, tile, tile.sql);
+      if (!current()) return;
+      if (!chart) start();
+      handle.update({ empty: rows.length ? null : NO_DATA });
+      if (rows.length) chart.setOption(freeOption(tile, rows), true);
+      else chart.clear();
+    } finally {
+      if (current()) handle.update({ busy: false });
+    }
+  };
+}
+
 function mountChart(tile, handle) {
   const preset = config.presets[tile.preset];
   const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
@@ -1545,7 +1611,7 @@ view.theme(dark);
 view.query("hidden");
 if (tabbed) view.tab(state.tab, false);
 // Tiles first, so the layout stands while the engine loads; a text tile is never busy.
-const MOUNT = { kpi: mountKpi, echarts: mountChart, pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
+const MOUNT = { kpi: mountKpi, echarts: (tile, handle) => (tile.preset === undefined ? mountFreeChart : mountChart)(tile, handle), pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
 let at = 0;
 const groups = page.groups.map(group =>
   group.tiles.map(() => {

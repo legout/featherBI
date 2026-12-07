@@ -53,6 +53,7 @@ A **range filter** (`ranges`) holds a minimum and a maximum, each a number or em
 |---|---|---|
 | `kpi` | `sql`, `compare`, `spark`, `format`, `note` (plain text under the value, at most 200 characters) | see `presets.md` |
 | `echarts` | `preset`, `sql`, `click`, `brush`, `exclude`, `format`, `option` | the preset's columns, see `presets.md` |
+| `echarts` (free) | `option` with `series`, `bind`, `sql`, `click`, `exclude` — no `preset` | the columns `bind` names; see below |
 | `pivot` | `sql`, `click`, `format` | rows `r, c, v`; optional booleans `r_total, c_total` mark total rows/columns |
 | `table` | `source`, `columns` | none: the renderer pages the source table; every column must exist in it |
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
@@ -128,6 +129,16 @@ Results preserve row cardinality and SQL column order; no nested value is flatte
 A `constructor` column or struct field is an own property: read it with bracket access or `Object.hasOwn`. `unnest` changes row count only when the author's SQL asks for it. Explicit SQL casts, `base64`, `to_json`, list indexing and `struct_extract` remain available; UNION-typed source data must be unpacked explicitly.
 
 Every tile may set `size`: `small`, `medium`, `large` or `wide`. Without it a KPI is `small` and every other tile `medium`. Size says how important a tile is; the design maps it to its grid, and `large` and `wide` take more room than `medium` on a desktop screen (in every built-in design: `small` a quarter or half of the row, `medium` half, `wide` the full row, `large` the full row and a taller chart or table). On a narrow screen tiles stack in config order. Another value stops the build and names the tile.
+
+**A free ECharts tile** (no `preset`) takes an ECharts `option` without data keys (`data`, `dataset`, `encode`, `source`, `links`, `nodes`) and a `bind` from a role to a result column: `x`, `y`, `color`, `size`, `name`, `value`, `lat`, `lon`. The bound columns become each series' data (a `pie` reads `name` and `value`); a cartesian series without axes gets a category axis for text or dates and a value axis otherwise. `click: [<dim>]` filters by the clicked bar's `x` (a pie slice's `name`). A `bind` column the query does not return stops the build naming tile and column. Use a preset when one fits; this tile is for the rest.
+
+```yaml
+- type: echarts
+  title: Revenue by channel
+  sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1"
+  option: {series: [{type: bar}]}
+  bind: {x: channel, y: revenue}
+```
 
 `format` (on `kpi`, `echarts`, `pivot`) is `number` (default, at most 2 fraction digits), `currency` (US dollars), `percent` (the value is a ratio: 0.25 → 25 %), or a mapping with any of these keys:
 

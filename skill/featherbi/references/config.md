@@ -56,8 +56,30 @@ A **range filter** (`ranges`) holds a minimum and a maximum, each a number or em
 | `pivot` | `sql`, `click`, `format` | rows `r, c, v`; optional booleans `r_total, c_total` mark total rows/columns |
 | `table` | `source`, `columns` | none: the renderer pages the source table; every column must exist in it |
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
+| `vega` | `spec`, `sql`, `click`, `exclude`, `size` | any: the rows become the spec's `data.values` |
 | `text` | `markdown` | none |
 | `custom` | `entry`, `queries`, optional `styles`, `assets`, `exclude` | one named `{columns, rows}` result per query; see below |
+
+### The Vega-Lite tile
+
+A `vega` tile draws any [Vega-Lite](https://vega.github.io/vega-lite/) chart over the tile's rows: the page puts the query's
+result in as `data.values`, so the spec names no `data` of its own (the build refuses it, naming the tile). The build checks
+nothing else in the spec — a spec Vega-Lite rejects names the wrong field in the tile's error in the browser console. The
+spec fills the tile's host unless it sets its own `width` or `height`; the page's theme colours are the spec's `config`
+unless the spec sets its own. `click: [<dim>]` filters the dashboard by the clicked mark's row: the value comes from the
+row's column of the dimension's name, and a plain click replaces the selection, Ctrl/Cmd-click toggles, as on a chart tile.
+Vega, Vega-Lite and vega-embed are loaded only when a dashboard has a `vega` tile, from the CDN or inlined by `--offline`
+(about 840 KB); the tile also has the Download menu. There are no presets, and `brush` and `zoom` do not apply.
+
+```yaml
+- type: vega
+  title: Revenue by channel
+  sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1"
+  click: [channel]
+  spec:
+    mark: {type: bar, tooltip: true}
+    encoding: {x: {field: channel, type: nominal}, y: {field: revenue, type: quantitative}}
+```
 
 ### Custom tiles
 

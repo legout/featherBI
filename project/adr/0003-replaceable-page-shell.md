@@ -23,6 +23,10 @@ The owner plans a derived edition, maintained outside this repository, that rend
 
 Decision 6 stands. One scoped exception: the read-only `page.defaultDates` and the date chip it serves ([spec 0008](../specs/2026-11-30-0008-brush-and-zoom.md) §5, §6) join the shell v2 change of specs 0007 and 0008 instead of becoming `shell: 3`. The reasons are specific to this case: shell v2 is unpublished, no release happened between its changes, and the member is additive (a v2 shell that ignores it still builds and runs, without a date chip). This is no general waiver: any other contract change, and any change after shell v2 is released, bumps the version.
 
+### Amendment (owner, 2026-12-05, spec 0012): the shell contract becomes `shell: 4`
+
+Decision 6 applies. The query panel replaces Explore: `page.exploreTable`, `exploreHost`, `view.explore(phase)` and `actions.openExplore`/`closeExplore` leave the contract; a panel host, `actions.openQuery()`/`closeQuery()` and a toolbar slot for a tile's buttons (the download of spec 0012) come. The builder requires `shell: 4` and rejects v3 with a message that names the migration; the default shell, the test shell and the shell example move to v4. `customTile: 1` is independent of the shell version and stays.
+
 ## Alternatives considered
 
 - **Fork the renderer per edition:** rejected; every core change has to be ported by hand.

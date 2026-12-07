@@ -415,21 +415,15 @@ test("a chart key written as text selects the dimension's own option, which its 
   expect(errors).toEqual([]);
 });
 
-test("link: repeated keys apply value by value, an unknown value is ignored, a single-value link still works", async ({ page }) => {
+// A link with a set and an unknown value: the rule is parseHash's (filters.test); this proves the page applies it on open.
+test("link: a set applies value by value and an unknown value is ignored", async ({ page }) => {
   const errors = watch(page);
   await page.goto(`${built("classic-bi")}#region=EU&region=US&region=XX&channel=Online`);
   await revenueIs(page, "$1,020.00"); // README: Online, both regions
   await expect(filterButton(page, "region")).toHaveText("EU, US");
   await expect(filterButton(page, "channel")).toHaveText("Online");
   await expect(chips(page)).toHaveText(["region: EU×", "region: US×", "channel: Online×"]);
-  expect(hash(page)).toBe("#region=EU&region=US&channel=Online");
-  const old = await page.context().newPage();
-  const oldErrors = watch(old);
-  await old.goto(`${built("classic-bi")}#region=EU`); // a link from before sets
-  await revenueIs(old, "$850.00");
-  await expect(filterButton(old, "region")).toHaveText("EU");
-  expect(hash(old)).toBe("#region=EU");
-  expect([...errors, ...oldErrors]).toEqual([]);
+  expect(errors).toEqual([]);
 });
 
 test("pivot rows: modified clicks and Enter toggle without touching the other value", async ({ page }) => {

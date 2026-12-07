@@ -1770,7 +1770,8 @@ async function buildQueryPanel() {
   const tableMode = modes.appendChild(el("button", "btn btn-sm join-item btn-active", "Table"));
   const chartMode = modes.appendChild(el("button", "btn btn-sm join-item", "Chart"));
   const controls = bar.appendChild(el("div", "flex flex-wrap items-center gap-2"));
-  const toolbar = bar.appendChild(el("div", "ml-auto"));
+  const toolbar = bar.appendChild(el("div", "ml-auto flex items-center gap-2"));
+  const keepButton = toolbar.appendChild(el("button", "btn btn-sm", "Keep as tile"));
   const info = root.appendChild(el("p", "text-xs text-base-content/80"));
   const problem = root.appendChild(el("p", "text-sm text-error"));
   problem.setAttribute("role", "alert");
@@ -1896,6 +1897,35 @@ async function buildQueryPanel() {
   // The download takes the last successful statement, with the page's filters as the run had them.
   const download = { title: "Query", get sql() { return lastSql; } };
   downloadButton({ toolbar }, download);
+  // Keep as tile (spec 0012 §2): the preview server writes the last successful run into the config and the page reloads.
+  // From a file there is no server to write: the button says so and does nothing.
+  const kept = new Set(config.tiles.map(t => t.title));
+  keepButton.onclick = async () => {
+    if (!last) return;
+    if (!window.__fbPreview) {
+      problem.hidden = false;
+      problem.textContent = "Keep as tile needs `featherbi serve`: the page writes into your dashboard file through it.";
+      return;
+    }
+    let n = 1;
+    while (kept.has(`Query ${n}`)) n++;
+    const title = `Query ${n}`;
+    // The chart as a free ECharts tile (never a preset): the shown chart's kind, bound to its columns.
+    const asChart = shown === "chart";
+    const [cat, val, ser, type] = [category.node.value, value.node.value, series.node.value, kind.node.value];
+    const tile = asChart
+      ? { type: "echarts", title, sql: lastSql, option: { series: [type === "area" ? { type: "line", areaStyle: {} } : { type }] }, bind: type === "pie" ? { name: cat, value: val } : { x: cat, y: val, ...(ser ? { color: ser } : {}) } }
+      : { type: "table", title, sql: lastSql };
+    try {
+      const res = await fetch("/__featherbi/tile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ config: window.__fbPreview.config, tile }) });
+      if (!res.ok) throw new Error((await res.json()).error);
+      problem.hidden = true;
+      info.textContent = `Kept as "${title}"; the page reloads.`;
+    } catch (error) {
+      problem.hidden = false;
+      problem.textContent = `Keep as tile failed: ${error.message ?? error}`;
+    }
+  };
   runButton.onclick = run;
   tableMode.onclick = () => show("table");
   chartMode.onclick = () => show("chart");

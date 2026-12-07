@@ -22,7 +22,7 @@ One owner, one session, tasks in order, each task its own commits. **The verific
 
 ### 2. Download (spec §1)
 
-`renderer.js` gets `download(sql, params, name)` — CSV with header, Parquet, Excel through the pinned `excel` extension loaded at the first Excel download, date and big-integer columns cast to text for Excel — and a button on the table and ECharts tiles; `shell.js` a toolbar slot (the v4 change of task 3 starts here). `vendor.lock.json`, `assets.py`, `render.py`: the extension pinned and inlined offline. Check: on `room-sensors`, download **Readings per sensor** with sensor S1 set as CSV — 10,080 rows, the declared columns — and as Parquet (`PAR1`); open the Excel once with `read_xlsx`; all three written into the PR.
+`renderer.js` gets `download(sql, params, name)` — CSV with header, Parquet, Excel through the pinned `excel` extension loaded at the first Excel download, date and big-integer columns cast to text for Excel — and a button on the table and ECharts tiles; `shell.js` a toolbar slot (the v4 change of task 3 starts here). `vendor.lock.json`, `assets.py`, `render.py`: the extension pinned and inlined offline. Check: on `room-sensors`, download **Readings per sensor** (an aggregate: four rows, one per sensor, `readings` = 10,080 in each) as CSV — four rows, the declared columns — and with sensor S1 set, one row; as Parquet (`PAR1`); open the Excel once with `read_xlsx`; all three written into the PR. The example's README names the four rows.
 
 ### 3. The `table` tile in Tabulator; Explore out; shell v4 (spec §5, "The shell contract")
 

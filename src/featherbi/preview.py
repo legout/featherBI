@@ -16,7 +16,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-RELOAD = "<script>setInterval(async()=>{try{if((await (await fetch('/__featherbi/build')).json()).n!==%d)location.reload()}catch{}},1000)</script>"
+from ruamel.yaml import YAML
+
+# The served page also learns what Keep as tile needs: that a preview is there, and which file it keeps tiles in.
+RELOAD = "<script>window.__fbPreview=%s;setInterval(async()=>{try{if((await (await fetch('/__featherbi/build')).json()).n!==%d)location.reload()}catch{}},1000)</script>"
 
 
 def free_port(default):
@@ -111,6 +114,39 @@ class Preview:
                 print(f"featherbi: {self.config.name}: {e.__class__.__name__}: {e}", file=sys.stderr)
                 return 1
 
+    def keep_tile(self, tile):
+        """Append `tile` to the config file (Keep as tile, spec 0012 §2) -> None, or the build's message when the result does
+        not build. The file is read and written by ruamel.yaml's round trip, which keeps comments and quoting; a candidate
+        beside it is built first and replaces the author's file only when that build succeeds."""
+        yaml = YAML()
+        yaml.preserve_quotes = True
+        yaml.width = 4096  # a long SQL string stays on one line, as the author wrote it
+        text = self.config.read_text(encoding="utf-8")
+        data = yaml.load(text)
+        # The indentation the author uses: that of the first item of the tile list.
+        lines = text.splitlines()
+        at = next((i for i, line in enumerate(lines) if line.startswith("tiles:")), None)
+        item = next((l for l in lines[at + 1:] if l.lstrip().startswith("- ")), "  - ") if at is not None else "  - "
+        indent = len(item) - len(item.lstrip())
+        yaml.indent(mapping=max(indent, 2), sequence=indent + 2, offset=indent)
+        if "tiles" not in data:
+            return "this dashboard keeps its tiles in `sections`; Keep as tile needs a flat `tiles` list"
+        data["tiles"].append(tile)
+        candidate = self.config.with_name(f".candidate-{self.config.name}")
+        try:
+            with candidate.open("w", encoding="utf-8") as f:
+                yaml.dump(data, f)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                status = self.main(["build", str(candidate), "--out", str(candidate.with_suffix(".html"))])
+            if status:
+                return out.getvalue().strip().splitlines()[-1] if out.getvalue().strip() else "the build failed"
+            os.replace(candidate, self.config)  # the watcher sees the change and rebuilds the page
+            return None
+        finally:
+            candidate.unlink(missing_ok=True)
+            candidate.with_suffix(".html").unlink(missing_ok=True)
+
     def serve_built(self):
         """The file the last build wrote (the one newest in dist/), with the reload script, as the served page."""
         dist = self.config.parent / "dist"
@@ -118,7 +154,7 @@ class Preview:
         with self.lock:
             self.number += 1
             self.out = newest
-            self.html = newest.read_text(encoding="utf-8").replace("</body>", RELOAD % self.number + "</body>")
+            self.html = newest.read_text(encoding="utf-8").replace("</body>", RELOAD % (json.dumps({"config": str(self.config)}).replace("<", "\\u003c"), self.number) + "</body>")
 
     def stamp(self):
         """What a build reads: path, size and modification time of every file under the config's folder. `dist`, hidden
@@ -169,7 +205,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        if urllib.parse.urlsplit(self.path).path != "/__featherbi/notify":
+        route = urllib.parse.urlsplit(self.path).path
+        if route == "/__featherbi/tile":
+            return self.keep()
+        if route != "/__featherbi/notify":
             return self.json({"error": "the preview serves the dashboard only"}, 404)
         try:
             config = Path(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))).resolve()
@@ -180,6 +219,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.preview.reload.set()
         self.send_response(204)
         self.end_headers()
+
+    def keep(self):
+        """Keep as tile: the page of this preview only (its own Origin), for this preview's config only."""
+        origin = self.headers.get("Origin")
+        if origin and origin != f"http://127.0.0.1:{self.preview.port}":
+            return self.json({"error": "only the page this preview serves may keep a tile"}, 403)
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+            config, tile = Path(body["config"]).resolve(), body["tile"]
+            assert isinstance(tile, dict)
+        except (ValueError, OSError, KeyError, TypeError, AssertionError):
+            return self.json({"error": "expected {config, tile}"}, 400)
+        if config != self.preview.config:
+            return self.json({"error": f"this preview serves {self.preview.config}"}, 409)
+        with self.preview.lock:
+            problem = self.preview.keep_tile(tile)
+        if problem:
+            return self.json({"error": problem}, 422)
+        self.json({"kept": True})
 
     def json(self, body, status=200):
         data = json.dumps(body).encode()

@@ -3,6 +3,7 @@
 Three `echarts` tiles without a `preset`: the tile's own `option` shapes the chart and `bind` says which result column feeds which role (`x`, `y`, `name`, `value`, `color`, `size`, `lat`, `lon`). The build checks that every bound column is in the result.
 
 ```sh
+duckdb < make.sql
 featherbi build dashboard.yaml
 ```
 

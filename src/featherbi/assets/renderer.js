@@ -1112,7 +1112,8 @@ function mountTable(tile, handle) {
       live = { engine, current, count: Number(row.n) };
       handle.update({ title: `${tile.title} · ${live.count} rows (filtered)` });
       const dateColumn = filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
-      if (table) return table.setData(); // the same grid asks the new filter's first page
+      // The same grid asks the new filter's first page. A request it replaces ends in a rejection without a reason; the new one draws.
+      if (table) return void (await table.setData().catch(() => {}));
       table = new Tab(body, {
         height: "100%",
         layout: "fitColumns",
@@ -1154,7 +1155,7 @@ function mountSqlTable(tile, handle) {
       handle.update({ title: `${tile.title} · ${rows.length > 1000 ? "first 1 000" : rows.length} rows` });
       const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, _rowIndex_fb: i })); // a row key of its own: a result column may be named __row
       shown = rows;
-      if (table) return table.setData(rowData);
+      if (table) return void (await table.setData(rowData).catch(() => {}));
       // A row sets the dimension to its value in the first column; the same value again clears it.
       const pickRow = (row, event) => {
         let value = row?.[rows.columns[0]];

@@ -177,8 +177,8 @@ function exportTile(engine, tile, name) {
     }
     await engine.query(`COPY (${statement}) TO '${file}' (FORMAT ${format.toUpperCase()}${options})`, params);
     let bytes = await engine.file(file);
-    // The wasm excel extension writes one stray byte before the zip (its offsets count from the next one); Excel needs it gone.
-    if (format === "xlsx" && bytes[0] !== 0x50) bytes = bytes.subarray(1);
+    // The wasm excel extension writes one stray byte (its value varies) before the zip (its offsets count from the next one); Excel needs it gone.
+    if (format === "xlsx" && !(bytes[0] === 0x50 && bytes[1] === 0x4b)) bytes = bytes.subarray(1);
     save(`${name}.${format}`, bytes);
   };
 }

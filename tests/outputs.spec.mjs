@@ -153,6 +153,21 @@ test("--offline: with every non-file: request blocked, every tile renders; on th
     // Filters still run in the inlined engine; Explore then opens on the EU rows (six in the README).
     await pivot.getByRole("button", { name: "EU", exact: true }).click();
     await expect(tile(page, "Revenue").getByText("$850.00", { exact: true })).toBeVisible();
+    // Download (spec 0012 §1): the table's rows under the EU filter, as CSV and as Excel; the Excel extension comes from the file.
+    for (const format of ["csv", "xlsx"]) {
+      const downloaded = page.waitForEvent("download", { timeout: 20000 });
+      await page.getByRole("combobox", { name: "Download Sales rows" }).selectOption(format);
+      downloaded.catch(() => {});
+      await expect.poll(async () => (await page.getByRole("alert").allTextContents()).join("|"), { timeout: 30000 }).toBe("");
+      const file = await downloaded.catch(async e => { throw new Error(`${format}: ${e.message.split("\n")[0]} alerts=${await page.getByRole("alert").allTextContents()} errors=${errors}`); });
+      expect(file.suggestedFilename()).toBe(`Offline hand - Sales rows.${format}`);
+      const saved = path.join(dir, file.suggestedFilename());
+      await file.saveAs(saved);
+      const bytes = fs.readFileSync(saved);
+      if (format === "csv") expect(bytes.toString().trim().split("\n")).toHaveLength(7); // header and the six EU rows
+      else expect(bytes.subarray(0, 2).toString()).toBe("PK"); // a zip, as an xlsx is
+    }
+
     await page.getByRole("button", { name: "Explore" }).click();
     const viewer = page.locator("perspective-viewer");
     await expect(viewer).toBeVisible();

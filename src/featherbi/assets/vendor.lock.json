@@ -46,6 +46,11 @@
           "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/parquet.duckdb_extension.wasm",
           "integrity": "sha384-ZTl7Jhng5Mz9kh81v0Uas98Bpb0QFtGfQPxQnQge1ykwxgyScbwIZeKvUmXUI+xa",
           "note": "The engine reads Parquet through this extension, which its worker would otherwise download at the first query. The page supplies the pinned copy (assets/renderer.js); an offline build inlines it. It must stay the URL the engine's own getExtensionUrl reports."
+        },
+        "excel": {
+          "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/excel.duckdb_extension.wasm",
+          "integrity": "sha384-2KC7LJSGeehjFaeavLpuZB5gm/G+9mArBdaJ7iHYfpeENX7meaq50dwqMZI4WVAg",
+          "note": "Loaded at the first Excel download only (spec 0012 §1), never at the start: the page registers it with the worker's shim then. It must stay the URL the engine itself asks for."
         }
       }
     },
@@ -69,6 +74,11 @@
           "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/parquet.duckdb_extension.wasm",
           "integrity": "sha384-RrVAWLN4XXR3Hj2L6VN0DF+jyiMkd48fjtghRPIPtSl+M+tDdK9BXChTeozc35zy",
           "note": "The engine autoloads Parquet from this URL at the first query. The page supplies the pinned copy (assets/renderer.js); an offline build inlines it. It must stay the URL the engine itself asks for."
+        },
+        "excel": {
+          "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/excel.duckdb_extension.wasm",
+          "integrity": "sha384-yMvfVlv0FMGctTU6I332rggsb9WlpgaTPrwzdILOBTmHdb7H8gUycwIbIvio5nYW",
+          "note": "Loaded at the first Excel download only (spec 0012 §1), never at the start: the page registers it with the worker's shim then. It must stay the URL the engine itself asks for."
         }
       }
     }

@@ -66,10 +66,16 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         importmap["integrity"] = {engine["module"]["url"]: engine["module"]["integrity"], lock["echarts"]["url"]: lock["echarts"]["integrity"]}
         if explore:
             importmap["integrity"].update({m["url"]: m["integrity"] for m in [psp["client"], psp["viewer"], psp["datagrid"]]})
+    # Parquet is loaded at the start; the excel extension at the first Excel download only (spec 0012 §1).
+    start = {n: e for n, e in engine["extensions"].items() if n != "excel"}
+    later = {n: e for n, e in engine["extensions"].items() if n == "excel"}
     if off:
         # The extension keeps the URL the engine itself asks for (the worker shim is keyed by it); an offline build adds its inlined copy.
-        extensions = {name: {**engine["extensions"][name], "data": url, "integrity": ""} for name, url in off["extensions"].items()}
-        engine = {**engine, "worker": inlined(off["worker"]), "wasm": inlined(off["wasm"]), "extensions": extensions}
+        inlined_ext = {name: {**e, "data": url, "integrity": ""} for name, e in engine["extensions"].items() for url in [off["extensions"].get(name)] if url}
+        start = {n: inlined_ext.get(n, e) for n, e in start.items()}
+        later = {n: inlined_ext[n] for n in later if n in inlined_ext}
+        engine = {**engine, "worker": inlined(off["worker"]), "wasm": inlined(off["wasm"])}
+    engine = {**engine, "extensions": start, "later": later}
     data = {
         "engine": engine,
         "charts": lock["echarts"],

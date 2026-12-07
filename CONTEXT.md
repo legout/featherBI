@@ -27,9 +27,12 @@
 | **Layout** | How sections are shown: `stack` (all, one under the other, the default) or `tabs` (one tab per section; a closed tab does not query). |
 | **Design** | The layout of a dashboard's page, one of four built into featherBI and selected with `design:` in the dashboard config; `classic-bi` is the default. A theme still owns colours, font and logo (spec 0006, ADR 0004). |
 | **Tile size** | A tile's priority, `size: small`, `medium`, `large` or `wide`; each design maps it to its grid. A KPI is `small` and every other tile `medium` by default. |
-| **Shell** | The browser module that renders the page chrome through a versioned shell contract. The builder requires `shell: 3` for every dashboard; v3 adds custom-tile hosts while preserving v2 controls and callbacks. The default ships with the builder; `build --shell <file>` swaps it (specs 0005 §6 and 0009, ADRs 0003 and 0005). |
+| **Shell** | The browser module that renders the page chrome through a versioned shell contract. The builder requires `shell: 4` for every dashboard; v4 replaces Explore's members with the query panel's host and launcher and adds a toolbar slot for a tile's buttons. The default ships with the builder; `build --shell <file>` swaps it (spec 0005 §6, ADR 0003, spec 0012). |
 | **Status region** | The page's single `role="status"` live region, which announces settled filter rounds (spec 0011 §3). |
-| **Explore** | The on-demand Perspective panel for free pivoting. It is not a tile and is not re-rendered by filters. |
+| **Query panel** | The page's SQL panel over the snapshot tables: a CodeMirror editor with completion, a result as a table or a chart, and **Keep as tile**. It replaces the former Explore panel and opens from the header of every dashboard unless `query: false` (spec 0012). |
+| **Keep as tile** | Write the query panel's last successful run into `dashboard.yaml` as a new tile, through the preview server; the file is replaced only when the dashboard builds from the candidate (spec 0012). |
+| **Free ECharts tile** | An `echarts` tile with an ECharts `option` and a `bind` from SQL columns instead of a preset; for every chart ECharts can draw (spec 0012). |
+| **Map geometry** | A GeoJSON file from Natural Earth that the build embeds under a `map:` name when a tile names it: `world`, `europe`, `germany` (spec 0012). |
 | **Brainstorming mode** | The skill flow for "make me a dashboard from this data": profile, domain guess, one interview round, three proposals, build the picked one (spec 0004). Skipped when the request is specific. |
 | **Pair Mode** | A planned local workflow in which an author and agent iteratively edit dashboard sources while viewing a refreshing preview (spec 0009). |
 | **Local undo** | In Pair Mode, recovery of earlier session edits via separate copies, without automatically overwriting the current source files (spec 0009). |

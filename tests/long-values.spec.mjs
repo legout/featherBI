@@ -114,6 +114,8 @@ for (const design of DESIGNS) {
         const cell = table.getByRole("gridcell", { name: LONG, exact: true });
         await expect(cell).toHaveText(LONG);
         await cell.scrollIntoViewIfNeeded();
+        // The grid sizes its columns after its first layout; measure the cell once two frames have passed.
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         const truncated = await cell.evaluate(node => node.scrollWidth > node.clientWidth || [...node.children].some(child => child.scrollWidth > child.clientWidth));
         if (truncated) {
           await cell.hover();

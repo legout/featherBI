@@ -1152,7 +1152,7 @@ function mountSqlTable(tile, handle) {
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
       handle.update({ title: `${tile.title} · ${rows.length > 1000 ? "first 1 000" : rows.length} rows` });
-      const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, __featherbi_index: i })); // a row key of its own: a result column may be named __row
+      const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, _rowIndex_fb: i })); // a row key of its own: a result column may be named __row
       shown = rows;
       if (table) return table.setData(rowData);
       // A row sets the dimension to its value in the first column; the same value again clears it.
@@ -1167,7 +1167,7 @@ function mountSqlTable(tile, handle) {
       table = new Tab(body, {
         height: "100%",
         layout: "fitColumns",
-        index: "__featherbi_index",
+        index: "_rowIndex_fb",
         selectableRows: false, // a click filters; it does not select
         data: rowData,
         columns: rows.columns.map(field => ({

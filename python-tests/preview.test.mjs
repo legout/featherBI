@@ -65,7 +65,8 @@ test("serve rebuilds on a change, keeps the last good page after a failed build,
 
     // The served page carries the reload script; the exported file does not.
     assert.match(await get(port), /__featherbi\/build/);
-    assert.ok(!fs.readFileSync(path.join(dir, "dist", "three.html"), "utf8").includes("__featherbi"));
+    // The page's own code knows the route Keep as tile posts to; only the served page carries the reload script and its config.
+    assert.ok(!fs.readFileSync(path.join(dir, "dist", "three.html"), "utf8").includes("__fbPreview=")); 
     assert.ok(!said.includes("Traceback"), said);
   } finally {
     server.kill("SIGINT");

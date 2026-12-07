@@ -12,6 +12,7 @@ import duckdb
 from .config import preset_key
 from .filters import DATA_KEYS, build_model, excluded, expand
 
+MAPS = ["world", "europe", "germany"]
 BIND_ROLES = ["x", "y", "color", "size", "name", "value", "lat", "lon"]
 from .sources import ident, quote, rows
 
@@ -330,6 +331,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 for k in series if isinstance(series, dict) else []:
                     if k in DATA_KEYS:
                         fail(f'series key "{k}" binds data; data comes from `bind`')
+                if isinstance(series, dict) and series.get("type") == "map" and series.get("map") not in MAPS:
+                    fail(f'map "{series.get("map")}" is not one of the three the page embeds: {", ".join(MAPS)}')
         elif typ == "echarts" and "bind" in tile:
             fail("`bind` is for a tile without `preset`")
         fmt = tile.get("format")

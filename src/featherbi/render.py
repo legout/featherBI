@@ -79,6 +79,9 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts"},
         "tiles": tiles,
     }
+    if "vega" in [t.get("type") for t in tiles]:
+        # The Vega-Lite tile (spec 0012 §4): three UMD files in load order, fetched with their hash or, offline, inlined.
+        data["vega"] = [inlined(off["vega"][i]) if off else lock[name] for i, name in enumerate(("vega", "vega-lite", "vega-embed"))]
     if config.get("query") is not False:
         # The query panel (spec 0012 §2): the editor bundle rides in the page and is imported on the first open; its result table
         # loads then too, from the CDN with its hash or, offline, from the inlined copy.

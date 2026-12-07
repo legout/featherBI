@@ -90,7 +90,7 @@ def utf8(data):
 
 
 def offline_assets(config, lock):
-    """-> {imports, worker, wasm, extensions, grid, gridjs}: data: URLs of every file an offline page needs."""
+    """-> {imports, worker, wasm, extensions, grid, gridjs, vega}: data: URLs of every file an offline page needs."""
     pins = pinned(lock)
     imports = {}
     pending = []
@@ -124,4 +124,5 @@ def offline_assets(config, lock):
         "extensions": {name: inline(entry, "application/wasm") for name, entry in (engine.get("extensions") or {}).items()},
         "grid": {"url": inline(lock["tabulator"], "text/javascript"), "css": inline(lock["tabulator"]["css"], "text/css")} if "table" in types else None,
         "gridjs": {"url": inline(lock["gridjs"], "text/javascript"), "css": inline(lock["gridjs"]["css"], "text/css")} if query else None,
+        "vega": [inline(lock[name], "text/javascript") for name in ("vega", "vega-lite", "vega-embed")] if "vega" in types else None,
     }

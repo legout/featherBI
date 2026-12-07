@@ -147,7 +147,7 @@ test("--offline: with every non-file: request blocked, every tile renders; on th
     await expect(tile(page, "Revenue by channel").getByRole("img")).toHaveAttribute("aria-label", /for Online is 0, 1020,.*for Retail is 1, 1240\.5\./s);
     const table = tile(page, "Sales rows");
     await expect(table).toContainText("12 rows (filtered)");
-    await expect(table.locator('[role="row"][aria-rowindex="2"]').getByRole("gridcell").first()).toHaveText("2025-01-05");
+    await expect(table.locator(".tabulator-row").nth(0).getByRole("gridcell").first()).toHaveText("2025-01-05");
     await expect(tile(page, "Note").locator("strong")).toHaveText("rows");
 
     // Filters still run in the inlined engine; Explore then opens on the EU rows (six in the README).

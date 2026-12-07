@@ -1038,94 +1038,100 @@ function mountPivot(tile, handle) {
   };
 }
 
-let agGrid;
-const gridBodies = [];
+let Tab;
 
-function gridTheme(body) {
-  body.classList.toggle("ag-theme-quartz", !dark);
-  body.classList.toggle("ag-theme-quartz-dark", dark);
-}
-
-// A table tile's grid node, themed now and on every scheme change.
+// A table tile's grid node.
 function gridBody(handle) {
-  const body = handle.host.appendChild(el("div", "size-full"));
-  gridBodies.push(body);
-  gridTheme(body);
-  return body;
+  return handle.host.appendChild(el("div", "size-full"));
 }
 
-function loadGrid({ url, integrity }) {
+// Tabulator and its stylesheet, each with its hash.
+function loadGrid({ js, css }) {
+  const tag = (node, { url, integrity }, attrs) => {
+    Object.assign(node, attrs, integrity ? { integrity, crossOrigin: "anonymous" } : {});
+    return node;
+  };
+  const link = tag(el("link", ""), css, { rel: "stylesheet", href: css.url });
+  document.head.append(link);
   return new Promise((resolve, reject) => {
-    const script = el("script", "");
-    script.src = url;
-    script.integrity = integrity;
-    script.crossOrigin = "anonymous";
-    script.onload = () => resolve(window.agGrid);
-    script.onerror = () => reject(new Error("AG Grid failed to load"));
+    const script = tag(el("script", ""), js, { src: js.url, onload: () => resolve(window.Tabulator), onerror: () => reject(new Error("Tabulator failed to load")) });
     document.head.append(script);
   });
 }
 
-// AG Grid owns scrolling and sorting; every block is a filtered SQL page with __row as its stable tie-breaker.
+// A cell is text: the formatter returns a node built from text, never markup.
+const textCell = (cell, text) => {
+  cell.getElement().title = String(text); // the browser's own tooltip, so a cut-off value stays readable
+  return el("span", "", String(text));
+};
+
+// Rows take focus; Enter picks the row where a row can be clicked.
+function rowKeys(body, pickAt) {
+  body.addEventListener("keydown", event => {
+    if (event.key !== "Enter") return;
+    const row = event.target.closest?.(".tabulator-row");
+    if (row) pickAt(row, event);
+  });
+}
+
+// Tabulator owns scrolling; every block is a filtered SQL page asked for by sort and position, with __row as its stable tie-breaker.
 function mountTable(tile, handle) {
   if (tile.sql) return mountSqlTable(tile, handle);
   downloadButton(handle, { ...tile, sql: `SELECT ${tile.columns.map(ident).join(", ")} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}` });
 
   const body = gridBody(handle);
-  let api;
+  let table;
   let latest = { dates: [], numbers: {} }; // the newest page: its column types format the cells
-  const source = (engine, current, count) => ({
-    async getRows(params) {
-      try {
-        const selected = ["__row", ...tile.columns].map(ident).join(", ");
-        const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
-        const x = filtered(sql, excluded(tile));
-        const sort = params.sortModel.map(({ colId, sort }) => `${ident(colId)} ${sort.toUpperCase()}`);
-        sort.push(ident("__row"));
-        // pi-lens-ignore: no-sql-in-code-js
-        const rows = await engine.query(`${x.sql} ORDER BY ${sort.join(", ")} LIMIT ? OFFSET ?`, [
-          ...x.params,
-          params.endRow - params.startRow,
-          params.startRow,
-        ]);
-        if (!current()) return params.failCallback();
-        latest = rows;
-        handle.update({ error: null });
-        params.successCallback(rows, count);
-      } catch (error) {
-        params.failCallback();
-        if (current()) tileFailed(tile, handle, error);
-      }
-    },
-  });
+  let live = { engine: null, current: null }; // the engine and generation the page requests ask
+  const page = async (_url, _config, params) => {
+    const { engine, current } = live;
+    const size = params.size, start = (params.page - 1) * size;
+    try {
+      const selected = ["__row", ...tile.columns].map(ident).join(", ");
+      const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
+      const x = filtered(sql, excluded(tile));
+      const sort = (params.sort ?? []).map(({ field, dir }) => `${ident(field)} ${dir === "desc" ? "DESC" : "ASC"}`);
+      sort.push(ident("__row"));
+      // pi-lens-ignore: no-sql-in-code-js
+      const rows = await engine.query(`${x.sql} ORDER BY ${sort.join(", ")} LIMIT ? OFFSET ?`, [...x.params, size, start]);
+      if (!current()) return { last_page: params.page, data: [] };
+      latest = rows;
+      handle.update({ error: null });
+      return { last_page: Math.max(1, Math.ceil(live.count / size)), data: rows.map(r => ({ ...r })) };
+    } catch (error) {
+      if (current()) tileFailed(tile, handle, error);
+      return { last_page: params.page, data: [] };
+    }
+  };
   return async (engine, current) => {
     try {
-      if (!engine || !agGrid) return;
+      if (!engine || !Tab) return;
       const countSql = `SELECT COUNT(*) AS n FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
       const [row] = await run(engine, tile, countSql);
       if (!current()) return;
-      const count = Number(row.n);
-      handle.update({ title: `${tile.title} · ${count} rows (filtered)` });
+      live = { engine, current, count: Number(row.n) };
+      handle.update({ title: `${tile.title} · ${live.count} rows (filtered)` });
       const dateColumn = filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
-      const options = {
-        theme: "legacy",
-        enableBrowserTooltips: true,
-        columnDefs: tile.columns.map(field => ({
+      if (table) return table.setData(); // the same grid asks the new filter's first page
+      table = new Tab(body, {
+        height: "100%",
+        layout: "fitColumns",
+        index: "__row",
+        columns: tile.columns.map(field => ({
+          title: field,
           field,
-          headerName: field,
-          valueFormatter: params => cellText(latest, field, params.value, field === dateColumn),
-          tooltipValueGetter: params => cellText(latest, field, params.value, field === dateColumn),
+          headerTooltip: false,
+          formatter: cell => textCell(cell, cellText(latest, field, cell.getValue(), field === dateColumn || undefined)),
+          minWidth: 100,
         })),
-        defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
-        rowModelType: "infinite",
-        cacheBlockSize: 5,
-        maxBlocksInCache: 3,
-        datasource: source(engine, current, count),
-        getRowId: params => String(params.data.__row),
-        animateRows: false,
-      };
-      if (api) api.setGridOption("datasource", options.datasource);
-      else api = agGrid.createGrid(body, options);
+        ajaxURL: "featherbi:rows",
+        ajaxRequestFunc: page,
+        progressiveLoad: "scroll",
+        paginationSize: 5,
+        sortMode: "remote",
+        paginationMode: "remote",
+        headerSortElement: "<span aria-hidden='true'></span>",
+      });
     } finally {
       if (current()) handle.update({ busy: false });
     }
@@ -1135,18 +1141,20 @@ function mountTable(tile, handle) {
 // A `sql` table (spec 0005 §1): the result's columns in SQL order, at most 1 000 rows, sorted by the grid in the browser.
 function mountSqlTable(tile, handle) {
   const body = gridBody(handle);
-  let api;
-
+  downloadButton(handle, tile);
+  let table;
+  let shown = null; // the rows the grid shows, for a click
   return async (engine, current) => {
     try {
-      if (!engine || !agGrid) return;
+      if (!engine || !Tab) return;
       const x = filtered(tile.sql, excluded(tile));
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
       handle.update({ title: `${tile.title} · ${rows.length > 1000 ? "first 1 000" : rows.length} rows` });
-      const rowData = rows.slice(0, 1000);
-      if (api) return api.setGridOption("rowData", rowData);
+      const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, __row: i }));
+      shown = rows;
+      if (table) return table.setData(rowData);
       // A row sets the dimension to its value in the first column; the same value again clears it.
       const pickRow = (row, event) => {
         let value = row?.[rows.columns[0]];
@@ -1156,25 +1164,32 @@ function mountSqlTable(tile, handle) {
         else value = asOption(tile.click, value);
         pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
       };
-      api = agGrid.createGrid(body, {
-        theme: "legacy",
-        enableBrowserTooltips: true,
-        columnDefs: rows.columns.map(field => ({
+      table = new Tab(body, {
+        height: "100%",
+        layout: "fitColumns",
+        index: "__row",
+        selectableRows: false, // a click filters; it does not select
+        data: rowData,
+        columns: rows.columns.map(field => ({
+          title: field,
           field,
-          headerName: field,
-          valueFormatter: params => cellText(rows, field, params.value),
-          tooltipValueGetter: params => cellText(rows, field, params.value),
+          formatter: cell => textCell(cell, cellText(shown, field, cell.getValue())),
+          minWidth: 100,
         })),
-        defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
-        suppressFieldDotNotation: true, // a result column may be named `sum(s.revenue)`
-        rowData,
-        animateRows: false,
         ...(tile.click && {
-          rowClass: "cursor-pointer",
-          onRowClicked: event => pickRow(event.data, event.event),
-          onCellKeyDown: event => event.event.key === "Enter" && pickRow(event.data, event.event),
+          rowFormatter: row => {
+            const node = row.getElement();
+            node.tabIndex = 0;
+            node.classList.add("cursor-pointer");
+          },
         }),
       });
+      if (tile.click) {
+        // A click and Enter on a focused row pick the same way; the row's data is the one drawn into it.
+        const rowOf = node => table.getRows().find(r => r.getElement() === node)?.getData();
+        body.addEventListener("click", event => pickRow(rowOf(event.target.closest(".tabulator-row")), event), true); // capture: Tabulator handles clicks itself
+        rowKeys(body, (node, event) => pickRow(rowOf(node), event));
+      }
     } finally {
       if (current()) handle.update({ busy: false });
     }
@@ -1442,7 +1457,6 @@ function setTheme(value) {
   view.theme(dark);
   const theme = chartTheme();
   for (const chart of charts) chart.setTheme(theme);
-  for (const body of gridBodies) gridTheme(body);
   for (const tiles of groups) for (const [, , fill] of tiles) fill.theme?.();
 }
 let openExplore = () => {};
@@ -1594,7 +1608,7 @@ try {
   fail("The chart library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
 }
 try {
-  agGrid = await gridLibrary;
+  Tab = await gridLibrary;
 } catch (error) {
   fail("The table library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
 }

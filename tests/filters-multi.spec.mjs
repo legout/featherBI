@@ -448,7 +448,7 @@ test("SQL-table rows: modified clicks and Enter toggle without touching the othe
   const errors = watch(page);
   await page.goto(built("rows"));
   const table = page.getByRole("group", { name: /^SQL regions/ }); // the grid appends its row count to the title
-  const cell = region => table.getByRole("row", { name: new RegExp(`^${region}\\b`) }).getByRole("gridcell").first();
+  const cell = region => table.locator(".tabulator-row").filter({ has: page.getByRole("gridcell", { name: region, exact: true }) });
   await cell("EU").press("Enter");
   await revenueIs(page, "$850.00");
   await cell("US").click({ modifiers: ["Control"] });

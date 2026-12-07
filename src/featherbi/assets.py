@@ -155,7 +155,7 @@ def offline_assets(config, lock):
         "worker": data_url("text/javascript", patch_worker(config["engine"], utf8(get(engine["worker"]["url"], pins.get(engine["worker"]["url"]))))),
         "wasm": inline(engine["wasm"], "application/wasm"),
         "extensions": {name: inline(entry, "application/wasm") for name, entry in (engine.get("extensions") or {}).items()},
-        "grid": inline(lock["ag-grid"], "text/javascript") if "table" in types else None,
+        "grid": {"url": inline(lock["tabulator"], "text/javascript"), "css": inline(lock["tabulator"]["css"], "text/css")} if "table" in types else None,
         "css": inline(psp["css"], "text/css") if explore else None,
         "psp": {e["url"].split("/")[-1]: inline(e, "application/wasm") for e in psp["wasm"]} if explore else None,
     }

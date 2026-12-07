@@ -79,7 +79,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     data = {
         "engine": engine,
         "charts": lock["echarts"],
-        "grid": inlined(off["grid"]) if off and off["grid"] else lock["ag-grid"],
+        "grid": {"js": inlined(off["grid"]["url"]), "css": inlined(off["grid"]["css"])} if off and off["grid"] else {"js": lock["tabulator"], "css": lock["tabulator"]["css"]},
         # Only the presets this dashboard uses.
         # pi-lens-ignore: unchecked-throwing-call-python
         "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts"},

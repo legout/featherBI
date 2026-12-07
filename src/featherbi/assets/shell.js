@@ -328,6 +328,9 @@ export function mount(root, page, actions) {
       title.id = `tile-${i}-title`;
       box.setAttribute("role", "group");
       box.setAttribute("aria-labelledby", title.id);
+      // The tile's toolbar (shell contract v4): a place beside the title for the renderer's buttons, the download of spec 0012.
+      const tools = kpi ? null : el("div", "flex items-start justify-between gap-2");
+      const toolbar = tools && el("div", "flex items-center gap-1");
       let error = null; // one alert per tile, at the top of the page
       const common = patch => {
         if ("title" in patch) title.textContent = patch.title;
@@ -362,6 +365,7 @@ export function mount(root, page, actions) {
         continue;
       }
       const inner = el("div", D.cardBody);
+      tools.append(title, toolbar);
       const body = el("div", { echarts: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full` }[tile.type] ?? "max-w-prose space-y-2 text-sm leading-relaxed");
       // The host is the renderer's: a chart and a pivot table get their own node, a grid and a text tile the body itself.
       let host = body;
@@ -375,11 +379,12 @@ export function mount(root, page, actions) {
         empty = body.appendChild(el("p", NO_DATA_CLASS));
       }
       if (empty) empty.hidden = true;
-      inner.append(title, body);
+      inner.append(tools, body);
       box.append(inner);
       slots[s].boxes.push(box);
       handles.push({
         host,
+        toolbar,
         update(patch) {
           common(patch);
           if (empty && "empty" in patch) {

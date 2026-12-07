@@ -19,7 +19,7 @@ const LEVEL = config.layout === "stack" ? 3 : 2;
 // Engine adapter: the only code that knows which browser DuckDB build runs.
 // Haybarn-Wasm and upstream duckdb-wasm share one API; the bundle (module, worker, wasm)
 // is assembled by hand from vendor.lock.json because Haybarn has no bundle selector.
-async function startEngine({ module, worker, wasm, extensions = {} }) {
+async function startEngine({ module, worker, wasm, extensions = {}, later = {} }) {
   const duckdb = await import(module.url); // integrity: the page's import map
   // Each engine reads Parquet through its parquet extension, which its worker would otherwise download without a hash at
   // the first query. The page supplies the pinned copy instead (default: fetched with its hash; offline: inlined): the shim
@@ -34,15 +34,18 @@ async function startEngine({ module, worker, wasm, extensions = {} }) {
   // (The directive keeps the bundle strict: it must stay the first statement of the worker script.)
   // Upstream reads the extension with a synchronous XMLHttpRequest, Haybarn with fetch: both land on the pinned copy.
   const shim = `"use strict";
-const __fbExt = ${JSON.stringify(Object.fromEntries(Object.values(extensions).map((entry, i) => [entry.url, pinned[i]])))}, __fbFetch = fetch;
+const __fbExt = ${JSON.stringify(Object.fromEntries(Object.values(extensions).map((entry, i) => [entry.url, pinned[i]])))}, __fbLate = new Map(), __fbFetch = fetch;
+addEventListener("message", ({ data }) => { if (data?.featherbiLateExtension) for (const [url, b64] of data.featherbiLateExtension) __fbLate.set(url, b64); });
 const __fbBlob = Object.fromEntries(Object.entries(__fbExt).map(([url, b64]) => [url, URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: "application/wasm" }))]));
 const __fbOpen = XMLHttpRequest.prototype.open;
-XMLHttpRequest.prototype.open = function (method, url, ...rest) { return __fbOpen.call(this, method, __fbBlob[url] ?? url, ...rest); };
-self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Array.from(atob(__fbExt[url]), c => c.charCodeAt(0)), { status: 200, headers: { "content-type": "application/wasm" } })) : __fbFetch(url, init);
+const __fbLateBlob = url => __fbBlob[url] ??= __fbLate.has(url) ? URL.createObjectURL(new Blob([Uint8Array.from(atob(__fbLate.get(url)), c => c.charCodeAt(0))], { type: "application/wasm" })) : undefined;
+XMLHttpRequest.prototype.open = function (method, url, ...rest) { return __fbOpen.call(this, method, __fbLateBlob(url) ?? url, ...rest); };
+self.fetch = (url, init) => { const b64 = __fbExt[url] ?? __fbLate.get(url); return b64 ? Promise.resolve(new Response(Uint8Array.from(atob(b64), c => c.charCodeAt(0)), { status: 200, headers: { "content-type": "application/wasm" } })) : __fbFetch(url, init); };;
 `;
   const source = shim + text.replaceAll("new Request(this.mainModuleURL)", `new Request(this.mainModuleURL,{integrity:${JSON.stringify(wasm.integrity)}})`);
   const workerUrl = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-  const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(workerUrl));
+  const theWorker = new Worker(workerUrl);
+  const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), theWorker);
   // The wasm by URL: the CDN in a default build, a data: URL in an offline one (the build verified those bytes, so no hash is left to check).
   await db.instantiate(wasm.url);
   URL.revokeObjectURL(workerUrl);
@@ -72,10 +75,30 @@ self.fetch = (url, init) => __fbExt[url] ? Promise.resolve(new Response(Uint8Arr
       rows.stamps = Object.fromEntries(result.schema.fields.filter(f => String(f.type).startsWith("Timestamp")).map(f => [f.name, () => stampTexts(result.getChild(f.name), f.type)]));
       // The numeric columns, each with its DECIMAL scale (null for the other number types), for table cells.
       rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
+      // Every column's DuckDB type, for a download that writes what Excel would change as text.
+      rows.types = Object.fromEntries(result.schema.fields.map(f => [f.name, String(f.type)]));
       return rows;
+    },
+    // A file the engine wrote, as bytes, then dropped from its memory.
+    async file(name) {
+      const bytes = await db.copyFileToBuffer(name);
+      await db.dropFile(name);
+      return bytes;
     },
     async custom(sql, params, columns) {
       return customResult(await this.arrow(sql, params), columns);
+    },
+    // A pinned extension the page does not load at the start (Excel, spec 0012 §1): fetched with its hash, published to the
+    // worker under the URL the engine asks for, then loaded.
+    async extension(name) {
+      const entry = later[name];
+      if (!entry) throw new Error(`this engine has no ${name} extension`);
+      const bytes = new Uint8Array(await (await fetch(entry.data ?? entry.url, { integrity: entry.integrity })).arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      const b64 = btoa(binary);
+      theWorker.postMessage({ featherbiLateExtension: [[entry.url, b64]] });
+      await conn.query(`LOAD ${name}`);
     },
     // The raw Arrow result, for Explore: Perspective keeps the column types (dates, decimals).
     async arrow(sql, params = []) {
@@ -110,6 +133,64 @@ function splitStamp(raw, unit) {
   const fraction = digits ? String(part).padStart(digits, "0").replace(/0+$/, "") : "";
   return [new Date(Number((BigInt(raw) - part) / scale) * 1000), fraction && `.${fraction}`];
 }
+// The Download button in a tile's toolbar (spec 0012 §1): one menu, three formats, of the tile's current rows.
+function downloadButton(handle, tile) {
+  if (!handle.toolbar) return;
+  const run = async format => exportTile(engine, tile, `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-"))(format); // the engine exists once the page has started
+  const select = el("select", "select select-ghost select-xs max-w-[7rem]");
+  select.setAttribute("aria-label", `Download ${tile.title}`);
+  select.append(new Option("Download", ""), new Option("CSV", "csv"), new Option("Parquet", "parquet"), new Option("Excel", "xlsx"));
+  select.onchange = async () => {
+    if (!select.value) return;
+    select.disabled = true;
+    try { await run(select.value); } catch (e) { fail(`Download of ${tile.title} failed: ${e.message ?? e}`, e); }
+    select.disabled = false;
+    select.value = "";
+  };
+  handle.toolbar.append(select);
+}
+
+// A tile's data as a file the reader saves (spec 0012 §1). The engine writes it and the page reads it back as one blob.
+// CSV with a header; Parquet as a file; Excel through the engine's excel extension, with the columns Excel would round or
+// turn into a serial number (an integer beyond ±(2^53 − 1), a date or timestamp) written as text.
+function exportTile(engine, tile, name) {
+  return async format => {
+    // The tile's SQL with the page's filters expanded and bound, as the tile itself runs it.
+    const x = filtered(tile.sql, excluded(tile));
+    let statement = x.sql.replace(/;\s*$/, "");
+    const params = x.params;
+    const types = {};
+    const file = `featherbi-export.${format}`;
+    let options = "";
+    if (format === "csv") options = ", HEADER";
+    if (format === "parquet") options = "";
+    if (format === "xlsx") {
+      options = ", HEADER true";
+      if (!Object.keys(types).length) {
+        // The column types are read once, with no rows, so a date or a big integer is written as text and not as Excel's number.
+        const empty = await engine.query(`SELECT * FROM (${statement}) LIMIT 0`, params);
+        Object.assign(types, empty.types);
+      }
+      const casts = Object.entries(types).filter(([, type]) => /^(BigInt|HugeInt|UBigInt|UHugeInt|Date|Timestamp)/.test(type));
+      if (casts.length) statement = `SELECT * REPLACE (${casts.map(([c]) => `"${c}"::VARCHAR AS "${c}"`).join(", ")}) FROM (${statement})`;
+      await engine.extension("excel");
+    }
+    await engine.query(`COPY (${statement}) TO '${file}' (FORMAT ${format.toUpperCase()}${options})`, params);
+    let bytes = await engine.file(file);
+    // The wasm excel extension writes one stray byte before the zip (its offsets count from the next one); Excel needs it gone.
+    if (format === "xlsx" && bytes[0] !== 0x50) bytes = bytes.subarray(1);
+    save(`${name}.${format}`, bytes);
+  };
+}
+
+function save(name, bytes) {
+  const a = el("a", "");
+  a.href = URL.createObjectURL(new Blob([bytes]));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 // A custom result reads Arrow's raw integer slots: the row getters round timestamps and decimals.
 function rawChunk(vector, index) {
   for (const chunk of vector.data) {
@@ -812,6 +893,8 @@ function mountChart(tile, handle) {
   let chart;
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
   const tools = tile.brush === undefined && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
+  downloadButton(handle, tile);
+
   const start = () => {
     const node = tools?.plot ?? handle.host;
     chart = echarts.init(node, chartTheme());
@@ -986,6 +1069,8 @@ function loadGrid({ url, integrity }) {
 // AG Grid owns scrolling and sorting; every block is a filtered SQL page with __row as its stable tie-breaker.
 function mountTable(tile, handle) {
   if (tile.sql) return mountSqlTable(tile, handle);
+  downloadButton(handle, { ...tile, sql: `SELECT ${tile.columns.map(ident).join(", ")} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}` });
+
   const body = gridBody(handle);
   let api;
   let latest = { dates: [], numbers: {} }; // the newest page: its column types format the cells
@@ -1051,6 +1136,7 @@ function mountTable(tile, handle) {
 function mountSqlTable(tile, handle) {
   const body = gridBody(handle);
   let api;
+
   return async (engine, current) => {
     try {
       if (!engine || !agGrid) return;

@@ -71,6 +71,7 @@ export function mount(root, page, actions) {
     group.tiles.forEach(tile => {
       const card = el('div', panel); card.setAttribute('role', 'group'); card.setAttribute('aria-label', tile.title); card.dataset.size = tile.size;
       const title = el('h2', card, tile.title);
+      const toolbar = tile.type === 'kpi' ? null : el('div', card); // shell contract v4: the renderer's buttons
       const value = tile.type === 'kpi' ? el('div', card) : null;
       const delta = value ? el('div', card) : null;
       const spark = value && tile.hasSpark ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : null;
@@ -80,7 +81,7 @@ export function mount(root, page, actions) {
       const error = el('div', card), empty = el('div', card);
       const host = value ? null : el('div', card);
       if (host) { host.style.width = '100%'; host.style.height = '320px'; }
-      tiles.push({ host, update(patch) {
+      tiles.push({ host, toolbar, update(patch) {
         if ('title' in patch) title.textContent = patch.title;
         if ('busy' in patch) card.setAttribute('aria-busy', String(patch.busy));
         if ('error' in patch) {

@@ -157,8 +157,9 @@ async function clickRevenueBar(page, region, modifier) {
   if (modifier) await page.keyboard.up(modifier);
 }
 
-for (const design of DESIGNS) {
-  test(`control (${design}): EU and US checked, their chips, the US chip removed`, async ({ page }) => {
+// The control is one piece of shell code; design.spec checks it in every design, at desktop width and at 320 px.
+test(`control: EU and US checked, their chips, the US chip removed`, async ({ page }) => {
+  const design = "classic-bi";
     const errors = watch(page);
     await page.goto(built(design));
     await revenueIs(page, "$2,260.50");
@@ -207,7 +208,6 @@ for (const design of DESIGNS) {
     await expect(status(page)).toHaveText("Filters reset.");
     expect(errors).toEqual([]);
   });
-}
 
 test("status region: a tab opened with unchanged filters adds no sentence, and a failing tile still shows an alert", async ({ page }) => {
   await page.goto(built("rounds"));

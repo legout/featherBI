@@ -88,3 +88,57 @@ test("build --notify without a preview only builds", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Spec 0012 §2, Keep as tile: the page asks the preview to append a tile to the config file.
+test("keep as tile appends a tile, keeps comments and indentation, and a tile that does not build leaves the file as it was", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "featherbi-keep-"));
+  const config = path.join(dir, "dashboard.yaml");
+  const original = [
+    "# my dashboard",
+    "title: Keep",
+    "name: keep",
+    "sources:",
+    '    sales: {read: "(VALUES (1, \'a\'), (2, \'b\')) v(amount, kind)"}  # four-space indent',
+    "tiles:",
+    "    # the total",
+    '    - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM sales"}',
+    "",
+  ].join("\n");
+  fs.writeFileSync(config, original);
+  const port = 8860 + Math.floor(Math.random() * 30);
+  const server = spawn("uv", cli("serve", config, "--port", port, "--debounce", "0.1"), { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  server.stdout.on("data", d => (said += d));
+  server.stderr.on("data", d => (said += d));
+  const keep = (tile, extra = {}) =>
+    fetch(`http://127.0.0.1:${port}/__featherbi/tile`, { method: "POST", headers: { "content-type": "application/json", ...extra }, body: JSON.stringify({ config, tile }) });
+  try {
+    await waitFor(async () => (await get(port)).includes("<title>Keep</title>"), "the first build");
+
+    const good = { type: "table", title: "Query 1", sql: "SELECT kind, amount FROM sales" };
+    const ok = await keep(good);
+    assert.equal(ok.status, 200, await ok.clone().text());
+    const kept = fs.readFileSync(config, "utf8");
+    assert.ok(kept.includes("# my dashboard") && kept.includes("# the total") && kept.includes("# four-space indent"), kept);
+    assert.match(kept, /\n {4}- \{?type: ?table|\n {4}- type: table/, "the new tile has the file's indentation");
+    assert.ok(kept.includes("title: Query 1"), kept);
+    await waitFor(async () => (await get(port)).includes("Query 1"), "the page with the kept tile");
+
+    // A tile that does not build (a missing table): refused, the file is byte-identical.
+    const before = fs.readFileSync(config);
+    const bad = await keep({ type: "table", title: "Query 2", sql: "SELECT * FROM nothing" });
+    assert.equal(bad.status, 422);
+    assert.deepEqual(fs.readFileSync(config), before);
+    assert.deepEqual(fs.readdirSync(dir).filter(f => f.includes("candidate")), [], "no candidate file is left");
+
+    // Another config, and a page from another origin, are refused.
+    assert.equal((await fetch(`http://127.0.0.1:${port}/__featherbi/tile`, { method: "POST", body: JSON.stringify({ config: path.join(dir, "other.yaml"), tile: good }) })).status, 409);
+    assert.equal((await keep(good, { origin: "http://evil.example" })).status, 403);
+    assert.deepEqual(fs.readFileSync(config), before);
+    assert.ok(!said.includes("Traceback"), said);
+  } finally {
+    server.kill("SIGINT");
+    await new Promise(done => server.once("exit", done));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

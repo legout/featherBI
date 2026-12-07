@@ -34,7 +34,7 @@ tiles:
 | `locale` | Optional. A BCP 47 tag such as `de-DE`: every number and date the page formats uses it (KPI values and Δ %, chart tooltips and value-axis labels, pivot cells, table cells, the table date column, the header line). Default `en-US`. The build rejects a tag its `Intl` does not support. It changes formats only, not the page's own labels. |
 | `subtitle` | Optional. One line of plain text under the title, at most 200 characters. |
 | `source_label` | Optional. Plain text, at most 200 characters, shown in the header line as `Source <label>`. Without it the page names no source; source SQL, paths, hosts and bucket names never reach the page. |
-| `query` | Optional. `false` removes the **Query** panel from the page (and from an `--offline` file). Otherwise the page has a SQL panel over the snapshot tables: a CodeMirror editor with completion, `Ctrl+Enter` to run, the result as a table or a chart, and a Download menu. A statement with `{{filters:<table>}}` runs under the page's filters. |
+| `query` | Optional. `false` removes the **Query** panel from the page (and from an `--offline` file). Otherwise the page has a SQL panel over the snapshot tables: a CodeMirror editor with completion, `Ctrl+Enter` to run, the result as a table or a chart, and a Download menu. A statement with `{{filters:<table>}}` runs under the page's filters. **Keep as tile** (only on a page opened through `featherbi serve`) appends the last successful run to the YAML as a `table` tile, or as a free `echarts` tile when the chart is shown, titled `Query 1`, `Query 2`; the file keeps its comments and indentation, and a result that does not build changes nothing. |
 | `tiles` | The tiles, at least one; a config has either `tiles` or `sections`. Optional `id` (letters, digits, `_`, `-`) names the tile in error messages. |
 | `sections` | In place of `tiles`: a list of `{ title, tiles }`. `title` is required and unique; every section has at least one tile; tile ids are unique across all sections. Filters, chips, Reset, clicks and the URL hash work across all sections. Errors name the section and the tile: `section "<title>", tile "<id or number>": …`. |
 | `layout` | Only with `sections`. `stack` (default): each section is a titled group in config order, its KPIs in their own row at its top; the section rail jumps to a section. `tabs`: one tab per section in the section rail, the first open on load. Tiles in a closed tab do not query; opening a tab queries them for the current filters. The open tab is in the URL hash as `tab=<n>` (1-based) when it is not the first. |
@@ -53,6 +53,7 @@ A **range filter** (`ranges`) holds a minimum and a maximum, each a number or em
 |---|---|---|
 | `kpi` | `sql`, `compare`, `spark`, `format`, `note` (plain text under the value, at most 200 characters) | see `presets.md` |
 | `echarts` | `preset`, `sql`, `click`, `brush`, `exclude`, `format`, `option` | the preset's columns, see `presets.md` |
+| `echarts` (free) | `option` with `series`, `bind`, `sql`, `click`, `exclude` — no `preset` | the columns `bind` names; see below |
 | `pivot` | `sql`, `click`, `format` | rows `r, c, v`; optional booleans `r_total, c_total` mark total rows/columns |
 | `table` | `source`, `columns` | none: the renderer pages the source table; every column must exist in it |
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
@@ -150,6 +151,16 @@ Results preserve row cardinality and SQL column order; no nested value is flatte
 A `constructor` column or struct field is an own property: read it with bracket access or `Object.hasOwn`. `unnest` changes row count only when the author's SQL asks for it. Explicit SQL casts, `base64`, `to_json`, list indexing and `struct_extract` remain available; UNION-typed source data must be unpacked explicitly.
 
 Every tile may set `size`: `small`, `medium`, `large` or `wide`. Without it a KPI is `small` and every other tile `medium`. Size says how important a tile is; the design maps it to its grid, and `large` and `wide` take more room than `medium` on a desktop screen (in every built-in design: `small` a quarter or half of the row, `medium` half, `wide` the full row, `large` the full row and a taller chart or table). On a narrow screen tiles stack in config order. Another value stops the build and names the tile.
+
+**A free ECharts tile** (no `preset`) takes an ECharts `option` without data keys (`data`, `dataset`, `encode`, `source`, `links`, `nodes`) and a `bind` from a role to a result column: `x`, `y`, `color`, `size`, `name`, `value`, `lat`, `lon`. The bound columns become each series' data (a `pie` reads `name` and `value`); a cartesian series without axes gets a category axis for text or dates and a value axis otherwise. `click: [<dim>]` filters by the clicked bar's `x` (a pie slice's `name`). A `bind` column the query does not return stops the build naming tile and column. Use a preset when one fits; this tile is for the rest. **Maps:** a `map` series names `map: world`, `europe` or `germany` (Natural Earth geometries the page embeds only when a tile names one; any other name stops the build and lists the three). Bind `name` to the region's name, in the geometry's own spelling (`Bayern`, `Czechia`, `United States of America`; the list is `featherbi/assets/maps/README.md`) and `value` to the number.
+
+```yaml
+- type: echarts
+  title: Revenue by channel
+  sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1"
+  option: {series: [{type: bar}]}
+  bind: {x: channel, y: revenue}
+```
 
 `format` (on `kpi`, `echarts`, `pivot`) is `number` (default, at most 2 fraction digits), `currency` (US dollars), `percent` (the value is a ratio: 0.25 → 25 %), or a mapping with any of these keys:
 

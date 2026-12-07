@@ -1,0 +1,43 @@
+title: Free ECharts tiles
+name: free-echarts
+sources:
+  orders: {read: "read_parquet('sales.parquet')"}
+  states: {read: "(VALUES ('Bayern', 120.0), ('Nordrhein-Westfalen', 310.5), ('Berlin', 95.0), ('Hamburg', 70.0), ('Sachsen', 55.5), ('Hessen', 140.0)) v(state, revenue)"}
+dims:
+  region: {col: region}
+tiles:
+  - type: kpi
+    title: Revenue
+    format: currency
+    sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"
+  # A bar over two columns: ECharts gets its axes from the build, the option only styles the series.
+  - type: echarts
+    title: Revenue by channel
+    exclude: [region]
+    sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+    option: {series: [{type: bar, itemStyle: {borderRadius: 4}}]}
+    bind: {x: channel, y: revenue}
+  # A click on a bar sets the region filter and moves the KPI.
+  - type: echarts
+    title: Revenue by region (click a bar)
+    exclude: [region]
+    click: [region]
+    sql: "SELECT region, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+    option: {series: [{type: bar}], color: ["#e07a5f"]}
+    bind: {x: region, y: revenue}
+  # A pie reads name and value.
+  - type: echarts
+    title: Share by channel
+    exclude: [region]
+    sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1"
+    option: {series: [{type: pie, radius: ["40%", "70%"]}], legend: {}}
+    bind: {name: channel, value: revenue}
+  # A map: the geometry is Natural Earth's (`world`, `europe` or `germany`); the data's names must match its region names.
+  - type: echarts
+    title: Revenue by state
+    size: large
+    sql: "SELECT state, revenue FROM states"
+    option:
+      visualMap: {min: 50, max: 320, inRange: {color: ["#dbeafe", "#1d4ed8"]}, calculable: true}
+      series: [{type: map, map: germany, roam: false}]
+    bind: {name: state, value: revenue}

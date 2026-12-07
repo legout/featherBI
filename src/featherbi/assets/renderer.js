@@ -504,6 +504,39 @@ const restyle = (base, over, skip = DATA_KEYS) => {
   return out;
 };
 
+// A free ECharts tile (spec 0012 §3): the author's `option` with the result's columns as each series' data, as `bind` says.
+const CARTESIAN = new Set(["bar", "line", "scatter", "boxplot", "candlestick", "effectScatter", "pictorialBar"]);
+function freeOption(tile, rows) {
+  const column = role => tile.bind[role];
+  const cell = (row, role) => {
+    const v = row[column(role)];
+    if (rows.dates.includes(column(role)) && v != null) return new Date(v).toISOString().slice(0, 10);
+    return typeof v === "bigint" ? Number(v) : v;
+  };
+  const series = [].concat(tile.option.series).map(item => {
+    const given = { ...item };
+    if (given.type === "pie" || given.type === "funnel") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name") ?? cell(r, "x")), value: cell(r, "value") ?? cell(r, "y") })) };
+    if (given.type === "map") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name")), value: cell(r, "value") })) };
+    if (given.type === "scatter" && column("lat") && column("lon")) return { ...given, data: rows.map(r => [cell(r, "lon"), cell(r, "lat"), cell(r, "value") ?? cell(r, "size")]) };
+    const data = rows.map(r => ["x", "y", "size"].filter(role => column(role)).map(role => cell(r, role)));
+    return { ...given, data };
+  });
+  const cartesian = series.some(item => CARTESIAN.has(item.type));
+  const named = rows.some(r => typeof cell(r, "x") === "string");
+  const base = {
+    aria: { enabled: true },
+    animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+    tooltip: { trigger: cartesian ? "axis" : "item", confine: true },
+  };
+  if (cartesian) {
+    // An axis the author did not give: categories for text or dates on x, a value axis otherwise.
+    base.xAxis = { type: named ? "category" : "value" };
+    base.yAxis = { type: "value" };
+    base.grid = { containLabel: true };
+  }
+  return restyle(base, { ...tile.option, series });
+}
+
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
 function chartOption(tile, preset, rows) {
   // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
@@ -903,6 +936,41 @@ const charts = [];
 let vegaEmbed; // vega-embed, loaded once when the dashboard has a vega tile
 
 // Mounts a chart tile in its loading state and returns the function that draws it from its rows.
+function mountFreeChart(tile, handle) {
+  let chart;
+  downloadButton(handle, tile);
+  const start = () => {
+    // The map geometries this page carries, registered once the library is there.
+    for (const [name, geo] of Object.entries(config.maps ?? {})) echarts.registerMap(name, geo);
+    chart = echarts.init(handle.host, chartTheme());
+    charts.push(chart);
+    new ResizeObserver(() => chart.resize()).observe(handle.host);
+    // A click filters the dashboard by the clicked row's `click` column, which `bind` names by role: `click: [region]` is a
+    // dimension, and the row's value is the one bound to x (or name, for a pie).
+    chart.on("click", p => {
+      const dims = [].concat(tile.click ?? []);
+      const raw = p.data;
+      const value = Array.isArray(raw) ? raw[0] : raw?.name ?? p.name;
+      if (!dims.length || value == null) return;
+      const mouse = p.event?.event;
+      pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey));
+    });
+  };
+  return async (engine, current) => {
+    try {
+      if (!engine || !echarts) return;
+      const rows = await run(engine, tile, tile.sql);
+      if (!current()) return;
+      if (!chart) start();
+      handle.update({ empty: rows.length ? null : NO_DATA });
+      if (rows.length) chart.setOption(freeOption(tile, rows), true);
+      else chart.clear();
+    } finally {
+      if (current()) handle.update({ busy: false });
+    }
+  };
+}
+
 function mountChart(tile, handle) {
   const preset = config.presets[tile.preset];
   const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
@@ -1204,7 +1272,7 @@ function mountSqlTable(tile, handle) {
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
       handle.update({ title: `${tile.title} · ${rows.length > 1000 ? "first 1 000" : rows.length} rows` });
-      const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, __featherbi_index: i })); // a row key of its own: a result column may be named __row
+      const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, _rowIndex_fb: i })); // a row key of its own: a result column may be named __row
       shown = rows;
       if (table) return table.setData(rowData);
       // A row sets the dimension to its value in the first column; the same value again clears it.
@@ -1219,7 +1287,7 @@ function mountSqlTable(tile, handle) {
       table = new Tab(body, {
         height: "100%",
         layout: "fitColumns",
-        index: "__featherbi_index",
+        index: "_rowIndex_fb",
         selectableRows: false, // a click filters; it does not select
         data: rowData,
         columns: rows.columns.map(field => ({
@@ -1597,7 +1665,7 @@ view.theme(dark);
 view.query("hidden");
 if (tabbed) view.tab(state.tab, false);
 // Tiles first, so the layout stands while the engine loads; a text tile is never busy.
-const MOUNT = { kpi: mountKpi, echarts: mountChart, vega: mountVega, pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
+const MOUNT = { kpi: mountKpi, vega: mountVega, echarts: (tile, handle) => (tile.preset === undefined ? mountFreeChart : mountChart)(tile, handle), pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
 let at = 0;
 const groups = page.groups.map(group =>
   group.tiles.map(() => {
@@ -1769,7 +1837,8 @@ async function buildQueryPanel() {
   const tableMode = modes.appendChild(el("button", "btn btn-sm join-item btn-active", "Table"));
   const chartMode = modes.appendChild(el("button", "btn btn-sm join-item", "Chart"));
   const controls = bar.appendChild(el("div", "flex flex-wrap items-center gap-2"));
-  const toolbar = bar.appendChild(el("div", "ml-auto"));
+  const toolbar = bar.appendChild(el("div", "ml-auto flex items-center gap-2"));
+  const keepButton = toolbar.appendChild(el("button", "btn btn-sm", "Keep as tile"));
   const info = root.appendChild(el("p", "text-xs text-base-content/80"));
   const problem = root.appendChild(el("p", "text-sm text-error"));
   problem.setAttribute("role", "alert");
@@ -1895,6 +1964,35 @@ async function buildQueryPanel() {
   // The download takes the last successful statement, with the page's filters as the run had them.
   const download = { title: "Query", get sql() { return lastSql; } };
   downloadButton({ toolbar }, download);
+  // Keep as tile (spec 0012 §2): the preview server writes the last successful run into the config and the page reloads.
+  // From a file there is no server to write: the button says so and does nothing.
+  const kept = new Set(config.tiles.map(t => t.title));
+  keepButton.onclick = async () => {
+    if (!last) return;
+    if (!window.__fbPreview) {
+      problem.hidden = false;
+      problem.textContent = "Keep as tile needs `featherbi serve`: the page writes into your dashboard file through it.";
+      return;
+    }
+    let n = 1;
+    while (kept.has(`Query ${n}`)) n++;
+    const title = `Query ${n}`;
+    // The chart as a free ECharts tile (never a preset): the shown chart's kind, bound to its columns.
+    const asChart = shown === "chart";
+    const [cat, val, ser, type] = [category.node.value, value.node.value, series.node.value, kind.node.value];
+    const tile = asChart
+      ? { type: "echarts", title, sql: lastSql, option: { series: [type === "area" ? { type: "line", areaStyle: {} } : { type }] }, bind: type === "pie" ? { name: cat, value: val } : { x: cat, y: val, ...(ser ? { color: ser } : {}) } }
+      : { type: "table", title, sql: lastSql };
+    try {
+      const res = await fetch("/__featherbi/tile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ config: window.__fbPreview.config, tile }) });
+      if (!res.ok) throw new Error((await res.json()).error);
+      problem.hidden = true;
+      info.textContent = `Kept as "${title}"; the page reloads.`;
+    } catch (error) {
+      problem.hidden = false;
+      problem.textContent = `Keep as tile failed: ${error.message ?? error}`;
+    }
+  };
   runButton.onclick = run;
   tableMode.onclick = () => show("table");
   chartMode.onclick = () => show("chart");

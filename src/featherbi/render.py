@@ -25,6 +25,16 @@ def to_json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
 
 
+def map_names(tiles):
+    """The `map:` names the free ECharts tiles' map series use."""
+    names = set()
+    for tile in tiles:
+        if tile.get("type") == "echarts" and tile.get("preset") is None:
+            series = tile["option"]["series"]
+            names.update(s["map"] for s in series if isinstance(s, dict) and s.get("type") == "map") if isinstance(series, list) else names.add(series["map"]) if series.get("type") == "map" else None
+    return sorted(names)
+
+
 def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, *, custom):
     """`shell`: the checked shell bytes. Modes (spec 0001 §Outputs): default embeds the snapshot and loads the libraries from
     the CDN with SRI; offline inlines every library too; split ships the snapshot as Parquet files next to the page."""
@@ -76,8 +86,10 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "grid": {"js": inlined(off["grid"]["url"]), "css": inlined(off["grid"]["css"])} if off and off["grid"] else {"js": lock["tabulator"], "css": lock["tabulator"]["css"]},
         # Only the presets this dashboard uses.
         # pi-lens-ignore: unchecked-throwing-call-python
-        "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts"},
+        "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts" and preset_key(t)},
         "tiles": tiles,
+        # Only the map geometries a tile names (spec 0012 §3).
+        "maps": {name: json.loads(read(f"assets/maps/{name}.json")) for name in map_names(tiles)},
     }
     if "vega" in [t.get("type") for t in tiles]:
         # The Vega-Lite tile (spec 0012 §4): three UMD files in load order, fetched with their hash or, offline, inlined.

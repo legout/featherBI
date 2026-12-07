@@ -8,7 +8,7 @@ export default defineConfig({
   use: { trace: process.env.CI ? "retain-on-failure" : "off" }, // kept under test-results/, which CI uploads on failure
   projects: [
     { name: "chromium", use: devices["Desktop Chrome"] },
-    // Firefox is a smoke run (ADR 0008): the journeys where a browser can differ — file://, offline Wasm, Explore, remote data.
-    { name: "firefox", use: devices["Desktop Firefox"], testMatch: /(journey|outputs|explore|remote)\.spec\.mjs$/ },
+    // Firefox is a smoke run (ADR 0008): the journeys where a browser can differ — file://, offline Wasm, remote data.
+    { name: "firefox", use: devices["Desktop Firefox"], testMatch: /(journey|outputs|remote)\.spec\.mjs$/ },
   ],
 });

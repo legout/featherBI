@@ -38,7 +38,7 @@ const tile = (page, title) => page.getByRole("group", { name: new RegExp(`^${tit
 const kpi = (page, title) => tile(page, title).locator(".stat-value");
 const rows = async (page, ...expected) => {
   const table = tile(page, "Revenue by channel");
-  for (const [i, row] of expected.entries()) await expect(table.locator(`[role="row"][aria-rowindex="${i + 2}"]`).getByRole("gridcell")).toHaveText(row);
+  for (const [i, row] of expected.entries()) await expect(table.locator(".tabulator-row").nth(i).getByRole("gridcell")).toHaveText(row);
 };
 // The SQL text of every statement the page sent to the engine worker so far (no product hook: the page's own messages).
 const queried = page => page.evaluate(() => window.__sql.join("\n"));

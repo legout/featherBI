@@ -55,25 +55,16 @@ for (const offline of [false, true]) {
       await page.goto(pathToFileURL(html).href);
       await expect(page.getByText('Plain shell', { exact: true })).toBeVisible();
       const revenue = amount => expect(tile(page, 'Revenue').getByText(amount, { exact: true })).toBeVisible();
-      const explore = async count => {
-        await page.getByRole('button', { name: 'Explore', exact: true }).click();
-        const viewer = page.locator('perspective-viewer');
-        await expect(viewer).toBeVisible();
-        await expect.poll(() => viewer.evaluate(async el => (await el.getView()).num_rows())).toBe(count);
-      };
       await revenue('$2,260.50');
       await clickEU(page);
       await revenue('$850.00');
       await expect(tile(page, 'Sales rows')).toContainText('6 rows (filtered)');
       await expect(tile(page, 'Region × month').getByRole('row', { name: /^EU/ }).getByRole('cell').nth(1)).toHaveText('$300.00');
       expect(new URL(page.url()).hash).toBe('#region=EU');
-      await explore(6);
-      await page.getByRole('button', { name: 'Close', exact: true }).click();
       await page.getByLabel('From').fill('2025-02-01');
       await page.getByLabel('To').fill('2025-02-28');
       await revenue('$300.00');
-      await explore(2);
-      await page.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(tile(page, 'Sales rows')).toContainText('2 rows (filtered)');
       // Spec 0008 §5, §6: dates other than `page.defaultDates` have a chip; its × restores them and leaves the region (EU is 850.00).
       const chips = page.getByLabel('Active filters').getByRole('button');
       await expect(chips).toHaveText(['region: EU ×', 'date: 2025-02-01 – 2025-02-28 ×']);
@@ -112,18 +103,18 @@ for (const offline of [false, true]) {
   });
 }
 
-test('build help advertises shell contract v3', () => {
+test('build help advertises shell contract v4', () => {
   const result = spawnSync(command, cliArgs(['build', '--help']), {cwd: root, encoding: 'utf8'});
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain('contract v3');
+  expect(result.stdout).toContain('contract v4');
   expect(result.stdout).not.toContain('contract v2');
 });
 
 test('rejects a missing, undeclared or wrong-version shell without creating or replacing output', async () => {
 for (const [name, contents] of [
   ['missing', null],
-  ['no declaration', '// not a manifest\nexport const manifest = { shell: 3 };\nexport function mount() {}\n'],
-  ['wrong version', 'export const manifest = { shell: 4 };\n'],
+  ['no declaration', '// not a manifest\nexport const manifest = { shell: 4 };\nexport function mount() {}\n'],
+  ['version 3', 'export const manifest = { shell: 3 };\nexport function mount() {}\n'],
   ['version 2', 'export const manifest = { shell: 2 };\nexport function mount() {}\n'],
   ['version 1', 'export const manifest = { shell: 1 };\nexport function mount() {}\n'],
 ]) {
@@ -134,15 +125,15 @@ for (const [name, contents] of [
       if (contents !== null) fs.writeFileSync(shell, contents);
       const customConfig = path.join(dir, 'custom.yaml');
       fs.writeFileSync(path.join(dir, 'tile.mjs'), 'export const manifest = {customTile: 1}; export function mount() { return {update() {}}; }');
-      fs.writeFileSync(customConfig, `title: Custom\nname: custom\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\nexplore: false\ntiles:\n  - type: custom\n    title: Custom tile\n    entry: ./tile.mjs\n    queries: {value: "SELECT n FROM t"}\n`);
-      for (const dashboardConfig of name === 'version 2' ? [config, customConfig] : [config]) {
+      fs.writeFileSync(customConfig, `title: Custom\nname: custom\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\ntiles:\n  - type: custom\n    title: Custom tile\n    entry: ./tile.mjs\n    queries: {value: "SELECT n FROM t"}\n`);
+      for (const dashboardConfig of name === 'version 3' ? [config, customConfig] : [config]) {
       for (const existing of [false, true]) {
         if (existing) fs.writeFileSync(out, 'keep this file');
         else fs.rmSync(out, {force: true});
         const result = spawnSync(command, buildArgs([dashboardConfig, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
         expect(result.status, name).not.toBe(0);
         expect(result.stderr + result.stdout, name).toContain(shell);
-        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 3 };');
+        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 4 };');
         if (existing) expect(fs.readFileSync(out, 'utf8')).toBe('keep this file');
         else expect(fs.existsSync(out)).toBe(false);
       }
@@ -177,7 +168,6 @@ sources:
 dims:
   region: {col: region}
 date: {col: day, default: all}
-explore: false
 tiles:
   - { type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}" }
 `);
@@ -203,9 +193,9 @@ test('a navigation while the shell module loads wins over the hash read before i
 }));
 
 test('a sparse tile handle array stops the page with the contract diagnostic on the root', async ({ page }) => scratch(async dir => {
-  const url = variant(dir, source => source.replace('    tiles, exploreHost,', '    tiles: Object.assign(new Array(tiles.length), { 0: tiles[0] }), exploreHost,'));
+  const url = variant(dir, source => source.replace('    tiles,\n', '    tiles: Object.assign(new Array(tiles.length), { 0: tiles[0] }),\n'));
   await page.goto(url);
-  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v3 \(tile 2 \(echarts\)/);
+  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v4 \(tile 2 \(echarts\)/);
 }));
 
 test('a nonexistent day from a date control changes nothing', async ({ page }) => scratch(async dir => {
@@ -234,7 +224,6 @@ sources:
     read: "(SELECT * FROM (VALUES ('', 1), ('EU', 2)) v(region, revenue))"
 dims:
   region: {col: region}
-explore: false
 tiles:
   - { type: kpi, title: Revenue, sql: "SELECT SUM(revenue) AS value FROM t WHERE {{filters:t}}" }
 `);

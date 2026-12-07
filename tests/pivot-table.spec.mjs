@@ -59,11 +59,11 @@ test("table counts filters, pages tied dates without gaps and follows the theme"
   await expect(table).toContainText("12 rows (filtered)");
 
   await table.getByRole("columnheader", { name: "order_date", exact: true }).click();
-  const dataRow = index => table.locator(`[role="row"][aria-rowindex="${index + 2}"]`);
+  const dataRow = index => table.locator(".tabulator-row").nth(index);
   await expect(dataRow(0)).toBeVisible();
   await expect(dataRow(0).getByRole("gridcell").first()).toHaveText("2025-01-05");
   const height = await dataRow(0).evaluate(node => node.getBoundingClientRect().height);
-  const viewport = table.locator(".ag-body-viewport");
+  const viewport = table.locator(".tabulator-tableholder");
   // README order: ascending dates; tied dates retain snapshot __row order.
   const expected = [100, 200, 150, 250, 120, 220, 180, 270, 140, 240, 160, 230.5];
   for (let start = 0; start < expected.length; start += 5) {
@@ -76,8 +76,8 @@ test("table counts filters, pages tied dates without gaps and follows the theme"
     expect(actual).toEqual(expected.slice(start, start + 5));
   }
 
-  const grid = table.locator(".ag-root");
-  const background = () => grid.evaluate(node => getComputedStyle(node).getPropertyValue("--ag-background-color"));
+  const grid = table.locator(".tabulator");
+  const background = () => grid.evaluate(node => getComputedStyle(node).backgroundColor);
   const dark = page.getByRole("checkbox", { name: "Dark theme" });
   await dark.uncheck();
   const light = await background();

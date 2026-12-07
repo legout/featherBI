@@ -24,7 +24,7 @@ Two of them carry a second config: `weather/dashboard-timetable.yaml` (another d
 ## Themes and shells
 
 - **`acme-theme`**: a theme file with its own colours, a logo and a font (`references/themes.md`).
-- **`shell-v3`**: the smallest complete shell, contract v3, in 151 lines without styling: every part of the shell contract in one file, and how to migrate a v2 shell. Build with `featherbi build dashboard.yaml --shell shell.js`.
+- **`shell-v4`**: the smallest complete shell, contract v4, in 151 lines without styling: every part of the shell contract in one file, and how to migrate a v2 shell. Build with `featherbi build dashboard.yaml --shell shell.js`.
 
 ## Custom tiles
 

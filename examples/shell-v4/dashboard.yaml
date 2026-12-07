@@ -1,5 +1,5 @@
 title: Sales and e-commerce
-name: shell-v3
+name: shell-v4
 sources:
   orders:
     read: "read_parquet('orders.parquet')"

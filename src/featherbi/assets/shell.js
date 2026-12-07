@@ -1,4 +1,4 @@
-export const manifest = { shell: 3 };
+export const manifest = { shell: 4 };
 // featherBI default shell (contract v3, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
 // only through mount(); everything it paints arrives as plain values, every user gesture leaves as an action.
 // Layout: one of the four designs of spec 0006 (`page.design`, DESIGNS below). classic-bi: header, section rail on the
@@ -180,16 +180,11 @@ export function mount(root, page, actions) {
   root.className = D.root;
   const status = root.appendChild(el("div", "sr-only"));
   status.setAttribute("role", "status");
-  // Header: logo, title, Explore, "Data available until", theme toggle, subtitle and header line.
+  // Header: logo, title, "Data available until", theme toggle, subtitle and header line.
   const header = root.appendChild(el("header", D.header));
   if (page.logo) header.append(Object.assign(el("img", "fb-logo"), { src: page.logo, alt: "" }));
   const h1 = header.appendChild(el("h1", D.title, page.title));
   const meta = D.meta ? header.appendChild(el("div", D.meta)) : null;
-  const launcher = page.exploreTable == null ? null : header.appendChild(el("button", "btn btn-sm btn-ghost", "Explore"));
-  if (launcher) {
-    launcher.hidden = true;
-    launcher.onclick = () => actions.openExplore();
-  }
   const toggle = header.appendChild(el("label", "flex items-center gap-2"));
   const checkbox = Object.assign(el("input", "toggle toggle-sm theme-controller"), { type: "checkbox", id: "theme", value: "night" });
   checkbox.setAttribute("aria-label", "Dark theme");
@@ -426,26 +421,6 @@ export function mount(root, page, actions) {
   };
   wide.addEventListener("change", place);
   place();
-
-  // Explore: the launcher in the header, a modal dialog with the renderer's viewer host.
-  let dialog = null;
-  let exploreHost = null;
-  if (launcher) {
-    dialog = root.appendChild(el("dialog", "rounded-box bg-base-100 shadow-sm"));
-    dialog.setAttribute("aria-label", `Explore ${page.exploreTable}`);
-    dialog.style.cssText = "width:95vw;height:90vh;max-width:none;max-height:none;margin:auto;padding:0"; // preflight drops the dialog's centring
-    const close = el("button", "btn btn-sm btn-ghost", "Close");
-    close.onclick = () => actions.closeExplore();
-    dialog.oncancel = event => {
-      event.preventDefault();
-      actions.closeExplore();
-    };
-    const head = el("div", "flex items-center gap-3 px-4");
-    head.append(el("h2", "flex-1 text-sm font-semibold", `Explore: ${page.exploreTable}`), close);
-    exploreHost = el("div", "");
-    exploreHost.style.height = "calc(100% - 3rem)";
-    dialog.append(head, exploreHost);
-  }
 
   // A dimension's control (spec 0007 §5): a button that says what is selected and opens a list with a checkbox per
   // option, a search field over more than 10 options, Select all and Clear. The list is a popover in the top layer, so
@@ -691,7 +666,6 @@ export function mount(root, page, actions) {
   let progress = null;
   return {
     tiles: handles,
-    exploreHost,
     filters({ dims, from, to, ranges = {} }) {
       // The controls are built once and repainted, so an open list and the focus in it outlive a change.
       if (!controls) {
@@ -765,22 +739,12 @@ export function mount(root, page, actions) {
     theme(dark) {
       checkbox.checked = dark;
     },
-    explore(phase) {
-      if (!launcher) return;
-      launcher.hidden = phase === "hidden";
-      launcher.disabled = phase === "loading";
-      if (phase === "loading" || phase === "open") {
-        if (!dialog.open) dialog.showModal();
-      } else if (dialog.open) dialog.close();
-      // The previous open's rows stay hidden until this open's view is drawn; laid out, so the grid redraws.
-      exploreHost.style.visibility = phase === "open" ? "visible" : "hidden";
-    },
     remote(text, loading) {
       if (text == null) until = (until?.remove(), null);
       else {
         until ??= el("p", "px-3 text-right text-xs text-base-content/80");
         until.textContent = text;
-        if (!until.isConnected) (launcher ?? h1).after(until);
+        if (!until.isConnected) h1.after(until);
       }
       if (loading == null) progress = (progress?.box.remove(), null);
       else {

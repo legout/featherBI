@@ -32,7 +32,6 @@ sources:
     read: "(VALUES (9007199254740992::BIGINT, 7), (9007199254740993::BIGINT, 11)) v(counter, reading)"
 ranges:
   counter: {col: counter}
-explore: false
 tiles:
   - { type: kpi, title: Reading, sql: "SELECT SUM(reading) AS value FROM t WHERE {{filters:t}}" }
   - { type: echarts, preset: line, title: Upper counter, brush: counter, sql: "SELECT counter AS x, reading AS y FROM t WHERE {{filters:t}} AND counter > 9007199254740992" }
@@ -43,7 +42,6 @@ sources:
   t: { read: "(SELECT 1000000000000000128::DOUBLE AS tick)" }
 ranges:
   tick: {col: tick}
-explore: false
 tiles:
   - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}" }
   - { type: echarts, preset: line, title: Tick, brush: tick, sql: "SELECT tick AS x, 10 AS y FROM t WHERE {{filters:t}}" }
@@ -58,7 +56,6 @@ sources:
 ranges:
   amount: {col: revenue}
 date: {col: order_date, default: all}
-explore: false
 tiles:
   - { type: kpi, title: Orders, sql: "SELECT COUNT(*) AS value FROM sales WHERE {{filters:sales}}" }
   - { type: echarts, preset: line, title: Revenue by day and region, brush: date, sql: "SELECT order_date AS x, region AS series, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1, 2 ORDER BY 1, 2" }

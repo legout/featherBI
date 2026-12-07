@@ -45,7 +45,7 @@ const chartOf = (page, title, read) =>
 const drawn = (page, title) => expect(tile(page, title)).not.toHaveAttribute("aria-busy", "true");
 const BINS = "SELECT floor(revenue / 50) * 50 AS lo, floor(revenue / 50) * 50 + 50 AS hi, COUNT(*) AS count FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1";
 const PARETO = "SELECT region || ' ' || channel AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1";
-const firstRow = table => table.locator('[role="row"][aria-rowindex="2"]').getByRole("gridcell");
+const firstRow = table => table.locator(".tabulator-row").nth(0).getByRole("gridcell");
 
 test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a chart tooltip, table numbers and dates", async ({ page }) => {
   const euro = { style: "currency", currency: "EUR" };

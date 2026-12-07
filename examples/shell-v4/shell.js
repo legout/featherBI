@@ -1,4 +1,4 @@
-export const manifest = { shell: 3 };
+export const manifest = { shell: 4 };
 
 export function mount(root, page, actions) {
   const el = (tag, parent, text) => {
@@ -17,7 +17,6 @@ export function mount(root, page, actions) {
   const theme = el('input', header); theme.type = 'checkbox'; theme.setAttribute('aria-label', 'Dark theme');
   theme.hidden = !page.canToggleTheme;
   theme.onchange = () => actions.theme(theme.checked);
-  const launcher = el('button', header, 'Explore'); launcher.onclick = () => actions.openExplore();
   const main = el('main', root);
   const bar = el('div', main);
   const selects = new Map();
@@ -71,6 +70,7 @@ export function mount(root, page, actions) {
     group.tiles.forEach(tile => {
       const card = el('div', panel); card.setAttribute('role', 'group'); card.setAttribute('aria-label', tile.title); card.dataset.size = tile.size;
       const title = el('h2', card, tile.title);
+      const toolbar = tile.type === 'kpi' ? null : el('div', card); // shell contract v4: the renderer's buttons
       const value = tile.type === 'kpi' ? el('div', card) : null;
       const delta = value ? el('div', card) : null;
       const spark = value && tile.hasSpark ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : null;
@@ -80,7 +80,7 @@ export function mount(root, page, actions) {
       const error = el('div', card), empty = el('div', card);
       const host = value ? null : el('div', card);
       if (host) { host.style.width = '100%'; host.style.height = '320px'; }
-      tiles.push({ host, update(patch) {
+      tiles.push({ host, toolbar, update(patch) {
         if ('title' in patch) title.textContent = patch.title;
         if ('busy' in patch) card.setAttribute('aria-busy', String(patch.busy));
         if ('error' in patch) {
@@ -93,15 +93,9 @@ export function mount(root, page, actions) {
       } });
     });
   });
-  const dialog = el('dialog', root);
-  el('h2', dialog, 'Explore');
-  const close = el('button', dialog, 'Close'); close.onclick = () => actions.closeExplore();
-  dialog.oncancel = event => { event.preventDefault(); actions.closeExplore(); };
-  const exploreHost = page.exploreTable ? el('div', dialog) : null;
-  if (exploreHost) { exploreHost.style.width = '80vw'; exploreHost.style.height = '60vh'; }
   const remote = el('div', main), alerts = el('div', main);
   return {
-    tiles, exploreHost,
+    tiles,
     filters({ dims, from, to, ranges = {} }) {
       chips.replaceChildren();
       for (const [name, inputs] of bands) {
@@ -135,12 +129,6 @@ export function mount(root, page, actions) {
       if (focus) tabs[n - 1].focus();
     },
     theme(dark) { theme.checked = dark; },
-    explore(phase) {
-      launcher.hidden = phase === 'hidden'; launcher.disabled = phase === 'loading';
-      if (phase === 'loading' || phase === 'open') { if (!dialog.open) dialog.showModal(); }
-      else if (dialog.open) dialog.close();
-      if (exploreHost) exploreHost.style.visibility = phase === 'open' ? 'visible' : 'hidden';
-    },
     remote(until, progress) {
       remote.replaceChildren();
       if (until) el('div', remote, until);

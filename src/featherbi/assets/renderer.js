@@ -100,7 +100,7 @@ self.fetch = (url, init) => { const b64 = __fbExt[url] ?? __fbLate.get(url); ret
       theWorker.postMessage({ featherbiLateExtension: [[entry.url, b64]] });
       await conn.query(`LOAD ${name}`);
     },
-    // The raw Arrow result, for Explore: Perspective keeps the column types (dates, decimals).
+    // The raw Arrow result: the column types (dates, decimals) stay.
     async arrow(sql, params = []) {
       const statement = await conn.prepare(sql);
       try {
@@ -1038,94 +1038,100 @@ function mountPivot(tile, handle) {
   };
 }
 
-let agGrid;
-const gridBodies = [];
+let Tab;
 
-function gridTheme(body) {
-  body.classList.toggle("ag-theme-quartz", !dark);
-  body.classList.toggle("ag-theme-quartz-dark", dark);
-}
-
-// A table tile's grid node, themed now and on every scheme change.
+// A table tile's grid node.
 function gridBody(handle) {
-  const body = handle.host.appendChild(el("div", "size-full"));
-  gridBodies.push(body);
-  gridTheme(body);
-  return body;
+  return handle.host.appendChild(el("div", "size-full"));
 }
 
-function loadGrid({ url, integrity }) {
+// Tabulator and its stylesheet, each with its hash.
+function loadGrid({ js, css }) {
+  const tag = (node, { url, integrity }, attrs) => {
+    Object.assign(node, attrs, integrity ? { integrity, crossOrigin: "anonymous" } : {});
+    return node;
+  };
+  const link = tag(el("link", ""), css, { rel: "stylesheet", href: css.url });
+  document.head.append(link);
   return new Promise((resolve, reject) => {
-    const script = el("script", "");
-    script.src = url;
-    script.integrity = integrity;
-    script.crossOrigin = "anonymous";
-    script.onload = () => resolve(window.agGrid);
-    script.onerror = () => reject(new Error("AG Grid failed to load"));
+    const script = tag(el("script", ""), js, { src: js.url, onload: () => resolve(window.Tabulator), onerror: () => reject(new Error("Tabulator failed to load")) });
     document.head.append(script);
   });
 }
 
-// AG Grid owns scrolling and sorting; every block is a filtered SQL page with __row as its stable tie-breaker.
+// A cell is text: the formatter returns a node built from text, never markup.
+const textCell = (cell, text) => {
+  cell.getElement().title = String(text); // the browser's own tooltip, so a cut-off value stays readable
+  return el("span", "", String(text));
+};
+
+// Rows take focus; Enter picks the row where a row can be clicked.
+function rowKeys(body, pickAt) {
+  body.addEventListener("keydown", event => {
+    if (event.key !== "Enter") return;
+    const row = event.target.closest?.(".tabulator-row");
+    if (row) pickAt(row, event);
+  });
+}
+
+// Tabulator owns scrolling; every block is a filtered SQL page asked for by sort and position, with __row as its stable tie-breaker.
 function mountTable(tile, handle) {
   if (tile.sql) return mountSqlTable(tile, handle);
   downloadButton(handle, { ...tile, sql: `SELECT ${tile.columns.map(ident).join(", ")} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}` });
 
   const body = gridBody(handle);
-  let api;
+  let table;
   let latest = { dates: [], numbers: {} }; // the newest page: its column types format the cells
-  const source = (engine, current, count) => ({
-    async getRows(params) {
-      try {
-        const selected = ["__row", ...tile.columns].map(ident).join(", ");
-        const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
-        const x = filtered(sql, excluded(tile));
-        const sort = params.sortModel.map(({ colId, sort }) => `${ident(colId)} ${sort.toUpperCase()}`);
-        sort.push(ident("__row"));
-        // pi-lens-ignore: no-sql-in-code-js
-        const rows = await engine.query(`${x.sql} ORDER BY ${sort.join(", ")} LIMIT ? OFFSET ?`, [
-          ...x.params,
-          params.endRow - params.startRow,
-          params.startRow,
-        ]);
-        if (!current()) return params.failCallback();
-        latest = rows;
-        handle.update({ error: null });
-        params.successCallback(rows, count);
-      } catch (error) {
-        params.failCallback();
-        if (current()) tileFailed(tile, handle, error);
-      }
-    },
-  });
+  let live = { engine: null, current: null }; // the engine and generation the page requests ask
+  const page = async (_url, _config, params) => {
+    const { engine, current } = live;
+    const size = params.size, start = (params.page - 1) * size;
+    try {
+      const selected = ["__row", ...tile.columns].map(ident).join(", ");
+      const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
+      const x = filtered(sql, excluded(tile));
+      const sort = (params.sort ?? []).map(({ field, dir }) => `${ident(field)} ${dir === "desc" ? "DESC" : "ASC"}`);
+      sort.push(ident("__row"));
+      // pi-lens-ignore: no-sql-in-code-js
+      const rows = await engine.query(`${x.sql} ORDER BY ${sort.join(", ")} LIMIT ? OFFSET ?`, [...x.params, size, start]);
+      if (!current()) return { last_page: params.page, data: [] };
+      latest = rows;
+      handle.update({ error: null });
+      return { last_page: Math.max(1, Math.ceil(live.count / size)), data: rows.map(r => ({ ...r })) };
+    } catch (error) {
+      if (current()) tileFailed(tile, handle, error);
+      return { last_page: params.page, data: [] };
+    }
+  };
   return async (engine, current) => {
     try {
-      if (!engine || !agGrid) return;
+      if (!engine || !Tab) return;
       const countSql = `SELECT COUNT(*) AS n FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
       const [row] = await run(engine, tile, countSql);
       if (!current()) return;
-      const count = Number(row.n);
-      handle.update({ title: `${tile.title} · ${count} rows (filtered)` });
+      live = { engine, current, count: Number(row.n) };
+      handle.update({ title: `${tile.title} · ${live.count} rows (filtered)` });
       const dateColumn = filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
-      const options = {
-        theme: "legacy",
-        enableBrowserTooltips: true,
-        columnDefs: tile.columns.map(field => ({
+      if (table) return table.setData(); // the same grid asks the new filter's first page
+      table = new Tab(body, {
+        height: "100%",
+        layout: "fitColumns",
+        index: "__row",
+        columns: tile.columns.map(field => ({
+          title: field,
           field,
-          headerName: field,
-          valueFormatter: params => cellText(latest, field, params.value, field === dateColumn),
-          tooltipValueGetter: params => cellText(latest, field, params.value, field === dateColumn),
+          headerTooltip: false,
+          formatter: cell => textCell(cell, cellText(latest, field, cell.getValue(), field === dateColumn || undefined)),
+          minWidth: 100,
         })),
-        defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
-        rowModelType: "infinite",
-        cacheBlockSize: 5,
-        maxBlocksInCache: 3,
-        datasource: source(engine, current, count),
-        getRowId: params => String(params.data.__row),
-        animateRows: false,
-      };
-      if (api) api.setGridOption("datasource", options.datasource);
-      else api = agGrid.createGrid(body, options);
+        ajaxURL: "featherbi:rows",
+        ajaxRequestFunc: page,
+        progressiveLoad: "scroll",
+        paginationSize: 5,
+        sortMode: "remote",
+        paginationMode: "remote",
+        headerSortElement: "<span aria-hidden='true'></span>",
+      });
     } finally {
       if (current()) handle.update({ busy: false });
     }
@@ -1135,18 +1141,20 @@ function mountTable(tile, handle) {
 // A `sql` table (spec 0005 §1): the result's columns in SQL order, at most 1 000 rows, sorted by the grid in the browser.
 function mountSqlTable(tile, handle) {
   const body = gridBody(handle);
-  let api;
-
+  downloadButton(handle, tile);
+  let table;
+  let shown = null; // the rows the grid shows, for a click
   return async (engine, current) => {
     try {
-      if (!engine || !agGrid) return;
+      if (!engine || !Tab) return;
       const x = filtered(tile.sql, excluded(tile));
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
       handle.update({ title: `${tile.title} · ${rows.length > 1000 ? "first 1 000" : rows.length} rows` });
-      const rowData = rows.slice(0, 1000);
-      if (api) return api.setGridOption("rowData", rowData);
+      const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, _rowIndex_fb: i })); // a row key of its own: a result column may be named __row
+      shown = rows;
+      if (table) return table.setData(rowData);
       // A row sets the dimension to its value in the first column; the same value again clears it.
       const pickRow = (row, event) => {
         let value = row?.[rows.columns[0]];
@@ -1156,25 +1164,32 @@ function mountSqlTable(tile, handle) {
         else value = asOption(tile.click, value);
         pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
       };
-      api = agGrid.createGrid(body, {
-        theme: "legacy",
-        enableBrowserTooltips: true,
-        columnDefs: rows.columns.map(field => ({
+      table = new Tab(body, {
+        height: "100%",
+        layout: "fitColumns",
+        index: "_rowIndex_fb",
+        selectableRows: false, // a click filters; it does not select
+        data: rowData,
+        columns: rows.columns.map(field => ({
+          title: field,
           field,
-          headerName: field,
-          valueFormatter: params => cellText(rows, field, params.value),
-          tooltipValueGetter: params => cellText(rows, field, params.value),
+          formatter: cell => textCell(cell, cellText(shown, field, cell.getValue())),
+          minWidth: 100,
         })),
-        defaultColDef: { sortable: true, resizable: true, flex: 1, minWidth: 100 },
-        suppressFieldDotNotation: true, // a result column may be named `sum(s.revenue)`
-        rowData,
-        animateRows: false,
         ...(tile.click && {
-          rowClass: "cursor-pointer",
-          onRowClicked: event => pickRow(event.data, event.event),
-          onCellKeyDown: event => event.event.key === "Enter" && pickRow(event.data, event.event),
+          rowFormatter: row => {
+            const node = row.getElement();
+            node.tabIndex = 0;
+            node.classList.add("cursor-pointer");
+          },
         }),
       });
+      if (tile.click) {
+        // A click and Enter on a focused row pick the same way; the row's data is the one drawn into it.
+        const rowOf = node => table.getRows().find(r => r.getElement() === node)?.getData();
+        body.addEventListener("click", event => pickRow(rowOf(event.target.closest(".tabulator-row")), event), true); // capture: Tabulator handles clicks itself
+        rowKeys(body, (node, event) => pickRow(rowOf(node), event));
+      }
     } finally {
       if (current()) handle.update({ busy: false });
     }
@@ -1418,7 +1433,6 @@ const page = {
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
   defaultDates: filters.date ? { ...filters.range } : null,
-  exploreTable: config.explore?.table ?? null,
   dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
   ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),
   layout: config.layout ?? "flat",
@@ -1442,11 +1456,8 @@ function setTheme(value) {
   view.theme(dark);
   const theme = chartTheme();
   for (const chart of charts) chart.setTheme(theme);
-  for (const body of gridBodies) gridTheme(body);
   for (const tiles of groups) for (const [, , fill] of tiles) fill.theme?.();
 }
-let openExplore = () => {};
-let closeExplore = () => {};
 const hideOtherTabs = n => {
   for (const [s, tiles] of groups.entries()) if (s !== n - 1) for (const [, , fill] of tiles) fill.hide?.();
 };
@@ -1499,8 +1510,6 @@ const actions = Object.freeze({
   theme(value) {
     if (boot.canToggleTheme && typeof value === "boolean") setTheme(value);
   },
-  openExplore: () => openExplore(),
-  closeExplore: () => closeExplore(),
 });
 
 // Mount once, before any SQL. A shell that cannot be imported or breaks the contract stops the page with a diagnostic.
@@ -1508,12 +1517,12 @@ const frame = document.getElementById("featherbi");
 let view;
 try {
   const shell = await import(boot.shell);
-  if (shell.manifest?.shell !== 3) throw new Error("it does not export manifest = { shell: 3 }");
+  if (shell.manifest?.shell !== 4) throw new Error("it does not export manifest = { shell: 4 }; shell contract v4 drops the Explore members (see references/shell.md for the migration)");
   if (typeof shell.mount !== "function") throw new Error("it does not export a mount function");
   // The hash as it is now, after the import: a navigation while the shell loaded counts.
   Object.assign(state, parseHash(location.hash, filters)); // untrusted: only the valid parts apply
   view = shell.mount(frame, page, actions);
-  const missing = ["filters", "tab", "theme", "explore", "remote", "alert"].filter(name => typeof view?.[name] !== "function");
+  const missing = ["filters", "tab", "theme", "remote", "alert"].filter(name => typeof view?.[name] !== "function");
   if (missing.length) throw new Error(`mount() returned no ${missing.join(", ")} function`);
   if (!Array.isArray(view.tiles) || view.tiles.length !== config.tiles.length) throw new Error(`mount() returned ${Array.isArray(view.tiles) ? view.tiles.length : "no"} tile handles for ${config.tiles.length} tiles`);
   // Every index, so a hole in the array is caught here, not at the first patch.
@@ -1522,13 +1531,11 @@ try {
     const host = tile.type === "kpi" ? handle?.host === null : handle?.host instanceof HTMLElement;
     if (typeof handle?.update !== "function" || !host) throw new Error(`tile ${i + 1} (${tile.type}) needs a handle with an update function and ${tile.type === "kpi" ? "host: null" : "a host element"}`);
   }
-  if (page.exploreTable == null ? view.exploreHost !== null : !(view.exploreHost instanceof HTMLElement)) throw new Error(`mount() must return exploreHost as ${page.exploreTable == null ? "null (Explore is off)" : "an element (Explore is on)"}`);
 } catch (error) {
-  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v3 (${error.message}).`);
+  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v4 (${error.message}).`);
   throw error;
 }
 view.theme(dark);
-view.explore("hidden");
 if (tabbed) view.tab(state.tab, false);
 // Tiles first, so the layout stands while the engine loads; a text tile is never busy.
 const MOUNT = { kpi: mountKpi, echarts: mountChart, pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
@@ -1594,7 +1601,7 @@ try {
   fail("The chart library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
 }
 try {
-  agGrid = await gridLibrary;
+  Tab = await gridLibrary;
 } catch (error) {
   fail("The table library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
 }
@@ -1637,66 +1644,3 @@ refresh = () => {
   });
 };
 await refresh();
-
-// Explore (spec 0001 §Explore): the shell's launcher opens Perspective on one table in the shell's host. Perspective loads
-// on the first open only; each open loads the table with the filters active at that moment, and the filter path never touches it.
-if (config.explore && !expired) {
-  const { table: name, perspective: psp, charts, assets } = config.explore;
-  let phase;
-  const show = next => view.explore((phase = next));
-  let seq = 0; // the newest open; an older one never shows its rows
-  let chain = Promise.resolve(); // opens run one after another, so a viewer and its table are created once
-  let ready; // the loaded viewer and its Perspective table, created on the first open
-  const load = async () => {
-    // shortcut: a default build leaves the Perspective client and viewer fetching their wasm from the CDN without SRI (tools/patch-perspective.mjs patches the charts plugin only); --offline inlines it and patches those fetches to a name.
-    if (assets) window.__fbAsset = name => assets[name]; // a data: URL; the patched bundle's own fetch() loads it
-    const css = Object.assign(document.createElement("link"), { rel: "stylesheet", href: psp.css.url, integrity: psp.css.integrity, crossOrigin: "anonymous" });
-    document.head.append(css);
-    // integrity: the page's import map. The charts plugin is the patched bundle inlined by the build (tools/patch-perspective.mjs).
-    await import(psp.viewer.url);
-    await Promise.all([import(psp.datagrid.url), import(`data:text/javascript;charset=utf-8,${encodeURIComponent(charts)}`)]);
-    const client = await (await import(psp.client.url)).default.worker();
-    const viewer = document.createElement("perspective-viewer");
-    viewer.style.cssText = "display:block;width:100%;height:100%";
-    view.exploreHost.append(viewer);
-    return { client, viewer, table: null, shown: false };
-  };
-  closeExplore = () => {
-    if (phase !== "loading" && phase !== "open") return;
-    seq++;
-    show("closed");
-  };
-  openExplore = () => {
-    if (phase !== "closed") return; // already open or loading: not a second load
-    const mine = ++seq;
-    const x = filtered(`SELECT * FROM ${ident(name)} WHERE {{filters:${name}}}`, []);
-    show("loading");
-    chain = chain.then(async () => {
-      if (mine !== seq) return; // closed again before its turn
-      try {
-        // A failed load leaves no viewer behind and is tried again; a loaded viewer is kept for every later open.
-        const p = await (ready ??= load().catch(error => {
-          ready = undefined;
-          throw error;
-        }));
-        const { tableToIPC } = await import("apache-arrow");
-        const ipc = tableToIPC(await engine.arrow(x.sql, x.params), "stream");
-        p.viewer.setAttribute("theme", dark ? "Pro Dark" : "Pro");
-        if (p.table) await p.table.replace(ipc);
-        else p.table = await p.client.table(ipc, { name });
-        if (!p.shown) {
-          await p.viewer.load(p.client);
-          await p.viewer.restore({ table: name });
-          p.shown = true;
-        }
-        await p.viewer.flush();
-        await p.viewer.resize(); // flush() resolves before the grid repaints; an awaited redraw does not
-        if (mine === seq) show("open");
-      } catch (error) {
-        if (mine === seq) show("closed"); // the next open tries again
-        fail("Explore could not be loaded from cdn.jsdelivr.net. Check your network connection, then try again.", error);
-      }
-    });
-  };
-  show("closed");
-}

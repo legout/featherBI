@@ -30,7 +30,6 @@ test.beforeAll(() => {
 name: numeric-categories
 sources:
   t: { read: "(VALUES (1, 8), (2, 16), (3, 24), (4, 32), (5, 40)) v(x, y)" }
-explore: false
 tiles:
   - { type: echarts, preset: line, title: Numeric categories, sql: "SELECT x, y FROM t ORDER BY x" }
 `);

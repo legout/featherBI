@@ -17,7 +17,6 @@ sources:
   t: { read: "(VALUES (9007199254740992::BIGINT, 7), (9007199254740993::BIGINT, 11)) v(counter, reading)" }
 ranges:
   counter: {col: counter}
-explore: false
 tiles:
   - type: custom
     title: Exact counters
@@ -226,7 +225,6 @@ sources:
   t: {read: "(VALUES (7), (11)) v(amount)"}
 ranges:
   amount: {col: amount}
-explore: false
 tiles:
   - type: custom
     title: Queued custom
@@ -323,7 +321,6 @@ dims:
   region: {col: region}
 ranges:
   reading: {col: reading}
-explore: false
 tiles:
   - type: custom
     title: Region tile
@@ -382,7 +379,6 @@ dims:
   counter: {col: counter}
   printed: {col: printed}
   region: {col: region}
-explore: false
 tiles:
   - type: custom
     title: Exact actions
@@ -430,7 +426,6 @@ dims:
 date: {col: day, default: all}
 ranges:
   amount: {col: amount}
-explore: false
 tiles:
   - type: custom
     title: Cross filter tile
@@ -531,7 +526,6 @@ sources:
   t: {read: "(VALUES (7), (11)) v(amount)"}
 ranges:
   amount: {col: amount}
-explore: false
 tiles:
   - type: custom
     title: Setup API
@@ -595,7 +589,6 @@ sources:
   t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, amount)"}
 dims:
   region: {col: region}
-explore: false
 tiles:
   - type: custom
     title: Broken custom
@@ -628,7 +621,6 @@ sources:
   t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, amount)"}
 dims:
   region: {col: region}
-explore: false
 tiles:
   - type: custom
     title: Broken custom
@@ -652,7 +644,6 @@ function queryConfig(sql, extra = '') {
 name: value-contract
 sources:
   t: {read: "(VALUES (1)) v(n)"}
-explore: false
 ${extra}tiles:
   - type: custom
     id: value-contract-tile
@@ -678,7 +669,6 @@ sources:
   t: {read: "(VALUES (9007199254740991::BIGINT), (9007199254740992::BIGINT), (9007199254740993::BIGINT), (-9007199254740993::BIGINT)) v(counter)"}
 dims:
   counter: {col: counter}
-explore: false
 tiles:
   - type: custom
     title: Boundaries
@@ -722,7 +712,6 @@ sources:
   t: {read: "(VALUES (7::UBIGINT), (18446744073709551615::UBIGINT)) v(counter)"}
 dims:
   counter: {col: counter}
-explore: false
 tiles:
   - type: custom
     title: Unsigned tile
@@ -827,7 +816,6 @@ sources:
   t: {read: "(VALUES ('2025-10-26 00:30:00+00'::TIMESTAMPTZ), ('2025-10-26 01:30:00+00'::TIMESTAMPTZ)) v(moment)"}
 dims:
   moment: {col: moment}
-explore: false
 tiles:
   - type: custom
     title: Zoned tile
@@ -1087,7 +1075,6 @@ sources:
 dims:
   region: {col: region}
   channel: {col: channel}
-explore: false
 tiles:
   - type: custom
     title: Paired results
@@ -1159,7 +1146,6 @@ sources:
   t: {read: "(VALUES (7), (11)) v(amount)"}
 ranges:
   amount: {col: amount}
-explore: false
 layout: tabs
 sections:
   - title: Custom

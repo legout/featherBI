@@ -1,12 +1,12 @@
-# Shell contract v3
+# Shell contract v4
 
-The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress, alerts and the Explore dialog. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 3 (spec 0005 §6 r3 as changed by specs 0007–0009, ADR 0003). Versions 1 and 2 are no longer supported: see the migration tables below.
+The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress and alerts. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 4 (spec 0005 §6 r3 as changed by specs 0007–0009, ADR 0003). Versions 1 and 2 are no longer supported: see the migration tables below.
 
 Most dashboards never need this. Change colours, fonts and the logo with `theme:` (`references/themes.md`); write a shell only when the page needs another component library.
 
 ## Roles
 
-- **Renderer** (core): engine, snapshot, SQL, filter state, URL hash, number and date formats, ECharts, both AG Grid models (paging, sorting, row and keyboard clicks), the pivot's result table with its row-link clicks, safe Markdown content, Perspective.
+- **Renderer** (core): engine, snapshot, SQL, filter state, URL hash, number and date formats, ECharts, both table models (paging, sorting, row and keyboard clicks), the pivot's result table with its row-link clicks, safe Markdown content.
 - **Shell**: all chrome. Header (title, logo left of the title, subtitle, header line, theme control, icons), filter bar (a labelled multi-value control per dimension, All, a minimum and a maximum number input per range filter, From/To, one chip per selected value, per active range and for a date range other than the default, Reset), section/tab container, cards, headings, busy/skeleton, error and empty messages, KPI value/delta/sparkline/note, table host, remote progress, the Explore launcher and dialog.
 - The renderer may fill a host it was given and theme a library instance in it. It never reads, queries or changes a shell control, card, heading or dialog. A shell never runs a query.
 - A shell is trusted code that runs in the viewer's page; it is **not** sandboxed.
@@ -16,7 +16,7 @@ Most dashboards never need this. Change colours, fonts and the logo with `theme:
 - One UTF-8, self-contained browser ES module. Its **first line**, after an optional BOM and without its LF or CRLF, is exactly:
 
   ```js
-  export const manifest = { shell: 3 };
+  export const manifest = { shell: 4 };
   ```
 
   Its other required named export is `export function mount(root, page, actions) { … }`. No default export, global registry, Node entry point or sidecar file.
@@ -50,7 +50,6 @@ Read-only plain values. Strings are **text**, never HTML. `null` means absent. E
 | `canToggleTheme` | boolean | False when the theme has only one scheme: hide the theme control. |
 | `hasDate` | boolean | The config has a date filter: show From and To. |
 | `defaultDates` | `{from, to}` \| null | The date range Reset restores; null without a date filter. Each end is `YYYY-MM-DD`, null, or a snapshot-derived DuckDB date string the input cannot represent (such as `infinity` or `-infinity`). Dates other than these are an active filter: show a chip whose × passes each default end unchanged to `actions.date`. A shell that ignores it still runs; it shows no date chip. |
-| `exploreTable` | string \| null | The table Explore opens; null when Explore is off. |
 | `dimensions` | `[{name, options}]` | In config order. `options` are the original non-null option values (strings, numbers or booleans), not their DOM string forms. |
 | `ranges` | `[{name, min, max}]` | The config's range filters (`ranges`), in config order; empty without any. `min` and `max` are the snapshot's smallest and largest value of the range's column (a **range value**, see below, or null when it has no value): bounds for the inputs, not a selection. |
 | `layout` | `'flat'` \| `'stack'` \| `'tabs'` | `flat` without sections. |
@@ -74,8 +73,6 @@ The shell calls these for **user gestures only**, never in response to a setter.
 | `reset()` | Restore the global filter defaults. The open tab stays. |
 | `tab(n)` | Open tab `n`, **1-based**; also for keyboard navigation. |
 | `theme(dark)` | Ask for the dark (`true`) or light (`false`) scheme. |
-| `openExplore()` | The launcher was used. |
-| `closeExplore()` | Close, including the dialog's Escape (`cancel`) path. |
 
 ## The view
 
@@ -87,14 +84,14 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 | `filters({dims, from, to, ranges})` | Paint each dimension's control (All when nothing is selected), each range filter's two inputs, From/To when `hasDate`, a chip with a remove button per **selected value**, per active range and for dates other than `page.defaultDates`, and Reset. `ranges` maps a range name to `{min, max}`, each a range value or null (open); a missing name is open at both ends, and it is read as an own property like `dims`. `dims` maps a dimension name to the **array** of its selected values, in option order; a missing name or an empty array is All. Read a name as an own property (`Object.hasOwn(dims, name)`): a dimension may be named `constructor`. The values are the original option values: compare them by identity (`Object.is`), not by their text. `from`/`to` are `YYYY-MM-DD`, null, or the corresponding snapshot-derived default; show a value the input cannot represent as blank without reporting a change. Keep no authoritative copy of the filters. First called when the filter bar is ready (after the engine started), then after every change. |
 | `tab(n, focus)` | `tabs` only. Show panel `n` (1-based), mark its tab selected, roving `tabindex`. Move focus to the tab only when `focus === true` (a user gesture, not a hash restore). The shell owns `tablist`/`tab`/`tabpanel`, wrap-around arrow keys, Home and End. `stack` shows titled sections; `flat` the page's usual regions. |
 | `theme(dark)` | Reflect the scheme on the theme control; hide the control when `!canToggleTheme`. The renderer sets the document scheme itself (`data-theme` `winter`/`night` on the root element, before first paint: the system preference, or a one-scheme theme's scheme) and re-themes charts, grids and the viewer. Nothing is saved. |
-| `exploreHost: HTMLElement \| null` | Null when `exploreTable` is null; otherwise a stable, sized element **inside** the shell's dialog. The renderer puts Perspective's viewer in it. |
-| `explore(phase)` | `hidden`: no launcher, no dialog (initially, and when the data link has expired). `closed`: launcher available, dialog closed. `loading`: dialog open (modal), launcher disabled, host laid out but its old rows invisible. `open`: dialog open, fresh rows visible. The shell supplies launcher, title, Close and keyboard/focus behaviour; it never creates Perspective. |
 | `remote(until, progress)` | `until`: the complete local-time line `Data available until …`, or null. `progress`: `{loaded, total}` in bytes, or null. Null removes that UI. One progress bar (`max`/`value`) labelled `Loading data x / y MB` (bytes / 2²⁰, one decimal). |
-| `alert(kind, message)` | `kind` is `'error'` or `'warning'`; `message` is plain text. Show one accessible alert (`role=alert`) per call: engine, library, snapshot, download and Explore errors, and the expiry warning. |
+| `alert(kind, message)` | `kind` is `'error'` or `'warning'`; `message` is plain text. Show one accessible alert (`role=alert`) per call: engine, library, snapshot and download errors, and the expiry warning. |
 
 **Optional `round()`:** after every settled `refresh()` except the first load, the renderer calls `view.round()` when the shell provides it. A round includes the latest pass of every open group; a superseded round has no visible result. The default shell uses this signal for its filter-round status region. A shell may omit the method, and the contract stays `shell: 3`.
 
-### `TileHandle = {host, update(patch)}`
+### `TileHandle = {host, toolbar, update(patch)}`
+
+- `toolbar` is `null` for `kpi`. For every other type it is an `HTMLElement` beside the tile's heading in which the renderer puts its buttons (the Download menu). The shell places it and never fills it.
 
 - `host` is `null` for `kpi`. For every other type it is a stable `HTMLElement` whose **contents belong to the renderer** (chart canvas, grid, pivot table, Markdown), or to the custom module for `custom`. The shell sizes it (a chart or grid host needs a nonzero width and height when shown) and never replaces or clears it on a patch or tab switch.
 - `update(patch)` returns `undefined`. A key missing from the patch leaves its previous value:
@@ -106,19 +103,18 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 
 ## Order and failures
 
-1. The page imports the shell, checks `manifest.shell === 3` and `mount`, reads the URL hash and mounts once, before any SQL. It then checks the view: every setter is a function, one handle per tile, a host element for every non-KPI tile, an `exploreHost` when Explore is on.
-2. The initial scheme and tab are reflected at once (`theme`, `tab(n, false)`, `explore('hidden')`); cards start busy. Engine, snapshot and libraries load in the background. Tabs and the hash work during startup. Chart and table clicks, with their Ctrl/Cmd modifier, stay inside the renderer: a shell is not involved in them. On every gesture, cross-filter click or `hashchange` the renderer applies the one filter state, calls `filters`/`tab`, writes the hash and runs the open group(s) only. Only current results patch a tile; a setter never starts a query. After the first load, each settled refresh also calls the optional `round()`.
-3. Remote data (`--remote`): `remote(until, progress)` while downloading, `remote(until, null)` when done. On an expired link (viewer clock, or a 403): `remote(null, null)`, `alert('warning', …)`, Explore stays `hidden`, filters and layout stay, no tile runs SQL. Another failed table: an alert naming the table and status; unaffected tiles still render.
-4. Explore: `closed` after the first refresh (unless expired). An open captures the current filters, shows `loading`, loads Perspective on the first open only, loads the filtered rows into the viewer in `exploreHost`, then shows `open`. A filter change never touches an open viewer. Close hides the dialog and keeps the host. A late result never reopens a closed dialog or replaces a newer open; an open while one is loading is ignored. On failure: `closed`, an alert, and the next open tries again.
+1. The page imports the shell, checks `manifest.shell === 4` and `mount`, reads the URL hash and mounts once, before any SQL. It then checks the view: every setter is a function, one handle per tile, a host element for every non-KPI tile, an `exploreHost` when Explore is on.
+2. The initial scheme and tab are reflected at once (`theme`, `tab(n, false)`); cards start busy. Engine, snapshot and libraries load in the background. Tabs and the hash work during startup. Chart and table clicks, with their Ctrl/Cmd modifier, stay inside the renderer: a shell is not involved in them. On every gesture, cross-filter click or `hashchange` the renderer applies the one filter state, calls `filters`/`tab`, writes the hash and runs the open group(s) only. Only current results patch a tile; a setter never starts a query. After the first load, each settled refresh also calls the optional `round()`.
+3. Remote data (`--remote`): `remote(until, progress)` while downloading, `remote(until, null)` when done. On an expired link (viewer clock, or a 403): `remote(null, null)`, `alert('warning', …)`, filters and layout stay, no tile runs SQL. Another failed table: an alert naming the table and status; unaffected tiles still render.
 
 **Contract errors.** If the import, `mount` or the view check fails, the page stops and shows `featherBI: this page's shell does not meet shell contract v3 (…)` as text in `root`. There is no fallback shell and no teardown API.
 
 ## Minimal example
 
-For a dashboard with `explore: false` only: it returns `exploreHost: null`, which the page rejects when Explore is on. It also shows no filter bar, tabs or remote progress; the complete plain-DOM shell named below has them.
+It shows no filter bar, tabs or remote progress; the complete plain-DOM shell named below has them.
 
 ```js
-export const manifest = { shell: 3 };
+export const manifest = { shell: 4 };
 
 export function mount(root, page, actions) {
   const add = (tag, parent, text) => parent.appendChild(Object.assign(document.createElement(tag), text == null ? {} : { textContent: text }));
@@ -138,11 +134,24 @@ export function mount(root, page, actions) {
       if (p.kpi) value.textContent = p.kpi.value;
     } };
   });
-  return { tiles, exploreHost: null, filters() {}, tab() {}, theme() {}, explore() {}, remote() {}, alert(kind, message) { add("p", main, message).setAttribute("role", "alert"); } };
+  return { tiles, filters() {}, tab() {}, theme() {}, remote() {}, alert(kind, message) { add("p", main, message).setAttribute("role", "alert"); } };
 }
 ```
 
-A complete plain-DOM shell with multi-value selectors, range inputs, dates, chips, tabs, Explore and remote progress is `tests/fixtures/plain-shell.js` in the featherBI repository.
+A complete plain-DOM shell with multi-value selectors, range inputs, dates, chips, tabs and remote progress is `tests/fixtures/plain-shell.js` in the featherBI repository.
+
+## Changes from v3
+
+Version 4 is a **breaking change for every shell** (spec 0012, ADR 0003). The builder rejects v3 and names v4.
+
+| v3 | v4 |
+|---|---|
+| `export const manifest = { shell: 3 };` | `export const manifest = { shell: 4 };` |
+| `page.exploreTable`, `actions.openExplore()`, `actions.closeExplore()` | removed |
+| The view returns `exploreHost` and `explore(phase)` | removed |
+| A tile handle is `{host, update}` | `{host, toolbar, update}`; `toolbar` is a node beside the heading, `null` for a KPI |
+
+Delete the Explore launcher, its dialog and the two members; add the toolbar node to each non-KPI card. A config with `explore:` still builds, and the key does nothing.
 
 ## Changes from v2
 
@@ -150,7 +159,7 @@ Version 3 is a **breaking change for every dashboard**, with or without a custom
 
 | v2 | v3 |
 |---|---|
-| `export const manifest = { shell: 2 };` | `export const manifest = { shell: 3 };` |
+| `export const manifest = { shell: 2 };` | `export const manifest = { shell: 4 };` |
 | `page.groups[].tiles[].type` excludes custom tiles | `type` also admits `custom`; give it a stable, sized host as for other non-KPI tiles |
 | The renderer owns every non-KPI host's contents | A custom module owns its own host's contents; the shell still owns the card, headings, busy/empty state and tile-attributed error chrome |
 

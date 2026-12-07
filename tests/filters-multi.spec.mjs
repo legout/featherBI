@@ -1,4 +1,4 @@
-// Spec 0007 acceptance 1–8, the search field of §5 and Explore (§8), with the default shell: the hand acceptance
+// Spec 0007 acceptance 1–8, and the search field of §5, with the default shell: the hand acceptance
 // fixture built with the real CLI and opened over file://. Values: fixtures/hand/README.md (EU 850.00, US 1,410.50, total
 // 2,260.50, Online 1,020.00). The plain shell's turn at examples 1 and 2 (acceptance 9) is in shell.spec.mjs.
 import { execFileSync } from "node:child_process";
@@ -112,7 +112,6 @@ sources:
 dims:
   id: {col: id}
   constructor: {col: constructor}
-explore: false
 tiles:
   - { type: kpi, title: Points, sql: "SELECT SUM(points) AS value FROM t WHERE {{filters:t}}" }
   - { type: echarts, preset: bar, title: Points by id, click: id, exclude: [id], sql: "SELECT id::VARCHAR AS x, points AS y FROM t WHERE {{filters:t}} ORDER BY 1" }
@@ -448,7 +447,7 @@ test("SQL-table rows: modified clicks and Enter toggle without touching the othe
   const errors = watch(page);
   await page.goto(built("rows"));
   const table = page.getByRole("group", { name: /^SQL regions/ }); // the grid appends its row count to the title
-  const cell = region => table.getByRole("row", { name: new RegExp(`^${region}\\b`) }).getByRole("gridcell").first();
+  const cell = region => table.locator(".tabulator-row").filter({ has: page.getByRole("gridcell", { name: region, exact: true }) });
   await cell("EU").press("Enter");
   await revenueIs(page, "$850.00");
   await cell("US").click({ modifiers: ["Control"] });
@@ -507,7 +506,7 @@ test("keyboard: the control opens, moves, toggles and closes by keys, and focus 
   expect(errors).toEqual([]);
 });
 
-test("more than 10 options: search narrows the list, Select all and Clear, three values read as a count, Explore gets the set", async ({ page }) => {
+test("more than 10 options: search narrows the list, Select all and Clear, three values read as a count", async ({ page }) => {
   const errors = watch(page);
   await page.goto(built("codes"));
   const amountIs = text => expect(tile(page, "Amount").getByText(text, { exact: true })).toBeVisible();
@@ -535,11 +534,6 @@ test("more than 10 options: search narrows the list, Select all and Clear, three
   await amountIs("21");
   await expect(code).toHaveText("c10, c11");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Explore" }).click();
-  const viewer = page.locator("perspective-viewer");
-  await expect(viewer).toBeVisible();
-  await expect.poll(() => viewer.evaluate(async el => (await el.getView()).num_rows())).toBe(2); // c10 and c11 of 12 rows
-  await page.getByRole("button", { name: "Close" }).click();
   await code.click();
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await amountIs("78");

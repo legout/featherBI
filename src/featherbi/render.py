@@ -31,16 +31,12 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     # pi-lens-ignore: unchecked-throwing-call-python
     lock = json.loads(read("assets/vendor.lock.json"))
     engine = lock["engines"][config["engine"]]
-    psp = lock["perspective"]
     off = offline_assets(config, lock) if mode == "offline" else None
 
     # An inlined copy was verified at build time; an empty hash tells the page there is nothing left to check.
     def inlined(url):
         return {"url": url, "integrity": ""}
 
-    # Explore: on unless `explore: false`; the table defaults to the first source.
-    ex = config.get("explore")
-    explore = None if ex is False else {"table": (ex if isinstance(ex, dict) else {}).get("table", next(iter(config["sources"]))), "perspective": psp, "charts": read("assets/perspective-charts.patched.js")}
     # Custom tile modules go through the import map, one entry per module: a diamond is one instance, nested imports are
     # not re-encoded per level, and no local path reaches the page (carrier experiment, #191).
     keys, modules = page_modules(custom["modules"])
@@ -64,8 +60,6 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     importmap = {"imports": {"apache-arrow": (off["imports"].get(lock["apache-arrow"]["url"]) if off else None) or lock["apache-arrow"]["url"], **(off["imports"] if off else {}), **modules}}
     if not off:
         importmap["integrity"] = {engine["module"]["url"]: engine["module"]["integrity"], lock["echarts"]["url"]: lock["echarts"]["integrity"]}
-        if explore:
-            importmap["integrity"].update({m["url"]: m["integrity"] for m in [psp["client"], psp["viewer"], psp["datagrid"]]})
     # Parquet is loaded at the start; the excel extension at the first Excel download only (spec 0012 §1).
     start = {n: e for n, e in engine["extensions"].items() if n != "excel"}
     later = {n: e for n, e in engine["extensions"].items() if n == "excel"}
@@ -79,7 +73,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     data = {
         "engine": engine,
         "charts": lock["echarts"],
-        "grid": inlined(off["grid"]) if off and off["grid"] else lock["ag-grid"],
+        "grid": {"js": inlined(off["grid"]["url"]), "css": inlined(off["grid"]["css"])} if off and off["grid"] else {"js": lock["tabulator"], "css": lock["tabulator"]["css"]},
         # Only the presets this dashboard uses.
         # pi-lens-ignore: unchecked-throwing-call-python
         "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts"},
@@ -93,7 +87,6 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         data["palette"] = theme["palette"]
     if "locale" in config:
         data["locale"] = config["locale"]
-    data["explore"] = explore and {**explore, "perspective": {**psp, "css": inlined(off["css"])} if off and off["css"] else psp, **({"assets": off["psp"]} if off else {})}
     if remote:
         # A remote page gets {tables: {<table>: {url, bytes}}, expiresAt} instead of the Parquet bytes (spec 0002).
         data["remote"] = remote

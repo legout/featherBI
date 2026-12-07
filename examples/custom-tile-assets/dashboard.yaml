@@ -4,7 +4,6 @@ sources:
   orders: {read: "read_parquet('orders.parquet')"}
 dims:
   channel: {col: channel}
-explore: false
 tiles:
   - type: custom
     title: Channel mix

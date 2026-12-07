@@ -9,7 +9,7 @@ An `employee_id`, a `department`, a `hire_date`, maybe a `termination_date` or `
 ## Interview questions
 
 - Who is it for: HR lead, a department head or management? Default: HR lead.
-- Is the data personal? Default: yes. Aggregate in the source SQL (`GROUP BY department`) before snapshotting; the snapshot embeds every row it reads, and Explore reads every column, so disabling Explore or averaging in tile SQL does not remove individual rows from the file.
+- Is the data personal? Default: yes. Aggregate in the source SQL (`GROUP BY department`) before snapshotting; the snapshot embeds every row it reads, and every viewer of the page can read every column, so averaging in tile SQL does not remove individual rows from the file.
 - Is a period attrition rate needed? Default: no; the export has hire dates, not departure dates or average headcount, so show the leaver share of the hire cohort.
 - Break down by department, location or level? Default: department.
 - Is a target given (attrition, pay band)? Default: none; never invent one.

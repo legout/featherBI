@@ -1,15 +1,19 @@
-# A shell, contract v3
+# A shell, contract v4
 
 The smallest complete shell: `shell.js`, 151 lines without any styling. It shows every part of the shell contract
 (`references/shell.md` in the skill) in one file: header, filters with their chips, sections and tabs, the tile cards
-with their busy, empty and error states, the KPI value and sparkline, the Explore dialog, remote progress and alerts.
+with their busy, empty and error states, the KPI value and sparkline, remote progress and alerts.
 
     duckdb < make.sql
     uv run --locked --project ../.. featherbi build dashboard.yaml --shell shell.js
 
-A shell is one self-contained browser module. Its first line must be exactly `export const manifest = { shell: 3 };`;
+A shell is one self-contained browser module. Its first line must be exactly `export const manifest = { shell: 4 };`;
 the build checks that line and nothing else. `build --shell <file>` uses it instead of the installed default, so one
 config can be built with any shell. The built page carries the shell's bytes; the file is not needed when it is opened.
+
+## Migrating from v3
+
+A v3 shell is rejected before anything is written. v4 removes the Explore members (`exploreTable`, `openExplore`, `closeExplore`, the view's `exploreHost` and `explore(phase)`) and adds `toolbar` to every non-KPI tile handle: a node beside the heading for the renderer's Download menu. Delete the launcher and its dialog, add the node, change the first line.
 
 ## Migrating from v2
 

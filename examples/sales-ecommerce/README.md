@@ -24,4 +24,4 @@ Books 9 000, Toys 11 000, Garden 13 000, Sports 15 000, Home 17 000 (sum 65 000)
 
 ## A second config in this folder
 
-`dashboard-minimal.yaml` is the smallest useful dashboard on this data: one bar chart of revenue by month, `explore: false`, 17 lines. It is the example to start `featherbi serve` with when trying the preview: `featherbi serve dashboard-minimal.yaml`.
+`dashboard-minimal.yaml` is the smallest useful dashboard on this data: one bar chart of revenue by month, 16 lines. It is the example to start `featherbi serve` with when trying the preview: `featherbi serve dashboard-minimal.yaml`.

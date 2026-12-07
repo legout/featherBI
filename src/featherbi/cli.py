@@ -40,9 +40,9 @@ def earlier_build(out):
     return [out / f for f in present]
 
 
-# The selected shell, `--shell <file>` or the installed default: its bytes, once its first line declares contract v3.
+# The selected shell, `--shell <file>` or the installed default: its bytes, once its first line declares contract v4.
 # The file is read, never imported or run; anything else stops the build before any output is written or uploaded.
-DECLARATION = "export const manifest = { shell: 3 };"
+DECLARATION = "export const manifest = { shell: 4 };"
 
 
 def read_shell(file):
@@ -55,7 +55,7 @@ def read_shell(file):
     other = re.fullmatch(r"export const manifest = \{ shell: (\d+) \};", first)
     if first != DECLARATION:
         said = f"it declares shell contract v{other[1]}, which this featherBI does not support; " if other else ""
-        raise ValueError(f"shell {at}: {said}the first line must be exactly `{DECLARATION}` (shell contract v3, references/shell.md)")
+        raise ValueError(f"shell {at}: {said}the first line must be exactly `{DECLARATION}` (shell contract v4, references/shell.md)")
     return data
 
 
@@ -128,7 +128,7 @@ def main(argv=None):
     b.add_argument("--split", action="store_true", help="write a folder: index.html plus one Parquet file per source")
     b.add_argument("--remote", metavar="s3://<bucket>/<prefix>", help="upload the snapshots and embed presigned links")
     b.add_argument("--expires", metavar="<n>h|<n>d", help="lifetime of the --remote links, 1h to 7d (default 7d)")
-    b.add_argument("--shell", metavar="<file>", help="a shell module (contract v3) in place of the installed default")
+    b.add_argument("--shell", metavar="<file>", help="a shell module (contract v4) in place of the installed default")
     b.add_argument("--notify", action="store_true", help="also tell a running `featherbi serve` for this config to reload its page")
     b.add_argument("--port", type=int, default=8790, help="the port of the `serve` to notify (default: 8790)")
     s = commands.add_parser("serve", help="watch the project folder, rebuild on a change and serve the page on 127.0.0.1")

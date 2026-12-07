@@ -10,11 +10,18 @@ import { cliArgs, cliCommand } from "./cli.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const example = path.join(root, "examples/free-echarts");
 
+// The example's data is generated, never committed: its make.sql writes sales.parquet into the folder it runs in.
+function stage(dir) {
+  execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(example, "make.sql"), "utf8"), stdio: ["pipe", "pipe", "pipe"] });
+  fs.copyFileSync(path.join(example, "dashboard.yaml"), path.join(dir, "dashboard.yaml"));
+}
+
 test("a free tile draws its bound rows with axes and a click on a bar filters the KPI", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-"));
   try {
     const html = path.join(dir, "page.html");
-    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", html]), { cwd: example, stdio: "pipe" });
+    stage(dir);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", html]), { cwd: dir, stdio: "pipe" });
     const errors = [];
     page.on("pageerror", e => errors.push(String(e)));
     await page.goto(pathToFileURL(html).href);
@@ -35,7 +42,7 @@ test("a free tile draws its bound rows with axes and a click on a bar filters th
 test("a bind column the result does not have stops the build naming tile and column", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-bad-"));
   try {
-    fs.copyFileSync(path.join(example, "sales.parquet"), path.join(dir, "sales.parquet"));
+    stage(dir);
     fs.writeFileSync(path.join(dir, "dashboard.yaml"), fs.readFileSync(path.join(example, "dashboard.yaml"), "utf8").replace("y: revenue}\n  # A click", "y: total}\n  # A click"));
     let message = "";
     try {

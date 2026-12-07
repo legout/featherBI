@@ -2,17 +2,27 @@
   "name": "featherbi-dev",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "node --test 'tests/*.test.mjs' && playwright test",
     "test:python": "node --test 'python-tests/*.mjs'",
     "build:css": "node tools/build-css.mjs",
-    "timing": "node tests/timing.mjs"
+    "timing": "node tests/timing.mjs",
+    "build:editor": "node tools/build-editor.mjs"
   },
   "devDependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-sql": "6.10.0",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
     "@playwright/test": "1.65.1",
     "@tailwindcss/cli": "4.3.5",
     "daisyui": "5.8.2",
+    "esbuild": "0.28.2",
     "tailwindcss": "4.3.5"
   }
 }

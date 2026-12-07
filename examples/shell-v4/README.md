@@ -13,7 +13,7 @@ config can be built with any shell. The built page carries the shell's bytes; th
 
 ## Migrating from v3
 
-A v3 shell is rejected before anything is written. v4 removes the Explore members (`exploreTable`, `openExplore`, `closeExplore`, the view's `exploreHost` and `explore(phase)`) and adds `toolbar` to every non-KPI tile handle: a node beside the heading for the renderer's Download menu. Delete the launcher and its dialog, add the node, change the first line.
+A v3 shell is rejected before anything is written. v4 renames the Explore members to the query panel's (`exploreTable` → `query`, `openExplore`/`closeExplore` → `openQuery`/`closeQuery`, the view's `exploreHost`/`explore(phase)` → `queryHost`/`query(phase)`, without the `loading` phase) and adds `toolbar` to every non-KPI tile handle: a node beside the heading for the renderer's Download menu. Delete the launcher and its dialog, add the node, change the first line.
 
 ## Migrating from v2
 

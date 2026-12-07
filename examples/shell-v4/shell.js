@@ -17,6 +17,8 @@ export function mount(root, page, actions) {
   const theme = el('input', header); theme.type = 'checkbox'; theme.setAttribute('aria-label', 'Dark theme');
   theme.hidden = !page.canToggleTheme;
   theme.onchange = () => actions.theme(theme.checked);
+  const launcher = page.query ? el('button', header, 'Query') : null;
+  if (launcher) { launcher.hidden = true; launcher.onclick = () => actions.openQuery(); }
   const main = el('main', root);
   const bar = el('div', main);
   const selects = new Map();
@@ -94,8 +96,16 @@ export function mount(root, page, actions) {
     });
   });
   const remote = el('div', main), alerts = el('div', main);
+  const dialog = el('dialog', root);
+  const queryHost = page.query ? el('div', dialog) : null;
+  if (queryHost) {
+    const close = el('button', dialog, 'Close'); close.onclick = () => actions.closeQuery();
+    dialog.oncancel = event => { event.preventDefault(); actions.closeQuery(); };
+    dialog.prepend(close);
+    queryHost.style.width = '90vw'; queryHost.style.height = '80vh';
+  }
   return {
-    tiles,
+    tiles, queryHost,
     filters({ dims, from, to, ranges = {} }) {
       chips.replaceChildren();
       for (const [name, inputs] of bands) {
@@ -129,6 +139,11 @@ export function mount(root, page, actions) {
       if (focus) tabs[n - 1].focus();
     },
     theme(dark) { theme.checked = dark; },
+    query(phase) {
+      if (!launcher) return;
+      launcher.hidden = phase === 'hidden';
+      if (phase === 'open') { if (!dialog.open) dialog.showModal(); } else if (dialog.open) dialog.close();
+    },
     remote(until, progress) {
       remote.replaceChildren();
       if (until) el('div', remote, until);

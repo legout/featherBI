@@ -11,6 +11,8 @@ import duckdb
 
 from .config import preset_key
 from .filters import DATA_KEYS, build_model, excluded, expand
+
+BIND_ROLES = ["x", "y", "color", "size", "name", "value", "lat", "lon"]
 from .sources import ident, quote, rows
 
 PACKAGE = files("featherbi")
@@ -313,8 +315,23 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         preset = presets.get(preset_key(tile)) if typ == "echarts" else None
         if typ not in ["kpi", "echarts", "pivot", "table", "text", "custom"]:
             fail(f'unknown type "{typ}"')
-        if typ == "echarts" and not preset:
+        # A free tile (spec 0012 §3) names no preset: its `option` shapes the chart and `bind` says which result column feeds what.
+        free = typ == "echarts" and tile.get("preset") is None
+        if typ == "echarts" and not preset and not free:
             fail(f'unknown preset "{tile.get("preset")}"')
+        if free:
+            bound = tile.get("bind")
+            option = tile.get("option")
+            if not isinstance(option, dict) or not option.get("series"):
+                fail("a tile without `preset` needs an `option` with `series`")
+            if not isinstance(bound, dict) or not bound or any(k not in BIND_ROLES or not isinstance(v, str) for k, v in bound.items()):
+                fail(f"a tile without `preset` needs a `bind` from {', '.join(BIND_ROLES)} to result columns")
+            for series in option["series"] if isinstance(option["series"], list) else [option["series"]]:
+                for k in series if isinstance(series, dict) else []:
+                    if k in DATA_KEYS:
+                        fail(f'series key "{k}" binds data; data comes from `bind`')
+        elif typ == "echarts" and "bind" in tile:
+            fail("`bind` is for a tile without `preset`")
         fmt = tile.get("format")
         if isinstance(fmt, str) and fmt not in ["number", "currency", "percent"]:
             fail(f'unknown format "{fmt}"; use number, currency, percent or {{ style, decimals, currency, unit }}')
@@ -402,7 +419,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         if not isinstance(tile.get("sql"), str):
             fail("`sql` is required")
 
-        required = preset["columns"] if preset else ["value"] if typ == "kpi" else [] if typ == "table" else ["r", "c", "v"]
+        required = preset["columns"] if preset else list(dict.fromkeys(tile["bind"].values())) if free else ["value"] if typ == "kpi" else [] if typ == "table" else ["r", "c", "v"]
         queries = [(tile["sql"], required)]
         if tile.get("compare"):
             queries.append((tile["compare"], ["value"]))

@@ -24,29 +24,26 @@ const sources = {
   sql: { attach: "sqlite:items.sqlite", sql: "SELECT * FROM items WHERE id > 0" },
 };
 
-// The public build output carries the snapshots formerly checked through the Node snapshot helper.
-for (const name of Object.keys(sources)) {
-  test(`build snapshots the ${name} fixture with the README count, sum and order`, () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sources-cli-"));
-    try {
-      fs.cpSync(dir, tmp, { recursive: true });
-      const config = {
-        title: "Formats", sources: { items: sources[name] },
-        tiles: [{ type: "kpi", title: "Total", sql: "SELECT SUM(amount::DOUBLE) AS value FROM items" }],
-      };
-      fs.writeFileSync(path.join(tmp, "config.yaml"), JSON.stringify(config));
-      execFileSync(cliCommand, cliArgs(["build", "config.yaml", "--out", "out.html"]), { cwd: tmp, stdio: "pipe" });
-      const html = fs.readFileSync(path.join(tmp, "out.html"), "utf8");
-      const payload = JSON.parse(html.match(/<script type="application\/json" id="dashboard">([\s\S]*?)<\/script>/)[1]);
-      const parquet = path.join(tmp, "snapshot.parquet");
-      fs.writeFileSync(parquet, Buffer.from(payload.snapshots.items.split(",")[1], "base64"));
-      const q = `SELECT count(*)::INT AS n, sum(amount::DOUBLE) AS s, list(__row ORDER BY id) AS r FROM '${parquet}'`;
-      const [got] = JSON.parse(execFileSync("duckdb", ["-no-agent", "-json", "-c", q], { encoding: "utf8" }));
-      assert.deepEqual([got.n, got.s], [rows, sum]);
-      assert.deepEqual(got.r, [1, 2, 3, 4, 5]);
-    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-  });
-}
+// One build carries every source format; each snapshot is read back from the written Parquet, so a format's adapter
+// and its row order are proven without a build per format.
+test("one build snapshots every source format with the README count, sum and order", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sources-cli-"));
+  try {
+    fs.cpSync(dir, tmp, { recursive: true });
+    const config = {
+      title: "Formats", sources,
+      tiles: [{ type: "text", title: "Formats", text: "Every source format, snapshotted." }],
+    };
+    fs.writeFileSync(path.join(tmp, "config.yaml"), JSON.stringify(config));
+    execFileSync(cliCommand, cliArgs(["build", "config.yaml", "--split", "--out", "out"]), { cwd: tmp, stdio: "pipe" });
+    for (const name of Object.keys(sources)) {
+      const q = `SELECT count(*)::INT AS n, sum(amount::DOUBLE) AS s, list(__row ORDER BY id) AS r FROM 'out/${name}.parquet'`;
+      const [got] = JSON.parse(execFileSync("duckdb", ["-no-agent", "-json", "-c", q], { cwd: tmp, encoding: "utf8" }));
+      assert.deepEqual([got.n, got.s], [rows, sum], name);
+      assert.deepEqual(got.r, [1, 2, 3, 4, 5], name);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 
 test("a config key that looks like a credential is refused", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sources-test-"));

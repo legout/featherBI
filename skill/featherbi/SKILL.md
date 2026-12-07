@@ -22,7 +22,7 @@ No Node, npm or DuckDB executable is needed. An installed `featherbi` can be old
 1. **Profile** the data. Pass files or DuckDB table expressions:
    `featherbi profile data/sales.parquet "read_xlsx('data/targets.xlsx')"`
    It prints schema, row counts and sample values as JSON. Remote or credentialed sources: read `references/sources.md` first; never put credentials in the config.
-2. **Pick tiles.** For each question choose a tile type and, for charts, one of the 21 presets in `references/presets.md` (it lists each preset's required result columns).
+2. **Pick tiles.** For each question choose a tile type and, for charts, one of the 21 presets in `references/presets.md` (it lists each preset's required result columns). When no preset fits, use a free `echarts` tile (`option` + `bind`, also maps of `world`, `europe` or `germany`) or a `vega` tile (a Vega-Lite spec); both are in `references/config.md`. Every page has a **Query** panel for SQL over the snapshot (`query: false` turns it off).
 3. **Write `dashboard.yaml`** following `references/config.md`. Source paths are relative to the config file. Another look (brand colours, logo, font, high contrast): `theme:`, see `references/themes.md`.
 4. **Build**:
    `featherbi build dashboard.yaml`

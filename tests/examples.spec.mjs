@@ -18,7 +18,7 @@ const SECTIONS = ["Detection signals", "Interview questions", "Figures", "Tile i
 const INDUSTRY = ["sensor-time-series", "end-of-line-test", "spc-quality", "oee-downtime", "energy-smart-meter"];
 // examples/acme-theme is the theme example of spec 0003 (built in tests/theme.test.mjs), not a domain.
 // The feature examples (custom tiles, a shell) have no playbook; the test at the end of this file builds them.
-const FEATURES = ["custom-tile", "custom-tile-assets", "shell-v4", "room-sensors", "free-echarts", "vega-lite"];
+const FEATURES = ["custom-tile", "custom-tile-assets", "shell-v4", "room-sensors", "free-echarts", "vega-lite", "query-panel"];
 const domains = fs.readdirSync(path.join(root, "examples"), { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== "acme-theme" && !FEATURES.includes(d.name)).map(d => d.name).sort();
 
 test("the industry domains each have an example and a playbook with an index row", () => {
@@ -302,5 +302,52 @@ test("the config variants build next to their example", () => {
       fs.rmSync(out, { recursive: true, force: true });
       for (const f of fs.readdirSync(dir)) if (f.endsWith(".parquet")) fs.rmSync(path.join(dir, f));
     }
+  }
+});
+
+// Spec 0012 acceptance 7 and 9: one --offline page with a Vega tile, a table, a map and the query panel, opened with the
+// network blocked. Nothing leaves the file, and every part draws.
+test("one --offline page with a Vega tile, a table, a map and the query panel draws with the network blocked", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "all-offline-"));
+  try {
+    duckdb(dir, fs.readFileSync(path.join(root, "examples/free-echarts/make.sql"), "utf8"));
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Everything offline
+name: everything
+sources:
+  orders: {read: "read_parquet('sales.parquet')"}
+  states: {read: "(VALUES ('Bayern', 120.0), ('Nordrhein-Westfalen', 310.5)) v(state, revenue)"}
+dims:
+  region: {col: region}
+tiles:
+  - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"}
+  - {type: table, title: Orders, source: orders, columns: [order_date, region, channel, revenue]}
+  - type: vega
+    title: Revenue by channel
+    sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+    spec: {mark: bar, encoding: {x: {field: channel, type: nominal}, y: {field: revenue, type: quantitative}}}
+  - type: echarts
+    title: Revenue by state
+    sql: "SELECT state, revenue FROM states"
+    option: {series: [{type: map, map: germany}]}
+    bind: {name: state, value: revenue}
+`);
+    const file = path.join(dir, "all.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
+    const requests = [], errors = [];
+    await page.route(t => !/^(file|data|blob):/.test(t.href), route => (requests.push(route.request().url()), route.abort()));
+    page.on("console", m => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", e => errors.push(String(e)));
+    await page.goto(pathToFileURL(file).href);
+
+    await expect(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$2,260.50")).toBeVisible();
+    await expect(page.getByRole("group", { name: /^Orders/ }).locator(".tabulator-row")).toHaveCount(12);
+    await expect(page.getByRole("group", { name: "Revenue by channel", exact: true }).locator("svg rect, svg path").first()).toBeVisible();
+    await expect(page.getByRole("group", { name: "Revenue by state", exact: true }).getByRole("img")).toHaveAttribute("aria-label", /Bayern is 120/);
+    await page.getByRole("button", { name: "Query" }).click();
+    await expect(page.getByRole("dialog", { name: "Query" }).locator("tbody tr")).toHaveCount(12);
+    expect(requests).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

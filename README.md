@@ -1,6 +1,6 @@
 # featherBI
 
-A command-line builder that turns a short `dashboard.yaml` into one HTML file: KPIs, 21 chart presets, pivot, table, filters with cross-filtering, and an Explore view. The recipient double-clicks the file; no server. An agent skill (`skill/featherbi`) teaches agents to write the config and run the same CLI.
+A command-line builder that turns a short `dashboard.yaml` into one HTML file: KPIs, 21 chart presets, pivot, table, filters with cross-filtering, and a download of every tile's rows. The recipient double-clicks the file; no server. An agent skill (`skill/featherbi`) teaches agents to write the config and run the same CLI.
 
 ## Install
 

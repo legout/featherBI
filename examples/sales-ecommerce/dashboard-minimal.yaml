@@ -5,7 +5,6 @@ sources:
 date:
   col: order_date
   default: all
-explore: false
 tiles:
   - type: echarts
     preset: bar

@@ -15,21 +15,6 @@ const build = (cwd, config, out) => {
   execFileSync("uv", ["run", "--locked", "--project", root, "featherbi", "build", config, "--out", out], { cwd, encoding: "utf8", stdio: "pipe" });
 };
 
-test("explicit explore true builds and shows Explore", async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-explore-"));
-  let browser;
-  try {
-    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(tmp, "sales.parquet"));
-    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), fs.readFileSync(path.join(root, "fixtures/hand/dashboard.yaml"), "utf8") + "\nexplore: true\n");
-    build(tmp, "dashboard.yaml", "result.html");
-    browser = await chromium.launch();
-    const page = await browser.newPage();
-    await page.goto(pathToFileURL(path.join(tmp, "result.html")).href);
-    await expect(page.getByRole("group", { name: "Revenue" }).getByText("$2,260.50", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Explore", exact: true })).toBeVisible();
-  } finally { await browser?.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
-});
-
 test("nanosecond dimension retains distinct options and filters the selected instant", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-nanos-"));
   let browser;

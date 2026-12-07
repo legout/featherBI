@@ -100,7 +100,7 @@ self.fetch = (url, init) => { const b64 = __fbExt[url] ?? __fbLate.get(url); ret
       theWorker.postMessage({ featherbiLateExtension: [[entry.url, b64]] });
       await conn.query(`LOAD ${name}`);
     },
-    // The raw Arrow result, for Explore: Perspective keeps the column types (dates, decimals).
+    // The raw Arrow result: the column types (dates, decimals) stay.
     async arrow(sql, params = []) {
       const statement = await conn.prepare(sql);
       try {
@@ -1433,7 +1433,6 @@ const page = {
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
   defaultDates: filters.date ? { ...filters.range } : null,
-  exploreTable: config.explore?.table ?? null,
   dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
   ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),
   layout: config.layout ?? "flat",
@@ -1459,8 +1458,6 @@ function setTheme(value) {
   for (const chart of charts) chart.setTheme(theme);
   for (const tiles of groups) for (const [, , fill] of tiles) fill.theme?.();
 }
-let openExplore = () => {};
-let closeExplore = () => {};
 const hideOtherTabs = n => {
   for (const [s, tiles] of groups.entries()) if (s !== n - 1) for (const [, , fill] of tiles) fill.hide?.();
 };
@@ -1513,8 +1510,6 @@ const actions = Object.freeze({
   theme(value) {
     if (boot.canToggleTheme && typeof value === "boolean") setTheme(value);
   },
-  openExplore: () => openExplore(),
-  closeExplore: () => closeExplore(),
 });
 
 // Mount once, before any SQL. A shell that cannot be imported or breaks the contract stops the page with a diagnostic.
@@ -1522,12 +1517,12 @@ const frame = document.getElementById("featherbi");
 let view;
 try {
   const shell = await import(boot.shell);
-  if (shell.manifest?.shell !== 3) throw new Error("it does not export manifest = { shell: 3 }");
+  if (shell.manifest?.shell !== 4) throw new Error("it does not export manifest = { shell: 4 }; shell contract v4 drops the Explore members (see references/shell.md for the migration)");
   if (typeof shell.mount !== "function") throw new Error("it does not export a mount function");
   // The hash as it is now, after the import: a navigation while the shell loaded counts.
   Object.assign(state, parseHash(location.hash, filters)); // untrusted: only the valid parts apply
   view = shell.mount(frame, page, actions);
-  const missing = ["filters", "tab", "theme", "explore", "remote", "alert"].filter(name => typeof view?.[name] !== "function");
+  const missing = ["filters", "tab", "theme", "remote", "alert"].filter(name => typeof view?.[name] !== "function");
   if (missing.length) throw new Error(`mount() returned no ${missing.join(", ")} function`);
   if (!Array.isArray(view.tiles) || view.tiles.length !== config.tiles.length) throw new Error(`mount() returned ${Array.isArray(view.tiles) ? view.tiles.length : "no"} tile handles for ${config.tiles.length} tiles`);
   // Every index, so a hole in the array is caught here, not at the first patch.
@@ -1536,13 +1531,11 @@ try {
     const host = tile.type === "kpi" ? handle?.host === null : handle?.host instanceof HTMLElement;
     if (typeof handle?.update !== "function" || !host) throw new Error(`tile ${i + 1} (${tile.type}) needs a handle with an update function and ${tile.type === "kpi" ? "host: null" : "a host element"}`);
   }
-  if (page.exploreTable == null ? view.exploreHost !== null : !(view.exploreHost instanceof HTMLElement)) throw new Error(`mount() must return exploreHost as ${page.exploreTable == null ? "null (Explore is off)" : "an element (Explore is on)"}`);
 } catch (error) {
-  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v3 (${error.message}).`);
+  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v4 (${error.message}).`);
   throw error;
 }
 view.theme(dark);
-view.explore("hidden");
 if (tabbed) view.tab(state.tab, false);
 // Tiles first, so the layout stands while the engine loads; a text tile is never busy.
 const MOUNT = { kpi: mountKpi, echarts: mountChart, pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
@@ -1651,66 +1644,3 @@ refresh = () => {
   });
 };
 await refresh();
-
-// Explore (spec 0001 §Explore): the shell's launcher opens Perspective on one table in the shell's host. Perspective loads
-// on the first open only; each open loads the table with the filters active at that moment, and the filter path never touches it.
-if (config.explore && !expired) {
-  const { table: name, perspective: psp, charts, assets } = config.explore;
-  let phase;
-  const show = next => view.explore((phase = next));
-  let seq = 0; // the newest open; an older one never shows its rows
-  let chain = Promise.resolve(); // opens run one after another, so a viewer and its table are created once
-  let ready; // the loaded viewer and its Perspective table, created on the first open
-  const load = async () => {
-    // shortcut: a default build leaves the Perspective client and viewer fetching their wasm from the CDN without SRI (tools/patch-perspective.mjs patches the charts plugin only); --offline inlines it and patches those fetches to a name.
-    if (assets) window.__fbAsset = name => assets[name]; // a data: URL; the patched bundle's own fetch() loads it
-    const css = Object.assign(document.createElement("link"), { rel: "stylesheet", href: psp.css.url, integrity: psp.css.integrity, crossOrigin: "anonymous" });
-    document.head.append(css);
-    // integrity: the page's import map. The charts plugin is the patched bundle inlined by the build (tools/patch-perspective.mjs).
-    await import(psp.viewer.url);
-    await Promise.all([import(psp.datagrid.url), import(`data:text/javascript;charset=utf-8,${encodeURIComponent(charts)}`)]);
-    const client = await (await import(psp.client.url)).default.worker();
-    const viewer = document.createElement("perspective-viewer");
-    viewer.style.cssText = "display:block;width:100%;height:100%";
-    view.exploreHost.append(viewer);
-    return { client, viewer, table: null, shown: false };
-  };
-  closeExplore = () => {
-    if (phase !== "loading" && phase !== "open") return;
-    seq++;
-    show("closed");
-  };
-  openExplore = () => {
-    if (phase !== "closed") return; // already open or loading: not a second load
-    const mine = ++seq;
-    const x = filtered(`SELECT * FROM ${ident(name)} WHERE {{filters:${name}}}`, []);
-    show("loading");
-    chain = chain.then(async () => {
-      if (mine !== seq) return; // closed again before its turn
-      try {
-        // A failed load leaves no viewer behind and is tried again; a loaded viewer is kept for every later open.
-        const p = await (ready ??= load().catch(error => {
-          ready = undefined;
-          throw error;
-        }));
-        const { tableToIPC } = await import("apache-arrow");
-        const ipc = tableToIPC(await engine.arrow(x.sql, x.params), "stream");
-        p.viewer.setAttribute("theme", dark ? "Pro Dark" : "Pro");
-        if (p.table) await p.table.replace(ipc);
-        else p.table = await p.client.table(ipc, { name });
-        if (!p.shown) {
-          await p.viewer.load(p.client);
-          await p.viewer.restore({ table: name });
-          p.shown = true;
-        }
-        await p.viewer.flush();
-        await p.viewer.resize(); // flush() resolves before the grid repaints; an awaited redraw does not
-        if (mine === seq) show("open");
-      } catch (error) {
-        if (mine === seq) show("closed"); // the next open tries again
-        fail("Explore could not be loaded from cdn.jsdelivr.net. Check your network connection, then try again.", error);
-      }
-    });
-  };
-  show("closed");
-}

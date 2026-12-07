@@ -81,7 +81,6 @@ sources:
     read: "read_parquet('${sales}')"
   online:
     read: "(SELECT * FROM read_parquet('${sales}') WHERE channel = 'Online')"
-explore: false
 tiles:
   - { type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales" }
   - { type: kpi, title: Online revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM online" }

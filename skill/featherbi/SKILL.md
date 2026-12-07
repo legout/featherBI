@@ -1,6 +1,6 @@
 ---
 name: featherbi
-description: Build a single-file BI dashboard (filters, cross-filtering, KPIs, 21 chart presets, pivot, table, Explore) from CSV, JSON, Parquet, Excel, SQLite, Delta, Iceberg, DuckLake, Postgres or S3 data. Use when the user wants a dashboard, report or BI view of data files that they can open by double-click or share.
+description: Build a single-file BI dashboard (filters, cross-filtering, KPIs, 21 chart presets, pivot, table) from CSV, JSON, Parquet, Excel, SQLite, Delta, Iceberg, DuckLake, Postgres or S3 data. Use when the user wants a dashboard, report or BI view of data files that they can open by double-click or share.
 ---
 
 # featherBI

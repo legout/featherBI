@@ -13,7 +13,6 @@ dims:
   region:  { col: region }
   channel: { col: channel }
 date: { col: order_date, default: last_12_months }
-explore: true                  # optional; false turns Explore off
 tiles:
   - { type: kpi, title: Revenue, format: currency,
       sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}" }
@@ -35,7 +34,6 @@ tiles:
 | `locale` | Optional. A BCP 47 tag such as `de-DE`: every number and date the page formats uses it (KPI values and Δ %, chart tooltips and value-axis labels, pivot cells, table cells, the table date column, the header line). Default `en-US`. The build rejects a tag its `Intl` does not support. It changes formats only, not the page's own labels. |
 | `subtitle` | Optional. One line of plain text under the title, at most 200 characters. |
 | `source_label` | Optional. Plain text, at most 200 characters, shown in the header line as `Source <label>`. Without it the page names no source; source SQL, paths, hosts and bucket names never reach the page. |
-| `explore` | `true` (default), `false`, or `{ table: <source> }`. Opens a Perspective viewer on that table (default: the first source) with the filters active at that moment. |
 | `tiles` | The tiles, at least one; a config has either `tiles` or `sections`. Optional `id` (letters, digits, `_`, `-`) names the tile in error messages. |
 | `sections` | In place of `tiles`: a list of `{ title, tiles }`. `title` is required and unique; every section has at least one tile; tile ids are unique across all sections. Filters, chips, Reset, clicks and the URL hash work across all sections. Errors name the section and the tile: `section "<title>", tile "<id or number>": …`. |
 | `layout` | Only with `sections`. `stack` (default): each section is a titled group in config order, its KPIs in their own row at its top; the section rail jumps to a section. `tabs`: one tab per section in the section rail, the first open on load. Tiles in a closed tab do not query; opening a tab queries them for the current filters. The open tab is in the URL hash as `tab=<n>` (1-based) when it is not the first. |
@@ -186,7 +184,7 @@ featherbi profile <file or table expression>…
 | Mode | Writes | Opens |
 |---|---|---|
 | default | `dist/<name>.html` next to the config: snapshot and CSS inlined, JS from a pinned CDN | double-click, or any web server; needs network for the CDN |
-| `--offline` | one HTML file with everything inlined (engine, libraries, Perspective); the size is printed | double-click, no network |
+| `--offline` | one HTML file with everything inlined (engine, libraries); the size is printed | double-click, no network |
 | `--split` | a folder `dist/<name>/` with `index.html` and one `<source>.parquet` per source | **only through a web server**, e.g. `python3 -m http.server` inside the folder; not `file://` |
 
 - `--out <path>` sets the file (default and `--offline`) or the folder (`--split`). Relative `--out` resolves from your cwd; the default output and source paths resolve from the config file's folder.

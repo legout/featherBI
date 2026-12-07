@@ -4,7 +4,6 @@ sources:
   orders: {read: "read_parquet('orders.parquet')"}
 dims:
   channel: {col: channel}
-explore: false
 tiles:
   - {type: kpi, title: Revenue, sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"}
   - type: custom

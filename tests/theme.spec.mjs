@@ -13,7 +13,6 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 
 const DASHBOARD = `title: Themed
 theme: ./theme.yaml
-explore: false
 sources:
   sales:
     read: "read_parquet('sales.parquet')"

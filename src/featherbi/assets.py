@@ -68,33 +68,6 @@ def get(url, integrity):
     return data
 
 
-# The Perspective bundles locate their wasm through import.meta.url, which a data: URL cannot resolve: an offline build
-# makes them fetch the inlined copies by name (the page's __fbAsset, in assets/renderer.js) instead.
-WASM_FETCHES = {
-    "perspective.js": [
-        ('fetch(new URL("../wasm/perspective-js.wasm",import.meta.url))', 'fetch(__fbAsset("perspective-js.wasm"))'),
-        ("fetch(Me(import.meta.url))", 'fetch(__fbAsset("perspective-server.wasm"))'),
-        ('fetch(Me(import.meta.url,"perspective-server.memory64.wasm"))', 'fetch(__fbAsset("perspective-server.memory64.wasm"))'),
-        ('fetch(new URL("../wasm/perspective-migrate.wasm",import.meta.url))', 'fetch(__fbAsset("perspective-migrate.wasm"))'),
-    ],
-    "perspective-viewer.js": [
-        ('fetch(new URL("../wasm/perspective-viewer.wasm",import.meta.url))', 'fetch(__fbAsset("perspective-viewer.wasm"))'),
-        ('fetch(Ze(import.meta.url,"viewer","client","perspective-migrate.wasm"))', 'fetch(__fbAsset("perspective-migrate.wasm"))'),
-    ],
-}
-
-
-def patch(name, source):
-    """Each fetch must be found exactly once and nothing may still use import.meta; a Perspective upgrade that moves one fails the build."""
-    for find, replace in WASM_FETCHES[name]:
-        if source.count(find) != 1:
-            raise ValueError(f"{name}: `{find}` was not found exactly once; the Perspective bundle changed")
-        source = source.replace(find, replace)
-    if "import.meta" in source:
-        raise ValueError(f"{name}: still uses import.meta, which a data: URL cannot resolve; the Perspective bundle changed")
-    return source
-
-
 # Firefox compiles an inlined (data: URL) wasm lazily when it is streamed; instantiating from an ArrayBuffer compiles it
 # eagerly (same bytes). No pinned worker has an option for it: a build-time patch, at the call each worker streams its
 # main module with. An upgrade that moves the call fails the build.
@@ -117,7 +90,7 @@ def utf8(data):
 
 
 def offline_assets(config, lock):
-    """-> {imports, worker, wasm, extensions, grid, css, psp}: data: URLs of every file an offline page needs."""
+    """-> {imports, worker, wasm, extensions, grid}: data: URLs of every file an offline page needs."""
     pins = pinned(lock)
     imports = {}
     pending = []
@@ -131,19 +104,12 @@ def offline_assets(config, lock):
         imports[url] = data_url("text/javascript", re.sub(r"([\"'])/npm/", lambda m: f"{m[1]}{CDN}/", text))
 
     engine = lock["engines"][config["engine"]]
-    psp = lock["perspective"]
-    # Explore is on unless `explore: false`; it adds Perspective and its wasm.
-    explore = config.get("explore") is not False
     types = [t.get("type") for t in tiles_of(config)]
     module(engine["module"]["url"])
-    # The engine module imports apache-arrow by name whether or not Explore is on.
+    # The engine module imports apache-arrow by name.
     module(lock["apache-arrow"]["url"])
     if "echarts" in types:
         module(lock["echarts"]["url"])
-    if explore:
-        module(psp["client"]["url"], lambda s: patch("perspective.js", s))
-        module(psp["viewer"]["url"], lambda s: patch("perspective-viewer.js", s))
-        module(psp["datagrid"]["url"])
     while pending:
         module(pending.pop(0))  # the dependencies of the +esm bundles
 
@@ -156,6 +122,4 @@ def offline_assets(config, lock):
         "wasm": inline(engine["wasm"], "application/wasm"),
         "extensions": {name: inline(entry, "application/wasm") for name, entry in (engine.get("extensions") or {}).items()},
         "grid": {"url": inline(lock["tabulator"], "text/javascript"), "css": inline(lock["tabulator"]["css"], "text/css")} if "table" in types else None,
-        "css": inline(psp["css"], "text/css") if explore else None,
-        "psp": {e["url"].split("/")[-1]: inline(e, "application/wasm") for e in psp["wasm"]} if explore else None,
     }

@@ -12,7 +12,6 @@ dims:
 ranges:
   amount: {col: revenue}
 date: {col: order_date, default: all}
-explore: false
 tiles:
   - type: kpi
     title: Revenue

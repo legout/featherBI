@@ -22,4 +22,4 @@ The `audience` dimension has exactly five values. The test link repeats `audienc
 
 The currency uses USD and its default two fraction digits. The German currency expectation follows the browser's `Intl.NumberFormat("de-DE", {style: "currency", currency: "USD"})`; `\u00a0` denotes the required no-break space before `$`.
 
-The one-row table's `unbreakable` cell is `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`: four copies of the 16-character `0123456789abcdef`, hence exactly 64 characters with no break opportunity. The whole string must be readable either in the cell or in its tooltip when AG Grid truncates it.
+The one-row table's `unbreakable` cell is `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`: four copies of the 16-character `0123456789abcdef`, hence exactly 64 characters with no break opportunity. The whole string must be readable either in the cell or in its tooltip when the grid truncates it.

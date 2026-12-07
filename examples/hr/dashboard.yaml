@@ -1,5 +1,5 @@
 # SYNTHETIC ONLY: one row per employee, salary included.
-# Explore reads every column. Real HR data: aggregate in the
+# The snapshot holds every column. Real HR data: aggregate in the
 # source SQL before snapshotting (see the playbook).
 title: HR
 name: hr

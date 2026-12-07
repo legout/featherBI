@@ -26,7 +26,6 @@ sources:
     read: "(VALUES (1::BIGINT, 5), (9007199254740992::BIGINT, 10), (9007199254740993::BIGINT, 20), (NULL::BIGINT, 1000)) v(tick, amount)"
 ranges:
   tick: {col: tick}
-explore: false
 tiles:
   - { type: kpi, title: Amount, sql: "SELECT COALESCE(SUM(amount), 0) AS value FROM t WHERE {{filters:t}}" }
 `);
@@ -37,7 +36,6 @@ sources:
   limits: { read: "(SELECT 9223372036854775807::BIGINT AS amount)" }
 ranges:
   amount: {col: amount}
-explore: false
 tiles:
   - { type: kpi, title: Actuals, sql: "SELECT COUNT(*) AS value FROM actuals WHERE {{filters:actuals}}" }
   - { type: kpi, title: Limits, sql: "SELECT COUNT(*) AS value FROM limits WHERE {{filters:limits}}" }
@@ -49,7 +47,6 @@ sources:
   t: { read: "(SELECT 1000000000000000128::DOUBLE AS tick)" }
 ranges:
   tick: {col: tick}
-explore: false
 tiles:
   - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}" }
 `);
@@ -62,7 +59,6 @@ sources:
 ranges:
   tick: {col: tick}
   __proto__: {col: step}
-explore: false
 tiles:
   - { type: kpi, title: Amount, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}" }
 `);
@@ -127,7 +123,7 @@ for (const design of DESIGNS) {
   });
 }
 
-test("open endpoints: a minimum alone and a maximum alone filter inclusively, survive reopening and reach Explore; both empty clears", async ({ page, context }) => {
+test("open endpoints: a minimum alone and a maximum alone filter inclusively, survive reopening; both empty clears", async ({ page, context }) => {
   const errors = watch(page);
   const url = built("classic-bi");
   await page.goto(url);
@@ -145,10 +141,6 @@ test("open endpoints: a minimum alone and a maximum alone filter inclusively, su
   await expect(least(reopened)).toHaveValue("10");
   await expect(most(reopened)).toHaveValue("");
   await expect(chips(reopened)).toHaveText(["temperature: ≥ 10×"]);
-  await reopened.getByRole("button", { name: "Explore" }).click();
-  const viewer = reopened.locator("perspective-viewer");
-  await expect(viewer).toBeVisible();
-  await expect.poll(() => viewer.evaluate(async el => (await el.getView()).num_rows())).toBe(198);
   expect(reopenedErrors).toEqual([]);
   await reopened.close();
 

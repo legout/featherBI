@@ -171,7 +171,7 @@ test("latest state wins: EU then US before the first result paints only US; the 
 });
 
 // Spec 0001 acceptance 1 and 3, in full, on fixtures/hand/acceptance.yaml. Every value is from fixtures/hand/README.md.
-test("acceptance 1 and 3: every tile renders; EU click, channel Online and Reset give the README values; Explore shows only EU rows", async ({ page }) => {
+test("acceptance 1 and 3: every tile renders; EU click, channel Online and Reset give the README values", async ({ page }) => {
   build("fixtures/hand/acceptance.yaml");
   const errors = await open(page, "fixtures/hand/dist/hand-acceptance.html");
   const kpi = amount => expect(tile(page, "Revenue").getByText(amount, { exact: true })).toBeVisible();
@@ -201,14 +201,10 @@ test("acceptance 1 and 3: every tile renders; EU click, channel Online and Reset
   await kpi("$360.00");
   await expect(bars).toHaveAttribute("aria-label", labelOf("for EU is 0, 360,.*for US is 1, 660\\.", "for EU is 0, 800,.*for US is 1, 1500\\."));
 
-  // Explore with region = EU: six rows (README).
+  // Channel cleared, region = EU: six rows (README).
   await setFilter(page, "channel");
   await kpi("$850.00");
-  await page.getByRole("button", { name: "Explore" }).click();
-  const viewer = page.locator("perspective-viewer");
-  await expect(viewer).toBeVisible();
-  await expect.poll(() => viewer.evaluate(async el => (await el.getView()).num_rows())).toBe(6);
-  await page.getByRole("button", { name: "Close" }).click();
+  await expect(rows).toContainText("6 rows (filtered)");
 
   await page.getByRole("button", { name: "Reset" }).click();
   await kpi("$2,260.50");

@@ -40,7 +40,6 @@
         "default": { "type": ["string", "object"] }
       }
     },
-    "explore": { "type": ["boolean", "object"], "additionalProperties": false, "properties": { "table": { "type": "string" } } },
     "layout": { "enum": ["stack", "tabs"] },
     "sections": {
       "type": "array",

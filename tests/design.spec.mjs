@@ -175,12 +175,11 @@ test.describe("desktop 1440×900", () => {
   });
 
   for (const design of OTHER_DESIGNS) {
-    test(`${design}: every tile, the filters and Explore are shown; EU in the revenue bar gives $850.00 and Reset $2,260.50; large and wide tiles are larger than a medium one`, async ({ page }) => {
+    test(`${design}: every tile and the filters are shown; EU in the revenue bar gives $850.00 and Reset $2,260.50; large and wide tiles are larger than a medium one`, async ({ page }) => {
       const errors = watch(page);
       await page.goto(built(`${design}.yaml`));
       await settled(page);
       for (const title of TITLES) await expect(tile(page, title)).toBeVisible();
-      await expect(page.getByRole("button", { name: "Explore", exact: true })).toBeVisible();
       const [kpi, large, medium, wide] = [await box(tile(page, "Revenue")), await box(tile(page, "Revenue vs target by region")), await box(tile(page, "Revenue by channel")), await box(tile(page, "Sales rows"))];
       expect(kpi.y + kpi.height).toBeLessThanOrEqual(900);
       for (const bigger of [large, wide]) expect(bigger.width * bigger.height).toBeGreaterThan(medium.width * medium.height * 1.2);

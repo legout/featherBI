@@ -48,7 +48,7 @@ async function shown(page) {
   };
 }
 
-// Every tile type on the hand data, so the offline file has to run the engine, ECharts and AG Grid; twice over two sources, as fixture 1.
+// Every tile type on the hand data, so the offline file has to run the engine, ECharts and Tabulator; twice over two sources, as fixture 1.
 const ALL_TILES = `
 title: Offline hand
 name: offline-hand
@@ -150,7 +150,7 @@ test("--offline: with every non-file: request blocked, every tile renders; on th
     await expect(table.locator(".tabulator-row").nth(0).getByRole("gridcell").first()).toHaveText("2025-01-05");
     await expect(tile(page, "Note").locator("strong")).toHaveText("rows");
 
-    // Filters still run in the inlined engine; Explore then opens on the EU rows (six in the README).
+    // Filters still run in the inlined engine.
     await pivot.getByRole("button", { name: "EU", exact: true }).click();
     await expect(tile(page, "Revenue").getByText("$850.00", { exact: true })).toBeVisible();
     // Download (spec 0012 §1): the table's rows under the EU filter, as CSV and as Excel; the Excel extension comes from the file.
@@ -168,22 +168,16 @@ test("--offline: with every non-file: request blocked, every tile renders; on th
       else expect(bytes.subarray(0, 2).toString()).toBe("PK"); // a zip, as an xlsx is
     }
 
-    await page.getByRole("button", { name: "Explore" }).click();
-    const viewer = page.locator("perspective-viewer");
-    await expect(viewer).toBeVisible();
-    await expect.poll(() => viewer.evaluate(async el => (await el.getView()).num_rows())).toBe(6);
-
     expect(network).toEqual([]); // nothing outside the file was even requested
     expect(errors).toEqual([]);
 
-    // Explore off, on the alternative engine: the engine module imports apache-arrow whatever the config says, so Arrow must
+    // On the alternative engine: the engine module imports apache-arrow whatever the config says, so Arrow must
     // still be inlined, and Haybarn reads its snapshot through the Parquet extension the page inlines instead of its CDN.
-    fs.writeFileSync(path.join(dir, "plain.yaml"), `${ALL_TILES}explore: false\nengine: haybarn\n`);
+    fs.writeFileSync(path.join(dir, "plain.yaml"), `${ALL_TILES}engine: haybarn\n`);
     const plain = path.join(dir, "offline-plain.html");
     build(["plain.yaml", "--offline", "--out", plain], dir);
     const plainErrors = await open(page, pathToFileURL(plain).href);
     await expect(tile(page, "Revenue").getByText("$2,260.50", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Explore" })).toHaveCount(0);
     expect(network).toEqual([]);
     expect(plainErrors).toEqual([]);
 

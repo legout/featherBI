@@ -924,6 +924,8 @@ function mountFreeChart(tile, handle) {
   let chart;
   downloadButton(handle, tile);
   const start = () => {
+    // The map geometries this page carries, registered once the library is there.
+    for (const [name, geo] of Object.entries(config.maps ?? {})) echarts.registerMap(name, geo);
     chart = echarts.init(handle.host, chartTheme());
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(handle.host);

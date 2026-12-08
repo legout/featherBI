@@ -27,6 +27,12 @@ test.beforeAll(() => {
   // Spec 0013 task 4: the selection example's rectangles (its observations are the weather ones).
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/selection/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   fs.copyFileSync(`${root}examples/selection/dashboard.yaml`, path.join(tmp, "selection.yaml"));
+  // The map alone restricted to revenue >= 20: Baden-Württemberg (10) stays in the state dimension but has no row on the map.
+  // A real state option spelled "undefined" (5) is also unplotted: a region without a bound row must not select it.
+  execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT * FROM read_parquet('states.parquet') UNION ALL SELECT 'undefined', 5) TO 'states-undefined.parquet'"], { cwd: tmp });
+  const subset = fs.readFileSync(`${root}examples/selection/dashboard.yaml`, "utf8").replace('FROM states WHERE {{filters:states}} ORDER BY 1"', 'FROM states WHERE {{filters:states}} AND revenue >= 20 ORDER BY 1"').replace("read_parquet('states.parquet')", "read_parquet('states-undefined.parquet')");
+  if (!subset.includes("AND revenue >= 20")) throw new Error("the selection example's map query changed");
+  fs.writeFileSync(path.join(tmp, "selection-subset.yaml"), subset);
   // Lasso keys beyond the plotted numbers: two BIGINTs a double cannot tell apart on a free scatter whose `series` is one object, and DATE keys beside a NULL x.
   execFileSync("duckdb", ["-no-agent", "-c", `COPY (SELECT * FROM (VALUES (1, 1, 9007199254740992::BIGINT), (2, 2, 9007199254740993::BIGINT)) t(x, y, id)) TO 'big.parquet';
 COPY (SELECT * FROM (VALUES (0::DOUBLE, 1::DOUBLE, DATE '2025-01-04'), (1, 1, DATE '2025-01-01'), (2, 2, DATE '2025-01-02'), (NULL, 3, DATE '2025-01-03')) t(x, y, day)) TO 'days.parquet'`], { cwd: tmp });
@@ -870,4 +876,59 @@ test("lasso: after a local zoom the enclosed mark's id, and an author column nam
   await lassoAround(page, "Axis kept", [[1.9, 2.3], [2.1, 2.3], [2.1, 1.7], [1.9, 1.7]]);
   await expect(chips(page)).toHaveText(["id: B×"]);
   expect(errors).toEqual([]);
+});
+
+// Spec 0013 task 6: the free map on examples/selection. Region keys and Revenue are worked from the fixture and the embedded
+// geometry (examples/selection/README.md): revenue is 10 x the alphabetical position, so Baden-Württemberg 10, Bayern 20, Berlin 30,
+// Sachsen 130, Sachsen-Anhalt 140, Thüringen 160. Centroids [lon, lat] are the polygons' area-weighted means.
+test("map: click, Ctrl-click, Lasso and Rectangle select regions of the shared state name", async ({ page }) => {
+  const errors = await open(page, "selection");
+  const map = "State revenue map";
+  await shows(page, "State revenue", "1,360");
+  await tile(page, map).getByRole("button", { name: "Lasso" }).click();
+  await lassoAround(page, map, [[8.0, 49.8], [12.8, 49.8], [12.8, 48.0], [8.0, 48.0]]); // Baden-Württemberg (9.05, 48.54) and Bayern (11.41, 48.94)
+  await shows(page, "State revenue", "30");
+  await expect(chips(page)).toHaveText(["state: Baden-Württemberg×", "state: Bayern×"]);
+  expect(hash(page)).toBe("#state=Baden-Württemberg&state=Bayern");
+  await tile(page, map).getByRole("button", { name: "Lasso" }).click(); // off: a click is a click
+  const berlin = await chartPoint(page, map, [13.4, 52.5]);
+  await page.keyboard.down("Control");
+  await page.mouse.click(berlin.x, berlin.y);
+  await page.keyboard.up("Control");
+  await shows(page, "State revenue", "60");
+  await expect(chips(page)).toHaveText(["state: Baden-Württemberg×", "state: Bayern×", "state: Berlin×"]);
+  // Every region stays; the selected are outlined and the rest dimmed.
+  const paint = () => tile(page, map).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getOption().series[0].data.map(d => [d.name, d.itemStyle?.opacity ?? 1]);
+  });
+  const dimmed = (await paint()).filter(([, o]) => o < 1).length;
+  expect(await paint()).toHaveLength(16);
+  expect(dimmed).toBe(13);
+  await clear(page, map).click();
+  await shows(page, "State revenue", "1,360");
+  await expect(chips(page)).toHaveCount(0);
+  // A plain click replaces; Rectangle over Sachsen, Sachsen-Anhalt and Thüringen (Brandenburg and Berlin lie north of 52.2): 130 + 140 + 160.
+  await page.mouse.click(berlin.x, berlin.y);
+  await shows(page, "State revenue", "30");
+  await tile(page, map).getByRole("button", { name: "Rectangle" }).click();
+  const a = await chartPoint(page, map, [10.5, 52.2]);
+  const b = await chartPoint(page, map, [13.8, 50.5]);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  expect(hash(page)).toBe("#state=Berlin"); // nothing applies while the button is down
+  await page.mouse.up();
+  await shows(page, "State revenue", "430");
+  await expect(chips(page)).toHaveText(["state: Sachsen×", "state: Sachsen-Anhalt×", "state: Thüringen×"]);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await shows(page, "State revenue", "1,360");
+  // A region in the outlines and the state options but not in this map's rows selects nothing: only Bayern lies in the southern shape.
+  const subset = await open(page, "selection-subset");
+  await tile(page, map).getByRole("button", { name: "Lasso" }).click();
+  await lassoAround(page, map, [[8.0, 49.8], [12.8, 49.8], [12.8, 48.0], [8.0, 48.0]]);
+  await shows(page, "State revenue", "20");
+  await expect(chips(page)).toHaveText(["state: Bayern×"]);
+  expect(hash(page)).toBe("#state=Bayern");
+  expect([...errors, ...subset]).toEqual([]);
 });

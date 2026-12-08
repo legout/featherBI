@@ -549,7 +549,12 @@ function freeOption(tile, rows, sources = []) {
     const given = { ...item };
     const own = (part, data) => (sources.push(part.map(identity)), { ...given, data });
     if (given.type === "pie" || given.type === "funnel") return [own(rows, rows.map(r => ({ name: String(cell(r, "name") ?? cell(r, "x")), value: cell(r, "value") ?? cell(r, "y") })))];
-    if (given.type === "map") return [own(rows, rows.map(r => ({ name: String(cell(r, "name")), value: cell(r, "value") })))];
+    // A map keeps every region and marks the selected set (an outline), dimming the others (spec 0013 §2).
+    if (given.type === "map") {
+      const any = chosen.some(dim => selected(state.dims, dim).length);
+      const outline = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
+      return [own(rows, rows.map(r => ({ name: String(cell(r, "name")), value: cell(r, "value"), ...(!any ? {} : marked(r) ? { itemStyle: { borderColor: outline, borderWidth: 2 } } : { itemStyle: { opacity: 0.3 } }) })))];
+    }
     if (given.type === "scatter" && column("lat") && column("lon")) return [own(rows, rows.map(r => [cell(r, "lon"), cell(r, "lat"), cell(r, "value") ?? cell(r, "size")]))];
     const points = part => part.map(r => {
       const point = ["x", "y", "size"].filter(role => column(role)).map(role => cell(r, role));
@@ -877,6 +882,35 @@ function spanAxes(tile) {
   return RANGE_SECOND.includes(tile.preset) && target !== undefined && brushKind(target) === "range" ? [...first, { target, axis: other, column: other }] : first;
 }
 const brushTargets = tile => spanAxes(tile).map(span => span.target);
+// Spec 0013 §2 (task 6): a free map with a `name` target selects regions by click, Rectangle and Lasso; the dimension, or undefined.
+const regionTarget = tile => (tile.click == null && !tile.preset && [].concat(tile.option?.series ?? []).some(item => item.type === "map") ? tile.select?.name : undefined);
+// The regions of the map series on screen that have a plotted row: [pixel of the region's centroid, that row's identity]. The centroid is the area-weighted mean of the
+// embedded geometry's outer rings (holes ignored), projected by the series' own view, so it follows what is plotted.
+// shortcut: planar mean in longitude/latitude, as the map's own projection is linear; upgrade with a projected map.
+function regionCentroids(chart, rowOf) {
+  const out = [];
+  chart.getModel().eachSeries(series => {
+    const geo = series.subType === "map" ? config.maps?.[series.get("map")] : null;
+    if (!geo || !series.coordinateSystem?.dataToPoint) return;
+    const data = series.getData();
+    for (const { properties, geometry } of geo.features) {
+      const at = data.indexOfName(properties.name); // an outline without a plotted row selects nothing
+      const row = at < 0 ? undefined : rowOf(series, data.getRawIndex(at));
+      if (!row) continue; // ECharts also lists unplotted regions, without a bound row
+      let area = 0, x = 0, y = 0;
+      for (const polygon of geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates) {
+        const ring = polygon[0];
+        for (let i = 0; i < ring.length; i++) {
+          const [x0, y0] = ring[i], [x1, y1] = ring[(i + 1) % ring.length];
+          const cross = x0 * y1 - x1 * y0;
+          area += cross / 2; x += (x0 + x1) * cross; y += (y0 + y1) * cross;
+        }
+      }
+      if (area) out.push([series.coordinateSystem.dataToPoint([x / (6 * area), y / (6 * area)]), row]);
+    }
+  });
+  return out;
+}
 const CLICK_ROLE = { source: "x", target: "y", series: "color" };
 // A horizontal bar draws SQL `y` along the physical x axis and SQL `x` along y (its `encode`): a role is the axis.
 const clickRole = (tile, column) => {
@@ -893,11 +927,12 @@ const clickPairs = tile => {
 };
 const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
 const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
-// `keyOf(series, rawIndex)`: the mark's source row index, which a local zoom does not renumber.
-function mountTools(tile, host, getChart, keyOf = () => undefined) {
+// `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
+function mountTools(tile, host, getChart, rowOf = () => undefined) {
   const spans = spanAxes(tile);
   const targets = spans.map(span => span.target);
-  const lasso = tile.lasso; // spec 0013 §4: the dimension whose key set a lasso selects
+  const regions = regionTarget(tile); // a map's `name` dimension: Rectangle and Lasso select its regions
+  const lasso = tile.lasso ?? regions; // spec 0013 §4: the dimension whose key set a lasso selects
   const marked = lasso ? [...targets, lasso] : targets; // what Clear selection clears
   const onY = spans.length === 1 && spans[0].axis === "y";
   const days = spans.length === 1 && spans[0].axis === "calendar"; // a day span runs from the start day to the end day, in both directions // a horizontal bar's categories run down the plot
@@ -910,23 +945,26 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
   // A selection frame with corner ticks, a zoom frame with a plus, and the selection frame struck through.
   // Two targets make the drag a Rectangle over both axes.
   const select = targets.length ? bar.appendChild(toolButton(targets.length > 1 ? "Rectangle" : "Select range", targets.length > 1 ? toolIcon("M5 6h14v12H5z") : toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"))) : null;
+  const rectButton = regions ? bar.appendChild(toolButton("Rectangle", toolIcon("M5 6h14v12H5z"))) : null;
   const lassoButton = lasso ? bar.appendChild(toolButton("Lasso", toolIcon("M12 5c5 0 8 2 8 5s-3 5-8 5c-1 0-2 0-3-.3", "M9 14.7c-1.5 1-1 3 .5 4.3 1 .9 2.500.5 2.500-1"))) : null;
   const box = zoom ? bar.appendChild(toolButton("Zoom box", toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
   const reset = zoom ? bar.appendChild(toolButton("Reset zoom", toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"))) : null;
   const clear = marked.length ? bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
-  let active = targets.length ? "select" : lasso ? "lasso" : "box"; // Select range wins by default; without brush, Lasso, then Zoom box.
+  let active = targets.length ? "select" : regions ? "none" : lasso ? "lasso" : "box"; // a map clicks and roams until a tool is chosen // Select range wins by default; without brush, Lasso, then Zoom box.
   const sync = () => {
-    for (const [button, tool] of [[select, "select"], [lassoButton, "lasso"], [box, "box"]]) {
+    for (const [button, tool] of [[select, "select"], [rectButton, "rect"], [lassoButton, "lasso"], [box, "box"]]) {
       if (!button) continue;
       button.setAttribute("aria-pressed", String(active === tool));
       button.classList.toggle("btn-active", active === tool);
     }
-    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" || active === "lasso" ? "none" : "pan-y";
+    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" || active === "lasso" || active === "rect" ? "none" : "pan-y";
     // A drag pans x only while neither rectangle tool owns it.
     if (zoom) getChart()?.setOption({ dataZoom: [{ moveOnMouseMove: active === "none" }, {}, {}] });
+    // A drag belongs to Rectangle and Lasso while one is chosen; the map's own roam (as configured) returns with no tool.
+    if (regions) getChart()?.setOption({ series: [].concat(tile.option.series).map(item => (item.type === "map" ? { roam: active === "none" ? item.roam ?? false : false } : {})) });
     if (!marked.length) return;
     const none = !marked.some(isBrushed);
-    if (none && document.activeElement === clear) (select ?? lassoButton).focus(); // the keyboard does not stay on a button that switches off
+    if (none && document.activeElement === clear) (select ?? rectButton ?? lassoButton).focus(); // the keyboard does not stay on a button that switches off
     clear.disabled = none;
   };
   const choose = tool => {
@@ -934,6 +972,7 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
     sync();
   };
   if (select) select.onclick = () => choose("select");
+  if (rectButton) rectButton.onclick = () => choose("rect");
   if (lassoButton) lassoButton.onclick = () => choose("lasso");
   if (box) box.onclick = () => choose("box");
   const pendingClicks = new Map();
@@ -971,7 +1010,7 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
   sync();
   // The plot area in the chart's pixels, null while the chart shows no data.
   // shortcut: read from the chart library's grid model, which its public API does not expose; upgrade when it does.
-  const area = () => (getChart()?.getModel().getComponent("grid") ?? getChart()?.getModel().getComponent("calendar"))?.coordinateSystem?.getRect() ?? null;
+  const area = () => (getChart()?.getModel().getComponent("grid") ?? getChart()?.getModel().getComponent("calendar"))?.coordinateSystem?.getRect() ?? (regions && getChart() ? { x: 0, y: 0, width: getChart().getWidth(), height: getChart().getHeight() } : null);
   const within = (rect, x, y) => x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
   const local = event => {
     const box = plot.getBoundingClientRect();
@@ -1083,6 +1122,7 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
     // The marks ECharts has laid out on a cartesian plot: legend-hidden series are not in the model, an absent or non-finite
     // value has no position, and each series is read on its own axes. Other series and coordinate systems select nothing.
     const marks = () => {
+      if (regions) return regionCentroids(getChart(), rowOf);
       const out = [];
       getChart().getModel().eachSeries(series => {
         const plane = series.coordinateSystem;
@@ -1090,24 +1130,28 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
         const data = series.getData();
         for (let i = 0; i < data.count(); i++) {
           const at = data.getItemLayout(i);
-          if (at && Number.isFinite(at[0]) && Number.isFinite(at[1]) && plane.containPoint(at)) out.push([at, keyOf(series, data.getRawIndex(i))]);
+          if (at && Number.isFinite(at[0]) && Number.isFinite(at[1]) && plane.containPoint(at)) out.push([at, rowOf(series, data.getRawIndex(i))?.[KEY]]);
         }
       });
       return out;
     };
     plot.addEventListener("pointerdown", event => {
       const rect = area();
-      if (active !== "lasso" || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...local(event))) return;
+      if (!["lasso", "rect"].includes(active) || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...local(event))) return;
       stop?.();
-      const shape = [local(event)];
+      const tool = active;
+      const start = local(event);
+      const shape = [start];
       const primary = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
       const outline = new echarts.graphic.Polygon({ silent: true, z: 1000, shape: { points: shape }, style: { fill: primary.replace("rgb(", "rgba(").replace(")", ", 0.15)"), stroke: primary, lineWidth: 1.5 } });
       getChart().getZr().add(outline);
       const noSelect = e => e.preventDefault();
       const move = e => {
         if (e.pointerId !== event.pointerId) return;
-        shape.push(local(e));
-        dragged ||= Math.hypot(shape.at(-1)[0] - shape[0][0], shape.at(-1)[1] - shape[0][1]) > MIN_DRAG;
+        // A Rectangle is the four corners between the press and the pointer; a Lasso follows the pointer.
+        if (tool === "rect") shape.splice(0, shape.length, ...(([x0, y0], [x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]])(start, local(e)), start);
+        else shape.push(local(e));
+        dragged ||= Math.hypot(...local(e).map((v, i) => v - start[i])) > MIN_DRAG;
         outline.setShape({ points: shape.slice() });
       };
       const end = e => {
@@ -1115,7 +1159,10 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
         stop();
         if (e.type !== "pointerup" || !dragged || shape.length < 3 || !getChart()) return;
         const keys = new Set();
-        for (const [at, key] of marks()) if (key !== undefined && inside(shape, at)) keys.add(key);
+        for (const [at, found] of marks()) {
+          const key = regions ? optionOf(regions, asOption(regions, found?.name)) : found;
+          if (key !== undefined && inside(shape, at)) keys.add(key);
+        }
         if (!keys.size) return; // a lasso around nothing selects nothing
         setDim(lasso, [...keys]);
         changed();
@@ -1136,6 +1183,7 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
   }
   return {
     plot,
+    refit: sync,
     deferClick,
     onDoubleClick() {
       for (const event of [firstClick, lastClick]) {
@@ -1213,7 +1261,7 @@ function mountFreeChart(tile, handle) {
   let sources = []; // per series, the bound values of each data point's source row
   const legend = legendBinding(tile);
   // A free cartesian chart with a span target gets the same toolbar, over the plot it owns.
-  const tools = spanAxes(tile).length || tile.lasso ? mountTools(tile, handle.host, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]?.[KEY]) : null;
+  const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) ? mountTools(tile, handle.host, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]) : null;
   downloadButton(handle, tile);
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
@@ -1248,6 +1296,7 @@ function mountFreeChart(tile, handle) {
         sources = [];
         const option = freeOption(tile, rows, sources);
         chart.setOption(legend ? legend.decorate(option) : option, true);
+        tools?.refit?.();
       }
       else chart.clear();
     } finally {
@@ -1262,7 +1311,7 @@ function mountChart(tile, handle) {
   let chart;
   const legend = legendBinding(tile);
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
-  // A lasso reads each painted mark's key by its source row (`withKeys`); ECharts copies a dataset without symbol keys, so they are kept here.
+  // A lasso reads each painted mark's key from its source row (`withKeys`); ECharts copies a dataset without symbol keys, so they are kept here.
   let keys = [];
   const tools = !brushTargets(tile).length && !zoomable(tile) && !tile.lasso ? null : mountTools(tile, handle.host, () => chart, (_, raw) => keys[raw]);
   downloadButton(handle, tile);
@@ -1332,7 +1381,7 @@ function mountChart(tile, handle) {
           return { ...zoom, startValue, endValue };
         });
         chart.setOption(option, true);
-        keys = rows.map(r => r[KEY]); // published with the paint they belong to
+        keys = rows; // the painted rows, published with the paint they belong to; a lasso reads each mark's [KEY]
       } else {
         carriedZoom.clear();
         chart.clear();

@@ -27,6 +27,28 @@ test.beforeAll(() => {
   // Spec 0013 task 4: the selection example's rectangles (its observations are the weather ones).
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/selection/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   fs.copyFileSync(`${root}examples/selection/dashboard.yaml`, path.join(tmp, "selection.yaml"));
+  // Rectangle on the other physical roles: a bar with both targets, a transposed free chart, a numeric dimension on y.
+  const sel = fs.readFileSync(`${root}examples/selection/dashboard.yaml`, "utf8");
+  fs.writeFileSync(path.join(tmp, "roles.yaml"), sel.replace("dims:\n", "dims:\n  rain: {col: precip_mm}\n").split("tiles:\n")[0] + `tiles:
+  - { type: kpi, title: Readings, sql: "SELECT COUNT(*) AS value FROM observations WHERE {{filters:observations}}" }
+  - type: echarts
+    preset: bar
+    title: Max rain bar
+    select: {x: station, y: precipitation}
+    sql: "SELECT station AS x, MAX(precip_mm) AS y FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1"
+  - type: echarts
+    title: Transposed
+    select: {x: precipitation, y: station}
+    sql: "SELECT DISTINCT station, precip_mm AS precip FROM observations WHERE {{filters:observations}} ORDER BY 1, 2"
+    option: {yAxis: {type: category}, series: [{type: scatter}]}
+    bind: {x: precip, y: station}
+  - type: echarts
+    title: Rain dimension on y
+    select: {x: station, y: rain}
+    sql: "SELECT DISTINCT station, precip_mm AS precip FROM observations WHERE {{filters:observations}} ORDER BY 1, 2"
+    option: {series: [{type: scatter}]}
+    bind: {x: station, y: precip}
+`);
   // Two counters a double cannot tell apart; the line's SQL returns the upper one only.
   fs.writeFileSync(path.join(tmp, "counters.yaml"), `title: Counters
 name: counters
@@ -608,4 +630,53 @@ test("rectangle: two ranges, two sets and a set x a range apply both targets on 
   await shows(page, "Readings", "270");
   await expect(chips(page)).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+// Review 2026-12 fixes: the painted heatmap marks its cells; a bar with both targets, a transposed chart and a dimension on y read their own axes.
+test("rectangle: heatmap paints the selection; bar, transposed and y-dimension charts select by their own axes", async ({ page }) => {
+  const errors = await open(page, "selection");
+  const heat = "Readings by station and weekday";
+  await shows(page, "Readings", "270");
+  // The painted grid, as the viewer sees it: a screenshot of the chart (cells dim or outline when marked).
+  const painted = async () => (await tile(page, heat).getByRole("img").screenshot({ animations: "disabled" })).toString("base64");
+  const before = await painted();
+  await drag(page, heat, ["Coast", "Mon"], ["Valley", "Wed"], { pad: 3, padY: -3 });
+  await shows(page, "Readings", "76");
+  const drawn = await painted();
+  expect(drawn).not.toEqual(before); // an unselected cell changed on the painted grid
+  const option = () => tile(page, heat).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getOption().series[0].data.length;
+  });
+  expect(await option()).toBe(21); // every cell stays
+  await chips(page).filter({ hasText: "station: Coast" }).getByRole("button").click();
+  await shows(page, "Readings", "38");
+  await chips(page).filter({ hasText: "station: Valley" }).getByRole("button").click();
+  await shows(page, "Readings", "114"); // station cleared: the mark spans every station × Mon–Wed
+  const widened = await painted();
+  expect(widened).not.toEqual(drawn); // the mark grew to every station
+  expect(widened).not.toEqual(before);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect.poll(painted).toEqual(before);
+
+  await page.goto("about:blank");
+  const more = await open(page, "roles");
+  const bar = "Max rain bar";
+  await expect(tile(page, bar).getByRole("button", { name: "Rectangle" })).toBeVisible();
+  await drag(page, bar, ["Coast", 8], ["Peak", 3], { pad: 3 });
+  await shows(page, "Readings", "30");
+  await expect(chips(page)).toHaveText(["station: Coast×", "station: Peak×", "precipitation: 3 – 8×"]);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+
+  const flipped = "Transposed";
+  await drag(page, flipped, [3, "Coast"], [8, "Peak"], { padY: -3 });
+  await shows(page, "Readings", "30");
+  await expect(chips(page)).toHaveText(["station: Coast×", "station: Peak×", "precipitation: 3 – 8×"]);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+
+  const dim = "Rain dimension on y";
+  await drag(page, dim, ["Coast", 8], ["Peak", 3], { pad: 3 });
+  await shows(page, "Readings", "30");
+  expect(await chips(page).count()).toBeGreaterThan(2);
+  expect([...errors, ...more]).toEqual([]);
 });

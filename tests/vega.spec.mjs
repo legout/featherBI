@@ -48,6 +48,289 @@ test("a vega tile draws over its rows offline, and a click on a bar filters the 
   }
 });
 
+// Spec 0013 acceptance 6: examples/selection/vega.yaml over the twelve orders (Feb 790.00, Jan–Feb 1,490.00, Online 1,020.00).
+test("a vega tile's selection sets the filters and follows them, and an author `pick` is the one selection", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-select-"));
+  try {
+    for (const file of ["make.sql", "vega.yaml"]) fs.copyFileSync(path.join(root, "examples/selection", file), path.join(dir, file));
+    execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql")), stdio: ["pipe", "pipe", "pipe"] });
+    const file = path.join(dir, "out.html");
+    execFileSync(cliCommand, cliArgs(["build", "vega.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
+    const requests = [];
+    await page.route(t => !t.href.startsWith("file:") && !t.href.startsWith("data:"), route => (requests.push(route.request().url()), route.abort()));
+    const errors = [];
+    page.on("console", m => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", e => errors.push(String(e)));
+    await page.goto(pathToFileURL(file).href);
+    const kpi = page.getByRole("group", { name: "Revenue", exact: true });
+    await expect(kpi.getByText("$2,260.50")).toBeVisible();
+
+    // Drag February: from the February tick (1 Feb) to the March tick (1 Mar), half a day inside each end.
+    const daily = page.getByRole("group", { name: "Daily revenue", exact: true });
+    await expect(daily.locator(".mark-rect.role-brush, svg").first()).toBeVisible();
+    const dragFebruary = async (release = "inside") => {
+      const tick = async name => { const box = await daily.locator("g.role-axis-label text", { hasText: name }).first().boundingBox(); return box.x + box.width / 2; };
+      const [feb, mar] = [await tick("February"), await tick("March")];
+      const half = (mar - feb) / 56;
+      const from = await page.getByLabel("From", { exact: true }).inputValue();
+      const plot = await daily.locator("g.mark-line path").first().boundingBox();
+      const y = plot.y + plot.height / 2;
+      await page.mouse.move(feb + half, y);
+      await page.mouse.down();
+      await page.mouse.move((feb + mar) / 2, y, { steps: 5 });
+      await page.mouse.move(mar - half, y, { steps: 5 });
+      if (release === "outside") await page.mouse.move(mar - half, plot.y + plot.height + 150, { steps: 3 });
+      await expect(page.getByLabel("From", { exact: true })).toHaveValue(from); // the filter is applied on release, not while dragging
+      await page.mouse.up();
+    };
+    await dragFebruary();
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+    await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+    await expect(kpi.getByText("$790.00")).toBeVisible();
+    await expect(page).toHaveURL(/#date=2025-02-01\.\.2025-02-28$/);
+    const rect = daily.locator("g.mark-rect.role-brush path, g.mark-rect path").first();
+
+    // Typing January 1 – February 28 moves the brush (wider now) and keeps the same view.
+    const before = await rect.boundingBox();
+    await page.getByLabel("From", { exact: true }).fill("2025-01-01");
+    await page.getByLabel("From", { exact: true }).press("Enter");
+    await expect(kpi.getByText("$1,490.00")).toBeVisible();
+    await expect.poll(async () => (await rect.boundingBox()).width).toBeGreaterThan(before.width * 1.5);
+    expect((await daily.locator("svg").count())).toBe(1); // the same view: no second embed
+    await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+
+    // Another filter changes the rows (Online only): the live view is updated in place, and the next drag is still a gesture.
+    await daily.locator("svg").evaluate(node => { node.dataset.live = "yes"; });
+    await page.evaluate(() => { location.hash = "channel=Online"; });
+    await expect(kpi.getByText("$1,020.00")).toBeVisible();
+    await expect(daily.locator("svg[data-live=yes]")).toHaveCount(1); // the node that was there, not a second embed
+    await dragFebruary("outside"); // released below the chart: the completed drag is applied all the same
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+    await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+    await expect(kpi.getByText("$340.00")).toBeVisible(); // Online in February: 120 + 220
+    await expect(page).toHaveURL(/channel=Online/);
+    await expect(page).toHaveURL(/date=2025-02-01\.\.2025-02-28/);
+    await expect(daily.locator("svg[data-live=yes]")).toHaveCount(1);
+
+    // The author's `pick` is the only selection parameter; a click on Online sets channel.
+    await page.getByRole("button", { name: /Reset/ }).click();
+    await expect(kpi.getByText("$2,260.50")).toBeVisible();
+    const bars = page.getByRole("group", { name: "Revenue by channel", exact: true }).locator("g.mark-rect path");
+    await expect(bars).toHaveCount(2); // Online, Retail
+    await bars.nth(0).scrollIntoViewIfNeeded();
+    const online = await bars.nth(0).boundingBox();
+    await page.mouse.click(online.x + online.width / 2, online.y + online.height / 2);
+    await expect(kpi.getByText("$1,020.00")).toBeVisible();
+    await expect(page).toHaveURL(/#channel=Online$/);
+    await expect(bars).toHaveCount(2); // the tile is not filtered by its own selection
+
+    // A set restored from the address shades every selected mark (one tuple per value), a single value only its own.
+    const opacities = () => bars.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity));
+    await page.evaluate(() => { location.hash = "channel=Online&channel=Retail"; });
+    await expect(kpi.getByText("$2,260.50")).toBeVisible();
+    await expect.poll(opacities).toEqual(["1", "1"]);
+    await page.evaluate(() => { location.hash = "channel=Online"; });
+    await expect(kpi.getByText("$1,020.00")).toBeVisible();
+    await expect.poll(opacities).toEqual(["1", "0.35"]);
+    await page.getByRole("button", { name: /Reset/ }).click();
+    await expect(kpi.getByText("$2,260.50")).toBeVisible();
+    await expect.poll(opacities).toEqual(["1", "1"]);
+
+    expect(requests).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Spec 0013 §5 over a CLI-built page: the three selection tiles of one dashboard share the filters. Sixteen states, revenue
+// 10 x alphabetical position, so Baden-Württemberg + Bayern + Berlin = 10 + 20 + 30 = 60 and Bayern + Berlin = 50.
+const selectionPage = async (page, tiles) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-cat-"));
+  fs.copyFileSync(path.join(root, "examples/selection/make.sql"), path.join(dir, "make.sql"));
+  execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql")), stdio: ["pipe", "pipe", "pipe"] });
+  fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Vega sets
+name: vega-sets
+sources:
+  orders: {read: "read_parquet('orders.parquet')"}
+  states: {read: "read_parquet('states.parquet')"}
+dims:
+  channel: {col: channel}
+  state: {col: state}
+tiles:
+  - type: kpi
+    title: Revenue
+    format: currency
+    sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"
+  - type: kpi
+    title: State revenue
+    format: currency
+    sql: "SELECT SUM(revenue) AS value FROM states WHERE {{filters:states}}"
+${tiles}`);
+  execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", path.join(dir, "out.html")]), { cwd: dir, stdio: "pipe" });
+  const errors = [];
+  page.on("console", m => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", e => errors.push(String(e)));
+  await page.goto(pathToFileURL(path.join(dir, "out.html")).href);
+  return { dir, errors };
+};
+
+test("a categorical vega axis brushes a set, from a generated or the author's interval, and follows a restored one", async ({ page }) => {
+  const tile = (title, params) => `  - type: vega
+    title: ${title}
+    select: {x: state}
+    sql: "SELECT state, SUM(revenue) AS revenue FROM states WHERE {{filters:states}} GROUP BY 1 ORDER BY 1"
+    spec:
+${params}      mark: bar
+      encoding:
+        x: {field: state, type: nominal}
+        y: {field: revenue, type: quantitative}
+`;
+  const { dir, errors } = await selectionPage(page, tile("Generated", "") + tile("Authored", "      params:\n        - {name: span, select: {type: interval, encodings: [x]}}\n"));
+  try {
+    const state = page.getByRole("group", { name: "State revenue", exact: true });
+    await expect(state.getByText("$1,360.00")).toBeVisible();
+    const generated = page.getByRole("group", { name: "Generated", exact: true });
+    const authored = page.getByRole("group", { name: "Authored", exact: true });
+    const bars = generated.locator("g.role-mark.marks path");
+    await expect(bars).toHaveCount(16);
+    const [first, third] = [await bars.nth(0).boundingBox(), await bars.nth(2).boundingBox()];
+    const y = first.y + first.height - 1; // inside the plot, on the baseline
+    await page.mouse.move(first.x + first.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(third.x, y, { steps: 5 });
+    await page.mouse.move(third.x + third.width / 2, y, { steps: 5 });
+    await page.mouse.up();
+    await expect(state.getByText("$60.00")).toBeVisible(); // the first three states, one set
+    await expect(page).toHaveURL(/state=Baden-W%C3%BCrttemberg&state=Bayern&state=Berlin$/);
+    // The author's own interval is the one that shows it: from the left of the first bar to the right of the third.
+    const brush = authored.locator("g.span_brush_bg path");
+    await expect.poll(async () => { const b = await brush.boundingBox(); return b ? Math.round(b.width) : 0; }).toBeGreaterThan(third.x + third.width - first.x - 8);
+    expect(await authored.locator("g[class*='featherbi_x']").count()).toBe(0); // no second parameter next to it
+
+    // Restoring two states moves the span; the brush spans exactly their bands.
+    await page.evaluate(() => { location.hash = "state=Bayern&state=Berlin"; });
+    await expect(state.getByText("$50.00")).toBeVisible();
+    const second = await bars.nth(1).boundingBox();
+    await expect.poll(async () => { const b = await brush.boundingBox(); return b ? Math.round(b.width) : 0; }).toBeLessThan(third.x + third.width - second.x + 8);
+
+    // A disjoint set restored from the address marks exactly its states: Bayern between them stays unselected.
+    const opacities = tile => tile.locator("g.role-mark.marks path").evaluateAll(nodes => nodes.slice(0, 3).map(node => getComputedStyle(node).opacity));
+    await page.evaluate(() => { location.hash = "state=Baden-W%C3%BCrttemberg&state=Berlin"; });
+    await expect(state.getByText("$40.00")).toBeVisible();
+    await expect.poll(() => opacities(generated)).toEqual(["1", "0.35", "1"]);
+    await expect.poll(async () => { const b = await brush.boundingBox(); return b ? Math.round(b.width) : 0; }).toBe(0);
+    await expect.poll(() => opacities(authored)).toEqual(["1", "0.35", "1"]);
+    await page.evaluate(() => { location.hash = "state=Bayern&state=Berlin"; });
+    await expect(state.getByText("$50.00")).toBeVisible();
+    await expect.poll(() => opacities(generated)).toEqual(["0.35", "1", "1"]);
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a layered vega spec's top-level author `pick` is the one selection and shades a restored set", async ({ page }) => {
+  const { dir, errors } = await selectionPage(page, `  - type: vega
+    title: Layered
+    select: {color: channel}
+    sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+    spec:
+      params:
+        - {name: pick, select: {type: point, fields: [channel]}, views: [bars]}
+      layer:
+        - name: bars
+          mark: bar
+          encoding:
+            x: {field: channel, type: nominal}
+            y: {field: revenue, type: quantitative}
+            color: {field: channel, type: nominal, legend: null}
+            opacity: {condition: {param: pick, value: 1}, value: 0.35}
+        - mark: {type: rule, color: gray}
+          encoding: {y: {field: revenue, type: quantitative, aggregate: mean}}
+  - type: vega
+    title: Pick states
+    select: {color: state}
+    sql: "SELECT state, SUM(revenue) AS revenue FROM states WHERE {{filters:states}} GROUP BY 1 ORDER BY 1"
+    spec:
+      params:
+        - {name: pick, select: {type: point, fields: [state, revenue]}, views: [bars]}
+      layer:
+        - name: bars
+          mark: bar
+          encoding:
+            x: {field: state, type: nominal}
+            y: {field: revenue, type: quantitative}
+            color: {field: state, type: nominal, legend: null}
+            opacity: {condition: {param: pick, value: 1}, value: 0.35}
+  - type: vega
+    title: Channel regions
+    select: {color: channel}
+    sql: "SELECT channel, region, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1, 2 ORDER BY 1, 2"
+    spec:
+      params:
+        - {name: pick, select: {type: point, fields: [channel, region]}, views: [bars]}
+      layer:
+        - name: bars
+          mark: bar
+          encoding:
+            x: {field: region, type: nominal}
+            xOffset: {field: channel}
+            y: {field: revenue, type: quantitative}
+            color: {field: channel, type: nominal, legend: null}
+            opacity: {condition: {param: pick, value: 1}, value: 0.35}
+`);
+  try {
+    const kpi = page.getByRole("group", { name: "Revenue", exact: true });
+    await expect(kpi.getByText("$2,260.50")).toBeVisible();
+    const bars = page.getByRole("group", { name: "Layered", exact: true }).locator("g.mark-rect path");
+    await expect(bars).toHaveCount(2);
+    const opacities = () => bars.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity));
+    const online = await bars.nth(0).boundingBox();
+    await page.mouse.click(online.x + online.width / 2, online.y + online.height / 2);
+    await expect(kpi.getByText("$1,020.00")).toBeVisible(); // the author's pick, not a generated one on the rule layer
+    await expect.poll(opacities).toEqual(["1", "0.35"]);
+    await page.evaluate(() => { location.hash = "channel=Online&channel=Retail"; });
+    await expect(kpi.getByText("$2,260.50")).toBeVisible();
+    await expect.poll(opacities).toEqual(["1", "1"]);
+
+    // A point projected on two fields: a click picks its own state; a restored set gets a complete tuple per state.
+    const states = page.getByRole("group", { name: "Pick states", exact: true }).locator("g.mark-rect path");
+    const stateOpacities = () => states.evaluateAll(nodes => nodes.slice(0, 3).map(node => getComputedStyle(node).opacity));
+    const stateKpi = page.getByRole("group", { name: "State revenue", exact: true });
+    const first = await states.nth(0).boundingBox();
+    await page.mouse.click(first.x + first.width / 2, first.y + first.height - 1);
+    await expect(stateKpi.getByText("$10.00")).toBeVisible();
+    await expect.poll(stateOpacities).toEqual(["1", "0.35", "0.35"]);
+    await page.evaluate(() => { location.hash = "state=Baden-W%C3%BCrttemberg&state=Berlin"; });
+    await expect(stateKpi.getByText("$40.00")).toBeVisible();
+    await expect.poll(stateOpacities).toEqual(["1", "0.35", "1"]);
+
+    // Clicking a tuple then restoring the same channel must select every region in that channel.
+    await page.getByRole("button", { name: /Reset/ }).click();
+    const regions = page.getByRole("group", { name: "Channel regions", exact: true });
+    const mark = (channel, region) => regions.locator(`g.mark-rect path[aria-label*="channel: ${channel}"][aria-label*="region: ${region}"]`);
+    const onlineEU = mark("Online", "EU");
+    const onlineUS = mark("Online", "US");
+    const retailEU = mark("Retail", "EU");
+    const retailUS = mark("Retail", "US");
+    await expect(regions.locator("g.mark-rect path")).toHaveCount(4);
+    await onlineEU.click();
+    await expect(kpi.getByText("$1,020.00")).toBeVisible();
+    await expect(page).toHaveURL(/#channel=Online$/);
+    await page.evaluate(() => { location.hash = "channel=Online&state=Berlin"; });
+    await expect(kpi.getByText("$1,020.00")).toBeVisible(); // Online EU 360 + US 660
+    await expect(page).toHaveURL(/#channel=Online&state=Berlin$/);
+    await expect(onlineEU).toHaveCSS("opacity", "1");
+    await expect(retailEU).toHaveCSS("opacity", "0.35");
+    await expect(retailUS).toHaveCSS("opacity", "0.35");
+    await expect(onlineUS).toHaveCSS("opacity", "1");
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("`data` in a vega spec is refused naming the tile", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-error-"));
   try {
@@ -73,6 +356,34 @@ tiles:
     );
     const build = () => execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", path.join(dir, "x.html")]), { cwd: dir, stdio: "pipe" });
     expect(build).toThrow(/tile "bad".*`spec` must not set `data`/s);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a vega `select` naming an encoding the spec lacks is refused naming the tile and role", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-select-error-"));
+  try {
+    for (const file of ["make.sql"]) fs.copyFileSync(path.join(root, "examples/selection", file), path.join(dir, file));
+    execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql")), stdio: ["pipe", "pipe", "pipe"] });
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Bad select
+name: bad-select
+sources:
+  orders: {read: "read_parquet('orders.parquet')"}
+dims:
+  channel: {col: channel}
+tiles:
+  - type: vega
+    id: bad
+    title: Bad select
+    select: {color: channel}
+    sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1"
+    spec:
+      mark: bar
+      encoding: {x: {field: channel, type: nominal}, y: {field: revenue, type: quantitative}}
+`);
+    const build = () => execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", path.join(dir, "x.html")]), { cwd: dir, stdio: "pipe" });
+    expect(build).toThrow(/tile "bad".*role "color": the spec has no `color` encoding with a `field`/s);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

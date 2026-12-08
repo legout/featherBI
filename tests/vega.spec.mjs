@@ -48,6 +48,71 @@ test("a vega tile draws over its rows offline, and a click on a bar filters the 
   }
 });
 
+// Spec 0013 acceptance 6: examples/selection/vega.yaml over the twelve orders (Feb 790.00, Jan–Feb 1,490.00, Online 1,020.00).
+test("a vega tile's selection sets the filters and follows them, and an author `pick` is the one selection", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-select-"));
+  try {
+    for (const file of ["make.sql", "vega.yaml"]) fs.copyFileSync(path.join(root, "examples/selection", file), path.join(dir, file));
+    execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql")), stdio: ["pipe", "pipe", "pipe"] });
+    const file = path.join(dir, "out.html");
+    execFileSync(cliCommand, cliArgs(["build", "vega.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
+    const requests = [];
+    await page.route(t => !t.href.startsWith("file:") && !t.href.startsWith("data:"), route => (requests.push(route.request().url()), route.abort()));
+    const errors = [];
+    page.on("console", m => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", e => errors.push(String(e)));
+    await page.goto(pathToFileURL(file).href);
+    const kpi = page.getByRole("group", { name: "Revenue", exact: true });
+    await expect(kpi.getByText("$2,260.50")).toBeVisible();
+
+    // Drag February: from the February tick (1 Feb) to the March tick (1 Mar), half a day inside each end.
+    const daily = page.getByRole("group", { name: "Daily revenue", exact: true });
+    await expect(daily.locator(".mark-rect.role-brush, svg").first()).toBeVisible();
+    const tick = async name => { const box = await daily.locator("g.role-axis-label text", { hasText: name }).first().boundingBox(); return box.x + box.width / 2; };
+    const [feb, mar] = [await tick("February"), await tick("March")];
+    const half = (mar - feb) / 56;
+    const plot = await daily.locator("g.mark-line path").first().boundingBox();
+    const y = plot.y + plot.height / 2;
+    await page.mouse.move(feb + half, y);
+    await page.mouse.down();
+    await page.mouse.move((feb + mar) / 2, y, { steps: 5 });
+    await page.mouse.move(mar - half, y, { steps: 5 });
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-01-05"); // nothing is applied before the release
+    await page.mouse.up();
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+    await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+    await expect(kpi.getByText("$790.00")).toBeVisible();
+    await expect(page).toHaveURL(/#date=2025-02-01\.\.2025-02-28$/);
+    const rect = daily.locator("g.mark-rect.role-brush path, g.mark-rect path").first();
+
+    // Typing January 1 – February 28 moves the brush (wider now) and keeps the same view.
+    const before = await rect.boundingBox();
+    await page.getByLabel("From", { exact: true }).fill("2025-01-01");
+    await page.getByLabel("From", { exact: true }).press("Enter");
+    await expect(kpi.getByText("$1,490.00")).toBeVisible();
+    await expect.poll(async () => (await rect.boundingBox()).width).toBeGreaterThan(before.width * 1.5);
+    expect((await daily.locator("svg").count())).toBe(1); // the same view: no second embed
+    await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+
+    // The author's `pick` is the only selection parameter; a click on Online sets channel.
+    await page.getByRole("button", { name: /Reset/ }).click();
+    await expect(kpi.getByText("$2,260.50")).toBeVisible();
+    const bars = page.getByRole("group", { name: "Revenue by channel", exact: true }).locator("g.mark-rect path");
+    await expect(bars).toHaveCount(2); // Online, Retail
+    await bars.nth(0).scrollIntoViewIfNeeded();
+    const online = await bars.nth(0).boundingBox();
+    await page.mouse.click(online.x + online.width / 2, online.y + online.height / 2);
+    await expect(kpi.getByText("$1,020.00")).toBeVisible();
+    await expect(page).toHaveURL(/#channel=Online$/);
+    await expect(bars).toHaveCount(2); // the tile is not filtered by its own selection
+
+    expect(requests).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("`data` in a vega spec is refused naming the tile", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-error-"));
   try {
@@ -73,6 +138,34 @@ tiles:
     );
     const build = () => execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", path.join(dir, "x.html")]), { cwd: dir, stdio: "pipe" });
     expect(build).toThrow(/tile "bad".*`spec` must not set `data`/s);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a vega `select` naming an encoding the spec lacks is refused naming the tile and role", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-select-error-"));
+  try {
+    for (const file of ["make.sql"]) fs.copyFileSync(path.join(root, "examples/selection", file), path.join(dir, file));
+    execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql")), stdio: ["pipe", "pipe", "pipe"] });
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Bad select
+name: bad-select
+sources:
+  orders: {read: "read_parquet('orders.parquet')"}
+dims:
+  channel: {col: channel}
+tiles:
+  - type: vega
+    id: bad
+    title: Bad select
+    select: {color: channel}
+    sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1"
+    spec:
+      mark: bar
+      encoding: {x: {field: channel, type: nominal}, y: {field: revenue, type: quantitative}}
+`);
+    const build = () => execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", path.join(dir, "x.html")]), { cwd: dir, stdio: "pipe" });
+    expect(build).toThrow(/tile "bad".*role "color": the spec has no `color` encoding with a `field`/s);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -1341,6 +1341,12 @@ function vegaSpec(tile, links, data) {
       if (found || !select || !link.kinds.includes(select.type) || param.bind === "scales" || select.bind === "scales") continue;
       if ((select.encodings ?? []).includes(link.role) || (select.fields ?? []).includes(link.field)) found = { name: param.name, unit, kind: select.type };
     }
+    // An author's set selection with no opacity encoding of its own still has to show its marks.
+    if (found && brushKind(link.target) === "dim") {
+      const at = units.findIndex((u, i) => (spec.layer ? unitName(i) : "") === found.unit);
+      const unit = units[Math.max(at, 0)];
+      if (!unit.encoding?.opacity && !spec.encoding?.opacity) (unit.encoding ??= {}).opacity = { condition: { param: found.name, value: 1 }, value: 0.35 };
+    }
     if (!found) {
       const kind = link.kinds[0];
       const name = `featherbi_${link.role}`;
@@ -1385,20 +1391,21 @@ async function vegaWrite(view, link, param, data) {
   if (brushKind(target) === "dim") {
     const wanted = selected(state.dims, target);
     const held = (vegaRead(view, link, param) ?? []).map(v => optionOf(target, asOption(target, v)));
-    if (JSON.stringify(inOptionOrder(held, filters.options[target])) === JSON.stringify(wanted)) return;
+    const sameKeys = JSON.stringify(inOptionOrder(held, filters.options[target])) === JSON.stringify(wanted);
+    const fields = view.signal(`${param.name}_tuple_fields`) ?? [];
     const rowsOf = data.filter(r => wanted.includes(optionOf(target, asOption(target, r[link.field]))));
     const values = [...new Set(rowsOf.map(r => r[link.field]))];
     const store = tuple => view.change(`${param.name}_store`, vega.changeset().remove(() => true).insert(tuple));
-    const fields = view.signal(`${param.name}_tuple_fields`) ?? [];
     if (param.kind === "point") {
-      // One complete tuple per value, in the projection's order, from the row that value's mark draws.
+      // One complete tuple per distinct plotted projection of the selected rows, in the projection's order.
+      const tuples = new Map(rowsOf.map(row => { const v = fields.map(f => row[f.field]); return [JSON.stringify(v), v]; }));
+      const held = new Set((view.data(`${param.name}_store`) ?? []).map(t => JSON.stringify(t.values)));
+      if (sameKeys && held.size === tuples.size && [...tuples.keys()].every(k => held.has(k))) return;
       const change = vega.changeset().remove(() => true);
-      for (const value of values) {
-        const row = rowsOf.find(r => r[link.field] === value);
-        change.insert({ unit: param.unit, fields, values: fields.map(f => row[f.field]) });
-      }
+      for (const v of tuples.values()) change.insert({ unit: param.unit, fields, values: v });
       view.change(`${param.name}_store`, change);
     } else {
+      if (sameKeys) return;
       // A span over the selected bands of the real category domain; a set with a gap in it has no span to draw,
       // so the brush is cleared and the selection store holds exactly the set.
       const scale = view.scale(link.role);

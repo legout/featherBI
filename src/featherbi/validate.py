@@ -385,7 +385,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 if click is not None or brush is not None:
                     fail("`select` cannot be on the same tile as `click` or `brush`")
                 if isinstance(select, str):
-                    default = clicks[0] if preset is not None and clicks else "x" if "x" in columns_of else "name" if "name" in columns_of else None
+                    default = clicks[0] if tile.get("preset") == "hbar" and select in dims else "x" if "x" in columns_of else "name" if "name" in columns_of else None
                     select = {default: select} if default else None
                 elif isinstance(select, list):
                     select = dict(zip(["x", "y"], select, strict=True)) if len(select) == 2 else None

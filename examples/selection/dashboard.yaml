@@ -2,7 +2,7 @@ title: Selection
 name: selection
 sources:
   orders: {read: "read_parquet('orders.parquet')"}
-  observations: {read: "read_parquet('observations.parquet')"}
+  observations: {read: "(SELECT *, strftime(day, '%a') AS weekday FROM read_parquet('observations.parquet'))"}
   states: {read: "read_parquet('states.parquet')"}
 date: {col: order_date, default: all}
 dims:
@@ -10,6 +10,10 @@ dims:
   region: {col: region}
   station: {col: station}
   state: {col: state}
+  weekday: {col: weekday}
+ranges:
+  temperature: {col: temp_c}
+  precipitation: {col: precip_mm}
 tiles:
   - type: kpi
     title: Revenue
@@ -45,3 +49,22 @@ tiles:
     format: currency
     option: {useUTC: true, xAxis: {type: time}}
     sql: "SELECT order_date AS x, SUM(revenue) AS y FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+  # `select: [x, y]` makes the drag a Rectangle: both targets are set at once, on release. Temperature 10-15 x precipitation 2-8: 15 Readings (README).
+  - type: echarts
+    preset: scatter
+    title: Precipitation against temperature
+    select: [temperature, precipitation]
+    sql: "SELECT DISTINCT temp_c AS x, precip_mm AS y FROM observations WHERE {{filters:observations}} ORDER BY 1, 2"
+  # Station x weekday, in the SQL's order (Coast, Valley, Peak; Mon to Sun), so Coast and Valley are neighbours: Coast + Valley x Mon-Wed is 76 Readings.
+  - type: echarts
+    preset: heatmap
+    title: Readings by station and weekday
+    select: [station, weekday]
+    sql: "SELECT station AS x, strftime(day, '%a') AS y, COUNT(*) AS value FROM observations WHERE {{filters:observations}} GROUP BY 1, 2, isodow(day) ORDER BY CASE station WHEN 'Coast' THEN 1 WHEN 'Valley' THEN 2 ELSE 3 END, isodow(day)"
+  # A set on x and a range on y (mixed): Coast and Peak x precipitation 3-8 is 30 Readings.
+  - type: echarts
+    title: Precipitation by station
+    select: {x: station, y: precipitation}
+    sql: "SELECT DISTINCT station, precip_mm AS precip FROM observations WHERE {{filters:observations}} ORDER BY 1, 2"
+    option: {series: [{type: scatter}]}
+    bind: {x: station, y: precip}

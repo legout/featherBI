@@ -517,7 +517,9 @@ function freeOption(tile, rows, sources = []) {
   // An explicit `select` marks its selection: the rows outside the selected set are dimmed. A tile with `click` looks as before.
   const chosen = tile.click == null ? clickDims(tile) : [];
   const roleOf = clickRoles(tile);
-  const marked = row => chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(optionOf(dim, asOption(dim, cell(row, roleOf[i])))));
+  const spanned = spanAxes(tile).filter(s => s.axis === "y" && brushKind(s.target) === "dim");
+  const markedY = row => spanned.every(({ target }) => !selected(state.dims, target).length || selected(state.dims, target).includes(optionOf(target, asOption(target, cell(row, "y")))));
+  const marked = row => markedY(row) && chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(optionOf(dim, asOption(dim, cell(row, roleOf[i])))));
   const roles = Object.keys(tile.bind);
   const identity = r => Object.fromEntries(roles.map(role => [role, cell(r, role)]));
   // A bound colour legend (`select.color` and `bind.color`): a cartesian series becomes one named series per colour value.
@@ -553,6 +555,11 @@ function freeOption(tile, rows, sources = []) {
     base.grid = { containLabel: true };
   }
   const option = restyle(base, { ...tile.option, series });
+  // A category axis of the author's without data takes its names from the bound rows, so a span tool can read them back.
+  for (const { axis } of spanAxes(tile)) {
+    const model = [].concat(option[`${axis}Axis`])[0];
+    if (model?.type === "category" && !model.data) model.data = [...new Set(rows.map(r => cell(r, axis)))];
+  }
   // The selected span stays marked on the chart that made it; its points all stay (a dimension is shown by dimmed points).
   const spans = spanAxes(tile);
   if (cartesian && spans.length && option.series.length && ([].concat(option[`${spans[0].axis}Axis`])[0].type !== "category" || [].concat(option[`${spans[0].axis}Axis`])[0].data)) markSpans(option, spans, "scatter");
@@ -660,6 +667,18 @@ function chartOption(tile, preset, rows) {
     if (tile.preset === "calendar") {
       Object.assign(option.series[0], { encode: { time: 0, value: 1 }, data: rows.map(r => ({ value: [r.x, r.y], ...(!isBrushed(onX) || inBrush(onX, r.x) ? {} : { itemStyle: { opacity: 0.25 } }) })) });
       delete option.dataset;
+    } else if (tile.preset === "heatmap") {
+      // The painted cells are the mark (a markArea hides under them): all stay with their heat colour, the unselected dim, the selected get an outline.
+      const [{ target: tx }, second] = spans;
+      const picked = r => (!isBrushed(tx) || inBrush(tx, r.x)) && (!second || !isBrushed(second.target) || inBrush(second.target, r.y));
+      const any = spans.some(span => isBrushed(span.target));
+      const outline = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
+      Object.assign(option.series[0], {
+        encode: { x: 0, y: 1, value: 2 },
+        label: { ...option.series[0].label, formatter: p => String(p.value[2]) },
+        data: rows.map(r => ({ ...r, value: [r.x, r.y, r.value], itemStyle: !any ? {} : picked(r) ? { borderColor: outline, borderWidth: 2 } : { opacity: 0.25 } })),
+      });
+      delete option.dataset;
     } else {
       // The line's points outside the selection dim; the points stay, as the tile is not filtered by its own target.
       if (tile.preset === "line" && isBrushed(onX)) {
@@ -678,19 +697,17 @@ function chartOption(tile, preset, rows) {
 // A category axis marks its selected names by position; a value or time axis marks the ends of its targets.
 // Silent: a click inside the marked span still reaches the plot.
 function markSpans(option, spans, type) {
-  const areas = [];
-  const along = `${spans[0].axis}Axis`;
-  const first = [].concat(option[along])[0];
-  if (first.type === "category") {
-    // One area per run of neighbouring selected categories, by index: a number there is a position, not a name.
-    const inside = isBrushed(spans[0].target) ? first.data.map(x => inBrush(spans[0].target, x)) : [];
-    inside.forEach((on, i) => on && (inside[i - 1] ? (areas.at(-1)[1][along] = i) : areas.push([{ [along]: i }, { [along]: i }])));
-  } else {
-    const [from, to] = [{}, {}];
-    for (const { target, axis } of spans) if (brushKind(target) !== "dim" && isBrushed(target)) [from[`${axis}Axis`], to[`${axis}Axis`]] = brushSpan(target);
-    if (Object.keys(from).length) areas.push([from, to]);
+  // Per span, the runs of its axis to mark: neighbouring selected categories by index (a number there is a position, not a name), or a value or time span.
+  // A span without a selection marks its whole axis; two spans mark the rectangle each pair of runs makes.
+  let areas = [[{}, {}]];
+  for (const { target, axis } of spans) {
+    const model = [].concat(option[`${axis}Axis`])[0];
+    const runs = [];
+    if (model.type === "category") (model.data ?? []).forEach((x, i) => isBrushed(target) && inBrush(target, x) && (runs.at(-1)?.[1] === i - 1 ? (runs.at(-1)[1] = i) : runs.push([i, i])));
+    else if (brushKind(target) !== "dim" && isBrushed(target)) runs.push(brushSpan(target));
+    if (runs.length) areas = areas.flatMap(([from, to]) => runs.map(([low, high]) => [{ ...from, [`${axis}Axis`]: low }, { ...to, [`${axis}Axis`]: high }]));
   }
-  if (!areas.length) return;
+  if (!Object.keys(areas[0][0]).length) return;
   const primary = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
   option.series.push({ type, data: [], silent: true, tooltip: { show: false }, markArea: { silent: true, animation: false, itemStyle: { color: primary.replace("rgb(", "rgba(").replace(")", ", 0.18)"), borderColor: primary, borderWidth: 1 }, data: areas } });
 }
@@ -750,7 +767,7 @@ function brushSelection(chart, spans, box, dragEnds = []) {
     const nearest = point => days.reduce((best, day) => (Math.hypot(...chart.convertToPixel({ calendarIndex: 0 }, day).map((p, i) => p - point[i])) < Math.hypot(...chart.convertToPixel({ calendarIndex: 0 }, best).map((p, i) => p - point[i])) ? day : best));
     const onValues = !calendar && model.type !== "category" && kind === "dim";
     // A dimension on a value axis: the bound marks whose position is in the span carry its values.
-    const marks = onValues ? chart.getOption().series.flatMap(s => (s.data ?? []).map(d => (Array.isArray(d) ? d : d?.value)?.[0])).filter(v => v != null && chart.convertToPixel(where, v) >= low && chart.convertToPixel(where, v) <= high) : null;
+    const marks = onValues ? chart.getOption().series.flatMap(s => (s.data ?? []).map(d => (Array.isArray(d) ? d : d?.value)?.[axis === "y" ? 1 : 0])).filter(v => v != null && chart.convertToPixel(where, v) >= low && chart.convertToPixel(where, v) <= high) : null;
     const isoDay = t => [t.getFullYear(), t.getMonth() + 1, t.getDate()].map((n, i) => String(n).padStart(i ? 2 : 4, "0")).join("-"); // the calendar has no useUTC, so its cells are local midnights
     const cellDay = point => { const d = chart.convertFromPixel({ calendarIndex: 0 }, point); return Number.isFinite(d) ? isoDay(new Date(d)) : nearest(point); }; // the day cell under the pixel, empty cells too
     const inside = calendar ? (days.length && dragEnds.length ? dragEnds.map(cellDay) : []) : onValues ? [...new Set(marks)] : model.type === "category" ? model.data.filter((_, c) => chart.convertToPixel(where, c) >= low && chart.convertToPixel(where, c) <= high) : null;
@@ -808,15 +825,24 @@ const zoomResets = []; // local windows are not filter state; page Reset clears 
 // A brush needs the x target (a scatter adds y after it): a `y`-only mapping stays out of the brush, never read as an x span.
 // Spec 0013 §2 (task 3): the other axis charts span the axis their category or value role draws: [role, axis, result column].
 // A horizontal bar draws SQL `x` along its physical y, so its span is the `y` role there; a calendar spans its day cells.
+const RANGE_SECOND = ["bar", "stacked-bar", "hbar"];
 const SPAN_PRESETS = { bar: ["x", "x", "x"], "stacked-bar": ["x", "x", "x"], waterfall: ["x", "x", "x"], pareto: ["x", "x", "x"], candlestick: ["x", "x", "x"], heatmap: ["x", "x", "x"], boxplot: ["name", "x", "name"], histogram: ["x", "x", "lo"], hbar: ["y", "y", "x"], calendar: ["x", "calendar", "x"] };
 // A legacy `click` tile keeps its click only. A chart without such an axis (pie, map, ...) has no span, and so no tool.
 function spanAxes(tile) {
   if (tile.click != null) return [];
-  if (["line", "area", "scatter"].includes(tile.preset)) return tile.select?.x === undefined ? [] : ["x", "y"].slice(0, tile.preset === "scatter" ? 2 : 1).flatMap(role => (tile.select[role] === undefined ? [] : [{ target: tile.select[role], axis: role, column: role }]));
+  // A line or area adds its physical y only for an explicit range target there (a legacy brush maps x alone).
+  if (["line", "area", "scatter"].includes(tile.preset)) return tile.select?.x === undefined ? [] : ["x", "y"].slice(0, tile.preset === "scatter" || (tile.select.y !== undefined && brushKind(tile.select.y) === "range") ? 2 : 1).flatMap(role => (tile.select[role] === undefined ? [] : [{ target: tile.select[role], axis: role, column: role }]));
   const free = !tile.preset && tile.bind?.x !== undefined && [].concat(tile.option?.series ?? []).some(item => CARTESIAN.has(item.type));
   const [role, axis, column] = tile.preset ? SPAN_PRESETS[tile.preset] ?? [] : free ? ["x", "x", tile.bind.x] : [];
   if (tile.preset === "hbar" && tile.select?.y === undefined && tile.select?.x !== undefined && brushKind(tile.select.x) === "range") return [{ target: tile.select.x, axis: "x", column: "y" }]; // a numeric range alone spans the bars' own axis
-  return role && tile.select?.[role] !== undefined ? [{ target: tile.select[role], axis, column }] : [];
+  const first = role && tile.select?.[role] !== undefined ? [{ target: tile.select[role], axis, column }] : [];
+  // Spec 0013 §2 (task 4): a heatmap, or a free chart with a bound y, that selects on y too is a rectangle over both axes.
+  if (!first.length) return first;
+  if (role === "x" && tile.select.y !== undefined && (tile.preset === "heatmap" || (free && tile.bind.y !== undefined))) return [...first, { target: tile.select.y, axis: "y", column: free ? tile.bind.y : "y" }];
+  // A value-axis preset (bar, hbar, ...) whose other role is a range target adds that physical axis: a bar's y, an hbar's x.
+  const other = { x: "y", y: "x" }[role];
+  const target = tile.select?.[other];
+  return RANGE_SECOND.includes(tile.preset) && target !== undefined && brushKind(target) === "range" ? [...first, { target, axis: other, column: other }] : first;
 }
 const brushTargets = tile => spanAxes(tile).map(span => span.target);
 const CLICK_ROLE = { source: "x", target: "y", series: "color" };
@@ -847,7 +873,8 @@ function mountTools(tile, host, getChart) {
   bar.setAttribute("aria-label", "Chart actions");
   const plot = frame.appendChild(el("div", "relative min-h-0 flex-1"));
   // A selection frame with corner ticks, a zoom frame with a plus, and the selection frame struck through.
-  const select = targets.length ? bar.appendChild(toolButton("Select range", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"))) : null;
+  // Two targets make the drag a Rectangle over both axes.
+  const select = targets.length ? bar.appendChild(toolButton(targets.length > 1 ? "Rectangle" : "Select range", targets.length > 1 ? toolIcon("M5 6h14v12H5z") : toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"))) : null;
   const box = zoom ? bar.appendChild(toolButton("Zoom box", toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
   const reset = zoom ? bar.appendChild(toolButton("Reset zoom", toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"))) : null;
   const clear = targets.length ? bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;

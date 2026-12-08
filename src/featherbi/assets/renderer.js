@@ -780,8 +780,8 @@ const clickRoles = tile => (tile.preset ? config.presets[tile.preset].click.map(
 // The [dimension, index of the preset's click column] pairs a click sets, each role keeping its own column.
 const clickPairs = tile => {
   if (tile.click != null) return [].concat(tile.click).map((dim, i) => [dim, i]);
-  // A line or area picks a point by an explicit dimension on x; a range or date there is brush-only.
-  if (["line", "area", "scatter"].includes(tile.preset)) return tile.preset !== "scatter" && tile.select?.x !== undefined && brushKind(tile.select.x) === "dim" ? [[tile.select.x, 0]] : [];
+  // A line or area picks a point by an explicit dimension on x; a range or date there is brush-only, and so is the legacy `brush` (normalized to the same `select`).
+  if (["line", "area", "scatter"].includes(tile.preset)) return tile.preset !== "scatter" && tile.brush === undefined && tile.select?.x !== undefined && brushKind(tile.select.x) === "dim" ? [[tile.select.x, 0]] : [];
   return clickRoles(tile).flatMap((role, i) => (tile.select?.[role] === undefined ? [] : [[tile.select[role], i]]));
 };
 const clickDims = tile => clickPairs(tile).map(([dim]) => dim);

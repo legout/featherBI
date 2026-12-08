@@ -299,6 +299,12 @@ test("category brush: a drag across three days selects exactly those three as th
   const errors = await open(page, "hand");
   const area = "Revenue by sales day";
   await shows(page, "Revenue", "$2,260.50");
+  // Legacy `brush: day` never picks a point: a click leaves the KPI and the hash alone, also past the 500 ms zoom click deferral.
+  const point = await chartPoint(page, area, ["2025-01-25", 250]);
+  await page.mouse.click(point.x, point.y);
+  await page.waitForTimeout(800);
+  await shows(page, "Revenue", "$2,260.50");
+  expect(hash(page)).toBe("");
   await drag(page, area, ["2025-01-15", 400], ["2025-02-05", 400], { pad: 5 });
   await expect(chips(page)).toHaveText(["day: 2025-01-15×", "day: 2025-01-25×", "day: 2025-02-05×"]);
   await shows(page, "Revenue", "$740.00");

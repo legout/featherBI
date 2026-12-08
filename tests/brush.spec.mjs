@@ -699,3 +699,40 @@ test("rectangle: heatmap paints the selection; bar, transposed and y-dimension c
   expect(await chips(page).count()).toBeGreaterThan(2);
   expect([...errors, ...more]).toEqual([]);
 });
+
+// Spec 0013 task 5: `lasso: station` on the weather scatter, and a 201-point key set past the link's cap. Expected figures are in
+// examples/selection/README.md: every point below 10 °C is Peak's (90 Readings); 201 ids are more than the 200 the link carries.
+const lassoAround = async (page, title, corners) => {
+  const px = [];
+  for (const c of corners) px.push(await chartPoint(page, title, c));
+  await page.mouse.move(px[0].x, px[0].y);
+  await page.mouse.down();
+  for (const p of [...px.slice(1), px[0]]) await page.mouse.move(p.x, p.y, { steps: 6 });
+  await page.mouse.up();
+};
+test("lasso: a polygon around the points below 10 °C selects the key Peak; 201 ids stay applied without a link part", async ({ page }) => {
+  const errors = await open(page, "selection");
+  const scatter = "Precipitation against temperature";
+  await shows(page, "Readings", "270");
+  await tile(page, scatter).getByRole("button", { name: "Lasso" }).click();
+  await lassoAround(page, scatter, [[9.5, 6], [1, 6], [1, -0.5], [9.5, -0.5]]);
+  await shows(page, "Readings", "90");
+  await expect(chips(page)).toHaveText(["station: Peak×"]);
+  expect(hash(page)).toBe("#station=Peak");
+  // The source keeps its context: its own points of other stations stay (marked, not filtered away): Coast's 10 °C point still paints.
+  await marked(page, scatter, [10, 0]).toBe(true);
+  await clear(page, scatter).click();
+  await shows(page, "Readings", "270");
+  await expect(chips(page)).toHaveCount(0);
+
+  const points = "Points by id";
+  // With no span target the Lasso is the chart's default tool.
+  await expect(tile(page, points).getByRole("button", { name: "Lasso" })).toHaveAttribute("aria-pressed", "true");
+  await lassoAround(page, points, [[100, 3], [100, 8], [-5, 8], [-5, -2], [205, -2], [205, 8], [100, 8]]);
+  await shows(page, "Points", "201");
+  await expect(chips(page)).toHaveText(["id: 201 values, not in the link×"]);
+  expect(hash(page)).toBe("");
+  await page.getByRole("button", { name: "Remove id: 201 values, not in the link" }).click();
+  await shows(page, "Points", "201");
+  expect(errors).toEqual([]);
+});

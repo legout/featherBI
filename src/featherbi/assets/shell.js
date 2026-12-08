@@ -724,7 +724,9 @@ export function mount(root, page, actions) {
       chips.replaceChildren();
       filterValues = [];
       for (const [i, { name }] of page.dimensions.entries()) {
-        for (const value of sets[i]) chip(name, optionText(value), () => actions.toggle(name, value));
+        // Past 200 values the link does not carry the set (spec 0013 §4): one chip with the count, derived from the payload; × clears the set.
+        if (sets[i].length > 200) chip(name, `${sets[i].length} values, not in the link`, () => actions.dim(name, []));
+        else for (const value of sets[i]) chip(name, optionText(value), () => actions.toggle(name, value));
       }
       // One chip per active range; its × opens both ends.
       for (const [i, { name }] of page.ranges.entries()) {

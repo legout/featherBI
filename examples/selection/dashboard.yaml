@@ -4,6 +4,7 @@ sources:
   orders: {read: "read_parquet('orders.parquet')"}
   observations: {read: "(SELECT *, strftime(day, '%a') AS weekday FROM read_parquet('observations.parquet'))"}
   states: {read: "read_parquet('states.parquet')"}
+  points: {read: "read_parquet('points.parquet')"}
 date: {col: order_date, default: all}
 dims:
   channel: {col: channel}
@@ -11,6 +12,7 @@ dims:
   station: {col: station}
   state: {col: state}
   weekday: {col: weekday}
+  id: {col: id}
 ranges:
   temperature: {col: temp_c}
   precipitation: {col: precip_mm}
@@ -22,6 +24,9 @@ tiles:
   - type: kpi
     title: Readings
     sql: "SELECT COUNT(*) AS value FROM observations WHERE {{filters:observations}}"
+  - type: kpi
+    title: Points
+    sql: "SELECT COUNT(*) AS value FROM points WHERE {{filters:points}}"
   - type: kpi
     title: State revenue
     sql: "SELECT SUM(revenue) AS value FROM states WHERE {{filters:states}}"
@@ -54,7 +59,8 @@ tiles:
     preset: scatter
     title: Precipitation against temperature
     select: [temperature, precipitation]
-    sql: "SELECT DISTINCT temp_c AS x, precip_mm AS y FROM observations WHERE {{filters:observations}} ORDER BY 1, 2"
+    lasso: station
+    sql: "SELECT DISTINCT temp_c AS x, precip_mm AS y, station FROM observations WHERE {{filters:observations}} ORDER BY 1, 2, 3"
   # Station x weekday, in the SQL's order (Coast, Valley, Peak; Mon to Sun), so Coast and Valley are neighbours: Coast + Valley x Mon-Wed is 76 Readings.
   - type: echarts
     preset: heatmap
@@ -68,3 +74,9 @@ tiles:
     sql: "SELECT DISTINCT station, precip_mm AS precip FROM observations WHERE {{filters:observations}} ORDER BY 1, 2"
     option: {series: [{type: scatter}]}
     bind: {x: station, y: precip}
+  # `lasso: id` selects the key set of the marks inside. All 201 points at once is more than the link's 200 values: the selection stays, the chip says "not in the link", the hash has no `id`.
+  - type: echarts
+    preset: scatter
+    title: Points by id
+    lasso: id
+    sql: "SELECT id, x, y FROM points WHERE {{filters:points}} ORDER BY 1"

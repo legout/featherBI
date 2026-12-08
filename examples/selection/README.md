@@ -41,3 +41,10 @@ Rain falls on days d = 5, 11, …, 89 of each station (15 days) at 4 mm (Coast),
 - 10–15 °C × 2–8 mm: Coast 9 (10 + d mod 10 ≤ 15), Valley 3 (14 + d mod 10 ≤ 15), Peak 3 (2 + d mod 10 ≥ 10) = 15.
 - Heatmap: 2025-01-01 is a Wednesday, so each station has 38 readings on Mon, Tue and Wed over 90 days; Coast + Valley = 76.
 - Mixed: Coast's 15 rainy readings (4 mm) and Peak's 15 (8 mm) lie in 3–8 mm; Valley (2 mm) and dry days do not: 30.
+
+`lasso: <dim>` (or `select: {key: <dim>}`) adds the Lasso tool: on release, the dimension's values of the marks inside the polygon become its set. The scatter keeps all its points and dims the other keys.
+
+| Gesture | Result |
+|---|---|
+| Lasso around every point below 10 °C on the scatter | chip `station: Peak`, Readings 90 (all of them are Peak's, and the lasso selects keys, not the points under it) |
+| Lasso around all of Points by id | Points 201, one chip `id: 201 values, not in the link`, no `id` in the hash; 200 or fewer ids are in the link |

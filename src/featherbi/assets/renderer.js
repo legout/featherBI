@@ -519,9 +519,11 @@ function freeOption(tile, rows, sources = []) {
   const roleOf = clickRoles(tile);
   const spanned = spanAxes(tile).filter(s => s.axis === "y" && brushKind(s.target) === "dim");
   const markedY = row => spanned.every(({ target }) => !selected(state.dims, target).length || selected(state.dims, target).includes(optionOf(target, asOption(target, cell(row, "y")))));
-  const marked = row => markedY(row) && chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(optionOf(dim, asOption(dim, cell(row, roleOf[i])))));
+  const lassoOk = row => !tile.lasso || !selected(state.dims, tile.lasso).length || selected(state.dims, tile.lasso).includes(optionOf(tile.lasso, asOption(tile.lasso, row[tile.lasso])));
+  const marked = row => lassoOk(row) && markedY(row) && chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(optionOf(dim, asOption(dim, cell(row, roleOf[i])))));
   const roles = Object.keys(tile.bind);
-  const identity = r => Object.fromEntries(roles.map(role => [role, cell(r, role)]));
+  // `__key` is the lasso dimension's value of the row (the lasso reads x, y and this for each mark).
+  const identity = r => Object.fromEntries([...roles.map(role => [role, cell(r, role)]), ...(tile.lasso ? [["__key", r[tile.lasso]]] : [])]);
   // A bound colour legend (`select.color` and `bind.color`): a cartesian series becomes one named series per colour value.
   // shortcut: every cartesian series in the option is split and takes the colour value as its name; upgrade for several differently styled series.
   const split = tile.click == null && tile.select?.color !== undefined && column("color");
@@ -654,6 +656,17 @@ function chartOption(tile, preset, rows) {
         const opacity = series.lineStyle?.opacity ?? 0.35;
         series.links = series.links.map(link => (isSelected(link) ? link : { ...link, lineStyle: { ...link.lineStyle, opacity: opacity * 0.25 } }));
       }
+    }
+  }
+  // A lasso's key set is marked on the scatter's full data: the points of other keys dim.
+  const lassoSet = tile.lasso ? selected(state.dims, tile.lasso) : [];
+  if (lassoSet.length) {
+    for (const series of option.series) {
+      const color = series.itemStyle?.color;
+      series.itemStyle = { ...series.itemStyle, color: params => {
+        const original = typeof color === "function" ? color(params) : color ?? params.color;
+        return lassoSet.includes(optionOf(tile.lasso, asOption(tile.lasso, params.data?.[tile.lasso]))) ? original : resolve(original).replace("rgb(", "rgba(").replace(")", ", 0.25)");
+      } };
     }
   }
   // Brush (spec 0008 §2): the tile leaves out its own targets, so the selection is marked on the full data instead.
@@ -861,9 +874,11 @@ const clickPairs = tile => {
 };
 const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
 const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
-function mountTools(tile, host, getChart) {
+function mountTools(tile, host, getChart, getPoints = () => []) {
   const spans = spanAxes(tile);
   const targets = spans.map(span => span.target);
+  const lasso = tile.lasso; // spec 0013 §4: the dimension whose key set a lasso selects
+  const marked = lasso ? [...targets, lasso] : targets; // what Clear selection clears
   const onY = spans.length === 1 && spans[0].axis === "y";
   const days = spans.length === 1 && spans[0].axis === "calendar"; // a day span runs from the start day to the end day, in both directions // a horizontal bar's categories run down the plot
   const zoom = zoomable(tile);
@@ -875,22 +890,23 @@ function mountTools(tile, host, getChart) {
   // A selection frame with corner ticks, a zoom frame with a plus, and the selection frame struck through.
   // Two targets make the drag a Rectangle over both axes.
   const select = targets.length ? bar.appendChild(toolButton(targets.length > 1 ? "Rectangle" : "Select range", targets.length > 1 ? toolIcon("M5 6h14v12H5z") : toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"))) : null;
+  const lassoButton = lasso ? bar.appendChild(toolButton("Lasso", toolIcon("M12 5c5 0 8 2 8 5s-3 5-8 5c-1 0-2 0-3-.3", "M9 14.7c-1.5 1-1 3 .5 4.3 1 .9 2.500.5 2.500-1"))) : null;
   const box = zoom ? bar.appendChild(toolButton("Zoom box", toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
   const reset = zoom ? bar.appendChild(toolButton("Reset zoom", toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"))) : null;
-  const clear = targets.length ? bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
-  let active = targets.length ? "select" : "box"; // Select range wins by default; without brush, Zoom box.
+  const clear = marked.length ? bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
+  let active = targets.length ? "select" : lasso ? "lasso" : "box"; // Select range wins by default; without brush, Lasso, then Zoom box.
   const sync = () => {
-    for (const [button, tool] of [[select, "select"], [box, "box"]]) {
+    for (const [button, tool] of [[select, "select"], [lassoButton, "lasso"], [box, "box"]]) {
       if (!button) continue;
       button.setAttribute("aria-pressed", String(active === tool));
       button.classList.toggle("btn-active", active === tool);
     }
-    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" ? "none" : "pan-y";
+    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" || active === "lasso" ? "none" : "pan-y";
     // A drag pans x only while neither rectangle tool owns it.
     if (zoom) getChart()?.setOption({ dataZoom: [{ moveOnMouseMove: active === "none" }, {}, {}] });
-    if (!targets.length) return;
-    const none = !targets.some(isBrushed);
-    if (none && document.activeElement === clear) select.focus(); // the keyboard does not stay on a button that switches off
+    if (!marked.length) return;
+    const none = !marked.some(isBrushed);
+    if (none && document.activeElement === clear) (select ?? lassoButton).focus(); // the keyboard does not stay on a button that switches off
     clear.disabled = none;
   };
   const choose = tool => {
@@ -898,6 +914,7 @@ function mountTools(tile, host, getChart) {
     sync();
   };
   if (select) select.onclick = () => choose("select");
+  if (lassoButton) lassoButton.onclick = () => choose("lasso");
   if (box) box.onclick = () => choose("box");
   const pendingClicks = new Map();
   let firstClick, lastClick;
@@ -926,7 +943,7 @@ function mountTools(tile, host, getChart) {
     resetZoom();
   });
   const clearSelection = () => {
-    targets.forEach(clearBrush);
+    marked.forEach(clearBrush);
     changed();
   };
   if (clear) clear.onclick = clearSelection;
@@ -1030,6 +1047,67 @@ function mountTools(tile, host, getChart) {
     addEventListener("pointercancel", end);
     document.addEventListener("selectstart", noSelect);
   });
+  // Lasso (spec 0013 §2, §4): the polygon is drawn over the plot; on release the marks inside give their key set, applied once.
+  if (lasso) {
+    const SVG = "http://www.w3.org/2000/svg";
+    const overlay = plot.appendChild(document.createElementNS(SVG, "svg"));
+    overlay.setAttribute("class", "pointer-events-none absolute inset-0 size-full text-primary");
+    overlay.setAttribute("aria-hidden", "true");
+    const outline = overlay.appendChild(document.createElementNS(SVG, "polygon"));
+    for (const [k, v] of Object.entries({ fill: "currentColor", "fill-opacity": "0.15", stroke: "currentColor", "stroke-width": "1.5" })) outline.setAttribute(k, v);
+    outline.style.display = "none";
+    // Ray casting: an odd number of edges to the right of the point means inside.
+    const inside = (shape, [x, y]) => {
+      let odd = false;
+      for (let i = 0, j = shape.length - 1; i < shape.length; j = i++) {
+        const [xi, yi] = shape[i];
+        const [xj, yj] = shape[j];
+        if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) odd = !odd;
+      }
+      return odd;
+    };
+    plot.addEventListener("pointerdown", event => {
+      const rect = area();
+      if (active !== "lasso" || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...local(event))) return;
+      stop?.();
+      const shape = [local(event)];
+      const noSelect = e => e.preventDefault();
+      const move = e => {
+        if (e.pointerId !== event.pointerId) return;
+        shape.push(local(e));
+        dragged ||= Math.hypot(shape.at(-1)[0] - shape[0][0], shape.at(-1)[1] - shape[0][1]) > MIN_DRAG;
+        outline.setAttribute("points", shape.map(point => point.join(",")).join(" "));
+        outline.style.display = "";
+      };
+      const end = e => {
+        if (e.pointerId !== event.pointerId) return;
+        stop();
+        const chart = getChart();
+        if (e.type !== "pointerup" || !dragged || shape.length < 3 || !chart) return;
+        const keys = new Set();
+        for (const { x, y, key } of getPoints()) {
+          const at = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [x, y]);
+          if (at && inside(shape, at)) keys.add(optionOf(lasso, asOption(lasso, key)));
+        }
+        keys.delete(undefined);
+        if (!keys.size) return; // a lasso around nothing selects nothing
+        setDim(lasso, [...keys]);
+        changed();
+      };
+      stop = () => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", end);
+        removeEventListener("pointercancel", end);
+        document.removeEventListener("selectstart", noSelect);
+        outline.style.display = "none";
+        stop = null;
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", end);
+      addEventListener("pointercancel", end);
+      document.addEventListener("selectstart", noSelect);
+    });
+  }
   return {
     plot,
     deferClick,
@@ -1042,7 +1120,7 @@ function mountTools(tile, host, getChart) {
     },
     // ZRender can synthesize a click from touchend without a DOM click.
     onClick(event) {
-      if (!targets.length || dragged || stop || event.target || !targets.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
+      if (!marked.length || dragged || stop || event.target || !marked.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
       deferClick(event.event, clearSelection);
     },
   };
@@ -1109,7 +1187,7 @@ function mountFreeChart(tile, handle) {
   let sources = []; // per series, the bound values of each data point's source row
   const legend = legendBinding(tile);
   // A free cartesian chart with a span target gets the same toolbar, over the plot it owns.
-  const tools = spanAxes(tile).length ? mountTools(tile, handle.host, () => chart) : null;
+  const tools = spanAxes(tile).length || tile.lasso ? mountTools(tile, handle.host, () => chart, () => sources.flat().map(({ x, y, __key }) => ({ x, y, key: __key }))) : null;
   downloadButton(handle, tile);
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
@@ -1158,7 +1236,8 @@ function mountChart(tile, handle) {
   let chart;
   const legend = legendBinding(tile);
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
-  const tools = !brushTargets(tile).length && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
+  let lassoRows = []; // the last rows: a lasso reads each mark's x, y and key from them
+  const tools = !brushTargets(tile).length && !zoomable(tile) && !tile.lasso ? null : mountTools(tile, handle.host, () => chart, () => lassoRows.map(r => ({ x: Number(r.x), y: Number(r.y), key: r[tile.lasso] })));
   downloadButton(handle, tile);
 
   const start = () => {
@@ -1204,6 +1283,7 @@ function mountChart(tile, handle) {
       if (rows.length) {
         // notMerge replaces the data, but an overlapping local view survives with its domain endpoint identities.
         const previous = zoomable(tile) ? chart.getOption() : null;
+        lassoRows = tile.lasso ? rows : [];
         const option = chartOption(tile, preset, rows);
         legend?.decorate(option);
         if (previous?.dataZoom) option.dataZoom = option.dataZoom.map((zoom, i) => {

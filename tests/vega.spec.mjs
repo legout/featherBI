@@ -176,7 +176,7 @@ ${tiles}`);
 };
 
 test("a categorical vega axis brushes a set, from a generated or the author's interval, and follows a restored one", async ({ page }) => {
-  const tile = (title, params, opacity = "") => `  - type: vega
+  const tile = (title, params) => `  - type: vega
     title: ${title}
     select: {x: state}
     sql: "SELECT state, SUM(revenue) AS revenue FROM states WHERE {{filters:states}} GROUP BY 1 ORDER BY 1"
@@ -184,9 +184,9 @@ test("a categorical vega axis brushes a set, from a generated or the author's in
 ${params}      mark: bar
       encoding:
         x: {field: state, type: nominal}
-        y: {field: revenue, type: quantitative}${opacity}
+        y: {field: revenue, type: quantitative}
 `;
-  const { dir, errors } = await selectionPage(page, tile("Generated", "") + tile("Authored", "      params:\n        - {name: span, select: {type: interval, encodings: [x]}}\n", "\n        opacity: {condition: {param: span, value: 1}, value: 0.35}"));
+  const { dir, errors } = await selectionPage(page, tile("Generated", "") + tile("Authored", "      params:\n        - {name: span, select: {type: interval, encodings: [x]}}\n"));
   try {
     const state = page.getByRole("group", { name: "State revenue", exact: true });
     await expect(state.getByText("$1,360.00")).toBeVisible();
@@ -219,6 +219,7 @@ ${params}      mark: bar
     await page.evaluate(() => { location.hash = "state=Baden-W%C3%BCrttemberg&state=Berlin"; });
     await expect(state.getByText("$40.00")).toBeVisible();
     await expect.poll(() => opacities(generated)).toEqual(["1", "0.35", "1"]);
+    await expect.poll(async () => { const b = await brush.boundingBox(); return b ? Math.round(b.width) : 0; }).toBe(0);
     await expect.poll(() => opacities(authored)).toEqual(["1", "0.35", "1"]);
     await page.evaluate(() => { location.hash = "state=Bayern&state=Berlin"; });
     await expect(state.getByText("$50.00")).toBeVisible();
@@ -262,6 +263,22 @@ test("a layered vega spec's top-level author `pick` is the one selection and sha
             y: {field: revenue, type: quantitative}
             color: {field: state, type: nominal, legend: null}
             opacity: {condition: {param: pick, value: 1}, value: 0.35}
+  - type: vega
+    title: Channel regions
+    select: {color: channel}
+    sql: "SELECT channel, region, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1, 2 ORDER BY 1, 2"
+    spec:
+      params:
+        - {name: pick, select: {type: point, fields: [channel, region]}, views: [bars]}
+      layer:
+        - name: bars
+          mark: bar
+          encoding:
+            x: {field: region, type: nominal}
+            xOffset: {field: channel}
+            y: {field: revenue, type: quantitative}
+            color: {field: channel, type: nominal, legend: null}
+            opacity: {condition: {param: pick, value: 1}, value: 0.35}
 `);
   try {
     const kpi = page.getByRole("group", { name: "Revenue", exact: true });
@@ -288,6 +305,26 @@ test("a layered vega spec's top-level author `pick` is the one selection and sha
     await page.evaluate(() => { location.hash = "state=Baden-W%C3%BCrttemberg&state=Berlin"; });
     await expect(stateKpi.getByText("$40.00")).toBeVisible();
     await expect.poll(stateOpacities).toEqual(["1", "0.35", "1"]);
+
+    // Clicking a tuple then restoring the same channel must select every region in that channel.
+    await page.getByRole("button", { name: /Reset/ }).click();
+    const regions = page.getByRole("group", { name: "Channel regions", exact: true });
+    const mark = (channel, region) => regions.locator(`g.mark-rect path[aria-label*="channel: ${channel}"][aria-label*="region: ${region}"]`);
+    const onlineEU = mark("Online", "EU");
+    const onlineUS = mark("Online", "US");
+    const retailEU = mark("Retail", "EU");
+    const retailUS = mark("Retail", "US");
+    await expect(regions.locator("g.mark-rect path")).toHaveCount(4);
+    await onlineEU.click();
+    await expect(kpi.getByText("$1,020.00")).toBeVisible();
+    await expect(page).toHaveURL(/#channel=Online$/);
+    await page.evaluate(() => { location.hash = "channel=Online&state=Berlin"; });
+    await expect(kpi.getByText("$1,020.00")).toBeVisible(); // Online EU 360 + US 660
+    await expect(page).toHaveURL(/#channel=Online&state=Berlin$/);
+    await expect(onlineEU).toHaveCSS("opacity", "1");
+    await expect(retailEU).toHaveCSS("opacity", "0.35");
+    await expect(retailUS).toHaveCSS("opacity", "0.35");
+    await expect(onlineUS).toHaveCSS("opacity", "1");
     expect(errors).toEqual([]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

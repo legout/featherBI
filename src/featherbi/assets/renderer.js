@@ -351,7 +351,7 @@ const filtered = (sql, exclude) => expand(sql, state, filters.dims, filters.date
 function run(engine, tile, sql) {
   const x = filtered(sql, excluded(tile));
   // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
-  return engine.query(x.sql, x.params, tile.brush !== undefined);
+  return engine.query(x.sql, x.params, brushTargets(tile).length > 0);
 }
 
 const NO_DATA = "No data for the current filters.";
@@ -513,12 +513,19 @@ function freeOption(tile, rows) {
     if (rows.dates.includes(column(role)) && v != null) return new Date(v).toISOString().slice(0, 10);
     return typeof v === "bigint" ? Number(v) : v;
   };
+  // An explicit `select` marks its selection: the rows outside the selected set are dimmed. A tile with `click` looks as before.
+  const chosen = tile.click == null ? clickDims(tile) : [];
+  const roleOf = clickRoles(tile);
+  const marked = row => chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(optionOf(dim, asOption(dim, cell(row, roleOf[i])))));
   const series = [].concat(tile.option.series).map(item => {
     const given = { ...item };
     if (given.type === "pie" || given.type === "funnel") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name") ?? cell(r, "x")), value: cell(r, "value") ?? cell(r, "y") })) };
     if (given.type === "map") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name")), value: cell(r, "value") })) };
     if (given.type === "scatter" && column("lat") && column("lon")) return { ...given, data: rows.map(r => [cell(r, "lon"), cell(r, "lat"), cell(r, "value") ?? cell(r, "size")]) };
-    const data = rows.map(r => ["x", "y", "size"].filter(role => column(role)).map(role => cell(r, role)));
+    const data = rows.map(r => {
+      const point = ["x", "y", "size"].filter(role => column(role)).map(role => cell(r, role));
+      return marked(r) ? point : { value: point, itemStyle: { opacity: 0.25 } };
+    });
     return { ...given, data };
   });
   const cartesian = series.some(item => CARTESIAN.has(item.type));
@@ -551,7 +558,7 @@ function chartOption(tile, preset, rows) {
   );
   if (Object.keys(text).length) rows = rows.map((r, i) => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r, i)])) }));
   // Name large integer categories by their exact digits. A DOUBLE's shortest spelling may not be the integer it stores.
-  const [onX, onY] = [].concat(tile.brush ?? []);
+  const [onX, onY] = brushTargets(tile);
   if (onX) {
     const named = preset.option.xAxis?.type === "category";
     const exactRange = named && brushKind(onX) === "range" && rows.numbers?.x === null;
@@ -561,8 +568,8 @@ function chartOption(tile, preset, rows) {
     })));
   }
   // A chart that excludes its click dimension keeps every element: dim those outside the selected set (spec 0007 §4).
-  const highlighted = [].concat(tile.click ?? []).flatMap((dim, i) =>
-    tile.exclude?.includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
+  const highlighted = clickPairs(tile).flatMap(([dim, i]) =>
+    excluded(tile).includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
   );
   const isSelected = data => highlighted.every(({ dim, column, values }) => values.includes(asOption(dim, data?.[column])));
   const format = formatter(tile.format);
@@ -604,7 +611,7 @@ function chartOption(tile, preset, rows) {
     option.series = names.map((name, datasetIndex) => ({ ...option.series[0], name: String(name), datasetIndex }));
   }
   for (const series of option.series) {
-    series.cursor = tile.click && preset.click.length ? "pointer" : "default";
+    series.cursor = clickDims(tile).length && preset.click.length ? "pointer" : "default";
     if (highlighted.length) {
       const color = series.itemStyle?.color;
       series.itemStyle = {
@@ -747,9 +754,28 @@ function toolButton(name, icon) {
 // Nothing is applied before a brush button is released; the marked span is drawn from the filter state (chartOption).
 const brushTools = []; // each toolbar's fit to the filter state, run on every change of it
 const zoomResets = []; // local windows are not filter state; page Reset clears them explicitly
+// Spec 0013 §1: the page reads the build's normalized `select`, a map from role to target. A tile with `click` keeps its
+// click (and its array form). Otherwise the brush presets brush `x` (and `y` on a scatter), and every other chart clicks the
+// roles of its click columns, in order up to the first role `select` leaves out. Other roles only feed `excluded`.
+// A brush needs the x target (a scatter adds y after it): a `y`-only mapping stays out of the brush, never read as an x span.
+const brushTargets = tile => (tile.click == null && ["line", "area", "scatter"].includes(tile.preset) && tile.select?.x !== undefined ? ["x", "y"].slice(0, tile.preset === "scatter" ? 2 : 1).flatMap(role => tile.select[role] ?? []) : []);
+const CLICK_ROLE = { source: "x", target: "y", series: "color" };
+// A horizontal bar draws SQL `y` along the physical x axis and SQL `x` along y (its `encode`): a role is the axis.
+const clickRole = (tile, column) => {
+  const role = CLICK_ROLE[column] ?? column;
+  return tile.preset === "hbar" ? { x: "y", y: "x" }[role] ?? role : role;
+};
+const clickRoles = tile => (tile.preset ? config.presets[tile.preset].click.map(c => clickRole(tile, c)) : [tile.select?.x === undefined && tile.select?.name !== undefined ? "name" : "x"]);
+// The [dimension, index of the preset's click column] pairs a click sets, each role keeping its own column.
+const clickPairs = tile => {
+  if (tile.click != null) return [].concat(tile.click).map((dim, i) => [dim, i]);
+  if (["line", "area", "scatter"].includes(tile.preset)) return [];
+  return clickRoles(tile).flatMap((role, i) => (tile.select?.[role] === undefined ? [] : [[tile.select[role], i]]));
+};
+const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
 const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
 function mountTools(tile, host, getChart) {
-  const targets = tile.brush === undefined ? [] : [].concat(tile.brush);
+  const targets = brushTargets(tile);
   const zoom = zoomable(tile);
   const frame = host.appendChild(el("div", "flex size-full flex-col"));
   const bar = frame.appendChild(el("div", "relative z-10 flex justify-end gap-1")); // above the shell's no-data text
@@ -948,9 +974,9 @@ function mountFreeChart(tile, handle) {
     // A click filters the dashboard by the clicked row's `click` column, which `bind` names by role: `click: [region]` is a
     // dimension, and the row's value is the one bound to x (or name, for a pie).
     chart.on("click", p => {
-      const dims = [].concat(tile.click ?? []);
+      const dims = clickDims(tile);
       const raw = p.data;
-      const value = Array.isArray(raw) ? raw[0] : raw?.name ?? p.name;
+      const value = Array.isArray(raw) ? raw[0] : Array.isArray(raw?.value) ? raw.value[0] : raw?.name ?? p.name;
       if (!dims.length || value == null) return;
       const mouse = p.event?.event;
       pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey));
@@ -976,7 +1002,7 @@ function mountChart(tile, handle) {
   const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
   let chart;
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
-  const tools = tile.brush === undefined && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
+  const tools = !brushTargets(tile).length && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
   downloadButton(handle, tile);
 
   const start = () => {
@@ -986,8 +1012,9 @@ function mountChart(tile, handle) {
     new ResizeObserver(() => chart.resize()).observe(node);
     // A click selects the clicked element's key columns in the tile's click dimensions; with Ctrl or Cmd it toggles them.
     chart.on("click", p => {
-      const dims = [].concat(tile.click ?? []).slice(0, preset.click.length);
-      const values = dims.map((dim, i) => asOption(dim, p.data?.[preset.click[i]]));
+      const pairs = clickPairs(tile).filter(([, i]) => i < preset.click.length);
+      const dims = pairs.map(([dim]) => dim);
+      const values = pairs.map(([dim, i]) => asOption(dim, p.data?.[preset.click[i]]));
       if (!dims.length || values.some(v => v == null)) return;
       const mouse = p.event?.event;
       const toggle = Boolean(mouse?.ctrlKey || mouse?.metaKey);

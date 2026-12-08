@@ -1,0 +1,34 @@
+title: Selection
+name: selection
+sources:
+  orders: {read: "read_parquet('orders.parquet')"}
+  observations: {read: "read_parquet('observations.parquet')"}
+  states: {read: "read_parquet('states.parquet')"}
+dims:
+  channel: {col: channel}
+  station: {col: station}
+  state: {col: state}
+tiles:
+  - type: kpi
+    title: Revenue
+    format: currency
+    sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"
+  - type: kpi
+    title: Readings
+    sql: "SELECT COUNT(*) AS value FROM observations WHERE {{filters:observations}}"
+  - type: kpi
+    title: State revenue
+    sql: "SELECT SUM(revenue) AS value FROM states WHERE {{filters:states}}"
+  # `select: channel` names the dimension a click sets; the bar keeps every channel and marks the selected one.
+  - type: echarts
+    preset: bar
+    title: Revenue by channel
+    select: channel
+    sql: "SELECT channel AS x, SUM(revenue) AS y FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+  # A free chart: `bind` names the column each role reads, so `select: channel` reads the x binding.
+  - type: echarts
+    title: Free revenue by channel
+    select: channel
+    sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+    option: {series: [{type: bar}]}
+    bind: {x: channel, y: revenue}

@@ -28,6 +28,7 @@ test("click, brush and select normalize to the same targets; excluded leaves out
       { id: "reversed", type: "echarts", preset: "heatmap", title: "I", select: { y: "channel", x: "region" }, sql: "SELECT region AS x, channel AS y, 1 AS value FROM sales WHERE {{filters:sales}}" },
       { id: "stacked", type: "echarts", preset: "stacked-bar", title: "J", select: { x: "channel", color: "region" }, sql: "SELECT channel AS x, SUM(revenue) AS y, region AS series FROM sales WHERE {{filters:sales}} GROUP BY 1, 3" },
       { id: "freeRange", type: "echarts", title: "K", select: { x: "amount" }, bind: { x: "revenue", y: "n" }, option: { series: [{ type: "scatter" }] }, sql: "SELECT revenue, 1 AS n FROM sales WHERE {{filters:sales}}" },
+      { id: "horizontal", type: "echarts", preset: "hbar", title: "M", select: { x: "amount", y: "channel" }, sql: "SELECT channel AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1" },
       { id: "free", type: "echarts", title: "H", select: "channel", bind: { x: "channel", y: "v" }, option: { series: [{ type: "bar" }] }, sql: "SELECT channel, 1 AS v FROM sales WHERE {{filters:sales}}" },
     ];
     const config = { title: "S", name: "s", sources: { sales: { read: "read_parquet('sales.parquet')" } }, dims: { region: { col: "region" }, channel: { col: "channel" } }, ranges: { amount: { col: "revenue" } }, date: { col: "order_date", default: "all" }, tiles };
@@ -45,6 +46,7 @@ test("click, brush and select normalize to the same targets; excluded leaves out
     assert.deepEqual(by.selectTwo.select, { x: "date", y: "amount" });
     assert.deepEqual(by.clickPair.select, { x: "region", y: "channel" });
     assert.deepEqual(by.free.select, { x: "channel" });
+    assert.deepEqual(by.horizontal.select, { x: "amount", y: "channel" }); // physical x is SQL y (a number), physical y is SQL x (text)
     assert.deepEqual(by.reversed.select, { y: "channel", x: "region" });
     assert.deepEqual(excluded(by.stacked), ["channel", "region"]);
     assert.deepEqual(excluded(by.freeRange), ["amount"]);

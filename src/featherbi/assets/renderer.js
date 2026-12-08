@@ -516,7 +516,7 @@ function freeOption(tile, rows) {
   // An explicit `select` marks its selection: the rows outside the selected set are dimmed. A tile with `click` looks as before.
   const chosen = tile.click == null ? clickDims(tile) : [];
   const roleOf = clickRoles(tile);
-  const marked = row => chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(asOption(dim, cell(row, roleOf[i]))));
+  const marked = row => chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(optionOf(dim, asOption(dim, cell(row, roleOf[i])))));
   const series = [].concat(tile.option.series).map(item => {
     const given = { ...item };
     if (given.type === "pie" || given.type === "funnel") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name") ?? cell(r, "x")), value: cell(r, "value") ?? cell(r, "y") })) };
@@ -568,7 +568,7 @@ function chartOption(tile, preset, rows) {
     })));
   }
   // A chart that excludes its click dimension keeps every element: dim those outside the selected set (spec 0007 §4).
-  const highlighted = clickDims(tile).flatMap((dim, i) =>
+  const highlighted = clickPairs(tile).flatMap(([dim, i]) =>
     excluded(tile).includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
   );
   const isSelected = data => highlighted.every(({ dim, column, values }) => values.includes(asOption(dim, data?.[column])));
@@ -757,16 +757,22 @@ const zoomResets = []; // local windows are not filter state; page Reset clears 
 // Spec 0013 §1: the page reads the build's normalized `select`, a map from role to target. A tile with `click` keeps its
 // click (and its array form). Otherwise the brush presets brush `x` (and `y` on a scatter), and every other chart clicks the
 // roles of its click columns, in order up to the first role `select` leaves out. Other roles only feed `excluded`.
-const brushTargets = tile => (tile.click == null && ["line", "area", "scatter"].includes(tile.preset) ? ["x", "y"].slice(0, tile.preset === "scatter" ? 2 : 1).flatMap(role => tile.select?.[role] ?? []) : []);
+// A brush needs the x target (a scatter adds y after it): a `y`-only mapping stays out of the brush, never read as an x span.
+const brushTargets = tile => (tile.click == null && ["line", "area", "scatter"].includes(tile.preset) && tile.select?.x !== undefined ? ["x", "y"].slice(0, tile.preset === "scatter" ? 2 : 1).flatMap(role => tile.select[role] ?? []) : []);
 const CLICK_ROLE = { source: "x", target: "y", series: "color" };
-const clickRoles = tile => (tile.preset ? config.presets[tile.preset].click.map(c => CLICK_ROLE[c] ?? c) : [tile.select?.x === undefined && tile.select?.name !== undefined ? "name" : "x"]);
-const clickDims = tile => {
-  if (tile.click != null) return [].concat(tile.click);
-  if (brushTargets(tile).length || ["line", "area", "scatter"].includes(tile.preset)) return [];
-  const roles = clickRoles(tile);
-  const present = roles.findIndex(role => tile.select?.[role] === undefined);
-  return roles.slice(0, present < 0 ? roles.length : present).map(role => tile.select[role]);
+// A horizontal bar draws SQL `y` along the physical x axis and SQL `x` along y (its `encode`): a role is the axis.
+const clickRole = (tile, column) => {
+  const role = CLICK_ROLE[column] ?? column;
+  return tile.preset === "hbar" ? { x: "y", y: "x" }[role] ?? role : role;
 };
+const clickRoles = tile => (tile.preset ? config.presets[tile.preset].click.map(c => clickRole(tile, c)) : [tile.select?.x === undefined && tile.select?.name !== undefined ? "name" : "x"]);
+// The [dimension, index of the preset's click column] pairs a click sets, each role keeping its own column.
+const clickPairs = tile => {
+  if (tile.click != null) return [].concat(tile.click).map((dim, i) => [dim, i]);
+  if (["line", "area", "scatter"].includes(tile.preset)) return [];
+  return clickRoles(tile).flatMap((role, i) => (tile.select?.[role] === undefined ? [] : [[tile.select[role], i]]));
+};
+const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
 const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
 function mountTools(tile, host, getChart) {
   const targets = brushTargets(tile);
@@ -1006,8 +1012,9 @@ function mountChart(tile, handle) {
     new ResizeObserver(() => chart.resize()).observe(node);
     // A click selects the clicked element's key columns in the tile's click dimensions; with Ctrl or Cmd it toggles them.
     chart.on("click", p => {
-      const dims = clickDims(tile).slice(0, preset.click.length);
-      const values = dims.map((dim, i) => asOption(dim, p.data?.[preset.click[i]]));
+      const pairs = clickPairs(tile).filter(([, i]) => i < preset.click.length);
+      const dims = pairs.map(([dim]) => dim);
+      const values = pairs.map(([dim, i]) => asOption(dim, p.data?.[preset.click[i]]));
       if (!dims.length || values.some(v => v == null)) return;
       const mouse = p.event?.event;
       const toggle = Boolean(mouse?.ctrlKey || mouse?.metaKey);

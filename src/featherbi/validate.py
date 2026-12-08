@@ -370,14 +370,17 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         columns_of: dict[str, str] = {}  # role -> the result column that carries it
         if typ == "echarts":
             bound = tile.get("bind") or {}
+            # A horizontal bar draws SQL `y` along the physical x axis and SQL `x` along y (its `encode`): a role is the axis.
+            flip = {"x": "y", "y": "x"} if tile.get("preset") == "hbar" else {}
             if preset is not None:
                 for c in [*preset["columns"], *preset.get("optional", [])]:
                     role = COLUMN_ROLE.get(c, c)
+                    role = flip.get(role, role)
                     if role in SELECT_ROLES:
                         columns_of.setdefault(role, c)
             else:
                 columns_of = {r: c for r, c in bound.items() if r in SELECT_ROLES}
-            clicks = [str(COLUMN_ROLE.get(c, c)) for c in preset["click"]] if preset is not None else ["name" if "name" in bound and "x" not in bound else "x"]
+            clicks = [flip.get(str(COLUMN_ROLE.get(c, c)), str(COLUMN_ROLE.get(c, c))) for c in preset["click"]] if preset is not None else ["name" if "name" in bound and "x" not in bound else "x"]
             if explicit:
                 if click is not None or brush is not None:
                     fail("`select` cannot be on the same tile as `click` or `brush`")

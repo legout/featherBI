@@ -27,3 +27,6 @@ COPY (
     ('Niedersachsen'), ('Nordrhein-Westfalen'), ('Rheinland-Pfalz'), ('Saarland'), ('Sachsen'), ('Sachsen-Anhalt'), ('Schleswig-Holstein'), ('Thüringen')
   ) t(state)
 ) TO 'states.parquet' (FORMAT parquet);
+
+-- 201 points with an `id` each, on a line y = i mod 7 (the lasso key set past the link's 200-value cap).
+COPY (SELECT 'p' || lpad(i::VARCHAR, 3, '0') AS id, i AS x, i % 7 AS y FROM range(201) t(i) ORDER BY i) TO 'points.parquet' (FORMAT parquet);

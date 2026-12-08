@@ -351,7 +351,25 @@ const filtered = (sql, exclude) => expand(sql, state, filters.dims, filters.date
 function run(engine, tile, sql) {
   const x = filtered(sql, excluded(tile));
   // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
-  return engine.query(x.sql, x.params, spanAxes(tile).length > 0);
+  return engine.query(x.sql, x.params, spanAxes(tile).length > 0 || Boolean(tile.lasso));
+}
+
+// A lasso tile's key per row, under a symbol no result column can be named: the dimension's own option for the column's original value (an exact BIGINT, the civil
+// date of a DATE), not the plotted number or epoch. An integer beyond a double stays exact in the query, so the other columns
+// become numbers here, as ECharts plots them.
+const KEY = Symbol("lasso key");
+function withKeys(tile, rows) {
+  const column = tile.lasso;
+  if (!column) return rows;
+  const stamps = Object.hasOwn(rows.stamps, column) ? rows.stamps[column]() : null;
+  rows.forEach((row, i) => {
+    let value = row[column];
+    if (value != null && rows.dates.includes(column)) value = Number.isNaN(new Date(value).getTime()) ? (value > 0 ? "infinity" : "-infinity") : new Date(value).toISOString().slice(0, 10);
+    else if (value != null && stamps) value = stamps[i];
+    row[KEY] = value == null ? undefined : optionOf(column, asOption(column, value));
+    for (const name in row) if (typeof row[name] === "bigint") row[name] = Number(row[name]);
+  });
+  return rows;
 }
 
 const NO_DATA = "No data for the current filters.";
@@ -519,9 +537,11 @@ function freeOption(tile, rows, sources = []) {
   const roleOf = clickRoles(tile);
   const spanned = spanAxes(tile).filter(s => s.axis === "y" && brushKind(s.target) === "dim");
   const markedY = row => spanned.every(({ target }) => !selected(state.dims, target).length || selected(state.dims, target).includes(optionOf(target, asOption(target, cell(row, "y")))));
-  const marked = row => markedY(row) && chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(optionOf(dim, asOption(dim, cell(row, roleOf[i])))));
+  const lassoOk = row => !tile.lasso || !selected(state.dims, tile.lasso).length || selected(state.dims, tile.lasso).includes(row[KEY]);
+  const marked = row => lassoOk(row) && markedY(row) && chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(optionOf(dim, asOption(dim, cell(row, roleOf[i])))));
   const roles = Object.keys(tile.bind);
-  const identity = r => Object.fromEntries(roles.map(role => [role, cell(r, role)]));
+  // The key is the lasso dimension's own option for the row (`withKeys`); the lasso reads it for each painted mark.
+  const identity = r => ({ ...Object.fromEntries(roles.map(role => [role, cell(r, role)])), ...(tile.lasso ? { [KEY]: r[KEY] } : {}) });
   // A bound colour legend (`select.color` and `bind.color`): a cartesian series becomes one named series per colour value.
   // shortcut: every cartesian series in the option is split and takes the colour value as its name; upgrade for several differently styled series.
   const split = tile.click == null && tile.select?.color !== undefined && column("color");
@@ -588,7 +608,7 @@ function chartOption(tile, preset, rows) {
     rows = rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => {
       if (k === spans[0].column && named && (typeof v === "bigint" || (exactRange && Number.isInteger(v) && !Number.isSafeInteger(v)))) return [k, String(BigInt(v))];
       return [k, typeof v === "bigint" ? Number(v) : v];
-    })));
+    }).concat(tile.lasso ? [[KEY, r[KEY]]] : [])));
   }
   // A chart that excludes its click dimension keeps every element: dim those outside the selected set (spec 0007 §4).
   const highlighted = clickPairs(tile).flatMap(([dim, i]) =>
@@ -654,6 +674,18 @@ function chartOption(tile, preset, rows) {
         const opacity = series.lineStyle?.opacity ?? 0.35;
         series.links = series.links.map(link => (isSelected(link) ? link : { ...link, lineStyle: { ...link.lineStyle, opacity: opacity * 0.25 } }));
       }
+    }
+  }
+  // A lasso's key set is marked on the scatter's full data: the points of other keys dim.
+  const lassoSet = tile.lasso ? selected(state.dims, tile.lasso) : [];
+  const keyList = rows.map(r => r[KEY]);
+  if (lassoSet.length) {
+    for (const series of option.series) {
+      const color = series.itemStyle?.color;
+      series.itemStyle = { ...series.itemStyle, color: params => {
+        const original = typeof color === "function" ? color(params) : color ?? params.color;
+        return lassoSet.includes(keyList[params.dataIndex]) ? original : resolve(original).replace("rgb(", "rgba(").replace(")", ", 0.25)");
+      } };
     }
   }
   // Brush (spec 0008 §2): the tile leaves out its own targets, so the selection is marked on the full data instead.
@@ -861,9 +893,12 @@ const clickPairs = tile => {
 };
 const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
 const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
-function mountTools(tile, host, getChart) {
+// `keyOf(series, rawIndex)`: the mark's source row index, which a local zoom does not renumber.
+function mountTools(tile, host, getChart, keyOf = () => undefined) {
   const spans = spanAxes(tile);
   const targets = spans.map(span => span.target);
+  const lasso = tile.lasso; // spec 0013 §4: the dimension whose key set a lasso selects
+  const marked = lasso ? [...targets, lasso] : targets; // what Clear selection clears
   const onY = spans.length === 1 && spans[0].axis === "y";
   const days = spans.length === 1 && spans[0].axis === "calendar"; // a day span runs from the start day to the end day, in both directions // a horizontal bar's categories run down the plot
   const zoom = zoomable(tile);
@@ -875,22 +910,23 @@ function mountTools(tile, host, getChart) {
   // A selection frame with corner ticks, a zoom frame with a plus, and the selection frame struck through.
   // Two targets make the drag a Rectangle over both axes.
   const select = targets.length ? bar.appendChild(toolButton(targets.length > 1 ? "Rectangle" : "Select range", targets.length > 1 ? toolIcon("M5 6h14v12H5z") : toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"))) : null;
+  const lassoButton = lasso ? bar.appendChild(toolButton("Lasso", toolIcon("M12 5c5 0 8 2 8 5s-3 5-8 5c-1 0-2 0-3-.3", "M9 14.7c-1.5 1-1 3 .5 4.3 1 .9 2.500.5 2.500-1"))) : null;
   const box = zoom ? bar.appendChild(toolButton("Zoom box", toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
   const reset = zoom ? bar.appendChild(toolButton("Reset zoom", toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"))) : null;
-  const clear = targets.length ? bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
-  let active = targets.length ? "select" : "box"; // Select range wins by default; without brush, Zoom box.
+  const clear = marked.length ? bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
+  let active = targets.length ? "select" : lasso ? "lasso" : "box"; // Select range wins by default; without brush, Lasso, then Zoom box.
   const sync = () => {
-    for (const [button, tool] of [[select, "select"], [box, "box"]]) {
+    for (const [button, tool] of [[select, "select"], [lassoButton, "lasso"], [box, "box"]]) {
       if (!button) continue;
       button.setAttribute("aria-pressed", String(active === tool));
       button.classList.toggle("btn-active", active === tool);
     }
-    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" ? "none" : "pan-y";
+    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" || active === "lasso" ? "none" : "pan-y";
     // A drag pans x only while neither rectangle tool owns it.
     if (zoom) getChart()?.setOption({ dataZoom: [{ moveOnMouseMove: active === "none" }, {}, {}] });
-    if (!targets.length) return;
-    const none = !targets.some(isBrushed);
-    if (none && document.activeElement === clear) select.focus(); // the keyboard does not stay on a button that switches off
+    if (!marked.length) return;
+    const none = !marked.some(isBrushed);
+    if (none && document.activeElement === clear) (select ?? lassoButton).focus(); // the keyboard does not stay on a button that switches off
     clear.disabled = none;
   };
   const choose = tool => {
@@ -898,6 +934,7 @@ function mountTools(tile, host, getChart) {
     sync();
   };
   if (select) select.onclick = () => choose("select");
+  if (lassoButton) lassoButton.onclick = () => choose("lasso");
   if (box) box.onclick = () => choose("box");
   const pendingClicks = new Map();
   let firstClick, lastClick;
@@ -926,7 +963,7 @@ function mountTools(tile, host, getChart) {
     resetZoom();
   });
   const clearSelection = () => {
-    targets.forEach(clearBrush);
+    marked.forEach(clearBrush);
     changed();
   };
   if (clear) clear.onclick = clearSelection;
@@ -1030,6 +1067,73 @@ function mountTools(tile, host, getChart) {
     addEventListener("pointercancel", end);
     document.addEventListener("selectstart", noSelect);
   });
+  // Lasso (spec 0013 §2, §4): the polygon is drawn on the chart's own drawing layer, so a repaint keeps it; on release the
+  // painted scatter marks inside give their key set, applied once.
+  if (lasso) {
+    // Ray casting: an odd number of edges to the right of the point means inside.
+    const inside = (shape, [x, y]) => {
+      let odd = false;
+      for (let i = 0, j = shape.length - 1; i < shape.length; j = i++) {
+        const [xi, yi] = shape[i];
+        const [xj, yj] = shape[j];
+        if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) odd = !odd;
+      }
+      return odd;
+    };
+    // The marks ECharts has laid out on a cartesian plot: legend-hidden series are not in the model, an absent or non-finite
+    // value has no position, and each series is read on its own axes. Other series and coordinate systems select nothing.
+    const marks = () => {
+      const out = [];
+      getChart().getModel().eachSeries(series => {
+        const plane = series.coordinateSystem;
+        if (series.subType !== "scatter" || plane?.type !== "cartesian2d") return;
+        const data = series.getData();
+        for (let i = 0; i < data.count(); i++) {
+          const at = data.getItemLayout(i);
+          if (at && Number.isFinite(at[0]) && Number.isFinite(at[1]) && plane.containPoint(at)) out.push([at, keyOf(series, data.getRawIndex(i))]);
+        }
+      });
+      return out;
+    };
+    plot.addEventListener("pointerdown", event => {
+      const rect = area();
+      if (active !== "lasso" || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...local(event))) return;
+      stop?.();
+      const shape = [local(event)];
+      const primary = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
+      const outline = new echarts.graphic.Polygon({ silent: true, z: 1000, shape: { points: shape }, style: { fill: primary.replace("rgb(", "rgba(").replace(")", ", 0.15)"), stroke: primary, lineWidth: 1.5 } });
+      getChart().getZr().add(outline);
+      const noSelect = e => e.preventDefault();
+      const move = e => {
+        if (e.pointerId !== event.pointerId) return;
+        shape.push(local(e));
+        dragged ||= Math.hypot(shape.at(-1)[0] - shape[0][0], shape.at(-1)[1] - shape[0][1]) > MIN_DRAG;
+        outline.setShape({ points: shape.slice() });
+      };
+      const end = e => {
+        if (e.pointerId !== event.pointerId) return;
+        stop();
+        if (e.type !== "pointerup" || !dragged || shape.length < 3 || !getChart()) return;
+        const keys = new Set();
+        for (const [at, key] of marks()) if (key !== undefined && inside(shape, at)) keys.add(key);
+        if (!keys.size) return; // a lasso around nothing selects nothing
+        setDim(lasso, [...keys]);
+        changed();
+      };
+      stop = () => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", end);
+        removeEventListener("pointercancel", end);
+        document.removeEventListener("selectstart", noSelect);
+        getChart()?.getZr().remove(outline);
+        stop = null;
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", end);
+      addEventListener("pointercancel", end);
+      document.addEventListener("selectstart", noSelect);
+    });
+  }
   return {
     plot,
     deferClick,
@@ -1042,7 +1146,7 @@ function mountTools(tile, host, getChart) {
     },
     // ZRender can synthesize a click from touchend without a DOM click.
     onClick(event) {
-      if (!targets.length || dragged || stop || event.target || !targets.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
+      if (!marked.length || dragged || stop || event.target || !marked.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
       deferClick(event.event, clearSelection);
     },
   };
@@ -1109,7 +1213,7 @@ function mountFreeChart(tile, handle) {
   let sources = []; // per series, the bound values of each data point's source row
   const legend = legendBinding(tile);
   // A free cartesian chart with a span target gets the same toolbar, over the plot it owns.
-  const tools = spanAxes(tile).length ? mountTools(tile, handle.host, () => chart) : null;
+  const tools = spanAxes(tile).length || tile.lasso ? mountTools(tile, handle.host, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]?.[KEY]) : null;
   downloadButton(handle, tile);
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
@@ -1136,7 +1240,7 @@ function mountFreeChart(tile, handle) {
   return async (engine, current) => {
     try {
       if (!engine || !echarts) return;
-      const rows = await run(engine, tile, tile.sql);
+      const rows = withKeys(tile, await run(engine, tile, tile.sql));
       if (!current()) return;
       if (!chart) start();
       handle.update({ empty: rows.length ? null : NO_DATA });
@@ -1158,7 +1262,9 @@ function mountChart(tile, handle) {
   let chart;
   const legend = legendBinding(tile);
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
-  const tools = !brushTargets(tile).length && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
+  // A lasso reads each painted mark's key by its source row (`withKeys`); ECharts copies a dataset without symbol keys, so they are kept here.
+  let keys = [];
+  const tools = !brushTargets(tile).length && !zoomable(tile) && !tile.lasso ? null : mountTools(tile, handle.host, () => chart, (_, raw) => keys[raw]);
   downloadButton(handle, tile);
 
   const start = () => {
@@ -1197,7 +1303,7 @@ function mountChart(tile, handle) {
   return async (engine, current) => {
     try {
       if (!engine || !echarts) return; // their own alerts are already shown
-      const rows = await run(engine, tile, tile.sql);
+      const rows = withKeys(tile, await run(engine, tile, tile.sql));
       if (!current()) return; // an older state's result is never painted
       if (!chart) start();
       handle.update({ empty: rows.length ? null : NO_DATA });
@@ -1226,9 +1332,11 @@ function mountChart(tile, handle) {
           return { ...zoom, startValue, endValue };
         });
         chart.setOption(option, true);
+        keys = rows.map(r => r[KEY]); // published with the paint they belong to
       } else {
         carriedZoom.clear();
         chart.clear();
+        keys = [];
       }
     } finally {
       if (current()) handle.update({ busy: false });

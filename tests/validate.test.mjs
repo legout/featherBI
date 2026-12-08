@@ -116,6 +116,9 @@ const cases = [
   ["brush: date with an x that is no date", tile({ type: "echarts", preset: "line", brush: "date", sql: "SELECT strftime(order_date, '%Y-%m') AS x, SUM(revenue) AS y FROM sales GROUP BY 1" }), [], /tile "?t1"?.*brush.*date.*x.*VARCHAR/is],
   ["brush: date with an x that is a list of dates", tile({ type: "echarts", preset: "line", brush: "date", sql: "SELECT [order_date] AS x, SUM(revenue) AS y FROM sales GROUP BY 1" }), [], /tile "?t1"?.*brush.*date.*x.*DATE\[\]/is],
   ["brush on a range with an x that is no number", c => { c.ranges = { amount: { col: "revenue" } }; tile({ type: "echarts", preset: "line", brush: "amount", sql: "SELECT region AS x, SUM(revenue) AS y FROM sales GROUP BY 1" })(c); }, [], /tile "?t1"?.*brush.*amount.*x.*VARCHAR.*numeric/is],
+  // Spec 0013 §4: a table offers no Lasso, so it names no key (and `excluded` must not drop the filter from its SQL).
+  ["lasso on a table", c => { c.dims.id = { col: "region" }; tile({ type: "table", lasso: "id", sql: "SELECT region FROM sales WHERE {{filters:sales}}" })(c); }, [], /tile "?t1"?.*lasso.*scatter/is],
+  ["lasso on a vega tile", c => { c.dims.id = { col: "region" }; tile({ type: "vega", lasso: "id", spec: { mark: "bar", encoding: { x: { field: "id" }, y: { field: "n" } } }, sql: "SELECT region AS id, COUNT(*) AS n FROM sales WHERE {{filters:sales}} GROUP BY 1" })(c); }, [], /tile "?t1"?.*lasso.*ECharts scatter/is],
   ["a two-target brush outside scatter", c => { c.ranges = { amount: { col: "revenue" } }; tile({ type: "echarts", preset: "line", brush: ["date", "amount"], sql: "SELECT order_date AS x, SUM(revenue) AS y FROM sales GROUP BY 1" })(c); }, [], /tile "?t1"?.*brush.*two.*scatter/is],
   ["brush together with click", tile({ type: "echarts", preset: "line", brush: "region", click: "region", sql: "SELECT region AS x, SUM(revenue) AS y FROM sales GROUP BY 1" }), [], /tile "?t1"?.*`brush`.*`click`/is],
   ["a scatter brush whose y target is no range", tile({ type: "echarts", preset: "scatter", brush: ["date", "region"], sql: "SELECT order_date AS x, revenue AS y FROM sales" }), [], /tile "?t1"?.*brush.*region.*y.*range/is],
@@ -147,6 +150,21 @@ for (const [name, change, args, expected] of cases) {
     }
   });
 }
+
+test("a free scatter with one `series` object builds with a lasso", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "validate-test-"));
+  try {
+    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(tmp, "sales.parquet"));
+    execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT 'EU' AS region, 'EU' AS region_code, 100 AS target) TO 'targets.parquet'"], { cwd: tmp });
+    const config = base();
+    config.tiles = [{ id: "t1", type: "echarts", title: "T", lasso: "region", bind: { x: "x", y: "y" }, option: { series: { type: "scatter" } }, sql: "SELECT revenue AS x, revenue AS y, region FROM sales WHERE {{filters:sales}}" }];
+    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
+    const r = build(tmp, "dashboard.yaml");
+    assert.equal(r.status, 0, r.stderr);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 test("a valid config with filters, an alias and a join builds", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "validate-test-"));

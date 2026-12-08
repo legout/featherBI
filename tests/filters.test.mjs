@@ -132,6 +132,15 @@ const model = {
 };
 const state = (d = {}, from = model.range.from, to = model.range.to) => ({ dims: d, from, to });
 
+// Spec 0013 §4: a key set is in the link up to 200 values; one more and the page keeps it but the hash leaves it out.
+test("hash: a set of 200 values is serialized, 201 are not, and other filters stay", () => {
+  const ids = n => Array.from({ length: n }, (_, i) => i);
+  const wide = { dims: { id: {}, region: {} }, options: { id: ids(201), region: ["EU"] }, range: model.range };
+  const hashOf = n => serializeHash({ dims: { id: ids(n), region: ["EU"] }, from: model.range.from, to: model.range.to }, wide);
+  assert.equal(hashOf(200).split("&").length, 201); // region + 200 ids
+  assert.equal(hashOf(201), "#region=EU");
+});
+
 test("hash: no active filter is the empty hash; dims follow config order; date only when not the default", () => {
   assert.equal(serializeHash(state(), model), "");
   assert.equal(serializeHash(state({ region: ["EU"] }), model), "#region=EU");

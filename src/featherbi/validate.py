@@ -358,6 +358,9 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         for k in tile.get("option") or {}:
             if k in DATA_KEYS:
                 fail(f'option key "{k}" binds data; data comes from the preset')
+        # Spec 0013 §4: only a scatter chart has a lasso; `excluded` would otherwise leave the key out of a tile that offers none.
+        if typ != "echarts" and (tile.get("lasso") is not None or (isinstance(tile.get("select"), dict) and "key" in tile["select"])):
+            fail(f"`lasso` and `select.key` are for an ECharts scatter chart, not a {typ} tile")
         click = tile.get("click")
         for dim in [] if click is None else click if isinstance(click, list) else [click]:
             if dim not in dims:
@@ -386,6 +389,23 @@ def _check_tiles(config, tiles, presets, columns, types, con):
             else:
                 columns_of = {r: c for r, c in bound.items() if r in SELECT_ROLES}
             clicks = [flip.get(str(COLUMN_ROLE.get(c, c)), str(COLUMN_ROLE.get(c, c))) for c in preset["click"]] if preset is not None else ["name" if "name" in bound and "x" not in bound else "x"]
+            # Spec 0013 §4: `lasso: <dim>` (or `select: {key: <dim>}`) names the dimension a lasso sets; the key is no axis role.
+            lasso = tile.get("lasso")
+            if isinstance(select, dict) and "key" in select:
+                if lasso is not None:
+                    fail("`select.key` and `lasso` both name the key; give one")
+                lasso = select["key"]
+                select = {r: t for r, t in select.items() if r != "key"} or None
+                explicit = select is not None
+                tile.pop("select") if select is None else tile.update(select=select)
+            if lasso is not None:
+                if lasso not in dims:
+                    fail(f'lasso on "{lasso}", which is not declared in `dims`')
+                series = (tile.get("option") or {}).get("series")
+                free_scatter = preset is None and "x" in bound and "y" in bound and any(isinstance(i, dict) and i.get("type") == "scatter" for i in (series if isinstance(series, list) else [series]))
+                if tile.get("preset") != "scatter" and not free_scatter:
+                    fail("`lasso` is for the scatter preset, or a free chart with a scatter series and `bind` x and y")
+                tile["lasso"] = lasso
             if explicit:
                 if click is not None or brush is not None:
                     fail("`select` cannot be on the same tile as `click` or `brush`")
@@ -538,6 +558,16 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 missing = [c for c in need if c not in have]
                 if missing:
                     fail(f"missing result column{'s' if len(missing) > 1 else ''} {', '.join(f'\"{c}\"' for c in missing)} (got {', '.join(have) or 'none'})")
+        # A lasso reads each mark's key from the result column named like its dimension.
+        if tile.get("lasso") is not None:
+            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+            try:
+                # pi-lens-ignore: python-sql-injection -- trusted author SQL
+                have = [d[0] for d in run(f"SELECT * FROM ({x}) LIMIT 0", params).description]
+            except _SqlError as e:
+                fail(f"SQL failed: {e}")
+            if tile["lasso"] not in have:
+                fail(f'`lasso` on "{tile["lasso"]}": the result has no column "{tile["lasso"]}" to read each mark\'s key from')
         # Each role of an explicit `select` names a column of the result, typed for its target (`date`, a number for a range).
         if explicit:
             x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))

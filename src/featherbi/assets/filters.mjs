@@ -16,7 +16,7 @@ export const selected = (dims, name) => (dims && Object.hasOwn(dims, name) ? dim
 // What a tile's placeholders leave out: its `exclude`, and its own `select` targets, so a selecting chart keeps the full
 // context around what it marks (spec 0008 §2, spec 0013 §1). A target `date` leaves out the date range; `exclude` never does.
 // A tile with `click` keeps filtering itself unless it excludes: `click` is the legacy key, its normalized `select` leaves nothing out.
-export const excluded = tile => [...(tile.exclude ?? []).filter(name => name !== "date"), ...(tile.click == null ? Object.values(tile.select ?? {}) : [])];
+export const excluded = tile => [...(tile.exclude ?? []).filter(name => name !== "date"), ...(tile.click == null ? Object.values(tile.select ?? {}) : []), ...(tile.lasso ? [tile.lasso] : [])];
 
 // A range filter's endpoints (spec 0008 §1, revision 3): each null (open), a finite number, or the decimal digits of an
 // integer a double cannot hold (a string), the minimum not above the maximum by their exact values.
@@ -140,12 +140,14 @@ export function defaultRange(date, bounds) {
   return { from: first.toISOString().slice(0, 10), to: max };
 }
 
+// A dimension's set goes into the link only up to this many values (spec 0013 §4); the page keeps a larger one.
+export const LINK_CAP = 200;
 // URL hash (spec 0001 §Filters, spec 0007 §6): `#<dim>=<value>&…&date=<from>..<to>`, dims in config order, one part per selected
 // value in option order, date only when it differs from the default.
 // A range filter follows the dimensions as `<range>=<min>..<max>`, an open endpoint empty: `temperature=10..` (spec 0008 §5).
 // A page with tabs (`model.tabs`, their number) adds the open tab as `tab=<n>`, 1-based, when it is not the first (spec 0005 §5).
 export function serializeHash(state, model) {
-  const parts = Object.keys(model.dims).flatMap(n => inOptionOrder(selected(state.dims, n), model.options[n]).map(v => `${encodeURIComponent(n)}=${encodeURIComponent(v)}`));
+  const parts = Object.keys(model.dims).flatMap(n => inOptionOrder(selected(state.dims, n), model.options[n]).slice(0, selected(state.dims, n).length > LINK_CAP ? 0 : undefined).map(v => `${encodeURIComponent(n)}=${encodeURIComponent(v)}`));
   for (const name of Object.keys(model.ranges ?? {})) {
     const { min, max } = rangeOf(state.ranges, name);
     if (min != null || max != null) parts.push(`${encodeURIComponent(name)}=${min ?? ""}..${max ?? ""}`);

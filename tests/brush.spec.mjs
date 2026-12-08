@@ -27,6 +27,56 @@ test.beforeAll(() => {
   // Spec 0013 task 4: the selection example's rectangles (its observations are the weather ones).
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/selection/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   fs.copyFileSync(`${root}examples/selection/dashboard.yaml`, path.join(tmp, "selection.yaml"));
+  // Lasso keys beyond the plotted numbers: two BIGINTs a double cannot tell apart on a free scatter whose `series` is one object, and DATE keys beside a NULL x.
+  execFileSync("duckdb", ["-no-agent", "-c", `COPY (SELECT * FROM (VALUES (1, 1, 9007199254740992::BIGINT), (2, 2, 9007199254740993::BIGINT)) t(x, y, id)) TO 'big.parquet';
+COPY (SELECT * FROM (VALUES (0::DOUBLE, 1::DOUBLE, DATE '2025-01-04'), (1, 1, DATE '2025-01-01'), (2, 2, DATE '2025-01-02'), (NULL, 3, DATE '2025-01-03')) t(x, y, day)) TO 'days.parquet'`], { cwd: tmp });
+  fs.writeFileSync(path.join(tmp, "lasso-keys.yaml"), `title: Keys
+name: keys
+sources:
+  big: {read: "read_parquet('big.parquet')"}
+  days: {read: "read_parquet('days.parquet')"}
+dims:
+  id: {col: id}
+  day: {col: day}
+tiles:
+  - { type: kpi, title: Big, sql: "SELECT COUNT(*) AS value FROM big WHERE {{filters:big}}" }
+  - type: echarts
+    title: Big ids
+    select: {key: id}
+    sql: "SELECT x, y, id FROM big WHERE {{filters:big}} ORDER BY 1"
+    option: {yAxis: {max: 4}, series: {type: scatter}}
+    bind: {x: x, y: y}
+  - type: echarts
+    preset: scatter
+    title: Days
+    lasso: day
+    option: {xAxis: {min: -1}, yAxis: {max: 4}}
+    sql: "SELECT x, y, day FROM days WHERE {{filters:days}} ORDER BY 1"
+`);
+  // Lasso after a local zoom (the preset's current data index), and a free scatter whose author column is named `__key`.
+  execFileSync("duckdb", ["-no-agent", "-c", `COPY (SELECT * FROM (VALUES (1, 1, 'A'), (2, 2, 'B'), (3, 3, 'C'), (4, 4, 'D'), (5, 5, 'E')) t(x, y, id)) TO 'five.parquet'`], { cwd: tmp });
+  fs.writeFileSync(path.join(tmp, "lasso-zoom.yaml"), `title: Zoom
+name: zoomkeys
+sources:
+  five: {read: "read_parquet('five.parquet')"}
+ranges:
+  amount: {col: x}
+dims:
+  id: {col: id}
+tiles:
+  - { type: kpi, title: Five, sql: "SELECT COUNT(*) AS value FROM five WHERE {{filters:five}}" }
+  - type: echarts
+    preset: scatter
+    title: Preset
+    lasso: id
+    sql: "SELECT x, y, id FROM five WHERE {{filters:five}} ORDER BY 1"
+  - type: echarts
+    title: Axis kept
+    select: {x: amount, key: id}
+    sql: "SELECT x AS __key, y, id FROM five WHERE {{filters:five}} AND x <= 3 ORDER BY 1"
+    option: {series: {type: scatter}}
+    bind: {x: __key, y: y}
+`);
   // Rectangle on the other physical roles: a bar with both targets, a transposed free chart, a numeric dimension on y.
   const sel = fs.readFileSync(`${root}examples/selection/dashboard.yaml`, "utf8");
   fs.writeFileSync(path.join(tmp, "roles.yaml"), sel.replace("dims:\n", "dims:\n  rain: {col: precip_mm}\n").split("tiles:\n")[0] + `tiles:
@@ -698,4 +748,126 @@ test("rectangle: heatmap paints the selection; bar, transposed and y-dimension c
   await shows(page, "Readings", "30");
   expect(await chips(page).count()).toBeGreaterThan(2);
   expect([...errors, ...more]).toEqual([]);
+});
+
+// Spec 0013 task 5: `lasso: station` on the weather scatter, and a 201-point key set past the link's cap. Expected figures are in
+// examples/selection/README.md: every point below 10 °C is Peak's (90 Readings); 201 ids are more than the 200 the link carries.
+// A tile's chart canvas as raw pixels, and how many differ from an earlier read of it.
+const canvasPixels = (page, title) => tile(page, title).getByRole("img").evaluate(node => {
+  const canvas = node.querySelector("canvas");
+  return [...canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data];
+});
+const changedPixels = async (page, title, before) => {
+  const now = await canvasPixels(page, title);
+  let n = 0;
+  for (let i = 0; i < now.length; i += 4) if (now[i] !== before[i] || now[i + 1] !== before[i + 1] || now[i + 2] !== before[i + 2] || now[i + 3] !== before[i + 3]) n++;
+  return n;
+};
+const lassoAround = async (page, title, corners) => {
+  const px = [];
+  for (const c of corners) px.push(await chartPoint(page, title, c));
+  await page.mouse.move(px[0].x, px[0].y);
+  await page.mouse.down();
+  for (const p of [...px.slice(1), px[0]]) await page.mouse.move(p.x, p.y, { steps: 6 });
+  await page.mouse.up();
+};
+test("lasso: a polygon around the points below 10 °C selects the key Peak; 201 ids stay applied without a link part", async ({ page }) => {
+  const errors = await open(page, "selection");
+  const scatter = "Precipitation against temperature";
+  await shows(page, "Readings", "270");
+  await tile(page, scatter).getByRole("button", { name: "Lasso" }).click();
+  // While the button is down the polygon is painted on the chart, and a cancelled drag removes it with no change to the link.
+  const before = await canvasPixels(page, scatter);
+  const corners = [];
+  for (const c of [[9.5, 6], [1, 6], [1, -0.5], [9.5, -0.5]]) corners.push(await chartPoint(page, scatter, c));
+  await page.mouse.move(corners[0].x, corners[0].y);
+  await page.mouse.down();
+  for (const p of [...corners.slice(1), corners[0]]) await page.mouse.move(p.x, p.y, { steps: 6 });
+  expect(await changedPixels(page, scatter, before)).toBeGreaterThan(200);
+  expect(hash(page)).toBe("");
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1, isPrimary: true })));
+  await page.mouse.up();
+  expect(await changedPixels(page, scatter, before)).toBeLessThan(5);
+  expect(hash(page)).toBe("");
+  await lassoAround(page, scatter, [[9.5, 6], [1, 6], [1, -0.5], [9.5, -0.5]]);
+  await shows(page, "Readings", "90");
+  await expect(chips(page)).toHaveText(["station: Peak×"]);
+  expect(hash(page)).toBe("#station=Peak");
+  // The source keeps its context: its own points of other stations stay (marked, not filtered away): Coast's 10 °C point still paints.
+  await marked(page, scatter, [10, 0]).toBe(true);
+  await clear(page, scatter).click();
+  await shows(page, "Readings", "270");
+  await expect(chips(page)).toHaveCount(0);
+
+  const points = "Points by id";
+  // With no span target the Lasso is the chart's default tool.
+  await expect(tile(page, points).getByRole("button", { name: "Lasso" })).toHaveAttribute("aria-pressed", "true");
+  await lassoAround(page, points, [[100, 3], [100, 8], [-5, 8], [-5, -2], [205, -2], [205, 8], [100, 8]]);
+  await shows(page, "Points", "201");
+  await expect(chips(page)).toHaveCount(201);
+  expect(hash(page)).toBe("");
+  await expect(page.getByText("Not in the link: id (201 values).")).toBeVisible();
+  // Removing one named id takes only that value: 200 stay applied and are in the link again.
+  await page.getByRole("button", { name: "Remove id: p000", exact: true }).click();
+  await shows(page, "Points", "200");
+  await expect(chips(page)).toHaveCount(200);
+  await expect(page.getByText("Not in the link")).toBeHidden();
+  expect(hash(page).split("&")).toHaveLength(200);
+  expect(hash(page)).toContain("id=p001&id=p002");
+  expect(hash(page)).not.toContain("p000");
+  expect(errors).toEqual([]);
+});
+
+// A key is the dimension's own value, not what is plotted: BIGINTs 2^53 and 2^53+1 plot as one number, a DATE as an epoch, and a
+// row with no x has no mark to enclose, whatever lies near zero.
+test("lasso: the typed key of the enclosed mark, and no mark for a row without x", async ({ page }) => {
+  const errors = await open(page, "lasso-keys");
+  await shows(page, "Big", "2");
+  await lassoAround(page, "Big ids", [[1.9, 2.3], [2.1, 2.3], [2.1, 1.7], [1.9, 1.7]]);
+  await shows(page, "Big", "1");
+  await expect(chips(page)).toHaveText(["id: 9007199254740993×"]);
+  expect(hash(page)).toBe("#id=9007199254740993");
+  // The other id is the one dimmed: only 2^53 + 1 keeps its colour at its own point.
+  await marked(page, "Big ids", [2, 2]).toBe(true);
+  await lassoAround(page, "Days", [[1.9, 2.3], [2.1, 2.3], [2.1, 1.7], [1.9, 1.7]]);
+  await expect(chips(page)).toHaveText(["id: 9007199254740993×", "day: 2025-01-02×"]);
+  await clear(page, "Days").click();
+  await expect(chips(page)).toHaveText(["id: 9007199254740993×"]);
+  // Only (0, 3) is enclosed: nothing is plotted there (the row's x is NULL), so nothing is selected.
+  await lassoAround(page, "Days", [[-0.1, 3.1], [0.1, 3.1], [0.1, 2.9], [-0.1, 2.9]]);
+  await expect(chips(page)).toHaveText(["id: 9007199254740993×"]);
+  expect(errors).toEqual([]);
+});
+
+// Lasso after a local zoom reads the mark's own row, and a free chart's author column named `__key` keeps its numeric axis.
+test("lasso: after a local zoom the enclosed mark's id, and an author column named __key stays a number axis", async ({ page }) => {
+  const errors = await open(page, "lasso-zoom");
+  const preset = "Preset";
+  await tile(page, preset).getByRole("button", { name: "Zoom box" }).click();
+  const a = await chartPoint(page, preset, [1.6, 1.5]);
+  const b = await chartPoint(page, preset, [5.2, 5.2]);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => tile(page, preset).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getModel().getSeriesByIndex(0).getData().count();
+  })).toBe(4); // the zoom drops the point at x = 1, so a current index differs from its source row
+  await tile(page, preset).getByRole("button", { name: "Lasso" }).click();
+  await lassoAround(page, preset, [[2.9, 3.2], [3.1, 3.2], [3.1, 2.8], [2.9, 2.8]]);
+  await expect(chips(page)).toHaveText(["id: C×"]);
+  expect(hash(page)).toBe("#id=C");
+  await clear(page, preset).click();
+  const axis = await tile(page, "Axis kept").getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const chart = (await import(charts.url)).getInstanceByDom(node);
+    const x = chart.getModel().getComponent("xAxis").axis;
+    return [x.type, x.scale.getExtent()];
+  });
+  expect(axis[0]).toBe("value");
+  await tile(page, "Axis kept").getByRole("button", { name: "Lasso" }).click();
+  await lassoAround(page, "Axis kept", [[1.9, 2.3], [2.1, 2.3], [2.1, 1.7], [1.9, 1.7]]);
+  await expect(chips(page)).toHaveText(["id: B×"]);
+  expect(errors).toEqual([]);
 });

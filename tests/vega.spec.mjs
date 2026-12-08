@@ -72,6 +72,7 @@ test("a vega tile's selection sets the filters and follows them, and an author `
       const tick = async name => { const box = await daily.locator("g.role-axis-label text", { hasText: name }).first().boundingBox(); return box.x + box.width / 2; };
       const [feb, mar] = [await tick("February"), await tick("March")];
       const half = (mar - feb) / 56;
+      const from = await page.getByLabel("From", { exact: true }).inputValue();
       const plot = await daily.locator("g.mark-line path").first().boundingBox();
       const y = plot.y + plot.height / 2;
       await page.mouse.move(feb + half, y);
@@ -79,6 +80,7 @@ test("a vega tile's selection sets the filters and follows them, and an author `
       await page.mouse.move((feb + mar) / 2, y, { steps: 5 });
       await page.mouse.move(mar - half, y, { steps: 5 });
       if (release === "outside") await page.mouse.move(mar - half, plot.y + plot.height + 150, { steps: 3 });
+      await expect(page.getByLabel("From", { exact: true })).toHaveValue(from); // the filter is applied on release, not while dragging
       await page.mouse.up();
     };
     await dragFebruary();
@@ -174,7 +176,7 @@ ${tiles}`);
 };
 
 test("a categorical vega axis brushes a set, from a generated or the author's interval, and follows a restored one", async ({ page }) => {
-  const tile = (title, params) => `  - type: vega
+  const tile = (title, params, opacity = "") => `  - type: vega
     title: ${title}
     select: {x: state}
     sql: "SELECT state, SUM(revenue) AS revenue FROM states WHERE {{filters:states}} GROUP BY 1 ORDER BY 1"
@@ -182,9 +184,9 @@ test("a categorical vega axis brushes a set, from a generated or the author's in
 ${params}      mark: bar
       encoding:
         x: {field: state, type: nominal}
-        y: {field: revenue, type: quantitative}
+        y: {field: revenue, type: quantitative}${opacity}
 `;
-  const { dir, errors } = await selectionPage(page, tile("Generated", "") + tile("Authored", "      params:\n        - {name: span, select: {type: interval, encodings: [x]}}\n"));
+  const { dir, errors } = await selectionPage(page, tile("Generated", "") + tile("Authored", "      params:\n        - {name: span, select: {type: interval, encodings: [x]}}\n", "\n        opacity: {condition: {param: span, value: 1}, value: 0.35}"));
   try {
     const state = page.getByRole("group", { name: "State revenue", exact: true });
     await expect(state.getByText("$1,360.00")).toBeVisible();
@@ -211,6 +213,16 @@ ${params}      mark: bar
     await expect(state.getByText("$50.00")).toBeVisible();
     const second = await bars.nth(1).boundingBox();
     await expect.poll(async () => { const b = await brush.boundingBox(); return b ? Math.round(b.width) : 0; }).toBeLessThan(third.x + third.width - second.x + 8);
+
+    // A disjoint set restored from the address marks exactly its states: Bayern between them stays unselected.
+    const opacities = tile => tile.locator("g.role-mark.marks path").evaluateAll(nodes => nodes.slice(0, 3).map(node => getComputedStyle(node).opacity));
+    await page.evaluate(() => { location.hash = "state=Baden-W%C3%BCrttemberg&state=Berlin"; });
+    await expect(state.getByText("$40.00")).toBeVisible();
+    await expect.poll(() => opacities(generated)).toEqual(["1", "0.35", "1"]);
+    await expect.poll(() => opacities(authored)).toEqual(["1", "0.35", "1"]);
+    await page.evaluate(() => { location.hash = "state=Bayern&state=Berlin"; });
+    await expect(state.getByText("$50.00")).toBeVisible();
+    await expect.poll(() => opacities(generated)).toEqual(["0.35", "1", "1"]);
     expect(errors).toEqual([]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -235,6 +247,21 @@ test("a layered vega spec's top-level author `pick` is the one selection and sha
             opacity: {condition: {param: pick, value: 1}, value: 0.35}
         - mark: {type: rule, color: gray}
           encoding: {y: {field: revenue, type: quantitative, aggregate: mean}}
+  - type: vega
+    title: Pick states
+    select: {color: state}
+    sql: "SELECT state, SUM(revenue) AS revenue FROM states WHERE {{filters:states}} GROUP BY 1 ORDER BY 1"
+    spec:
+      params:
+        - {name: pick, select: {type: point, fields: [state, revenue]}, views: [bars]}
+      layer:
+        - name: bars
+          mark: bar
+          encoding:
+            x: {field: state, type: nominal}
+            y: {field: revenue, type: quantitative}
+            color: {field: state, type: nominal, legend: null}
+            opacity: {condition: {param: pick, value: 1}, value: 0.35}
 `);
   try {
     const kpi = page.getByRole("group", { name: "Revenue", exact: true });
@@ -249,6 +276,18 @@ test("a layered vega spec's top-level author `pick` is the one selection and sha
     await page.evaluate(() => { location.hash = "channel=Online&channel=Retail"; });
     await expect(kpi.getByText("$2,260.50")).toBeVisible();
     await expect.poll(opacities).toEqual(["1", "1"]);
+
+    // A point projected on two fields: a click picks its own state; a restored set gets a complete tuple per state.
+    const states = page.getByRole("group", { name: "Pick states", exact: true }).locator("g.mark-rect path");
+    const stateOpacities = () => states.evaluateAll(nodes => nodes.slice(0, 3).map(node => getComputedStyle(node).opacity));
+    const stateKpi = page.getByRole("group", { name: "State revenue", exact: true });
+    const first = await states.nth(0).boundingBox();
+    await page.mouse.click(first.x + first.width / 2, first.y + first.height - 1);
+    await expect(stateKpi.getByText("$10.00")).toBeVisible();
+    await expect.poll(stateOpacities).toEqual(["1", "0.35", "0.35"]);
+    await page.evaluate(() => { location.hash = "state=Baden-W%C3%BCrttemberg&state=Berlin"; });
+    await expect(stateKpi.getByText("$40.00")).toBeVisible();
+    await expect.poll(stateOpacities).toEqual(["1", "0.35", "1"]);
     expect(errors).toEqual([]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

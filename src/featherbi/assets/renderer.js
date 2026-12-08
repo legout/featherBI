@@ -1347,7 +1347,7 @@ function vegaSpec(tile, links, data) {
       const at = units.length - 1;
       const unit = units[at];
       (unit.params ??= []).push({ name, select: kind === "point" ? { type: "point", fields: [link.field] } : { type: "interval", encodings: [link.role] } });
-      if (kind === "point" && !unit.encoding?.opacity && !spec.encoding?.opacity) (unit.encoding ??= {}).opacity = { condition: { param: name, value: 1 }, value: 0.35 };
+      if ((kind === "point" || link.kinds.includes("point")) && !unit.encoding?.opacity && !spec.encoding?.opacity) (unit.encoding ??= {}).opacity = { condition: { param: name, value: 1 }, value: 0.35 };
       found = { name, unit: unitName(at), kind };
     }
     bound[link.role] = found;
@@ -1386,19 +1386,31 @@ async function vegaWrite(view, link, param, data) {
     const wanted = selected(state.dims, target);
     const held = (vegaRead(view, link, param) ?? []).map(v => optionOf(target, asOption(target, v)));
     if (JSON.stringify(inOptionOrder(held, filters.options[target])) === JSON.stringify(wanted)) return;
-    const values = [...new Set(data.map(r => r[link.field]).filter(v => wanted.includes(optionOf(target, asOption(target, v)))))];
+    const rowsOf = data.filter(r => wanted.includes(optionOf(target, asOption(target, r[link.field]))));
+    const values = [...new Set(rowsOf.map(r => r[link.field]))];
+    const store = tuple => view.change(`${param.name}_store`, vega.changeset().remove(() => true).insert(tuple));
+    const fields = view.signal(`${param.name}_tuple_fields`) ?? [];
     if (param.kind === "point") {
-      // One tuple per value: a tuple holds the one value of each of its fields.
-      const fields = view.signal(`${param.name}_tuple_fields`);
+      // One complete tuple per value, in the projection's order, from the row that value's mark draws.
       const change = vega.changeset().remove(() => true);
-      for (const value of values) change.insert({ unit: param.unit, fields, values: [value] });
+      for (const value of values) {
+        const row = rowsOf.find(r => r[link.field] === value);
+        change.insert({ unit: param.unit, fields, values: fields.map(f => row[f.field]) });
+      }
       view.change(`${param.name}_store`, change);
     } else {
-      // A span over the selected bands of the real category domain.
+      // A span over the selected bands of the real category domain; a set with a gap in it has no span to draw,
+      // so the brush is cleared and the selection store holds exactly the set.
       const scale = view.scale(link.role);
-      const at = values.map(v => scale.domain().indexOf(v)).filter(i => i >= 0);
-      const edges = at.flatMap(i => [scale(scale.domain()[i]), scale(scale.domain()[i]) + scale.bandwidth()]);
-      view.signal(`${param.name}_${link.role}`, edges.length ? [Math.min(...edges) + 1, Math.max(...edges) - 1] : []);
+      const domain = scale.domain();
+      const at = values.map(v => domain.indexOf(v)).filter(i => i >= 0).sort((a, b) => a - b);
+      const contiguous = at.every((i, k) => k === 0 || i === at[k - 1] + 1);
+      const edges = at.flatMap(i => [scale(domain[i]), scale(domain[i]) + scale.bandwidth()]);
+      view.signal(`${param.name}_${link.role}`, edges.length && contiguous ? [Math.min(...edges) + 1, Math.max(...edges) - 1] : []);
+      if (!contiguous) {
+        await view.runAsync();
+        store({ unit: param.unit, fields, values: [at.map(i => domain[i])] });
+      }
     }
     return void (await view.runAsync());
   }

@@ -1,11 +1,16 @@
 # Spec 0013: selection everywhere — brush, rectangle, lasso, cross-select and zoom on every chart
 
-Status: **draft** (2026-12-08). Shaped from the owner's direction; not approved. [ADR 0008](../adr/0008-mvp-scope-and-threat-model.md) wins where this spec and it disagree, except that the owner has made this feature area a priority: "brush, (cross) select, zoom, rectangle selection are THE killer features — make everything possible that can be done, in ECharts and in Vega-Lite."
+Status: **draft, revision 2** (2026-12-08): the open questions are answered by the owner (below). Shaped from the owner's direction; not approved. [ADR 0008](../adr/0008-mvp-scope-and-threat-model.md) wins where this spec and it disagree, except that the owner has made this feature area a priority: "brush, (cross) select, zoom, rectangle selection are THE killer features — make everything possible that can be done, in ECharts and in Vega-Lite."
 
 Owner decisions (2026-12-08):
 - Every selection form filters the dashboard: a range along one axis, a rectangle, a lasso, and multi-click and legend clicks.
 - On every chart: all ECharts presets, the free ECharts tile, the Vega-Lite tile and maps.
 - Zoom stays a view, not a filter. It may also pull other charts along the same axis and is kept in the URL.
+- A legend click filters by default.
+- A key set (lasso, map regions) goes into the link up to 200 values.
+- `select:` is the one documented key; `click` and `brush` keep building silently.
+- On touch, a drag does what the active toolbar tool does, and two fingers zoom and pan; there is no long-press.
+- A Vega-Lite spec's own selection `params` take precedence over `select`.
 
 Builds on spec 0007 (value sets), spec 0008 (brush, range filters, zoom, toolbar) and spec 0012 (free ECharts, Vega-Lite, maps). Their behavior stays; this spec widens where it applies.
 
@@ -20,7 +25,7 @@ A tile is never filtered by its own selection (spec 0008's implicit `exclude`). 
 ## 2. Forms
 
 - **Click and multi-click:** a mark selects its key; Ctrl/Cmd toggles; Shift adds. This already holds for presets with `click` and for Vega-Lite; it becomes uniform on every chart.
-- **Legend:** clicking a legend entry selects that series value as a dimension's set, and Ctrl/Cmd adds or removes. Hiding a series without filtering stays ECharts' own behavior on Alt-click. (Open: which of the two is the default.)
+- **Legend:** clicking a legend entry selects that series value as a dimension's set, and Ctrl/Cmd adds or removes. This is the default. Alt-click hides the series in that chart only, without filtering, as ECharts' own legend does.
 - **Range along one axis:** what spec 0008 does today on `line`, `area` and `scatter`, extended to every chart with a category, time or value axis: `bar` (a category span), `boxplot`, `candlestick` (a date span), `heatmap` (one axis), `calendar` (a day span), free cartesian ECharts and Vega-Lite `x`.
 - **Rectangle:** two axes at once. Value×value sets two ranges, as spec 0008's two-target scatter does. Category×category sets two sets (a heatmap block), and category×value sets a set and a range.
 - **Lasso:** a free shape around marks. It selects the key set of the marks inside (§4), which works on any chart whose marks carry a key, scatter and maps above all.
@@ -43,15 +48,15 @@ The chart toolbar (spec 0008 §4) offers the tools each chart supports: Select r
   select: {x: date, color: region}       # which encoding feeds which filter
 ```
 
-`select` takes the place of `click` and `brush` and accepts both for compatibility. It names, per axis or encoding, the dimension, the range or `date` that a gesture sets. The build checks each target the way spec 0008 §2 does: a range needs a numeric axis, `date` a date axis, and a dimension needs a column of that name.
+`select` is the one key the documentation and the skill name. `click` and `brush` keep building with the same meaning and no warning, so existing configs stay valid. It names, per axis or encoding, the dimension, the range or `date` that a gesture sets. The build checks each target the way spec 0008 §2 does: a range needs a numeric axis, `date` a date axis, and a dimension needs a column of that name.
 
 ## 4. Key sets (lasso, map regions)
 
-A lasso or a map selection may pick values that are not one contiguous span, such as some customers on a scatter or some states on a map. These become a set on a declared dimension, the key named by `lasso:` or by the map's `name`. Large sets are fine in the filter state, and the hash stores them as spec 0007 does. (Open: a cap on the hash length, and what the link holds past it.)
+A lasso or a map selection may pick values that are not one contiguous span, such as some customers on a scatter or some states on a map. These become a set on a declared dimension, the key named by `lasso:` or by the map's `name`. Large sets are fine in the filter state. The hash stores a set of up to 200 values as spec 0007 does. Past 200 the selection stays active on the page, but the link does not carry it, and the chip says so ("not in the link").
 
 ## 5. Vega-Lite
 
-The page reads Vega-Lite's own selection parameters (`params` with `select: interval | point`, legend bindings) and maps them to the filter targets in `select`. An interval on `x` sets a range or a set, and a point on `color` sets a set. When the filter state changes elsewhere, the page writes it back into the selection, so the chart shows it. A spec that names no `params` gets one from `select`. Vega-Lite's `bind: scales` (zoom) stays a view (§6).
+When the spec already has its own selection `params`, they take precedence: the page links each one to the `select` target of the encoding or field it selects, and creates no second one. The page reads Vega-Lite's own selection parameters (`params` with `select: interval | point`, legend bindings) and maps them to the filter targets in `select`. An interval on `x` sets a range or a set, and a point on `color` sets a set. When the filter state changes elsewhere, the page writes it back into the selection, so the chart shows it. A spec with no matching selection param gets one from `select`. Vega-Lite's `bind: scales` (zoom) stays a view (§6).
 
 ## 6. Zoom
 
@@ -61,6 +66,8 @@ Zoom stays a view on every chart with a value or time axis, including Vega-Lite 
 - **In the URL:** the zoomed windows are kept in the hash under a separate key, and they are not filters. A link restores the view, and an invalid part is dropped.
 
 Reset zoom and the page's Reset clear it, as today.
+
+**Touch:** a one-finger drag does what the toolbar's active tool does (range, rectangle, lasso or zoom box), two fingers zoom and pan, and there is no long-press gesture. A tap acts as a click.
 
 ## Non-goals
 
@@ -81,8 +88,4 @@ Reset zoom and the page's Reset clear it, as today.
 
 ## Open questions
 
-- The legend click's default: filter, or hide as ECharts does today?
-- How far to cap a key set in the hash; what a link past the cap holds.
-- Whether `select` replaces `click`/`brush` in the docs at once, or they stay the documented names.
-- Touch: long-press for the lasso, two-finger pan for zoom.
-- How a Vega-Lite spec that already defines its own `params` combines with `select`.
+None. The owner answered all five on 2026-12-08 (see the decisions at the top). The acceptance examples are still to sharpen before approval.

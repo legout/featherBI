@@ -268,6 +268,21 @@ test("hash: an invalid or out-of-range tab is ignored and the valid parts still 
   assert.deepEqual(parseHash("#region=EU&tab=2", model), state({ region: ["EU"] })); // no tabs on the page: nothing to open
 });
 
+// Spec 0013 §6: zoom is view metadata, separate from filters and the open tab.
+test("hash: a zoom window round-trips separately from filters", () => {
+  const page = { ...tabbed, zooms: { days: "date" } };
+  const base = { ...state({ region: ["EU"] }), tab: 2 };
+  const zoom = { days: { start: "2025-02-01", end: "2025-02-28" } };
+  const hash = serializeHash({ ...base, zoom }, page);
+  const parts = new URLSearchParams(hash.slice(1));
+  assert.equal(parts.get("zoom"), "days:2025-02-01..2025-02-28");
+  assert.deepEqual(parseHash(hash, page), { ...base, zoom });
+  assert.deepEqual(run("WHERE {{filters:sales}}", { ...base, from: null, to: null, zoom }), { sql: 'WHERE "region" = $1', params: ["EU"] });
+  for (const bad of ["days:2025-02-30..2025-03-01", "days:2025-03-01..2025-02-01", "unknown:2025-02-01..2025-02-28"]) {
+    assert.deepEqual(parseHash(`#region=EU&tab=2&zoom=${bad}`, page), base);
+  }
+});
+
 test("sequence: a result for an older number is never painted, and the newest state is the one painted", async () => {
   const gates = [];
   const painted = [];

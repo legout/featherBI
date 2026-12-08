@@ -258,6 +258,7 @@ def validate(config, snapshots):
 
 
 BRUSH_PRESETS = ["line", "area", "scatter"]
+NO_AXIS_PRESETS = ["pie", "donut", "gauge", "funnel", "sunburst", "treemap", "sankey"]
 SELECT_ROLES = ["x", "y", "color", "name"]
 COLUMN_ROLE: dict[str, str] = {"source": "x", "target": "y", "series": "color"}  # a preset column named by its encoding role
 
@@ -378,6 +379,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     role = flip.get(role, role)
                     if role in SELECT_ROLES:
                         columns_of.setdefault(role, c)
+                if tile.get("preset") == "histogram":
+                    columns_of.setdefault("x", "lo")  # a span runs along the bins' value axis
             else:
                 columns_of = {r: c for r, c in bound.items() if r in SELECT_ROLES}
             clicks = [flip.get(str(COLUMN_ROLE.get(c, c)), str(COLUMN_ROLE.get(c, c))) for c in preset["click"]] if preset is not None else ["name" if "name" in bound and "x" not in bound else "x"]
@@ -400,6 +403,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                         fail(f'select on `date` for role "{role}", but the config has no `date`')
                     if target != "date" and target not in ranges and target not in dims:
                         fail(f'select on "{target}" for role "{role}", which is not `date`, a range filter in `ranges` or a dimension in `dims`')
+                    if (target == "date" or target in ranges) and tile.get("preset") in NO_AXIS_PRESETS:
+                        fail(f'select on {"`date`" if target == "date" else "the range filter " + chr(34) + target + chr(34)} for role "{role}": the {tile.get("preset")} preset has no axis to span; select a dimension instead')
                 tile["select"] = select
                 if brushes and "x" in select:
                     brush = [select["x"], *([select["y"]] if tile.get("preset") == "scatter" and "y" in select else [])]

@@ -321,9 +321,55 @@ test("bound legend: plain click filters, Ctrl toggles, Alt only hides; Shift on 
   expect(await shown()).toEqual({ EU: true, US: false }); // the local hide survives the refresh
   await click("legend", "US", "Control"); // toggles US into the set (still hidden here)
   expect(hash(page)).toBe("#channel=Online&channel=Retail&region=EU&region=US");
-  await page.getByRole("button", { name: "Reset" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
   await revenueIs(page, "$2,260.50");
   expect(hash(page)).toBe("");
+  expect(errors).toEqual([]);
+});
+
+// Spec 0013 acceptance 1 and 2 (span part): real drags over examples/selection's bar and daily line.
+test("axis span: a drag across both channel bars keeps $2,260.50; February on the daily line gives $790.00 and dims the other days", async ({ page }) => {
+  const errors = watch(page);
+  const dir = path.join(tmp, "selection-span");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const file of ["make.sql", "dashboard.yaml"]) fs.copyFileSync(`${root}examples/selection/${file}`, path.join(dir, file));
+  execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql"), "utf8"), stdio: "pipe" });
+  const out = path.join(dir, "selection.html");
+  execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", out]), { cwd: dir, stdio: "pipe" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(pathToFileURL(out).href);
+  await expect(page.getByText("$2,260.50", { exact: true })).toBeVisible();
+  const drag = async (title, from, to, pad) => {
+    const chart = tile(page, title);
+    await chart.scrollIntoViewIfNeeded();
+    const [a, b] = await chart.getByRole("img").evaluate(async (node, points) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const echarts = await import(charts.url);
+      const box = node.getBoundingClientRect();
+      return points.map(point => echarts.getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, point)).map(([x, y]) => ({ x: box.x + x, y: box.y + y }));
+    }, [from, to]);
+    await page.mouse.move(a.x - pad, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x + pad, b.y, { steps: 8 });
+    await page.mouse.up();
+  };
+  await drag("Revenue by channel", ["Online", 100], ["Retail", 100], 10);
+  await revenueIs(page, "$2,260.50");
+  await expect(chips(page)).toHaveText(["channel: Online×", "channel: Retail×"]);
+  expect(hash(page)).toBe("#channel=Online&channel=Retail");
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  // Noon on 1 and 28 February: the time axis rounds the drag to whole days (inclusive dates).
+  await drag("Daily revenue", [Date.UTC(2025, 1, 1, 12), 100], [Date.UTC(2025, 1, 28, 12), 100], 0);
+  await revenueIs(page, "$790.00");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+  expect(hash(page)).toBe("#date=2025-02-01..2025-02-28");
+  // The line keeps all six days; the four outside February are dimmed.
+  const opacities = await tile(page, "Daily revenue").getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getOption().series[0].data.map(d => d.itemStyle?.opacity ?? 1);
+  });
+  expect(opacities).toEqual([0.25, 0.25, 1, 1, 0.25, 0.25]);
   expect(errors).toEqual([]);
 });
 

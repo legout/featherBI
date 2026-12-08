@@ -20,3 +20,10 @@ featherbi build dashboard.yaml
 | click the Online bar | Revenue $1,020.00 (Ctrl/Cmd toggles, Shift adds a channel) |
 | then click the EU legend entry | Revenue $360.00: Online EU 100.00 + 120.00 + 140.00 (Ctrl/Cmd toggles, a plain click replaces, also on the only selected entry; clear with Reset or Ctrl/Cmd-click it) |
 | Alt-click the US legend entry | hides the US series in this chart only; Revenue and the link stay as they were |
+
+A drag spans the chart's own axis (the Select range tool, on by default). The tile is not filtered by its own span; it marks it.
+
+| Gesture | Result |
+|---|---|
+| drag across the Online and Retail bars | channel: Online, Retail; Revenue stays $2,260.50 |
+| drag 2025-02-01 to 2025-02-28 on Daily revenue (a time axis) | date inputs 2025-02-01 – 2025-02-28, hash `date=2025-02-01..2025-02-28`, Revenue $790.00; the line keeps all six days and dims the four outside |

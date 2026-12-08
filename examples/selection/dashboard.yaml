@@ -4,6 +4,7 @@ sources:
   orders: {read: "read_parquet('orders.parquet')"}
   observations: {read: "read_parquet('observations.parquet')"}
   states: {read: "read_parquet('states.parquet')"}
+date: {col: order_date, default: all}
 dims:
   channel: {col: channel}
   region: {col: region}
@@ -34,3 +35,13 @@ tiles:
     sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
     option: {series: [{type: bar}]}
     bind: {x: channel, y: revenue}
+  # A drag across the bars spans the channel axis (here both bars, Revenue stays $2,260.50); a click or legend entry still works.
+  # The daily line spans `date` on a time axis, so a drag can start on any day: dragging February sets 2025-02-01 – 2025-02-28 ($790.00) and dims the other four days.
+  - type: echarts
+    preset: line
+    title: Daily revenue
+    size: wide
+    select: date
+    format: currency
+    option: {useUTC: true, xAxis: {type: time}}
+    sql: "SELECT order_date AS x, SUM(revenue) AS y FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"

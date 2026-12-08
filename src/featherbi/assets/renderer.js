@@ -351,7 +351,7 @@ const filtered = (sql, exclude) => expand(sql, state, filters.dims, filters.date
 function run(engine, tile, sql) {
   const x = filtered(sql, excluded(tile));
   // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
-  return engine.query(x.sql, x.params, brushTargets(tile).length > 0);
+  return engine.query(x.sql, x.params, spanAxes(tile).length > 0);
 }
 
 const NO_DATA = "No data for the current filters.";
@@ -547,20 +547,25 @@ function freeOption(tile, rows, sources = []) {
     tooltip: { trigger: cartesian ? "axis" : "item", confine: true },
   };
   if (cartesian) {
-    // An axis the author did not give: categories for text or dates on x, a value axis otherwise.
-    base.xAxis = { type: named ? "category" : "value" };
+    // An axis the author did not give: categories for text or dates on x, a value axis otherwise. A span tool reads its names.
+    base.xAxis = { type: named ? "category" : "value", ...(named && spanAxes(tile).length ? { data: [...new Set(rows.map(r => cell(r, "x")))] } : {}) };
     base.yAxis = { type: "value" };
     base.grid = { containLabel: true };
   }
-  return restyle(base, { ...tile.option, series });
+  const option = restyle(base, { ...tile.option, series });
+  // The selected span stays marked on the chart that made it; its points all stay (a dimension is shown by dimmed points).
+  const spans = spanAxes(tile);
+  if (cartesian && spans.length && option.series.length && ([].concat(option[`${spans[0].axis}Axis`])[0].type !== "category" || [].concat(option[`${spans[0].axis}Axis`])[0].data)) markSpans(option, spans, "scatter");
+  return option;
 }
 
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
 function chartOption(tile, preset, rows) {
   // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
   // would read as an index, so it becomes text: `2025-01-05`, or the exact instant as `stampTexts` writes it.
+  const spans = spanAxes(tile);
   const text = Object.fromEntries(
-    preset.click.flatMap(c => {
+    (tile.preset === "calendar" && spans.length ? ["x"] : preset.click).flatMap(c => {
       if (rows.dates.includes(c)) return [[c, r => (Number.isNaN(new Date(r[c]).getTime()) ? (r[c] > 0 ? "infinity" : "-infinity") : new Date(r[c]).toISOString().slice(0, 10))]];
       if (!Object.hasOwn(rows.stamps, c)) return []; // own keys only: a column may be named `constructor`
       const texts = rows.stamps[c]();
@@ -569,12 +574,12 @@ function chartOption(tile, preset, rows) {
   );
   if (Object.keys(text).length) rows = rows.map((r, i) => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r, i)])) }));
   // Name large integer categories by their exact digits. A DOUBLE's shortest spelling may not be the integer it stores.
-  const [onX, onY] = brushTargets(tile);
+  const onX = spans[0]?.target;
   if (onX) {
-    const named = preset.option.xAxis?.type === "category";
-    const exactRange = named && brushKind(onX) === "range" && rows.numbers?.x === null;
+    const named = [].concat(preset.option[`${spans[0].axis}Axis`])[0]?.type === "category";
+    const exactRange = named && brushKind(onX) === "range" && rows.numbers?.[spans[0].column] === null;
     rows = rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => {
-      if (k === "x" && named && (typeof v === "bigint" || (exactRange && Number.isInteger(v) && !Number.isSafeInteger(v)))) return [k, String(BigInt(v))];
+      if (k === spans[0].column && named && (typeof v === "bigint" || (exactRange && Number.isInteger(v) && !Number.isSafeInteger(v)))) return [k, String(BigInt(v))];
       return [k, typeof v === "bigint" ? Number(v) : v];
     })));
   }
@@ -587,9 +592,12 @@ function chartOption(tile, preset, rows) {
   // A preset's `with.<column>` part joins its option only when the rows have that optional column (candlestick volume).
   const template = Object.entries(preset.with ?? {}).reduce((o, [column, part]) => (rows[0][column] === undefined ? o : restyle(o, part, [])), preset.option);
   const bound = bind(template, rows, format);
+  // A category axis the preset leaves to its dataset (pareto, candlestick) gets its names, so a drag can read them back.
+  const along = [].concat(bound[`${spans[0]?.axis}Axis`])[0];
+  if (along?.type === "category" && !along.data) along.data = BIND.uniq([].concat(bound.dataset)[0].source, spans[0].column);
   // A scatter over days has a time axis in UTC, as its values are; with a `locale` its labels are that locale's dates.
   // Before the value axes get their number labels below.
-  if (onX === "date" && bound.xAxis.type === "value") {
+  if (onX === "date" && tile.preset === "scatter" && bound.xAxis.type === "value") {
     bound.useUTC = true;
     bound.xAxis = { ...bound.xAxis, type: "time", ...(config.locale ? { axisLabel: { ...bound.xAxis.axisLabel, hideOverlap: true, formatter: v => DAY.format(new Date(v)) } } : {}) };
   }
@@ -643,28 +651,48 @@ function chartOption(tile, preset, rows) {
   }
   // Brush (spec 0008 §2): the tile leaves out its own targets, so the selection is marked on the full data instead.
   if (onX) {
-    const areas = [];
-    if (option.xAxis.type === "category") {
-      // One area per run of neighbouring selected categories, onY index: a number there is a position, not a name.
-      const inside = isBrushed(onX) ? option.xAxis.data.map(x => inBrush(onX, x)) : [];
-      inside.forEach((on, i) => on && (inside[i - 1] ? (areas.at(-1)[1].xAxis = i) : areas.push([{ xAxis: i }, { xAxis: i }])));
-    } else {
-      // A scatter over days: its tooltip is a text node, like every tooltip made here.
-      if (onX === "date") {
-        const stamp = v => new Date(v).toISOString().slice(0, 16).replace("T", " ").replace(/ 00:00$/, "");
-        option.tooltip = { ...option.tooltip, formatter: p => el("span", "", `${stamp(p.data.x)}: ${format.format(p.data.y)}`) };
-      }
-      const [from, to] = [{}, {}];
-      if (isBrushed(onX)) [from.xAxis, to.xAxis] = brushSpan(onX);
-      if (onY && isBrushed(onY)) [from.yAxis, to.yAxis] = brushSpan(onY);
-      if (isBrushed(onX) || (onY && isBrushed(onY))) areas.push([from, to]);
+    // A scatter over days: its tooltip is a text node, like every tooltip made here.
+    if (onX === "date" && tile.preset === "scatter") {
+      const stamp = v => new Date(v).toISOString().slice(0, 16).replace("T", " ").replace(/ 00:00$/, "");
+      option.tooltip = { ...option.tooltip, formatter: p => el("span", "", `${stamp(p.data.x)}: ${format.format(p.data.y)}`) };
     }
-    const primary = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
-    // On a series of its own, without data or a name: the legend cannot hide it with one of the tile's series.
-    // Silent: a click inside the marked span still reaches the plot.
-    if (areas.length) option.series.push({ type: option.series[0].type, data: [], silent: true, tooltip: { show: false }, markArea: { silent: true, animation: false, itemStyle: { color: primary.replace("rgb(", "rgba(").replace(")", ", 0.18)"), borderColor: primary, borderWidth: 1 }, data: areas } });
+    // A day cell has no span to draw: the cells outside the selection dim, and the chart holds its days for a drag to read.
+    if (tile.preset === "calendar") {
+      Object.assign(option.series[0], { encode: { time: 0, value: 1 }, data: rows.map(r => ({ value: [r.x, r.y], ...(!isBrushed(onX) || inBrush(onX, r.x) ? {} : { itemStyle: { opacity: 0.25 } }) })) });
+      delete option.dataset;
+    } else {
+      // The line's points outside the selection dim; the points stay, as the tile is not filtered by its own target.
+      if (tile.preset === "line" && isBrushed(onX)) {
+        for (const series of option.series) {
+          const source = option.dataset?.[series.datasetIndex ?? 0]?.source ?? option.dataset?.source ?? rows;
+          series.data = source.map(row => ({ ...row, value: [row.x, row.y], ...(inBrush(onX, row.x) ? {} : { itemStyle: { opacity: 0.25 } }) }));
+        }
+      }
+      markSpans(option, spans, ["line", "area", "scatter"].includes(tile.preset) ? option.series[0].type : "scatter");
+    }
   }
   return option;
+}
+
+// The selected span, on a series of its own without data or a name: the legend cannot hide it with one of the tile's series.
+// A category axis marks its selected names by position; a value or time axis marks the ends of its targets.
+// Silent: a click inside the marked span still reaches the plot.
+function markSpans(option, spans, type) {
+  const areas = [];
+  const along = `${spans[0].axis}Axis`;
+  const first = [].concat(option[along])[0];
+  if (first.type === "category") {
+    // One area per run of neighbouring selected categories, by index: a number there is a position, not a name.
+    const inside = isBrushed(spans[0].target) ? first.data.map(x => inBrush(spans[0].target, x)) : [];
+    inside.forEach((on, i) => on && (inside[i - 1] ? (areas.at(-1)[1][along] = i) : areas.push([{ [along]: i }, { [along]: i }])));
+  } else {
+    const [from, to] = [{}, {}];
+    for (const { target, axis } of spans) if (brushKind(target) !== "dim" && isBrushed(target)) [from[`${axis}Axis`], to[`${axis}Axis`]] = brushSpan(target);
+    if (Object.keys(from).length) areas.push([from, to]);
+  }
+  if (!areas.length) return;
+  const primary = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
+  option.series.push({ type, data: [], silent: true, tooltip: { show: false }, markArea: { silent: true, animation: false, itemStyle: { color: primary.replace("rgb(", "rgba(").replace(")", ", 0.18)"), borderColor: primary, borderWidth: 1 }, data: areas } });
 }
 
 // A brush target (spec 0008 §2) is `date`, a range filter or a dimension.
@@ -706,27 +734,36 @@ const snapped = (value, perPixel) => {
   const unit = (lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10) * 10 ** power;
   return Number((Math.round(value / unit) * unit).toFixed(Math.min(100, Math.max(0, -power))));
 };
-// What a drag over a brushing chart selects, per target: [target, value] pairs, or null when any target gets nothing.
-// `box` is the dragged rectangle in the chart's pixels, [[x0, x1], [y0, y1]].
-function brushSelection(chart, targets, box) {
+// What a drag over a brushing chart selects, per span: [target, value] pairs, or null when any target gets nothing.
+// `box` is the dragged rectangle in the chart's pixels, [[x0, x1], [y0, y1]]; each span reads the pair of its own axis.
+function brushSelection(chart, spans, box, dragEnds = []) {
   const out = [];
-  for (const [i, target] of targets.entries()) {
+  for (const { target, axis } of spans) {
     const kind = brushKind(target);
-    const axis = i ? { yAxisIndex: 0 } : { xAxisIndex: 0 };
-    const [low, high] = box[i];
-    const categories = i === 0 && chart.getOption().xAxis[0].type === "category" ? chart.getOption().xAxis[0].data : null;
-    // The x values inside the span: on a category axis those whose position is; a value or time axis gives its two ends.
-    const inside = categories?.filter((_, c) => chart.convertToPixel(axis, c) >= low && chart.convertToPixel(axis, c) <= high);
-    const ends = categories ? null : [low, high].map(pixel => chart.convertFromPixel(axis, pixel)).sort((a, b) => a - b);
+    const [low, high] = box[axis === "y" ? 1 : 0];
+    const calendar = axis === "calendar";
+    const where = axis === "y" ? { yAxisIndex: 0 } : { xAxisIndex: 0 };
+    const model = calendar ? null : chart.getOption()[`${axis}Axis`][0];
+    // The values inside the span: a day cell whose centre is in the box, a category whose position is; a value or time axis gives its two ends.
+    const days = calendar ? chart.getOption().series[0].data.map(d => d.value[0]) : null;
+    // A calendar spans the days under its two drag ends (the cell under it, else the nearest populated one), so a drag along one week still gives a span.
+    const nearest = point => days.reduce((best, day) => (Math.hypot(...chart.convertToPixel({ calendarIndex: 0 }, day).map((p, i) => p - point[i])) < Math.hypot(...chart.convertToPixel({ calendarIndex: 0 }, best).map((p, i) => p - point[i])) ? day : best));
+    const onValues = !calendar && model.type !== "category" && kind === "dim";
+    // A dimension on a value axis: the bound marks whose position is in the span carry its values.
+    const marks = onValues ? chart.getOption().series.flatMap(s => (s.data ?? []).map(d => (Array.isArray(d) ? d : d?.value)?.[0])).filter(v => v != null && chart.convertToPixel(where, v) >= low && chart.convertToPixel(where, v) <= high) : null;
+    const isoDay = t => [t.getFullYear(), t.getMonth() + 1, t.getDate()].map((n, i) => String(n).padStart(i ? 2 : 4, "0")).join("-"); // the calendar has no useUTC, so its cells are local midnights
+    const cellDay = point => { const d = chart.convertFromPixel({ calendarIndex: 0 }, point); return Number.isFinite(d) ? isoDay(new Date(d)) : nearest(point); }; // the day cell under the pixel, empty cells too
+    const inside = calendar ? (days.length && dragEnds.length ? dragEnds.map(cellDay) : []) : onValues ? [...new Set(marks)] : model.type === "category" ? model.data.filter((_, c) => chart.convertToPixel(where, c) >= low && chart.convertToPixel(where, c) <= high) : null;
+    const ends = inside ? null : [low, high].map(pixel => chart.convertFromPixel(where, pixel)).sort((a, b) => a - b);
     if (kind === "dim") {
       const values = inside.map(x => optionOf(target, asOption(target, x))).filter(v => v !== undefined);
       if (!values.length) return null;
       out.push([target, values]);
     } else if (kind === "date") {
       // Whole days: every day the span touches.
-      const days = (inside ?? ends.map(ms => (Number.isFinite(ms) ? new Date(ms).toISOString() : ""))).map(x => String(x).slice(0, 10)).filter(isoDate).sort();
-      if (!days.length || (ends && days.length < 2)) return null;
-      out.push([target, { from: days[0], to: days.at(-1) }]);
+      const spanned = (inside ?? ends.map(ms => (Number.isFinite(ms) ? new Date(ms).toISOString() : ""))).map(x => String(x).slice(0, 10)).filter(isoDate).sort();
+      if (!spanned.length || (ends && spanned.length < 2)) return null;
+      out.push([target, { from: spanned[0], to: spanned.at(-1) }]);
     } else {
       // Each as an endpoint: a number, or the exact digits of an integer beyond a double (a category of a BIGINT column).
       const numbers = (inside ?? ends.map(v => snapped(v, (ends[1] - ends[0]) / (high - low)))).filter(x => x != null).map(x => numeral(String(x))).filter(v => typeof v === "string" || Number.isFinite(v));
@@ -769,7 +806,19 @@ const zoomResets = []; // local windows are not filter state; page Reset clears 
 // click (and its array form). Otherwise the brush presets brush `x` (and `y` on a scatter), and every other chart clicks the
 // roles of its click columns, in order up to the first role `select` leaves out. Other roles only feed `excluded`.
 // A brush needs the x target (a scatter adds y after it): a `y`-only mapping stays out of the brush, never read as an x span.
-const brushTargets = tile => (tile.click == null && ["line", "area", "scatter"].includes(tile.preset) && tile.select?.x !== undefined ? ["x", "y"].slice(0, tile.preset === "scatter" ? 2 : 1).flatMap(role => tile.select[role] ?? []) : []);
+// Spec 0013 §2 (task 3): the other axis charts span the axis their category or value role draws: [role, axis, result column].
+// A horizontal bar draws SQL `x` along its physical y, so its span is the `y` role there; a calendar spans its day cells.
+const SPAN_PRESETS = { bar: ["x", "x", "x"], "stacked-bar": ["x", "x", "x"], waterfall: ["x", "x", "x"], pareto: ["x", "x", "x"], candlestick: ["x", "x", "x"], heatmap: ["x", "x", "x"], boxplot: ["name", "x", "name"], histogram: ["x", "x", "lo"], hbar: ["y", "y", "x"], calendar: ["x", "calendar", "x"] };
+// A legacy `click` tile keeps its click only. A chart without such an axis (pie, map, ...) has no span, and so no tool.
+function spanAxes(tile) {
+  if (tile.click != null) return [];
+  if (["line", "area", "scatter"].includes(tile.preset)) return tile.select?.x === undefined ? [] : ["x", "y"].slice(0, tile.preset === "scatter" ? 2 : 1).flatMap(role => (tile.select[role] === undefined ? [] : [{ target: tile.select[role], axis: role, column: role }]));
+  const free = !tile.preset && tile.bind?.x !== undefined && [].concat(tile.option?.series ?? []).some(item => CARTESIAN.has(item.type));
+  const [role, axis, column] = tile.preset ? SPAN_PRESETS[tile.preset] ?? [] : free ? ["x", "x", tile.bind.x] : [];
+  if (tile.preset === "hbar" && tile.select?.y === undefined && tile.select?.x !== undefined && brushKind(tile.select.x) === "range") return [{ target: tile.select.x, axis: "x", column: "y" }]; // a numeric range alone spans the bars' own axis
+  return role && tile.select?.[role] !== undefined ? [{ target: tile.select[role], axis, column }] : [];
+}
+const brushTargets = tile => spanAxes(tile).map(span => span.target);
 const CLICK_ROLE = { source: "x", target: "y", series: "color" };
 // A horizontal bar draws SQL `y` along the physical x axis and SQL `x` along y (its `encode`): a role is the axis.
 const clickRole = (tile, column) => {
@@ -787,7 +836,10 @@ const clickPairs = tile => {
 const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
 const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
 function mountTools(tile, host, getChart) {
-  const targets = brushTargets(tile);
+  const spans = spanAxes(tile);
+  const targets = spans.map(span => span.target);
+  const onY = spans.length === 1 && spans[0].axis === "y";
+  const days = spans.length === 1 && spans[0].axis === "calendar"; // a day span runs from the start day to the end day, in both directions // a horizontal bar's categories run down the plot
   const zoom = zoomable(tile);
   const frame = host.appendChild(el("div", "flex size-full flex-col"));
   const bar = frame.appendChild(el("div", "relative z-10 flex justify-end gap-1")); // above the shell's no-data text
@@ -855,7 +907,7 @@ function mountTools(tile, host, getChart) {
   sync();
   // The plot area in the chart's pixels, null while the chart shows no data.
   // shortcut: read from the chart library's grid model, which its public API does not expose; upgrade when it does.
-  const area = () => getChart()?.getModel().getComponent("grid")?.coordinateSystem?.getRect() ?? null;
+  const area = () => (getChart()?.getModel().getComponent("grid") ?? getChart()?.getModel().getComponent("calendar"))?.coordinateSystem?.getRect() ?? null;
   const within = (rect, x, y) => x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
   const local = event => {
     const box = plot.getBoundingClientRect();
@@ -905,7 +957,7 @@ function mountTools(tile, host, getChart) {
     const dimensions = tool === "box" ? 2 : targets.length;
     const clamp = ([x, y]) => [Math.min(Math.max(x, rect.x), rect.x + rect.width), Math.min(Math.max(y, rect.y), rect.y + rect.height)];
     // The dragged rectangle; a single brush target spans the plot's height, while box zoom always uses both axes.
-    const boxTo = end => [[start[0], end[0]], dimensions > 1 ? [start[1], end[1]] : [rect.y, rect.y + rect.height]].map(pair => pair.sort((a, b) => a - b));
+    const boxTo = end => [[start[0], end[0]], [start[1], end[1]]].map((pair, i) => (dimensions > 1 || days || i === Number(onY) ? pair : [[rect.x, rect.x + rect.width], [rect.y, rect.y + rect.height]][i]).sort((a, b) => a - b));
     const noSelect = e => e.preventDefault();
     const move = e => {
       if (e.pointerId !== event.pointerId) return;
@@ -920,7 +972,7 @@ function mountTools(tile, host, getChart) {
       stop();
       const box = boxTo(clamp(local(e)));
       // A brush or box zoom that ends with zero width is ignored.
-      if (e.type !== "pointerup" || multiTouch || box.slice(0, dimensions).some(([low, high]) => high - low <= MIN_DRAG) || !area()) return;
+      if (e.type !== "pointerup" || multiTouch || (dimensions > 1 ? box : days ? [] : [box[Number(onY)]]).some(([low, high]) => high - low <= MIN_DRAG) || (days && box.every(([low, high]) => high - low <= MIN_DRAG)) || !area()) return;
       const chart = getChart();
       if (tool === "box") {
         const endpoints = (axis, pixels) => {
@@ -935,7 +987,7 @@ function mountTools(tile, host, getChart) {
         chart.dispatchAction({ type: "dataZoom", batch: [{ dataZoomIndex: 0, startValue: x0, endValue: x1 }, { dataZoomIndex: 2, startValue: y0, endValue: y1 }] });
         return;
       }
-      const selection = brushSelection(chart, targets, box);
+      const selection = brushSelection(chart, spans, box, [clamp(start), clamp(local(e))]);
       if (selection) applyBrush(selection);
     };
     stop = () => {
@@ -1029,13 +1081,17 @@ function mountFreeChart(tile, handle) {
   let chart;
   let sources = []; // per series, the bound values of each data point's source row
   const legend = legendBinding(tile);
+  // A free cartesian chart with a span target gets the same toolbar, over the plot it owns.
+  const tools = spanAxes(tile).length ? mountTools(tile, handle.host, () => chart) : null;
   downloadButton(handle, tile);
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
     for (const [name, geo] of Object.entries(config.maps ?? {})) echarts.registerMap(name, geo);
-    chart = echarts.init(handle.host, chartTheme());
+    const node = tools?.plot ?? handle.host;
+    chart = echarts.init(node, chartTheme());
     charts.push(chart);
-    new ResizeObserver(() => chart.resize()).observe(handle.host);
+    new ResizeObserver(() => chart.resize()).observe(node);
+    if (tools) chart.getZr().on("click", tools.onClick);
     // A click filters the dashboard by the clicked row's `click` column, which `bind` names by role: `click: [region]` is a
     // dimension, and the row's value is the one bound to x (or name, for a pie).
     chart.on("click", p => {
@@ -1048,7 +1104,7 @@ function mountFreeChart(tile, handle) {
       const mouse = p.event?.event;
       pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey), Boolean(mouse?.shiftKey));
     });
-    legend?.attach(chart, handle.host);
+    legend?.attach(chart, node);
   };
   return async (engine, current) => {
     try {

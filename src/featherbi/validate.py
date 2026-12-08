@@ -260,6 +260,8 @@ def validate(config, snapshots):
 BRUSH_PRESETS = ["line", "area", "scatter"]
 NO_AXIS_PRESETS = ["pie", "donut", "gauge", "funnel", "sunburst", "treemap", "sankey"]
 SELECT_ROLES = ["x", "y", "color", "name"]
+VEGA_SELECT_ROLES = ["x", "y", "color"]
+VEGA_COMPOSITE = ["concat", "hconcat", "vconcat", "facet", "repeat"]
 COLUMN_ROLE: dict[str, str] = {"source": "x", "target": "y", "series": "color"}  # a preset column named by its encoding role
 
 # A scalar number type, as a range filter and a brushed value axis need it: `INTEGER[]` is not one.
@@ -434,8 +436,45 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 tile["select"] = dict(zip(["x", "y"], brush if isinstance(brush, list) else [brush], strict=False))
             elif click is not None:
                 tile["select"] = dict(zip(clicks, click if isinstance(click, list) else [click], strict=False))
+        elif typ == "vega" and explicit:
+            # A Vega-Lite tile (spec 0013 §5): `select` maps an encoding of a single or layered spec to the filter a selection sets.
+            # The role is the encoding channel; its field is a column of the result, which the checks below type for the target.
+            spec = tile["spec"]
+            if click is not None:
+                fail("`select` cannot be on the same tile as `click`")
+            if any(k in spec for k in VEGA_COMPOSITE):
+                fail(f"`select` covers a single or layered spec, not {', '.join(k for k in VEGA_COMPOSITE if k in spec)}")
+            if not isinstance(select, dict) or not select or not all(isinstance(t, str) for t in select.values()):
+                fail("`select` is a mapping from an encoding (x, y, color) to the target name")
+            units = [spec, *(u for u in spec.get("layer") or [] if isinstance(u, dict))]
+            for role, target in select.items():
+                if role not in VEGA_SELECT_ROLES:
+                    fail(f'`select` role "{role}" is not one of {", ".join(VEGA_SELECT_ROLES)}')
+                encoded = next((e for u in units if isinstance(e := (u.get("encoding") or {}).get(role), dict) and isinstance(e.get("field"), str)), None)
+                if encoded is None:
+                    fail(f'`select` role "{role}": the spec has no `{role}` encoding with a `field`')
+                columns_of[role] = encoded["field"]
+                if role == "color" and (target == "date" or target in ranges):
+                    fail(f'select on {"`date`" if target == "date" else "the range filter " + chr(34) + target + chr(34)} for role "color": a legend or colour selects a dimension')
+                # An author's own selection that matches the encoding takes precedence, so its kind has to fit the target.
+                for u in units:
+                    for param in u.get("params") or []:
+                        sel = param.get("select") if isinstance(param, dict) else None
+                        sel = {"type": sel} if isinstance(sel, str) else sel
+                        if not isinstance(sel, dict) or param.get("bind") == "scales" or sel.get("bind") == "scales":
+                            continue
+                        if role in (sel.get("encodings") or []) or encoded["field"] in (sel.get("fields") or []):
+                            # A set on a categorical axis may be dragged (interval) or picked (point); other dimensions are picked, ranges and dates dragged.
+                            want = ["interval", "point"] if target in dims and role in ("x", "y") and encoded.get("type") in ("nominal", "ordinal") else ["point"] if target in dims else ["interval"]
+                            if sel.get("type") not in want:
+                                fail(f'select on "{target}" for role "{role}" needs a {" or ".join(want)} selection, but the spec\'s parameter "{param.get("name")}" is a {sel.get("type")} selection')
+                if target == "date" and not config.get("date"):
+                    fail(f'select on `date` for role "{role}", but the config has no `date`')
+                if target != "date" and target not in ranges and target not in dims:
+                    fail(f'select on "{target}" for role "{role}", which is not `date`, a range filter in `ranges` or a dimension in `dims`')
+            tile["select"] = select
         elif explicit:
-            fail("`select` is for echarts tiles")
+            fail("`select` is for echarts and vega tiles")
         brush = [] if brush is None else brush if isinstance(brush, list) else [brush]
         if brush:
             if not (preset and tile.get("preset") in ["line", "area", "scatter"]):

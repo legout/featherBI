@@ -1349,17 +1349,51 @@ function mountChart(tile, handle) {
 function mountVega(tile, handle) {
   downloadButton(handle, tile);
   let rows = []; // the last rows, re-embedded when the theme switches
+  let view = null; // the live Vega view; a filter change updates it in place
+  let drawn = ""; // the rows that view was embedded with
+  let syncing = false; // the page's own writes into the view never come back as a gesture
+  const pending = new Set(); // interval links the drag has moved and the release has not yet applied
+  const links = vegaLinks(tile);
+  // One release handler for the tile's life: it applies the current view's finished drags, wherever the pointer is let go.
+  document.addEventListener("pointerup", () => setTimeout(() => {
+    const live = view;
+    const done = [...pending];
+    pending.clear();
+    if (live && !syncing) for (const link of done) vegaApply(link, vegaRead(live, link, live.featherbi[link.role]));
+  }, 0));
   const embed = async () => {
-    const spec = { ...tile.spec, data: { values: rows } };
-    if (spec.width == null) spec.width = "container"; // the tile's sized host fills the chart; the spec's own size wins
-    if (spec.height == null) spec.height = "container";
-    const { view } = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) });
-    view.addEventListener("click", (event, item) => {
+    const { spec, bound } = vegaSpec(tile, links, rows);
+    const embedded = (await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) })).view;
+    view = embedded;
+    pending.clear();
+    drawn = rowsKey(rows);
+    embedded.addEventListener("click", (event, item) => {
       const dims = [].concat(tile.click ?? []);
       const values = dims.map(dim => asOption(dim, item?.datum?.[dim]));
       if (!dims.length || values.some(v => v == null)) return;
       pick(dims, values, Boolean(event?.ctrlKey || event?.metaKey));
     });
+    // A selection the page did not write: a point applies at once, an interval when the drag is released.
+    for (const link of links) {
+      embedded.addSignalListener(bound[link.role].name, () => {
+        if (syncing || view !== embedded) return;
+        if (bound[link.role].kind === "interval") pending.add(link);
+        else vegaApply(link, vegaRead(embedded, link, bound[link.role]));
+      });
+    }
+    view.featherbi = bound;
+    await vegaSync();
+  };
+  // Writes the page's filter state into the view's selections, where they differ; the view is not embedded again.
+  const vegaSync = async (data = false) => {
+    if (!view?.featherbi) return;
+    syncing = true;
+    try {
+      if (data) await view.change("rows", vega.changeset().remove(() => true).insert(rows)).runAsync();
+      for (const link of links) await vegaWrite(view, link, view.featherbi[link.role], rows);
+    } finally {
+      syncing = false;
+    }
   };
   const fill = async (engine, current) => {
     try {
@@ -1367,8 +1401,14 @@ function mountVega(tile, handle) {
       rows = await run(engine, tile, tile.sql);
       if (!current()) return; // an older state's result is never painted
       handle.update({ empty: rows.length ? null : NO_DATA });
-      if (rows.length) await embed();
-      else handle.host.replaceChildren(); // an empty chart is the shell's "No data" message
+      if (!rows.length) {
+        view = null;
+        handle.host.replaceChildren(); // an empty chart is the shell's "No data" message
+      } else if (view) {
+        const key = rowsKey(rows);
+        await vegaSync(key !== drawn);
+        drawn = key;
+      } else await embed();
     } finally {
       if (current()) handle.update({ busy: false });
     }
@@ -1377,6 +1417,128 @@ function mountVega(tile, handle) {
     if (vegaEmbed && rows.length) embed();
   };
   return fill;
+}
+
+// A Vega-Lite tile's `select` (spec 0013 §5): per role, the filter target and the result column the encoding names.
+const rowsKey = rows => JSON.stringify(rows, (_, v) => (typeof v === "bigint" ? String(v) : v));
+const vegaUnits = spec => (Array.isArray(spec.layer) ? spec.layer : [spec]);
+// The selection types that fit a target: a set on a categorical axis may be dragged (interval) or picked (point).
+const vegaKinds = (target, role, type) => (brushKind(target) !== "dim" ? ["interval"] : (role === "x" || role === "y") && (type === "nominal" || type === "ordinal") ? ["interval", "point"] : ["point"]);
+function vegaLinks(tile) {
+  if (tile.click != null) return [];
+  return Object.entries(tile.select ?? {}).flatMap(([role, target]) => {
+    const encoded = [tile.spec, ...vegaUnits(tile.spec)].map(u => u.encoding?.[role]).find(e => typeof e?.field === "string");
+    return encoded === undefined ? [] : [{ role, target, field: encoded.field, kinds: vegaKinds(target, role, encoded.type) }];
+  });
+}
+// A copy of the spec with the page's rows in; each link that no author parameter covers gets one of its own.
+function vegaSpec(tile, links, data) {
+  const spec = { ...structuredClone(tile.spec), data: { name: "rows", values: data } };
+  if (spec.width == null) spec.width = "container"; // the tile's sized host fills the chart; the spec's own size wins
+  if (spec.height == null) spec.height = "container";
+  const units = vegaUnits(spec);
+  const unitName = i => (spec.layer ? units[i].name ?? `layer_${i}` : "");
+  // The author's parameters with the view each one belongs to: a layer's own, or the top level's (its `views`, else the first layer).
+  const owned = [...units.flatMap((unit, i) => (unit.params ?? []).map(param => ({ param, unit: unitName(i) }))), ...(spec.layer ? (spec.params ?? []).map(param => ({ param, unit: param.views?.[0] ?? unitName(0) })) : [])];
+  const bound = {};
+  for (const link of links) {
+    let found = null;
+    for (const { param, unit } of owned) {
+      const select = typeof param.select === "string" ? { type: param.select } : param.select;
+      if (found || !select || !link.kinds.includes(select.type) || param.bind === "scales" || select.bind === "scales") continue;
+      if ((select.encodings ?? []).includes(link.role) || (select.fields ?? []).includes(link.field)) found = { name: param.name, unit, kind: select.type };
+    }
+    // An author's set selection with no opacity encoding of its own still has to show its marks.
+    if (found && brushKind(link.target) === "dim") {
+      const at = units.findIndex((u, i) => (spec.layer ? unitName(i) : "") === found.unit);
+      const unit = units[Math.max(at, 0)];
+      if (!unit.encoding?.opacity && !spec.encoding?.opacity) (unit.encoding ??= {}).opacity = { condition: { param: found.name, value: 1 }, value: 0.35 };
+    }
+    if (!found) {
+      const kind = link.kinds[0];
+      const name = `featherbi_${link.role}`;
+      const at = units.length - 1;
+      const unit = units[at];
+      (unit.params ??= []).push({ name, select: kind === "point" ? { type: "point", fields: [link.field] } : { type: "interval", encodings: [link.role] } });
+      if ((kind === "point" || link.kinds.includes("point")) && !unit.encoding?.opacity && !spec.encoding?.opacity) (unit.encoding ??= {}).opacity = { condition: { param: name, value: 1 }, value: 0.35 };
+      found = { name, unit: unitName(at), kind };
+    }
+    bound[link.role] = found;
+  }
+  return { spec, bound };
+}
+const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
+// What the view's selection holds as filter value (a set, a range or a date span), null when it selects nothing.
+function vegaRead(view, link, param) {
+  const held = view.signal(param.name)?.[link.field];
+  if (!Array.isArray(held) || !held.length) return null;
+  if (brushKind(link.target) === "dim") return held;
+  const [low, high] = [Number(held[0]), Number(held[1])].sort((a, b) => a - b);
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return null;
+  return brushKind(link.target) === "date" ? { from: dayOf(low), to: dayOf(high) } : { min: low, max: high };
+}
+// A completed gesture becomes filter state, the way a chart's drag does.
+function vegaApply(link, value) {
+  if (value === null) return clearBrush(link.target), changed();
+  if (brushKind(link.target) === "dim") {
+    const values = value.map(v => optionOf(link.target, asOption(link.target, v))).filter(v => v !== undefined);
+    return values.length ? (setDim(link.target, values), changed()) : undefined;
+  }
+  applyBrush([[link.target, value]]);
+}
+const vegaPixel = (scale, value, edge) => {
+  const [a, b] = scale.range();
+  const at = value === null || !Number.isFinite(value) ? (edge ? Math.max(a, b) : Math.min(a, b)) : scale(value);
+  return Math.min(Math.max(at, Math.min(a, b)), Math.max(a, b));
+};
+// Moves the view's selection to the filter state, only where it differs.
+async function vegaWrite(view, link, param, data) {
+  const target = link.target;
+  const set = (name, value) => view.signal(name, value);
+  if (brushKind(target) === "dim") {
+    const wanted = selected(state.dims, target);
+    const held = (vegaRead(view, link, param) ?? []).map(v => optionOf(target, asOption(target, v)));
+    const sameKeys = JSON.stringify(inOptionOrder(held, filters.options[target])) === JSON.stringify(wanted);
+    const fields = view.signal(`${param.name}_tuple_fields`) ?? [];
+    const rowsOf = data.filter(r => wanted.includes(optionOf(target, asOption(target, r[link.field]))));
+    const values = [...new Set(rowsOf.map(r => r[link.field]))];
+    const store = tuple => view.change(`${param.name}_store`, vega.changeset().remove(() => true).insert(tuple));
+    if (param.kind === "point") {
+      // One complete tuple per distinct plotted projection of the selected rows, in the projection's order.
+      const tuples = new Map(rowsOf.map(row => { const v = fields.map(f => row[f.field]); return [JSON.stringify(v), v]; }));
+      const held = new Set((view.data(`${param.name}_store`) ?? []).map(t => JSON.stringify(t.values)));
+      if (sameKeys && held.size === tuples.size && [...tuples.keys()].every(k => held.has(k))) return;
+      const change = vega.changeset().remove(() => true);
+      for (const v of tuples.values()) change.insert({ unit: param.unit, fields, values: v });
+      view.change(`${param.name}_store`, change);
+    } else {
+      if (sameKeys) return;
+      // A span over the selected bands of the real category domain; a set with a gap in it has no span to draw,
+      // so the brush is cleared and the selection store holds exactly the set.
+      const scale = view.scale(link.role);
+      const domain = scale.domain();
+      const at = values.map(v => domain.indexOf(v)).filter(i => i >= 0).sort((a, b) => a - b);
+      const contiguous = at.every((i, k) => k === 0 || i === at[k - 1] + 1);
+      const edges = at.flatMap(i => [scale(domain[i]), scale(domain[i]) + scale.bandwidth()]);
+      view.signal(`${param.name}_${link.role}`, edges.length && contiguous ? [Math.min(...edges) + 1, Math.max(...edges) - 1] : []);
+      if (!contiguous) {
+        await view.runAsync();
+        store({ unit: param.unit, fields, values: [at.map(i => domain[i])] });
+      }
+    }
+    return void (await view.runAsync());
+  }
+  const brushed = isBrushed(target);
+  const held = vegaRead(view, link, param);
+  if (brushKind(target) === "date" ? (held ? held.from === state.from && held.to === state.to : !brushed) : JSON.stringify(held) === JSON.stringify(brushed ? { min: rangeOf(state.ranges, target).min, max: rangeOf(state.ranges, target).max } : null)) return;
+  const scale = view.scale(link.role);
+  let span = [];
+  if (brushed) {
+    const [low, high] = brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max].map(v => (v == null ? null : Number(v)));
+    span = [vegaPixel(scale, low, false), vegaPixel(scale, high, true)].sort((a, b) => a - b);
+  }
+  set(`${param.name}_${link.role}`, span);
+  await view.runAsync();
 }
 
 // Pivot totals arrive from SQL as r_total/c_total markers; the renderer only lays them out.

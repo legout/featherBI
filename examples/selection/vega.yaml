@@ -1,0 +1,38 @@
+title: Selection in Vega-Lite
+name: selection-vega
+sources:
+  orders: {read: "read_parquet('orders.parquet')"}
+date: {col: order_date, default: all}
+dims:
+  channel: {col: channel}
+tiles:
+  - type: kpi
+    title: Revenue
+    format: currency
+    sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"
+  # `select: {x: date}`: the page adds an interval selection on x. Dragging February sets 2025-02-01 – 2025-02-28 (Revenue $790.00);
+  # typing 2025-01-01 – 2025-02-28 into the date inputs moves the brush (Revenue $1,490.00). The scale is UTC: the days are UTC dates.
+  - type: vega
+    title: Daily revenue
+    size: wide
+    select: {x: date}
+    sql: "SELECT order_date AS date, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: date, type: temporal, scale: {type: utc}}
+        y: {field: revenue, type: quantitative}
+  # The spec's own `pick` point selection is linked to `channel`; the page adds none. Clicking Online gives Revenue $1,020.00.
+  - type: vega
+    title: Revenue by channel
+    select: {color: channel}
+    sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+    spec:
+      params:
+        - {name: pick, select: {type: point, fields: [channel]}}
+      mark: bar
+      encoding:
+        x: {field: channel, type: nominal}
+        y: {field: revenue, type: quantitative}
+        color: {field: channel, type: nominal, legend: null}
+        opacity: {condition: {param: pick, value: 1}, value: 0.35}

@@ -7,7 +7,7 @@ One **foreman** agent session runs this project. It triages GitHub issues, route
 - Repository: `legout/featherBI`. Default branch: `main`.
 - Setup: `npm ci` and `uv sync --locked` (dev only; tests need Node >= 22, uv and the DuckDB CLI >= 2.0 on PATH). The builder is the Python CLI `uv run --locked featherbi`; Node is for tests and asset tools only.
 - Python candidate checks: `npm run test:python` (node:test against the Python CLI).
-- Focused test: `node --test tests/<file>.test.mjs` or `npx playwright test tests/<file>.spec.mjs`
+- Focused local checks: `node --test tests/<file>.test.mjs` or `npx playwright test tests/<file>.spec.mjs --project=chromium`. Use Firefox locally only when the change or a specific failure hypothesis needs it. Run the full suite on GitHub, not locally.
 - Full gate (CI): `npm test` (node:test + Playwright: everything in Chrome, a smoke run in Firefox)
 - Sources of truth: `project`, `CONTEXT.md`. If they conflict with each other or with an issue, stop and ask the foreman.
 

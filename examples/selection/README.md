@@ -47,4 +47,4 @@ Rain falls on days d = 5, 11, …, 89 of each station (15 days) at 4 mm (Coast),
 | Gesture | Result |
 |---|---|
 | Lasso around every point below 10 °C on the scatter | chip `station: Peak`, Readings 90 (all of them are Peak's, and the lasso selects keys, not the points under it) |
-| Lasso around all of Points by id | Points 201, one chip `id: 201 values, not in the link`, no `id` in the hash; 200 or fewer ids are in the link |
+| Lasso around all of Points by id | Points 201, 201 chips `id: p000` … (one per value), no `id` in the hash and the notice “Not in the link: id (201 values).”; 200 or fewer ids are in the link |

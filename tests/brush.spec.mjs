@@ -53,6 +53,30 @@ tiles:
     option: {xAxis: {min: -1}, yAxis: {max: 4}}
     sql: "SELECT x, y, day FROM days WHERE {{filters:days}} ORDER BY 1"
 `);
+  // Lasso after a local zoom (the preset's current data index), and a free scatter whose author column is named `__key`.
+  execFileSync("duckdb", ["-no-agent", "-c", `COPY (SELECT * FROM (VALUES (1, 1, 'A'), (2, 2, 'B'), (3, 3, 'C'), (4, 4, 'D'), (5, 5, 'E')) t(x, y, id)) TO 'five.parquet'`], { cwd: tmp });
+  fs.writeFileSync(path.join(tmp, "lasso-zoom.yaml"), `title: Zoom
+name: zoomkeys
+sources:
+  five: {read: "read_parquet('five.parquet')"}
+ranges:
+  amount: {col: x}
+dims:
+  id: {col: id}
+tiles:
+  - { type: kpi, title: Five, sql: "SELECT COUNT(*) AS value FROM five WHERE {{filters:five}}" }
+  - type: echarts
+    preset: scatter
+    title: Preset
+    lasso: id
+    sql: "SELECT x, y, id FROM five WHERE {{filters:five}} ORDER BY 1"
+  - type: echarts
+    title: Axis kept
+    select: {x: amount, key: id}
+    sql: "SELECT x AS __key, y, id FROM five WHERE {{filters:five}} AND x <= 3 ORDER BY 1"
+    option: {series: {type: scatter}}
+    bind: {x: __key, y: y}
+`);
   // Rectangle on the other physical roles: a bar with both targets, a transposed free chart, a numeric dimension on y.
   const sel = fs.readFileSync(`${root}examples/selection/dashboard.yaml`, "utf8");
   fs.writeFileSync(path.join(tmp, "roles.yaml"), sel.replace("dims:\n", "dims:\n  rain: {col: precip_mm}\n").split("tiles:\n")[0] + `tiles:
@@ -812,5 +836,38 @@ test("lasso: the typed key of the enclosed mark, and no mark for a row without x
   // Only (0, 3) is enclosed: nothing is plotted there (the row's x is NULL), so nothing is selected.
   await lassoAround(page, "Days", [[-0.1, 3.1], [0.1, 3.1], [0.1, 2.9], [-0.1, 2.9]]);
   await expect(chips(page)).toHaveText(["id: 9007199254740993×"]);
+  expect(errors).toEqual([]);
+});
+
+// Lasso after a local zoom reads the mark's own row, and a free chart's author column named `__key` keeps its numeric axis.
+test("lasso: after a local zoom the enclosed mark's id, and an author column named __key stays a number axis", async ({ page }) => {
+  const errors = await open(page, "lasso-zoom");
+  const preset = "Preset";
+  await tile(page, preset).getByRole("button", { name: "Zoom box" }).click();
+  const a = await chartPoint(page, preset, [1.6, 1.5]);
+  const b = await chartPoint(page, preset, [5.2, 5.2]);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => tile(page, preset).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getModel().getSeriesByIndex(0).getData().count();
+  })).toBe(4); // the zoom drops the point at x = 1, so a current index differs from its source row
+  await tile(page, preset).getByRole("button", { name: "Lasso" }).click();
+  await lassoAround(page, preset, [[2.9, 3.2], [3.1, 3.2], [3.1, 2.8], [2.9, 2.8]]);
+  await expect(chips(page)).toHaveText(["id: C×"]);
+  expect(hash(page)).toBe("#id=C");
+  await clear(page, preset).click();
+  const axis = await tile(page, "Axis kept").getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const chart = (await import(charts.url)).getInstanceByDom(node);
+    const x = chart.getModel().getComponent("xAxis").axis;
+    return [x.type, x.scale.getExtent()];
+  });
+  expect(axis[0]).toBe("value");
+  await tile(page, "Axis kept").getByRole("button", { name: "Lasso" }).click();
+  await lassoAround(page, "Axis kept", [[1.9, 2.3], [2.1, 2.3], [2.1, 1.7], [1.9, 1.7]]);
+  await expect(chips(page)).toHaveText(["id: B×"]);
   expect(errors).toEqual([]);
 });

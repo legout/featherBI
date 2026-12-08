@@ -357,8 +357,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
             if k in DATA_KEYS:
                 fail(f'option key "{k}" binds data; data comes from the preset')
         # Spec 0013 §4: only a scatter chart has a lasso; `excluded` would otherwise leave the key out of a tile that offers none.
-        if typ not in ("echarts", "vega") and (tile.get("lasso") is not None or (isinstance(tile.get("select"), dict) and "key" in tile["select"])):
-            fail(f"`lasso` and `select.key` are for a scatter chart, not a {typ} tile")
+        if typ != "echarts" and (tile.get("lasso") is not None or (isinstance(tile.get("select"), dict) and "key" in tile["select"])):
+            fail(f"`lasso` and `select.key` are for an ECharts scatter chart, not a {typ} tile")
         click = tile.get("click")
         for dim in [] if click is None else click if isinstance(click, list) else [click]:
             if dim not in dims:

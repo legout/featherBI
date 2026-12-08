@@ -444,9 +444,10 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                         if not isinstance(sel, dict) or param.get("bind") == "scales" or sel.get("bind") == "scales":
                             continue
                         if role in (sel.get("encodings") or []) or encoded["field"] in (sel.get("fields") or []):
-                            want = "point" if target in dims else "interval"
-                            if sel.get("type") != want:
-                                fail(f'select on "{target}" for role "{role}" needs a {want} selection, but the spec\'s parameter "{param.get("name")}" is a {sel.get("type")} selection')
+                            # A set on a categorical axis may be dragged (interval) or picked (point); other dimensions are picked, ranges and dates dragged.
+                            want = ["interval", "point"] if target in dims and role in ("x", "y") and encoded.get("type") in ("nominal", "ordinal") else ["point"] if target in dims else ["interval"]
+                            if sel.get("type") not in want:
+                                fail(f'select on "{target}" for role "{role}" needs a {" or ".join(want)} selection, but the spec\'s parameter "{param.get("name")}" is a {sel.get("type")} selection')
                 if target == "date" and not config.get("date"):
                     fail(f'select on `date` for role "{role}", but the config has no `date`')
                 if target != "date" and target not in ranges and target not in dims:

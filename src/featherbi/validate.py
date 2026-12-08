@@ -374,7 +374,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
             flip = {"x": "y", "y": "x"} if tile.get("preset") == "hbar" else {}
             if preset is not None:
                 for c in [*preset["columns"], *preset.get("optional", [])]:
-                    role = COLUMN_ROLE.get(c, c)
+                    role = str(COLUMN_ROLE.get(c, c))
                     role = flip.get(role, role)
                     if role in SELECT_ROLES:
                         columns_of.setdefault(role, c)
@@ -385,7 +385,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 if click is not None or brush is not None:
                     fail("`select` cannot be on the same tile as `click` or `brush`")
                 if isinstance(select, str):
-                    default = "x" if "x" in columns_of else "name" if "name" in columns_of else None
+                    default = clicks[0] if preset is not None and clicks else "x" if "x" in columns_of else "name" if "name" in columns_of else None
                     select = {default: select} if default else None
                 elif isinstance(select, list):
                     select = dict(zip(["x", "y"], select, strict=True)) if len(select) == 2 else None

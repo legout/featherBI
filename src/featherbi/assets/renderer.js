@@ -670,7 +670,7 @@ function chartOption(tile, preset, rows) {
     } else if (tile.preset === "heatmap") {
       // The painted cells are the mark (a markArea hides under them): all stay with their heat colour, the unselected dim, the selected get an outline.
       const [{ target: tx }, second] = spans;
-      const picked = r => inBrush(tx, r.x) && (!second || inBrush(second.target, r.y));
+      const picked = r => (!isBrushed(tx) || inBrush(tx, r.x)) && (!second || !isBrushed(second.target) || inBrush(second.target, r.y));
       const any = spans.some(span => isBrushed(span.target));
       const outline = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
       Object.assign(option.series[0], {
@@ -830,7 +830,8 @@ const SPAN_PRESETS = { bar: ["x", "x", "x"], "stacked-bar": ["x", "x", "x"], wat
 // A legacy `click` tile keeps its click only. A chart without such an axis (pie, map, ...) has no span, and so no tool.
 function spanAxes(tile) {
   if (tile.click != null) return [];
-  if (["line", "area", "scatter"].includes(tile.preset)) return tile.select?.x === undefined ? [] : ["x", "y"].slice(0, tile.preset === "scatter" ? 2 : 1).flatMap(role => (tile.select[role] === undefined ? [] : [{ target: tile.select[role], axis: role, column: role }]));
+  // A line or area adds its physical y only for an explicit range target there (a legacy brush maps x alone).
+  if (["line", "area", "scatter"].includes(tile.preset)) return tile.select?.x === undefined ? [] : ["x", "y"].slice(0, tile.preset === "scatter" || (tile.select.y !== undefined && brushKind(tile.select.y) === "range") ? 2 : 1).flatMap(role => (tile.select[role] === undefined ? [] : [{ target: tile.select[role], axis: role, column: role }]));
   const free = !tile.preset && tile.bind?.x !== undefined && [].concat(tile.option?.series ?? []).some(item => CARTESIAN.has(item.type));
   const [role, axis, column] = tile.preset ? SPAN_PRESETS[tile.preset] ?? [] : free ? ["x", "x", tile.bind.x] : [];
   if (tile.preset === "hbar" && tile.select?.y === undefined && tile.select?.x !== undefined && brushKind(tile.select.x) === "range") return [{ target: tile.select.x, axis: "x", column: "y" }]; // a numeric range alone spans the bars' own axis

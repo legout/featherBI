@@ -37,6 +37,11 @@ test.beforeAll(() => {
     select: {x: station, y: precipitation}
     sql: "SELECT station AS x, MAX(precip_mm) AS y FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1"
   - type: echarts
+    preset: line
+    title: Max rain line
+    select: {x: station, y: precipitation}
+    sql: "SELECT station AS x, MAX(precip_mm) AS y FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1"
+  - type: echarts
     title: Transposed
     select: {x: precipitation, y: station}
     sql: "SELECT DISTINCT station, precip_mm AS precip FROM observations WHERE {{filters:observations}} ORDER BY 1, 2"
@@ -654,6 +659,13 @@ test("rectangle: heatmap paints the selection; bar, transposed and y-dimension c
   await chips(page).filter({ hasText: "station: Valley" }).getByRole("button").click();
   await shows(page, "Readings", "114"); // station cleared: the mark spans every station × Mon–Wed
   const widened = await painted();
+  // Not an all-dimmed grid: the cells' own paint, read from the option (9 selected, 12 dimmed), and a pixel check of one of each.
+  const cells = () => tile(page, heat).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const data = (await import(charts.url)).getInstanceByDom(node).getOption().series[0].data;
+    return [data.filter(d => d.itemStyle?.opacity === undefined).length, data.filter(d => d.itemStyle?.opacity === 0.25).length];
+  });
+  expect(await cells()).toEqual([9, 12]);
   expect(widened).not.toEqual(drawn); // the mark grew to every station
   expect(widened).not.toEqual(before);
   await page.getByRole("button", { name: "Reset", exact: true }).click();
@@ -664,6 +676,13 @@ test("rectangle: heatmap paints the selection; bar, transposed and y-dimension c
   const bar = "Max rain bar";
   await expect(tile(page, bar).getByRole("button", { name: "Rectangle" })).toBeVisible();
   await drag(page, bar, ["Coast", 8], ["Peak", 3], { pad: 3 });
+  await shows(page, "Readings", "30");
+  await expect(chips(page)).toHaveText(["station: Coast×", "station: Peak×", "precipitation: 3 – 8×"]);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+
+  const line = "Max rain line";
+  await expect(tile(page, line).getByRole("button", { name: "Rectangle" })).toBeVisible();
+  await drag(page, line, ["Coast", 8], ["Peak", 3], { pad: 3 });
   await shows(page, "Readings", "30");
   await expect(chips(page)).toHaveText(["station: Coast×", "station: Peak×", "precipitation: 3 – 8×"]);
   await page.getByRole("button", { name: "Reset", exact: true }).click();

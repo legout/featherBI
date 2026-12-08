@@ -1304,7 +1304,6 @@ function mountChart(tile, handle) {
     try {
       if (!engine || !echarts) return; // their own alerts are already shown
       const rows = withKeys(tile, await run(engine, tile, tile.sql));
-      keys = rows.map(r => r[KEY]);
       if (!current()) return; // an older state's result is never painted
       if (!chart) start();
       handle.update({ empty: rows.length ? null : NO_DATA });
@@ -1333,9 +1332,11 @@ function mountChart(tile, handle) {
           return { ...zoom, startValue, endValue };
         });
         chart.setOption(option, true);
+        keys = rows.map(r => r[KEY]); // published with the paint they belong to
       } else {
         carriedZoom.clear();
         chart.clear();
+        keys = [];
       }
     } finally {
       if (current()) handle.update({ busy: false });

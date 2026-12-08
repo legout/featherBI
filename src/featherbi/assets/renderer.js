@@ -506,7 +506,8 @@ const restyle = (base, over, skip = DATA_KEYS) => {
 
 // A free ECharts tile (spec 0012 §3): the author's `option` with the result's columns as each series' data, as `bind` says.
 const CARTESIAN = new Set(["bar", "line", "scatter", "boxplot", "candlestick", "effectScatter", "pictorialBar"]);
-function freeOption(tile, rows) {
+// `sources` receives, per output series, the clicked-row identity of each data point: its bound roles' values (a click reads its role there).
+function freeOption(tile, rows, sources = []) {
   const column = role => tile.bind[role];
   const cell = (row, role) => {
     const v = row[column(role)];
@@ -517,16 +518,26 @@ function freeOption(tile, rows) {
   const chosen = tile.click == null ? clickDims(tile) : [];
   const roleOf = clickRoles(tile);
   const marked = row => chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(optionOf(dim, asOption(dim, cell(row, roleOf[i])))));
-  const series = [].concat(tile.option.series).map(item => {
+  const roles = Object.keys(tile.bind);
+  const identity = r => Object.fromEntries(roles.map(role => [role, cell(r, role)]));
+  // A bound colour legend (`select.color` and `bind.color`): a cartesian series becomes one named series per colour value.
+  // shortcut: every cartesian series in the option is split and takes the colour value as its name; upgrade for several differently styled series.
+  const split = tile.click == null && tile.select?.color !== undefined && column("color");
+  const series = [].concat(tile.option.series).flatMap(item => {
     const given = { ...item };
-    if (given.type === "pie" || given.type === "funnel") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name") ?? cell(r, "x")), value: cell(r, "value") ?? cell(r, "y") })) };
-    if (given.type === "map") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name")), value: cell(r, "value") })) };
-    if (given.type === "scatter" && column("lat") && column("lon")) return { ...given, data: rows.map(r => [cell(r, "lon"), cell(r, "lat"), cell(r, "value") ?? cell(r, "size")]) };
-    const data = rows.map(r => {
+    const own = (part, data) => (sources.push(part.map(identity)), { ...given, data });
+    if (given.type === "pie" || given.type === "funnel") return [own(rows, rows.map(r => ({ name: String(cell(r, "name") ?? cell(r, "x")), value: cell(r, "value") ?? cell(r, "y") })))];
+    if (given.type === "map") return [own(rows, rows.map(r => ({ name: String(cell(r, "name")), value: cell(r, "value") })))];
+    if (given.type === "scatter" && column("lat") && column("lon")) return [own(rows, rows.map(r => [cell(r, "lon"), cell(r, "lat"), cell(r, "value") ?? cell(r, "size")]))];
+    const points = part => part.map(r => {
       const point = ["x", "y", "size"].filter(role => column(role)).map(role => cell(r, role));
       return marked(r) ? point : { value: point, itemStyle: { opacity: 0.25 } };
     });
-    return { ...given, data };
+    if (!split || !CARTESIAN.has(given.type)) return [own(rows, points(rows))];
+    return [...new Set(rows.map(r => cell(r, "color")))].map(value => {
+      const part = rows.filter(r => cell(r, "color") === value);
+      return { ...own(part, points(part)), name: String(value) };
+    });
   });
   const cartesian = series.some(item => CARTESIAN.has(item.type));
   const named = rows.some(r => typeof cell(r, "x") === "string");
@@ -769,7 +780,8 @@ const clickRoles = tile => (tile.preset ? config.presets[tile.preset].click.map(
 // The [dimension, index of the preset's click column] pairs a click sets, each role keeping its own column.
 const clickPairs = tile => {
   if (tile.click != null) return [].concat(tile.click).map((dim, i) => [dim, i]);
-  if (["line", "area", "scatter"].includes(tile.preset)) return [];
+  // A line or area picks a point by an explicit dimension on x; a range or date there is brush-only.
+  if (["line", "area", "scatter"].includes(tile.preset)) return tile.preset !== "scatter" && tile.select?.x !== undefined && brushKind(tile.select.x) === "dim" ? [[tile.select.x, 0]] : [];
   return clickRoles(tile).flatMap((role, i) => (tile.select?.[role] === undefined ? [] : [[tile.select[role], i]]));
 };
 const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
@@ -978,25 +990,30 @@ function legendBinding(tile) {
         }
         // ECharts has toggled the entry: put the local hide state back, then filter.
         chart.setOption({ legend: { selected: Object.fromEntries(Object.keys(shown).map(n => [n, !hidden.has(n)])) } });
-        pick([dim], [name], Boolean(keys.toggle), Boolean(keys.add));
+        pick([dim], [name], Boolean(keys.toggle), Boolean(keys.add), true);
       });
     },
     // The legend and series follow the filter state (also after a link or Reset): the selected entries are bold, the others dim.
     decorate(option) {
-      const series = [].concat(option.series ?? []).filter(item => typeof item.name === "string");
-      if (!option.legend || Array.isArray(option.legend) || !series.length) return option;
+      const all = [].concat(option.series ?? []);
+      // Legend entries are series names, or the datum names of a pie or funnel.
+      const names = [...new Set(all.flatMap(item => (item.type === "pie" || item.type === "funnel" ? (item.data ?? []).map(d => d.name) : typeof item.name === "string" ? [item.name] : [])))];
+      if (!option.legend || Array.isArray(option.legend) || !names.length) return option;
       const chosen = selected(state.dims, dim);
       const inside = name => !chosen.length || chosen.includes(optionOf(dim, name));
       const muted = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-base-content")).replace("rgb(", "rgba(").replace(")", ", 0.65)");
       option.legend = {
         ...option.legend,
-        selected: Object.fromEntries(series.map(item => [item.name, !hidden.has(item.name)])),
-        ...(chosen.length && { data: series.map(item => ({ name: item.name, textStyle: inside(item.name) ? { fontWeight: "bold" } : { color: muted } })) }),
+        selected: Object.fromEntries(names.map(name => [name, !hidden.has(name)])),
+        ...(chosen.length && { data: names.map(name => ({ name, textStyle: inside(name) ? { fontWeight: "bold" } : { color: muted } })) }),
       };
-      for (const item of series) {
-        if (inside(item.name)) continue;
-        item.itemStyle = { ...item.itemStyle, opacity: 0.3 };
-        item.lineStyle = { ...item.lineStyle, opacity: 0.3 };
+      for (const item of all) {
+        if (item.type === "pie" || item.type === "funnel") {
+          item.data = (item.data ?? []).map(d => (inside(d.name) ? d : { ...d, itemStyle: { ...d.itemStyle, opacity: 0.3 } }));
+        } else if (typeof item.name === "string" && !inside(item.name)) {
+          item.itemStyle = { ...item.itemStyle, opacity: 0.3 };
+          item.lineStyle = { ...item.lineStyle, opacity: 0.3 };
+        }
       }
       return option;
     },
@@ -1010,6 +1027,7 @@ let vegaEmbed; // vega-embed, loaded once when the dashboard has a vega tile
 // Mounts a chart tile in its loading state and returns the function that draws it from its rows.
 function mountFreeChart(tile, handle) {
   let chart;
+  let sources = []; // per series, the bound values of each data point's source row
   const legend = legendBinding(tile);
   downloadButton(handle, tile);
   const start = () => {
@@ -1023,7 +1041,9 @@ function mountFreeChart(tile, handle) {
     chart.on("click", p => {
       const dims = clickDims(tile);
       const raw = p.data;
-      const value = Array.isArray(raw) ? raw[0] : Array.isArray(raw?.value) ? raw.value[0] : raw?.name ?? p.name;
+      // The selected role's value comes from the clicked point's source row; a point without one reads its first coordinate.
+      const row = sources[p.seriesIndex]?.[p.dataIndex];
+      const value = row ? row[clickRoles(tile)[0]] : Array.isArray(raw) ? raw[0] : Array.isArray(raw?.value) ? raw.value[0] : raw?.name ?? p.name;
       if (!dims.length || value == null) return;
       const mouse = p.event?.event;
       pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey), Boolean(mouse?.shiftKey));
@@ -1037,7 +1057,11 @@ function mountFreeChart(tile, handle) {
       if (!current()) return;
       if (!chart) start();
       handle.update({ empty: rows.length ? null : NO_DATA });
-      if (rows.length) chart.setOption(legend ? legend.decorate(freeOption(tile, rows)) : freeOption(tile, rows), true);
+      if (rows.length) {
+        sources = [];
+        const option = freeOption(tile, rows, sources);
+        chart.setOption(legend ? legend.decorate(option) : option, true);
+      }
       else chart.clear();
     } finally {
       if (current()) handle.update({ busy: false });
@@ -1611,12 +1635,12 @@ const optionOf = (dim, value) => {
 // clears it when that value is already the only selection; a toggle click adds or removes the value, the others stay.
 // The clicked value becomes the dimension's own option, also when the tile wrote it as text (`id::VARCHAR AS x` over a
 // numeric dimension): the state holds options only, so the shell's chip and checkbox act on it. No such option: no click.
-// A shift click adds the value to the set (a toggle wins over it).
-function pick(dims, clicked, toggle = false, add = false) {
+// A shift click adds the value to the set (a toggle wins over it). `keep` (a legend entry) replaces also a sole selection: only marks clear.
+function pick(dims, clicked, toggle = false, add = false, keep = false) {
   const values = dims.map((dim, i) => optionOf(dim, clicked[i]));
   if (values.includes(undefined)) return;
   const only = dims.every((dim, i) => selected(state.dims, dim).length === 1 && selected(state.dims, dim)[0] === values[i]);
-  dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : add ? [...new Set([...selected(state.dims, dim), values[i]])] : only ? [] : [values[i]]));
+  dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : add ? [...new Set([...selected(state.dims, dim), values[i]])] : only && !keep ? [] : [values[i]]));
   changed();
 }
 

@@ -18,5 +18,5 @@ featherbi build dashboard.yaml
 | Gesture | Result |
 |---|---|
 | click the Online bar | Revenue $1,020.00 (Ctrl/Cmd toggles, Shift adds a channel) |
-| then click the EU legend entry | Revenue $360.00: Online EU 100.00 + 120.00 + 140.00 (Ctrl/Cmd toggles, a plain click on the only selected entry clears it) |
+| then click the EU legend entry | Revenue $360.00: Online EU 100.00 + 120.00 + 140.00 (Ctrl/Cmd toggles, a plain click replaces, also on the only selected entry; clear with Reset or Ctrl/Cmd-click it) |
 | Alt-click the US legend entry | hides the US series in this chart only; Revenue and the link stay as they were |

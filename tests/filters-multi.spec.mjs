@@ -308,6 +308,9 @@ test("bound legend: plain click filters, Ctrl toggles, Alt only hides; Shift on 
   await click("legend", "EU");
   await revenueIs(page, "$360.00");
   expect(hash(page)).toBe("#channel=Online&region=EU");
+  await click("legend", "EU"); // a repeated plain legend click keeps the singleton (replace, not clear)
+  await revenueIs(page, "$360.00");
+  expect(hash(page)).toBe("#channel=Online&region=EU");
   await click("legend", "US", "Alt");
   await expect.poll(shown).toEqual({ EU: true, US: false });
   await revenueIs(page, "$360.00");

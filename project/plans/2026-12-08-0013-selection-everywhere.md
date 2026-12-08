@@ -1,6 +1,6 @@
 # Plan 0013: selection everywhere
 
-Status: **proposed** (2026-12-08). Source: [spec 0013](../specs/2026-12-08-0013-selection-everywhere.md), **approved revision 3** (owner, 2026-12-08, merged in #249; epic #248). Planning contract v1; provenance unknown. Capture checkpoint: none needed; the decisions are in the spec and in #248. Authorizes no implementation until the owner approves.
+Status: **approved** (owner, 2026-12-08). Implementation by claude-sonnet-5-5 workers, review by gpt-6.2-astra (owner). Source: [spec 0013](../specs/2026-12-08-0013-selection-everywhere.md), **approved revision 3** (owner, 2026-12-08, merged in #249; epic #248). Planning contract v1; provenance unknown. Capture checkpoint: none needed; the decisions are in the spec and in #248. Authorizes no implementation until the owner approves.
 
 ## Goal
 

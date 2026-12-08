@@ -1,6 +1,6 @@
 # Spec 0013: selection everywhere — brush, rectangle, lasso, cross-select and zoom on every chart
 
-Status: **draft, revision 3** (2026-12-08): the open questions are answered by the owner, and the acceptance examples are sharpened with hand-derived figures. Awaiting approval. Shaped from the owner's direction; not approved. [ADR 0008](../adr/0008-mvp-scope-and-threat-model.md) wins where this spec and it disagree, except that the owner has made this feature area a priority: "brush, (cross) select, zoom, rectangle selection are THE killer features — make everything possible that can be done, in ECharts and in Vega-Lite."
+Status: **approved, revision 3** (owner, 2026-12-08). The open questions are answered by the owner, and the acceptance examples carry hand-derived figures. Shaped from the owner's direction; not approved. [ADR 0008](../adr/0008-mvp-scope-and-threat-model.md) wins where this spec and it disagree, except that the owner has made this feature area a priority: "brush, (cross) select, zoom, rectangle selection are THE killer features — make everything possible that can be done, in ECharts and in Vega-Lite."
 
 Owner decisions (2026-12-08):
 - Every selection form filters the dashboard: a range along one axis, a rectangle, a lasso, and multi-click and legend clicks.
@@ -104,4 +104,4 @@ Hand data, so every figure can be recomputed. **Orders** is the twelve-row fixtu
 
 ## Open questions
 
-None. The owner answered all five on 2026-12-08 (see the decisions at the top), and the acceptance examples carry hand-derived figures (revision 3). Ready for the owner's approval.
+None. The owner answered all five on 2026-12-08 (see the decisions at the top), and the acceptance examples carry hand-derived figures (revision 3). Approved 2026-12-08.

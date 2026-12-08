@@ -71,6 +71,7 @@ for (const [name, extra, expected] of [
   ["a free bar with no x binding", { title: "L", select: { x: "region" }, bind: { y: "revenue" }, option: { series: [{ type: "bar" }] }, sql: "SELECT revenue FROM sales WHERE {{filters:sales}}" }, /tile "?t1"?.*role "x".*bind/is],
   ["a role the preset has no column for", { preset: "bar", title: "L", select: { name: "region" }, sql: q }, /tile "?t1"?.*role "name".*bar/is],
   ["a one-item list", { preset: "scatter", title: "L", select: ["date"], sql: "SELECT order_date AS x, revenue AS y FROM sales" }, /tile "?t1"?.*`select`.*list of two/is],
+  ["a numeric range on a gauge, which has no axis", { preset: "gauge", title: "G", select: "amount", sql: "SELECT SUM(revenue) AS value FROM sales" }, /tile "?t1"?.*gauge preset has no axis to span/is],
   ["a range on a text column", { type: "echarts", title: "L", select: { x: "amount" }, bind: { x: "channel", y: "n" }, option: { series: [{ type: "bar" }] }, sql: "SELECT channel, 1 AS n FROM sales" }, /tile "?t1"?.*amount.*role "x".*not numeric/is],
 ]) {
   test(`build rejects select: ${name}`, () => {

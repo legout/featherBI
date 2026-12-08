@@ -390,6 +390,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 if isinstance(select, str):
                     default = clicks[0] if tile.get("preset") == "hbar" and select in dims else "x" if "x" in columns_of else "name" if "name" in columns_of else None
                     select = {default: select} if default else None
+                    if select is None and (select_str := tile.get("select")) is not None and tile.get("preset") in NO_AXIS_PRESETS and (select_str == "date" or select_str in ranges):
+                        fail(f'select on {"`date`" if select_str == "date" else "the range filter " + chr(34) + select_str + chr(34)}: the {tile.get("preset")} preset has no axis to span; select a dimension instead')
                 elif isinstance(select, list):
                     select = dict(zip(["x", "y"], select, strict=True)) if len(select) == 2 else None
                 if not isinstance(select, dict) or not select or not all(isinstance(t, str) for t in select.values()):

@@ -552,7 +552,11 @@ function freeOption(tile, rows, sources = []) {
     base.yAxis = { type: "value" };
     base.grid = { containLabel: true };
   }
-  return restyle(base, { ...tile.option, series });
+  const option = restyle(base, { ...tile.option, series });
+  // The selected span stays marked on the chart that made it; its points all stay (a dimension is shown by dimmed points).
+  const spans = spanAxes(tile);
+  if (cartesian && spans.length && option.series.length && ([].concat(option[`${spans[0].axis}Axis`])[0].type !== "category" || [].concat(option[`${spans[0].axis}Axis`])[0].data)) markSpans(option, spans, "scatter");
+  return option;
 }
 
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
@@ -683,7 +687,7 @@ function markSpans(option, spans, type) {
     inside.forEach((on, i) => on && (inside[i - 1] ? (areas.at(-1)[1][along] = i) : areas.push([{ [along]: i }, { [along]: i }])));
   } else {
     const [from, to] = [{}, {}];
-    for (const { target, axis } of spans) if (isBrushed(target)) [from[`${axis}Axis`], to[`${axis}Axis`]] = brushSpan(target);
+    for (const { target, axis } of spans) if (brushKind(target) !== "dim" && isBrushed(target)) [from[`${axis}Axis`], to[`${axis}Axis`]] = brushSpan(target);
     if (Object.keys(from).length) areas.push([from, to]);
   }
   if (!areas.length) return;
@@ -732,7 +736,7 @@ const snapped = (value, perPixel) => {
 };
 // What a drag over a brushing chart selects, per span: [target, value] pairs, or null when any target gets nothing.
 // `box` is the dragged rectangle in the chart's pixels, [[x0, x1], [y0, y1]]; each span reads the pair of its own axis.
-function brushSelection(chart, spans, box) {
+function brushSelection(chart, spans, box, dragEnds = []) {
   const out = [];
   for (const { target, axis } of spans) {
     const kind = brushKind(target);
@@ -742,8 +746,12 @@ function brushSelection(chart, spans, box) {
     const model = calendar ? null : chart.getOption()[`${axis}Axis`][0];
     // The values inside the span: a day cell whose centre is in the box, a category whose position is; a value or time axis gives its two ends.
     const days = calendar ? chart.getOption().series[0].data.map(d => d.value[0]) : null;
-    const inCell = day => chart.convertToPixel({ calendarIndex: 0 }, day).every((p, i) => p >= box[i][0] && p <= box[i][1]);
-    const inside = calendar ? days.filter(inCell) : model.type === "category" ? model.data.filter((_, c) => chart.convertToPixel(where, c) >= low && chart.convertToPixel(where, c) <= high) : null;
+    // A calendar spans the days under its two drag ends (the nearest cell centre), so a drag along one week still gives a span.
+    const nearest = point => days.reduce((best, day) => (Math.hypot(...chart.convertToPixel({ calendarIndex: 0 }, day).map((p, i) => p - point[i])) < Math.hypot(...chart.convertToPixel({ calendarIndex: 0 }, best).map((p, i) => p - point[i])) ? day : best));
+    const onValues = !calendar && model.type !== "category" && kind === "dim";
+    // A dimension on a value axis: the bound marks whose position is in the span carry its values.
+    const marks = onValues ? chart.getOption().series.flatMap(s => (s.data ?? []).map(d => (Array.isArray(d) ? d : d?.value)?.[0])).filter(v => v != null && chart.convertToPixel(where, v) >= low && chart.convertToPixel(where, v) <= high) : null;
+    const inside = calendar ? (days.length && dragEnds.length ? dragEnds.map(nearest) : []) : onValues ? [...new Set(marks)] : model.type === "category" ? model.data.filter((_, c) => chart.convertToPixel(where, c) >= low && chart.convertToPixel(where, c) <= high) : null;
     const ends = inside ? null : [low, high].map(pixel => chart.convertFromPixel(where, pixel)).sort((a, b) => a - b);
     if (kind === "dim") {
       const values = inside.map(x => optionOf(target, asOption(target, x))).filter(v => v !== undefined);
@@ -805,6 +813,7 @@ function spanAxes(tile) {
   if (["line", "area", "scatter"].includes(tile.preset)) return tile.select?.x === undefined ? [] : ["x", "y"].slice(0, tile.preset === "scatter" ? 2 : 1).flatMap(role => (tile.select[role] === undefined ? [] : [{ target: tile.select[role], axis: role, column: role }]));
   const free = !tile.preset && tile.bind?.x !== undefined && [].concat(tile.option?.series ?? []).some(item => CARTESIAN.has(item.type));
   const [role, axis, column] = tile.preset ? SPAN_PRESETS[tile.preset] ?? [] : free ? ["x", "x", tile.bind.x] : [];
+  if (tile.preset === "hbar" && tile.select?.y === undefined && tile.select?.x !== undefined && brushKind(tile.select.x) === "range") return [{ target: tile.select.x, axis: "x", column: "y" }]; // a numeric range alone spans the bars' own axis
   return role && tile.select?.[role] !== undefined ? [{ target: tile.select[role], axis, column }] : [];
 }
 const brushTargets = tile => spanAxes(tile).map(span => span.target);
@@ -827,7 +836,8 @@ const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && ti
 function mountTools(tile, host, getChart) {
   const spans = spanAxes(tile);
   const targets = spans.map(span => span.target);
-  const onY = spans.length === 1 && spans[0].axis === "y"; // a horizontal bar's categories run down the plot
+  const onY = spans.length === 1 && spans[0].axis === "y";
+  const days = spans.length === 1 && spans[0].axis === "calendar"; // a day span runs from the start day to the end day, in both directions // a horizontal bar's categories run down the plot
   const zoom = zoomable(tile);
   const frame = host.appendChild(el("div", "flex size-full flex-col"));
   const bar = frame.appendChild(el("div", "relative z-10 flex justify-end gap-1")); // above the shell's no-data text
@@ -945,7 +955,7 @@ function mountTools(tile, host, getChart) {
     const dimensions = tool === "box" ? 2 : targets.length;
     const clamp = ([x, y]) => [Math.min(Math.max(x, rect.x), rect.x + rect.width), Math.min(Math.max(y, rect.y), rect.y + rect.height)];
     // The dragged rectangle; a single brush target spans the plot's height, while box zoom always uses both axes.
-    const boxTo = end => [[start[0], end[0]], [start[1], end[1]]].map((pair, i) => (dimensions > 1 || i === Number(onY) ? pair : [[rect.x, rect.x + rect.width], [rect.y, rect.y + rect.height]][i]).sort((a, b) => a - b));
+    const boxTo = end => [[start[0], end[0]], [start[1], end[1]]].map((pair, i) => (dimensions > 1 || days || i === Number(onY) ? pair : [[rect.x, rect.x + rect.width], [rect.y, rect.y + rect.height]][i]).sort((a, b) => a - b));
     const noSelect = e => e.preventDefault();
     const move = e => {
       if (e.pointerId !== event.pointerId) return;
@@ -960,7 +970,7 @@ function mountTools(tile, host, getChart) {
       stop();
       const box = boxTo(clamp(local(e)));
       // A brush or box zoom that ends with zero width is ignored.
-      if (e.type !== "pointerup" || multiTouch || (dimensions > 1 ? box : [box[Number(onY)]]).some(([low, high]) => high - low <= MIN_DRAG) || !area()) return;
+      if (e.type !== "pointerup" || multiTouch || (dimensions > 1 ? box : days ? [] : [box[Number(onY)]]).some(([low, high]) => high - low <= MIN_DRAG) || (days && box.every(([low, high]) => high - low <= MIN_DRAG)) || !area()) return;
       const chart = getChart();
       if (tool === "box") {
         const endpoints = (axis, pixels) => {
@@ -975,7 +985,7 @@ function mountTools(tile, host, getChart) {
         chart.dispatchAction({ type: "dataZoom", batch: [{ dataZoomIndex: 0, startValue: x0, endValue: x1 }, { dataZoomIndex: 2, startValue: y0, endValue: y1 }] });
         return;
       }
-      const selection = brushSelection(chart, spans, box);
+      const selection = brushSelection(chart, spans, box, [clamp(start), clamp(local(e))]);
       if (selection) applyBrush(selection);
     };
     stop = () => {

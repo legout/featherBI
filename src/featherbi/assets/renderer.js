@@ -751,7 +751,8 @@ function brushSelection(chart, spans, box, dragEnds = []) {
     const onValues = !calendar && model.type !== "category" && kind === "dim";
     // A dimension on a value axis: the bound marks whose position is in the span carry its values.
     const marks = onValues ? chart.getOption().series.flatMap(s => (s.data ?? []).map(d => (Array.isArray(d) ? d : d?.value)?.[0])).filter(v => v != null && chart.convertToPixel(where, v) >= low && chart.convertToPixel(where, v) <= high) : null;
-    const cellDay = point => { const d = chart.convertFromPixel({ calendarIndex: 0 }, point); return Number.isFinite(d) ? new Date(d).toISOString().slice(0, 10) : nearest(point); }; // the day cell under the pixel, empty cells too
+    const isoDay = t => [t.getFullYear(), t.getMonth() + 1, t.getDate()].map((n, i) => String(n).padStart(i ? 2 : 4, "0")).join("-"); // the calendar has no useUTC, so its cells are local midnights
+    const cellDay = point => { const d = chart.convertFromPixel({ calendarIndex: 0 }, point); return Number.isFinite(d) ? isoDay(new Date(d)) : nearest(point); }; // the day cell under the pixel, empty cells too
     const inside = calendar ? (days.length && dragEnds.length ? dragEnds.map(cellDay) : []) : onValues ? [...new Set(marks)] : model.type === "category" ? model.data.filter((_, c) => chart.convertToPixel(where, c) >= low && chart.convertToPixel(where, c) <= high) : null;
     const ends = inside ? null : [low, high].map(pixel => chart.convertFromPixel(where, pixel)).sort((a, b) => a - b);
     if (kind === "dim") {

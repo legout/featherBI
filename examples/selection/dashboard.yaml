@@ -25,3 +25,10 @@ tiles:
     title: Revenue by channel
     select: channel
     sql: "SELECT channel AS x, SUM(revenue) AS y FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+  # A free chart: `bind` names the column each role reads, so `select: channel` reads the x binding.
+  - type: echarts
+    title: Free revenue by channel
+    select: channel
+    sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+    option: {series: [{type: bar}]}
+    bind: {x: channel, y: revenue}

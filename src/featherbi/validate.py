@@ -258,7 +258,8 @@ def validate(config, snapshots):
 
 
 BRUSH_PRESETS = ["line", "area", "scatter"]
-CLICK_ROLE: dict[str, str] = {"source": "x", "target": "y"}  # the sankey's click columns, named by axis like the others
+SELECT_ROLES = ["x", "y", "color", "name"]
+COLUMN_ROLE: dict[str, str] = {"source": "x", "target": "y", "series": "color"}  # a preset column named by its encoding role
 
 # A scalar number type, as a range filter and a brushed value axis need it: `INTEGER[]` is not one.
 NUMERIC = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL\(\d+,\d+\)")
@@ -359,43 +360,51 @@ def _check_tiles(config, tiles, presets, columns, types, con):
             if dim not in dims:
                 fail(f'click on "{dim}", which is not declared in `dims`')
 
-        # Spec 0013 §3: `select` names, per role, the dimension, range or `date` a gesture sets. The gesture is the chart's own:
-        # the brush on line, area and scatter, the click elsewhere. A legacy `click` or `brush` gets the same normalized
-        # `select`, which the page reads; `excluded` keeps a `click` tile filtering itself.
+        # Spec 0013 §3: `select` maps roles (x, y, color, name) to the dimension, range or `date` a gesture sets. A legacy `click`
+        # or `brush` gets the same normalized `select`, which the page reads and `excluded` leaves out; a `click` tile keeps
+        # filtering itself. The renderer consumes the roles its gestures use (brush: x and y; click: the preset's click columns).
         brush = tile.get("brush")
         select: Any = tile.get("select")
+        explicit = select is not None
         brushes = typ == "echarts" and tile.get("preset") in BRUSH_PRESETS
+        columns_of: dict[str, str] = {}  # role -> the result column that carries it
         if typ == "echarts":
-            # The roles a gesture sets, in the order of the preset's click columns (a free tile has one).
             bound = tile.get("bind") or {}
-            clicks = [str(CLICK_ROLE.get(c, c)) for c in preset["click"]] if preset is not None else ["name" if "name" in bound and "x" not in bound else "x"]
-            roles = ["x", "y"][: 2 if tile.get("preset") == "scatter" else 1] if brushes else clicks
-            if select is not None:
+            if preset is not None:
+                for c in [*preset["columns"], *preset.get("optional", [])]:
+                    role = COLUMN_ROLE.get(c, c)
+                    if role in SELECT_ROLES:
+                        columns_of.setdefault(role, c)
+            else:
+                columns_of = {r: c for r, c in bound.items() if r in SELECT_ROLES}
+            clicks = [str(COLUMN_ROLE.get(c, c)) for c in preset["click"]] if preset is not None else ["name" if "name" in bound and "x" not in bound else "x"]
+            if explicit:
                 if click is not None or brush is not None:
                     fail("`select` cannot be on the same tile as `click` or `brush`")
                 if isinstance(select, str):
-                    select = {roles[0]: select} if roles else select
+                    default = "x" if "x" in columns_of else "name" if "name" in columns_of else None
+                    select = {default: select} if default else None
                 elif isinstance(select, list):
-                    select = dict(zip(["x", "y"], select, strict=False)) if 1 <= len(select) <= 2 else None
+                    select = dict(zip(["x", "y"], select, strict=True)) if len(select) == 2 else None
                 if not isinstance(select, dict) or not select or not all(isinstance(t, str) for t in select.values()):
-                    fail("`select` is a target name, a list of two (x, y) or a mapping by role (x, y)")
-                if not roles:
-                    fail(f'`select` has nothing to select on the "{tile.get("preset")}" preset')
-                if list(select) != roles[: len(select)]:
-                    fail(f'`select` roles are {", ".join(map(str, roles))} in that order, not {", ".join(map(str, select))}')
-                for target in select.values():
-                    if target == "date" and not (brushes and config.get("date")):
-                        fail("select on `date` needs the line, area or scatter preset and a `date` in the config")
-                    if target != "date" and target not in dims and not (brushes and target in ranges):
-                        fail(f'select on "{target}", which is not {"`date`, a range filter in `ranges` or " if brushes else ""}a dimension in `dims`')
+                    fail("`select` is a target name, a list of two (x, y) or a mapping by role (x, y, color, name)")
+                for role, target in select.items():
+                    if role not in SELECT_ROLES:
+                        fail(f'`select` role "{role}" is not one of {", ".join(SELECT_ROLES)}')
+                    if role not in columns_of:
+                        fail(f'`select` role "{role}": {"the " + str(tile.get("preset")) + " preset has no such column" if preset is not None else "`bind` has no " + role}')
+                    if target == "date" and not config.get("date"):
+                        fail(f'select on `date` for role "{role}", but the config has no `date`')
+                    if target != "date" and target not in ranges and target not in dims:
+                        fail(f'select on "{target}" for role "{role}", which is not `date`, a range filter in `ranges` or a dimension in `dims`')
                 tile["select"] = select
-                if brushes:
-                    brush = list(select.values())
+                if brushes and "x" in select:
+                    brush = [select["x"], *([select["y"]] if tile.get("preset") == "scatter" and "y" in select else [])]
             elif brush is not None:
                 tile["select"] = dict(zip(["x", "y"], brush if isinstance(brush, list) else [brush], strict=False))
             elif click is not None:
                 tile["select"] = dict(zip(clicks, click if isinstance(click, list) else [click], strict=False))
-        elif select is not None:
+        elif explicit:
             fail("`select` is for echarts tiles")
         brush = [] if brush is None else brush if isinstance(brush, list) else [brush]
         if brush:
@@ -480,6 +489,25 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 missing = [c for c in need if c not in have]
                 if missing:
                     fail(f"missing result column{'s' if len(missing) > 1 else ''} {', '.join(f'\"{c}\"' for c in missing)} (got {', '.join(have) or 'none'})")
+        # Each role of an explicit `select` names a column of the result, typed for its target (`date`, a number for a range).
+        if explicit:
+            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+            try:
+                # pi-lens-ignore: python-sql-injection -- trusted author SQL; the quoted column is a preset or `bind` name
+                have = [d[0] for d in run(f"SELECT * FROM ({x}) LIMIT 0", params).description]
+                # pi-lens-ignore: python-sql-injection -- trusted author SQL; the quoted column is a preset or `bind` name
+                types = {role: run(f'SELECT typeof(any_value("{columns_of[role].replace(chr(34), chr(34) * 2)}")) FROM ({x})', params).fetchone()[0] for role in tile["select"] if columns_of[role] in have}
+            except _SqlError as e:
+                fail(f"SQL failed: {e}")
+            for role, target in tile["select"].items():
+                column = columns_of[role]
+                if column not in have:
+                    fail(f'`select` role "{role}": the result has no column "{column}"')
+                t = types[role]
+                if target == "date" and not re.fullmatch(r"DATE|TIMESTAMP(_S|_MS|_NS| WITH TIME ZONE)?", t or ""):
+                    fail(f'select on `date` for role "{role}": column "{column}" is {t}, not a DATE or TIMESTAMP')
+                if target in ranges and not NUMERIC.fullmatch(t or ""):
+                    fail(f'select on the range filter "{target}" for role "{role}": column "{column}" is {t}, not numeric')
         # A brushed axis has the type its target filters by: a date or timestamp for `date`, a number for a range filter.
         # Read from the result's own column types, so a result without rows is checked too.
         if brush:

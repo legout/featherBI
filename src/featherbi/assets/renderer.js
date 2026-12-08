@@ -513,12 +513,19 @@ function freeOption(tile, rows) {
     if (rows.dates.includes(column(role)) && v != null) return new Date(v).toISOString().slice(0, 10);
     return typeof v === "bigint" ? Number(v) : v;
   };
+  // An explicit `select` marks its selection: the rows outside the selected set are dimmed. A tile with `click` looks as before.
+  const chosen = tile.click == null ? clickDims(tile) : [];
+  const roleOf = clickRoles(tile);
+  const marked = row => chosen.every((dim, i) => !selected(state.dims, dim).length || selected(state.dims, dim).includes(asOption(dim, cell(row, roleOf[i]))));
   const series = [].concat(tile.option.series).map(item => {
     const given = { ...item };
     if (given.type === "pie" || given.type === "funnel") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name") ?? cell(r, "x")), value: cell(r, "value") ?? cell(r, "y") })) };
     if (given.type === "map") return { ...given, data: rows.map(r => ({ name: String(cell(r, "name")), value: cell(r, "value") })) };
     if (given.type === "scatter" && column("lat") && column("lon")) return { ...given, data: rows.map(r => [cell(r, "lon"), cell(r, "lat"), cell(r, "value") ?? cell(r, "size")]) };
-    const data = rows.map(r => ["x", "y", "size"].filter(role => column(role)).map(role => cell(r, role)));
+    const data = rows.map(r => {
+      const point = ["x", "y", "size"].filter(role => column(role)).map(role => cell(r, role));
+      return marked(r) ? point : { value: point, itemStyle: { opacity: 0.25 } };
+    });
     return { ...given, data };
   });
   const cartesian = series.some(item => CARTESIAN.has(item.type));
@@ -747,10 +754,19 @@ function toolButton(name, icon) {
 // Nothing is applied before a brush button is released; the marked span is drawn from the filter state (chartOption).
 const brushTools = []; // each toolbar's fit to the filter state, run on every change of it
 const zoomResets = []; // local windows are not filter state; page Reset clears them explicitly
-// Spec 0013 §1: the page reads the build's normalized `select`. A tile with `click` keeps its click (and its array form);
-// otherwise `select` is a brush on line, area and scatter and a click on every other chart.
-const brushTargets = tile => (tile.click == null && ["line", "area", "scatter"].includes(tile.preset) ? Object.values(tile.select ?? {}) : []);
-const clickDims = tile => (tile.click != null ? [].concat(tile.click) : brushTargets(tile).length ? [] : Object.values(tile.select ?? {}));
+// Spec 0013 §1: the page reads the build's normalized `select`, a map from role to target. A tile with `click` keeps its
+// click (and its array form). Otherwise the brush presets brush `x` (and `y` on a scatter), and every other chart clicks the
+// roles of its click columns, in order up to the first role `select` leaves out. Other roles only feed `excluded`.
+const brushTargets = tile => (tile.click == null && ["line", "area", "scatter"].includes(tile.preset) ? ["x", "y"].slice(0, tile.preset === "scatter" ? 2 : 1).flatMap(role => tile.select?.[role] ?? []) : []);
+const CLICK_ROLE = { source: "x", target: "y", series: "color" };
+const clickRoles = tile => (tile.preset ? config.presets[tile.preset].click.map(c => CLICK_ROLE[c] ?? c) : [tile.select?.x === undefined && tile.select?.name !== undefined ? "name" : "x"]);
+const clickDims = tile => {
+  if (tile.click != null) return [].concat(tile.click);
+  if (brushTargets(tile).length || ["line", "area", "scatter"].includes(tile.preset)) return [];
+  const roles = clickRoles(tile);
+  const present = roles.findIndex(role => tile.select?.[role] === undefined);
+  return roles.slice(0, present < 0 ? roles.length : present).map(role => tile.select[role]);
+};
 const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
 function mountTools(tile, host, getChart) {
   const targets = brushTargets(tile);
@@ -954,7 +970,7 @@ function mountFreeChart(tile, handle) {
     chart.on("click", p => {
       const dims = clickDims(tile);
       const raw = p.data;
-      const value = Array.isArray(raw) ? raw[0] : raw?.name ?? p.name;
+      const value = Array.isArray(raw) ? raw[0] : Array.isArray(raw?.value) ? raw.value[0] : raw?.name ?? p.name;
       if (!dims.length || value == null) return;
       const mouse = p.event?.event;
       pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey));

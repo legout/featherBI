@@ -259,6 +259,7 @@ def validate(config, snapshots):
 
 BRUSH_PRESETS = ["line", "area", "scatter"]
 NO_AXIS_PRESETS = ["pie", "donut", "gauge", "funnel", "sunburst", "treemap", "sankey"]
+ZOOM_SERIES = {"bar", "line", "scatter", "boxplot", "candlestick", "effectScatter", "pictorialBar"}
 SELECT_ROLES = ["x", "y", "color", "name"]
 VEGA_SELECT_ROLES = ["x", "y", "color"]
 VEGA_COMPOSITE = ["concat", "hconcat", "vconcat", "facet", "repeat"]
@@ -314,7 +315,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
             out.append((mode, description))
         return out
 
-    for tile, name in tiles:
+    zooms: dict[str, str] = {}  # zoom key (a sync group, else a tile id) -> the kind of its window, `date` or `number`
+    for position, (tile, name) in enumerate(tiles, 1):
 
         def fail(msg, name=name) -> NoReturn:
             raise ValueError(f"{name}: {msg}")
@@ -495,6 +497,43 @@ def _check_tiles(config, tiles, presets, columns, types, con):
             if tile.get("preset") == "scatter" and brush[0] != "date" and brush[0] not in ranges:
                 fail(f'brush on the dimension "{brush[0]}": a scatter has no category x; use line or area, or brush `date` or a range filter')
 
+        # Spec 0013 §6 (task 8): a tile links its zoom window on one primary axis, x when eligible, else y: a DATE on a line or area
+        # (daily categories) or a scatter's time axis is a civil-date window, a number a numeric one. The key is its sync group, else
+        # its id, else `tile-<position>`. The renderer reads `zoomKey`/`zoomAxis`; the page's `zooms` holds each key's kind.
+        zoom = tile.get("zoom")
+        series = [i for i in (lambda o: o if isinstance(o, list) else [o])((tile.get("option") or {}).get("series")) if isinstance(i, dict)]
+        cartesian = free and "x" in (tile.get("bind") or {}) and any(i.get("type") in ZOOM_SERIES for i in series)
+        units = [tile["spec"], *(u for u in tile["spec"].get("layer") or [] if isinstance(u, dict))] if typ == "vega" else []
+        scaled = any(isinstance(p, dict) and (p.get("bind") == "scales" or (isinstance(p.get("select"), dict) and p["select"].get("bind") == "scales")) for u in units for p in u.get("params") or [])
+        capable = (typ == "echarts" and (tile.get("preset") in BRUSH_PRESETS or cartesian)) or (typ == "vega" and not scaled and not any(k in tile["spec"] for k in VEGA_COMPOSITE))
+        if isinstance(zoom, dict) and not capable:
+            fail("`zoom: {sync}` is for the line, area and scatter presets, a free chart with a cartesian series, or a Vega-Lite tile without its own `bind: scales`")
+        if capable and zoom is not False:
+            kinds: dict[str, str | None] = {}
+            if typ == "vega":
+                for role in ("x", "y"):
+                    encoded = next((e for u in units if isinstance(e := (u.get("encoding") or {}).get(role), dict) and isinstance(e.get("field"), str)), None)
+                    kinds[role] = "date" if role == "x" and (encoded or {}).get("type") == "temporal" else "number" if (encoded or {}).get("type") == "quantitative" else None
+            else:
+                x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+                for role in ("x", "y"):
+                    column = role if preset is not None else tile["bind"].get(role)
+                    if column is None:
+                        continue
+                    try:
+                        # pi-lens-ignore: python-sql-injection -- trusted author SQL; the quoted column is a preset or `bind` name
+                        t = run(f'SELECT typeof(any_value("{column.replace(chr(34), chr(34) * 2)}")) FROM ({x})', params).fetchone()[0]
+                    except _SqlError as e:
+                        fail(f"SQL failed: {e}")
+                    kinds[role] = "date" if role == "x" and t == "DATE" else "number" if NUMERIC.fullmatch(t or "") and not (role == "x" and tile.get("preset") in ("line", "area")) else None
+            axis = next((r for r in ("x", "y") if kinds.get(r)), None)
+            kind = kinds.get(axis, "") or "" if axis else ""
+            key = zoom["sync"] if isinstance(zoom, dict) else tile.get("id") or f"tile-{position}"
+            if axis and kind:
+                tile["zoomAxis"] = axis
+                if key and zooms.setdefault(key, kind) == kind:
+                    tile["zoomKey"] = key
+
         # A table shows either a source (paged by the renderer) or a tile SQL result (spec 0005 §1).
         if typ == "table":
             if "source" in tile and "sql" in tile:
@@ -601,6 +640,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     fail(f"brush on `date`: {axis} is {t}, not a DATE or TIMESTAMP")
                 if target in ranges and not NUMERIC.fullmatch(t or ""):
                     fail(f'brush on the range filter "{target}": {axis} is {t}, not numeric')
+    if zooms:
+        model["zooms"] = zooms
     return model, period
 
 

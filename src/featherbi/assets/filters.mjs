@@ -154,6 +154,11 @@ export function serializeHash(state, model) {
   }
   if (model.date && (state.from !== model.range.from || state.to !== model.range.to)) parts.push(`date=${state.from}..${state.to}`);
   if (model.tabs && state.tab > 1) parts.push(`tab=${state.tab}`);
+  // Zoom windows (spec 0013 §6) are view metadata, never a filter: one part per declared key with a window, `zoom=<key>:<start>..<end>`.
+  for (const key of Object.keys(model.zooms ?? {})) {
+    const w = state.zoom && Object.hasOwn(state.zoom, key) ? state.zoom[key] : null;
+    if (w) parts.push(`zoom=${encodeURIComponent(key)}:${w.start}..${w.end}`);
+  }
   return parts.length ? `#${parts.join("&")}` : "";
 }
 
@@ -167,8 +172,11 @@ const isoDate = s => {
 // integer keeps its exact digits.
 const endpointOf = text => (text === "" ? null : numeral(text));
 
+// A zoom window's endpoint of its key's kind: a real calendar day, or a plain decimal number; undefined when it is neither.
+const zoomEnd = (kind, text) => (kind === "date" ? (isoDate(text) ? text : undefined) : /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(text) && Number.isFinite(Number(text)) ? Number(text) : undefined);
+
 // The hash is untrusted: a dimension must be declared and its value one of the embedded options; date needs two valid ISO dates, from <= to;
-// tab needs the plain digits of one of the page's tab numbers; a range must be declared and have at least one endpoint, every
+// zoom needs a declared key and two valid endpoints of its kind, start <= end; tab needs the plain digits of one of the page's tab numbers; a range must be declared and have at least one endpoint, every
 // endpoint a finite number, min <= max.
 // Every part is checked on its own and ignored when it fails; a dimension's parts add up to its set, a repeated value counts once.
 // Returns the full state (defaults where the hash says nothing).
@@ -185,6 +193,14 @@ export function parseHash(hash, model) {
       if (name === "date") {
         const [from, to, ...rest] = value.split("..");
         if (model.date && !rest.length && isoDate(from) && isoDate(to) && from <= to) Object.assign(out, { from, to });
+      } else if (name === "zoom") {
+        // `<key>:<start>..<end>` of a declared key only; start <= end. Several keys are several parts.
+        const at = value.indexOf(":");
+        const key = value.slice(0, at);
+        if (at > 0 && model.zooms && Object.hasOwn(model.zooms, key)) {
+          const [start, end, ...rest] = value.slice(at + 1).split("..").map(text => zoomEnd(model.zooms[key], text));
+          if (start !== undefined && end !== undefined && !rest.length && start <= end) put((out.zoom ??= {}), key, { start, end });
+        }
       } else if (name === "tab") {
         if (/^[1-9]\d*$/.test(value) && Number(value) <= model.tabs) out.tab = Number(value); // no tabs: never true
       } else if (Object.hasOwn(model.dims, name)) {

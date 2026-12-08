@@ -585,6 +585,13 @@ function freeOption(tile, rows, sources = []) {
     const model = [].concat(option[`${axis}Axis`])[0];
     if (model?.type === "category" && !model.data) model.data = [...new Set(rows.map(r => cell(r, axis)))];
   }
+  // A zoomable free chart: the preset's local view (box, slider, wheel), over the grid the bound axes draw. A dated category axis keeps its days.
+  if (cartesian && zoomable(tile)) {
+    const x = [].concat(option.xAxis)[0];
+    if (x.type === "category" && !x.data) x.data = [...new Set(rows.map(r => cell(r, "x")))];
+    option.grid = { ...option.grid, bottom: 36 };
+    option.dataZoom = zoomParts();
+  }
   // The selected span stays marked on the chart that made it; its points all stay (a dimension is shown by dimmed points).
   const spans = spanAxes(tile);
   if (cartesian && spans.length && option.series.length && ([].concat(option[`${spans[0].axis}Axis`])[0].type !== "category" || [].concat(option[`${spans[0].axis}Axis`])[0].data)) markSpans(option, spans, "scatter");
@@ -647,11 +654,7 @@ function chartOption(tile, preset, rows) {
   // Local view only: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
   if (zoomable(tile)) {
     option.grid = { ...option.grid, bottom: 36 };
-    option.dataZoom = [
-      { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false },
-      { type: "slider", xAxisIndex: 0, height: 20, bottom: 0 },
-      { type: "inside", yAxisIndex: 0, disabled: true, filterMode: "none" },
-    ];
+    option.dataZoom = zoomParts();
   }
   if (option.tooltip) option.tooltip = { confine: true, valueFormatter: v => (typeof v === "number" ? format.format(v) : v), ...option.tooltip };
   // A `series` column (timeline: `state`) splits the preset's one series into one per value, each over its own rows.
@@ -856,6 +859,61 @@ function toolButton(name, icon) {
 // Nothing is applied before a brush button is released; the marked span is drawn from the filter state (chartOption).
 const brushTools = []; // each toolbar's fit to the filter state, run on every change of it
 const zoomResets = []; // local windows are not filter state; page Reset clears them explicitly
+// Spec 0013 §6 (task 8): the one primary axis of a chart (`tile.zoomAxis`, set by the build) shares its window through the link:
+// `state.zoom[key]` = {start, end} (ISO days or numbers), key = sync group or tile id. The chart's other axis stays local.
+// A peer applies a window silently (no event), so a window never travels back or starts a query.
+const zoomViews = new Map(); // key -> the members of its group, each {apply(window | null)}
+function zoomLink(tile, getChart) {
+  const key = tile.zoomKey;
+  const index = tile.zoomAxis === "y" ? 2 : 0;
+  const date = filters.zooms?.[key] === "date";
+  const axisOf = chart => chart?.getOption()?.[`${tile.zoomAxis}Axis`]?.[0];
+  const member = {
+    apply(window) {
+      const chart = getChart();
+      const axis = axisOf(chart);
+      if (!axis) return;
+      const silent = { silent: true };
+      if (!window) return void chart.dispatchAction({ type: "dataZoom", dataZoomIndex: index, start: 0, end: 100 }, silent);
+      let [startValue, endValue] = [window.start, window.end];
+      if (axis.type === "category") {
+        // Dated daily categories: the surviving days inside the window, as a refresh keeps them.
+        startValue = axis.data.findIndex(v => v >= window.start);
+        endValue = axis.data.findLastIndex(v => v <= window.end);
+        if (startValue < 0 || endValue < startValue) return;
+      } else if (date) [startValue, endValue] = [Date.parse(window.start), Date.parse(window.end)];
+      chart.dispatchAction({ type: "dataZoom", dataZoomIndex: index, startValue, endValue }, silent);
+    },
+    // The window the chart shows on its primary axis: null when it is whole, undefined when unknown.
+    read() {
+      const chart = getChart();
+      const zoom = chart?.getOption()?.dataZoom?.[index];
+      if (!zoom) return undefined;
+      if (zoom.start === 0 && zoom.end === 100) return null;
+      const axis = axisOf(chart);
+      let [start, end] = [zoom.startValue, zoom.endValue];
+      if (axis.type === "category") [start, end] = [start, end].map(v => (typeof v === "number" ? axis.data[v] : v));
+      else if (date) [start, end] = [start, end].map(dayOf);
+      return start == null || end == null ? undefined : { start, end };
+    },
+    // A gesture on this chart: the window goes into the link and to the group.
+    publish() {
+      const window = member.read();
+      if (window === undefined || JSON.stringify(window) === JSON.stringify(Object.hasOwn(state.zoom, key) ? state.zoom[key] : null)) return;
+      if (window) put(state.zoom, key, window);
+      else delete state.zoom[key];
+      sync();
+      for (const peer of zoomViews.get(key)) if (peer !== member) peer.apply(window);
+    },
+    // After a paint: the link's window, if it has one.
+    paint() {
+      if (Object.hasOwn(state.zoom, key)) member.apply(state.zoom[key]);
+    },
+  };
+  if (!zoomViews.has(key)) zoomViews.set(key, new Set());
+  zoomViews.get(key).add(member);
+  return member;
+}
 // Spec 0013 §1: the page reads the build's normalized `select`, a map from role to target. A tile with `click` keeps its
 // click (and its array form). Otherwise the brush presets brush `x` (and `y` on a scatter), and every other chart clicks the
 // roles of its click columns, in order up to the first role `select` leaves out. Other roles only feed `excluded`.
@@ -926,7 +984,14 @@ const clickPairs = tile => {
   return clickRoles(tile).flatMap((role, i) => (tile.select?.[role] === undefined ? [] : [[tile.select[role], i]]));
 };
 const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
-const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
+const freeCartesian = tile => !tile.preset && tile.bind?.x !== undefined && [].concat(tile.option?.series ?? []).some(item => CARTESIAN.has(item.type));
+const zoomable = tile => (["line", "area", "scatter"].includes(tile.preset) || freeCartesian(tile)) && tile.zoom !== false;
+// The local view's components: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
+const zoomParts = () => [
+  { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false },
+  { type: "slider", xAxisIndex: 0, height: 20, bottom: 0 },
+  { type: "inside", yAxisIndex: 0, disabled: true, filterMode: "none" },
+];
 // `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
 function mountTools(tile, host, getChart, rowOf = () => undefined) {
   const spans = spanAxes(tile);
@@ -1260,8 +1325,9 @@ function mountFreeChart(tile, handle) {
   let chart;
   let sources = []; // per series, the bound values of each data point's source row
   const legend = legendBinding(tile);
-  // A free cartesian chart with a span target gets the same toolbar, over the plot it owns.
-  const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) ? mountTools(tile, handle.host, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]) : null;
+  const link = zoomable(tile) && tile.zoomKey ? zoomLink(tile, () => chart) : null;
+  // A free cartesian chart with a span target or a zoom gets the same toolbar, over the plot it owns.
+  const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) || zoomable(tile) ? mountTools(tile, handle.host, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]) : null;
   downloadButton(handle, tile);
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
@@ -1271,6 +1337,10 @@ function mountFreeChart(tile, handle) {
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(node);
     if (tools) chart.getZr().on("click", tools.onClick);
+    if (zoomable(tile)) {
+      chart.getZr().on("dblclick", tools.onDoubleClick);
+      chart.on("datazoom", () => link?.publish());
+    }
     // A click filters the dashboard by the clicked row's `click` column, which `bind` names by role: `click: [region]` is a
     // dimension, and the row's value is the one bound to x (or name, for a pie).
     chart.on("click", p => {
@@ -1296,6 +1366,7 @@ function mountFreeChart(tile, handle) {
         sources = [];
         const option = freeOption(tile, rows, sources);
         chart.setOption(legend ? legend.decorate(option) : option, true);
+        link?.paint();
         tools?.refit?.();
       }
       else chart.clear();
@@ -1310,6 +1381,7 @@ function mountChart(tile, handle) {
   const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
   let chart;
   const legend = legendBinding(tile);
+  const link = zoomable(tile) && tile.zoomKey ? zoomLink(tile, () => chart) : null;
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
   // A lasso reads each painted mark's key from its source row (`withKeys`); ECharts copies a dataset without symbol keys, so they are kept here.
   let keys = [];
@@ -1346,6 +1418,7 @@ function mountChart(tile, handle) {
             carriedZoom.delete(1);
           }
         }
+        link?.publish();
       });
     }
   };
@@ -1381,6 +1454,7 @@ function mountChart(tile, handle) {
           return { ...zoom, startValue, endValue };
         });
         chart.setOption(option, true);
+        link?.paint();
         keys = rows; // the painted rows, published with the paint they belong to; a lasso reads each mark's [KEY]
       } else {
         carriedZoom.clear();
@@ -1411,6 +1485,44 @@ function mountVega(tile, handle) {
     pending.clear();
     if (live && !syncing) for (const link of done) vegaApply(link, vegaRead(live, link, live.featherbi[link.role]));
   }, 0));
+  // The primary axis' window lives in the scale-bound parameter's signal `<param>_<field>`: undefined while unzoomed, else the domain.
+  // The page's own writes (`quiet`) never come back as a gesture.
+  let quiet = false;
+  const field = [tile.spec, ...vegaUnits(tile.spec)].map(u => u.encoding?.[tile.zoomAxis]).find(e => typeof e?.field === "string")?.field;
+  const signal = `featherbi_zoom_${field}`;
+  const date = filters.zooms?.[tile.zoomKey] === "date";
+  const has = v => { try { v.signal(signal); return true; } catch { return false; } }; // the signal is undefined, not absent, while unzoomed
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const group = {
+    apply(window) {
+      if (!view || !has(view)) return;
+      quiet = true;
+      view.signal(signal, window ? (date ? [Date.parse(window.start), Date.parse(window.end)] : [window.start, window.end]) : null);
+      view.runAsync().finally(() => (quiet = false));
+    },
+    paint() {
+      if (Object.hasOwn(state.zoom, tile.zoomKey)) group.apply(state.zoom[tile.zoomKey]);
+    },
+  };
+  const zoomUp = embedded => {
+    if (!tile.zoomKey || !has(embedded)) return;
+    embedded.addSignalListener(signal, (_, domain) => {
+      if (quiet || view !== embedded) return;
+      const next = Array.isArray(domain) && domain.length === 2 ? { start: Math.min(...domain), end: Math.max(...domain) } : null;
+      if (next && date) [next.start, next.end] = [dayOf(next.start), dayOf(next.end)];
+      if (same(next, Object.hasOwn(state.zoom, tile.zoomKey) ? state.zoom[tile.zoomKey] : null)) return;
+      if (next) put(state.zoom, tile.zoomKey, next);
+      else delete state.zoom[tile.zoomKey];
+      sync();
+      for (const peer of zoomViews.get(tile.zoomKey)) if (peer !== group) peer.apply(next);
+    });
+    group.paint();
+  };
+  if (tile.zoomKey && tile.zoom !== false) {
+    if (!zoomViews.has(tile.zoomKey)) zoomViews.set(tile.zoomKey, new Set());
+    zoomViews.get(tile.zoomKey).add(group);
+    zoomResets.push(() => group.apply(null));
+  }
   const embed = async () => {
     const { spec, bound } = vegaSpec(tile, links, rows);
     const embedded = (await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) })).view;
@@ -1433,6 +1545,7 @@ function mountVega(tile, handle) {
     }
     view.featherbi = bound;
     await vegaSync();
+    zoomUp(embedded);
   };
   // Writes the page's filter state into the view's selections, where they differ; the view is not embedded again.
   const vegaSync = async (data = false) => {
@@ -1515,6 +1628,8 @@ function vegaSpec(tile, links, data) {
     }
     bound[link.role] = found;
   }
+  // Spec 0013 §6: native wheel zoom on the primary axis when the author binds none; the drag stays with the selections.
+  if (tile.zoomAxis && tile.zoom !== false) (units.at(-1).params ??= []).push({ name: "featherbi_zoom", bind: "scales", select: { type: "interval", encodings: [tile.zoomAxis], zoom: "wheel!", translate: false } });
   return { spec, bound };
 }
 const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
@@ -2005,7 +2120,8 @@ const filters = config.filters;
 // `tab` is the open tab of a page with tabs, 1-based (spec 0005 §5).
 // `ranges` holds an entry per range filter that has an endpoint: {min, max}, each a number, the digits of an integer beyond
 // a double (a string), or null (spec 0008 §1, revision 3).
-const state = { dims: {}, ranges: {}, ...filters.range, tab: 1 };
+// `zoom` holds the linked zoom windows, {key: {start, end}}, apart from every filter (spec 0013 §6).
+const state = { dims: {}, ranges: {}, zoom: {}, ...filters.range, tab: 1 };
 // A change of the state goes to the URL at once (no history entry per change); until the engine is up that is all `refresh` does.
 const sync = () => history.replaceState(null, "", serializeHash(state, filters) || location.pathname + location.search);
 let refresh = sync;
@@ -2126,6 +2242,7 @@ const actions = Object.freeze({
     state.ranges = {};
     Object.assign(state, filters.range);
     zoomResets.forEach(reset => reset());
+    state.zoom = {};
     changed();
   },
   // Opens tab `n` and queries its tiles for the current state; a closed tab does not query.
@@ -2188,7 +2305,9 @@ addEventListener("pagehide", () => {
 addEventListener("hashchange", () => {
   state.dims = {};
   state.ranges = {};
+  state.zoom = {};
   Object.assign(state, filters.range, { tab: 1 }, parseHash(location.hash, filters));
+  for (const [key, members] of zoomViews) for (const member of members) member.apply(Object.hasOwn(state.zoom, key) ? state.zoom[key] : null);
   drawFilters();
   if (tabbed) {
     hideOtherTabs(state.tab);

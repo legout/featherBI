@@ -83,7 +83,7 @@
           "click": { "type": ["string", "array"], "items": { "type": "string" } },
           "brush": { "type": ["string", "array"], "minLength": 1, "minItems": 1, "items": { "type": "string", "minLength": 1 } },
           "lasso": { "type": "string", "minLength": 1 },
-          "zoom": { "type": "boolean" },
+          "zoom": { "type": ["boolean", "object"], "required": ["sync"], "additionalProperties": false, "properties": { "sync": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" } } },
           "exclude": { "type": "array", "items": { "type": "string" } }
         }
       }

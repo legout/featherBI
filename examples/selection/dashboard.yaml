@@ -90,3 +90,17 @@ tiles:
     sql: "SELECT state, revenue FROM states WHERE {{filters:states}} ORDER BY 1"
     option: {series: [{type: map, map: germany, roam: true}]}
     bind: {name: state, value: revenue}
+  # Two weather lines in one zoom group: zooming either (box, slider, Ctrl/Cmd wheel) moves both, Readings stays 270, and the
+  # link carries `zoom=days:2025-02-01..2025-02-28` (never a filter). Reset zoom on either, or the page's Reset, clears both.
+  - type: echarts
+    preset: line
+    id: temperatures
+    title: Daily temperatures
+    zoom: {sync: days}
+    sql: "SELECT day AS x, AVG(temp_c) AS y FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1"
+  - type: echarts
+    preset: line
+    id: rainfall
+    title: Daily rainfall
+    zoom: {sync: days}
+    sql: "SELECT day AS x, AVG(precip_mm) AS y FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1"

@@ -67,6 +67,8 @@ Zoom stays a view on every chart with a value or time axis, including Vega-Lite 
 
 Reset zoom and the page's Reset clear it, as today.
 
+**Owner clarification (task 8, #248):** a chart links one primary value or time axis, x when eligible, otherwise y; a standalone chart links by its tile id (`zoom=<id>:<start>..<end>`), a group by its name. The other axis and a map's roam stay local: they are neither in the link nor synchronized. The earlier no-hash assertions change only for such a zoom entry; filters, KPIs, queries and selections are unchanged, and there is no new shell v4 field.
+
 **Touch:** a one-finger drag does what the toolbar's active tool does (range, rectangle, lasso or zoom box), two fingers zoom and pan, and there is no long-press gesture. A tap acts as a click.
 
 ## Non-goals

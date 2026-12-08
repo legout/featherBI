@@ -356,6 +356,9 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         for k in tile.get("option") or {}:
             if k in DATA_KEYS:
                 fail(f'option key "{k}" binds data; data comes from the preset')
+        # Spec 0013 §4: only a scatter chart has a lasso; `excluded` would otherwise leave the key out of a tile that offers none.
+        if typ not in ("echarts", "vega") and (tile.get("lasso") is not None or (isinstance(tile.get("select"), dict) and "key" in tile["select"])):
+            fail(f"`lasso` and `select.key` are for a scatter chart, not a {typ} tile")
         click = tile.get("click")
         for dim in [] if click is None else click if isinstance(click, list) else [click]:
             if dim not in dims:
@@ -397,7 +400,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 if lasso not in dims:
                     fail(f'lasso on "{lasso}", which is not declared in `dims`')
                 series = (tile.get("option") or {}).get("series")
-                free_scatter = preset is None and "x" in bound and "y" in bound and any(isinstance(i, dict) and i.get("type") == "scatter" for i in series if isinstance(series, list))
+                free_scatter = preset is None and "x" in bound and "y" in bound and any(isinstance(i, dict) and i.get("type") == "scatter" for i in (series if isinstance(series, list) else [series]))
                 if tile.get("preset") != "scatter" and not free_scatter:
                     fail("`lasso` is for the scatter preset, or a free chart with a scatter series and `bind` x and y")
                 tile["lasso"] = lasso

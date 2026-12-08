@@ -667,6 +667,7 @@ export function mount(root, page, actions) {
   let dates = [];
   const chips = el("div", D.chips);
   const reset = el("button", D.reset, "Reset");
+  const note = el("p", "text-base-content/80");
   const filterSentence = () => {
     const active = new Map();
     for (const [name, value] of filterValues) active.set(name, [...(active.get(name) ?? []), value]);
@@ -707,7 +708,7 @@ export function mount(root, page, actions) {
         });
         chips.setAttribute("aria-label", "Active filters");
         reset.onclick = () => actions.reset();
-        bar.append(...controls.map(control => control.wrap), ...spans.map(span => span.wrap), ...dates.map(date => date.wrap), ...(activeFilters ? [] : [chips]), reset);
+        bar.append(...controls.map(control => control.wrap), ...spans.map(span => span.wrap), ...dates.map(date => date.wrap), ...(activeFilters ? [] : [chips, note]), reset);
       }
       const sets = page.dimensions.map(({ name }) => (Object.hasOwn(dims, name) ? dims[name] : [])); // a missing name and an empty set are All; own entries only (a dimension may be named `constructor`)
       // A missing name is open at both ends; own entries only, as for a dimension.
@@ -724,10 +725,12 @@ export function mount(root, page, actions) {
       chips.replaceChildren();
       filterValues = [];
       for (const [i, { name }] of page.dimensions.entries()) {
-        // Past 200 values the link does not carry the set (spec 0013 §4): one chip with the count, derived from the payload; × clears the set.
-        if (sets[i].length > 200) chip(name, `${sets[i].length} values, not in the link`, () => actions.dim(name, []));
-        else for (const value of sets[i]) chip(name, optionText(value), () => actions.toggle(name, value));
+        for (const value of sets[i]) chip(name, optionText(value), () => actions.toggle(name, value));
       }
+      // Past 200 values the link does not carry a dimension's set (spec 0013 §4); the chips stay, and this says so.
+      const unlinked = page.dimensions.flatMap(({ name }, i) => (sets[i].length > 200 ? [`${name} (${sets[i].length} values)`] : []));
+      note.textContent = unlinked.length ? `Not in the link: ${unlinked.join(", ")}.` : "";
+      note.hidden = !unlinked.length;
       // One chip per active range; its × opens both ends.
       for (const [i, { name }] of page.ranges.entries()) {
         if (bands[i].min != null || bands[i].max != null) chip(name, rangeText(bands[i]), () => actions.range(name, null, null));
@@ -741,7 +744,7 @@ export function mount(root, page, actions) {
       }
       // The date range is a filter too: the rail never says "None" over a narrowed period.
       const range = !dated && (from ?? to) ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null; // other dates are the chip
-      if (activeFilters) activeFilters.replaceChildren(...(active || range ? [chips, range].filter(Boolean) : [el("p", "text-base-content/80", "None")]));
+      if (activeFilters) activeFilters.replaceChildren(...(active || range ? [chips, range, note].filter(Boolean) : [el("p", "text-base-content/80", "None")]));
       if (focused >= 0) ([...chips.querySelectorAll("button")].at(Math.min(focused, chips.childElementCount - 1)) ?? reset).focus();
       announced ??= filterSentence(); // the first load is silent, including one opened from a filtered link
     },

@@ -27,6 +27,32 @@ test.beforeAll(() => {
   // Spec 0013 task 4: the selection example's rectangles (its observations are the weather ones).
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/selection/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   fs.copyFileSync(`${root}examples/selection/dashboard.yaml`, path.join(tmp, "selection.yaml"));
+  // Lasso keys beyond the plotted numbers: two BIGINTs a double cannot tell apart on a free scatter whose `series` is one object, and DATE keys beside a NULL x.
+  execFileSync("duckdb", ["-no-agent", "-c", `COPY (SELECT * FROM (VALUES (1, 1, 9007199254740992::BIGINT), (2, 2, 9007199254740993::BIGINT)) t(x, y, id)) TO 'big.parquet';
+COPY (SELECT * FROM (VALUES (0::DOUBLE, 1::DOUBLE, DATE '2025-01-04'), (1, 1, DATE '2025-01-01'), (2, 2, DATE '2025-01-02'), (NULL, 3, DATE '2025-01-03')) t(x, y, day)) TO 'days.parquet'`], { cwd: tmp });
+  fs.writeFileSync(path.join(tmp, "lasso-keys.yaml"), `title: Keys
+name: keys
+sources:
+  big: {read: "read_parquet('big.parquet')"}
+  days: {read: "read_parquet('days.parquet')"}
+dims:
+  id: {col: id}
+  day: {col: day}
+tiles:
+  - { type: kpi, title: Big, sql: "SELECT COUNT(*) AS value FROM big WHERE {{filters:big}}" }
+  - type: echarts
+    title: Big ids
+    select: {key: id}
+    sql: "SELECT x, y, id FROM big WHERE {{filters:big}} ORDER BY 1"
+    option: {yAxis: {max: 4}, series: {type: scatter}}
+    bind: {x: x, y: y}
+  - type: echarts
+    preset: scatter
+    title: Days
+    lasso: day
+    option: {xAxis: {min: -1}, yAxis: {max: 4}}
+    sql: "SELECT x, y, day FROM days WHERE {{filters:days}} ORDER BY 1"
+`);
   // Rectangle on the other physical roles: a bar with both targets, a transposed free chart, a numeric dimension on y.
   const sel = fs.readFileSync(`${root}examples/selection/dashboard.yaml`, "utf8");
   fs.writeFileSync(path.join(tmp, "roles.yaml"), sel.replace("dims:\n", "dims:\n  rain: {col: precip_mm}\n").split("tiles:\n")[0] + `tiles:
@@ -702,6 +728,17 @@ test("rectangle: heatmap paints the selection; bar, transposed and y-dimension c
 
 // Spec 0013 task 5: `lasso: station` on the weather scatter, and a 201-point key set past the link's cap. Expected figures are in
 // examples/selection/README.md: every point below 10 °C is Peak's (90 Readings); 201 ids are more than the 200 the link carries.
+// A tile's chart canvas as raw pixels, and how many differ from an earlier read of it.
+const canvasPixels = (page, title) => tile(page, title).getByRole("img").evaluate(node => {
+  const canvas = node.querySelector("canvas");
+  return [...canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data];
+});
+const changedPixels = async (page, title, before) => {
+  const now = await canvasPixels(page, title);
+  let n = 0;
+  for (let i = 0; i < now.length; i += 4) if (now[i] !== before[i] || now[i + 1] !== before[i + 1] || now[i + 2] !== before[i + 2] || now[i + 3] !== before[i + 3]) n++;
+  return n;
+};
 const lassoAround = async (page, title, corners) => {
   const px = [];
   for (const c of corners) px.push(await chartPoint(page, title, c));
@@ -715,6 +752,19 @@ test("lasso: a polygon around the points below 10 °C selects the key Peak; 201 
   const scatter = "Precipitation against temperature";
   await shows(page, "Readings", "270");
   await tile(page, scatter).getByRole("button", { name: "Lasso" }).click();
+  // While the button is down the polygon is painted on the chart, and a cancelled drag removes it with no change to the link.
+  const before = await canvasPixels(page, scatter);
+  const corners = [];
+  for (const c of [[9.5, 6], [1, 6], [1, -0.5], [9.5, -0.5]]) corners.push(await chartPoint(page, scatter, c));
+  await page.mouse.move(corners[0].x, corners[0].y);
+  await page.mouse.down();
+  for (const p of [...corners.slice(1), corners[0]]) await page.mouse.move(p.x, p.y, { steps: 6 });
+  expect(await changedPixels(page, scatter, before)).toBeGreaterThan(200);
+  expect(hash(page)).toBe("");
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1, isPrimary: true })));
+  await page.mouse.up();
+  expect(await changedPixels(page, scatter, before)).toBeLessThan(5);
+  expect(hash(page)).toBe("");
   await lassoAround(page, scatter, [[9.5, 6], [1, 6], [1, -0.5], [9.5, -0.5]]);
   await shows(page, "Readings", "90");
   await expect(chips(page)).toHaveText(["station: Peak×"]);
@@ -730,9 +780,37 @@ test("lasso: a polygon around the points below 10 °C selects the key Peak; 201 
   await expect(tile(page, points).getByRole("button", { name: "Lasso" })).toHaveAttribute("aria-pressed", "true");
   await lassoAround(page, points, [[100, 3], [100, 8], [-5, 8], [-5, -2], [205, -2], [205, 8], [100, 8]]);
   await shows(page, "Points", "201");
-  await expect(chips(page)).toHaveText(["id: 201 values, not in the link×"]);
+  await expect(chips(page)).toHaveCount(201);
   expect(hash(page)).toBe("");
-  await page.getByRole("button", { name: "Remove id: 201 values, not in the link" }).click();
-  await shows(page, "Points", "201");
+  await expect(page.getByText("Not in the link: id (201 values).")).toBeVisible();
+  // Removing one named id takes only that value: 200 stay applied and are in the link again.
+  await page.getByRole("button", { name: "Remove id: p000", exact: true }).click();
+  await shows(page, "Points", "200");
+  await expect(chips(page)).toHaveCount(200);
+  await expect(page.getByText("Not in the link")).toBeHidden();
+  expect(hash(page).split("&")).toHaveLength(200);
+  expect(hash(page)).toContain("id=p001&id=p002");
+  expect(hash(page)).not.toContain("p000");
+  expect(errors).toEqual([]);
+});
+
+// A key is the dimension's own value, not what is plotted: BIGINTs 2^53 and 2^53+1 plot as one number, a DATE as an epoch, and a
+// row with no x has no mark to enclose, whatever lies near zero.
+test("lasso: the typed key of the enclosed mark, and no mark for a row without x", async ({ page }) => {
+  const errors = await open(page, "lasso-keys");
+  await shows(page, "Big", "2");
+  await lassoAround(page, "Big ids", [[1.9, 2.3], [2.1, 2.3], [2.1, 1.7], [1.9, 1.7]]);
+  await shows(page, "Big", "1");
+  await expect(chips(page)).toHaveText(["id: 9007199254740993×"]);
+  expect(hash(page)).toBe("#id=9007199254740993");
+  // The other id is the one dimmed: only 2^53 + 1 keeps its colour at its own point.
+  await marked(page, "Big ids", [2, 2]).toBe(true);
+  await lassoAround(page, "Days", [[1.9, 2.3], [2.1, 2.3], [2.1, 1.7], [1.9, 1.7]]);
+  await expect(chips(page)).toHaveText(["id: 9007199254740993×", "day: 2025-01-02×"]);
+  await clear(page, "Days").click();
+  await expect(chips(page)).toHaveText(["id: 9007199254740993×"]);
+  // Only (0, 3) is enclosed: nothing is plotted there (the row's x is NULL), so nothing is selected.
+  await lassoAround(page, "Days", [[-0.1, 3.1], [0.1, 3.1], [0.1, 2.9], [-0.1, 2.9]]);
+  await expect(chips(page)).toHaveText(["id: 9007199254740993×"]);
   expect(errors).toEqual([]);
 });

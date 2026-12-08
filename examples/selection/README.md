@@ -48,3 +48,11 @@ Rain falls on days d = 5, 11, …, 89 of each station (15 days) at 4 mm (Coast),
 |---|---|
 | Lasso around every point below 10 °C on the scatter | chip `station: Peak`, Readings 90 (all of them are Peak's, and the lasso selects keys, not the points under it) |
 | Lasso around all of Points by id | Points 201, 201 chips `id: p000` … (one per value), no `id` in the hash and the notice “Not in the link: id (201 values).”; 200 or fewer ids are in the link |
+
+`select: state` on a free `map` series binds the `name` target. Click replaces, Ctrl/Cmd-click toggles; the map keeps every region, outlines the selected ones and dims the rest. Its toolbar offers Rectangle and Lasso (roam as configured stays while neither is chosen): on release the regions whose centroid (area-weighted mean of the embedded geometry's outer rings) lies inside become the `state` set.
+
+| Gesture | Result |
+|---|---|
+| Lasso around Baden-Württemberg (9.05, 48.54) and Bayern (11.41, 48.94) | State revenue 30 (10 + 20), chips `state: Baden-Württemberg`, `state: Bayern`, hash `state=Baden-Württemberg&state=Bayern` |
+| then Ctrl-click Berlin | State revenue 60 (+ 30) |
+| Rectangle from (10.5 °E, 52.2 °N) to (13.8 °E, 50.5 °N) | Sachsen (13.35, 51.04), Sachsen-Anhalt (11.7, 52.0), Thüringen (11.02, 50.9): 130 + 140 + 160 = 430 (Berlin and Brandenburg lie north of 52.2) |

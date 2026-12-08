@@ -80,3 +80,13 @@ tiles:
     title: Points by id
     lasso: id
     sql: "SELECT id, x, y FROM points WHERE {{filters:points}} ORDER BY 1"
+  # A free map: `select: state` binds the `name` target.
+  # A click replaces, Ctrl/Cmd toggles; Rectangle and Lasso select the regions
+  # whose centroid lies inside. Every region stays, the selected ones are marked.
+  - type: echarts
+    title: State revenue map
+    size: wide
+    select: state
+    sql: "SELECT state, revenue FROM states WHERE {{filters:states}} ORDER BY 1"
+    option: {series: [{type: map, map: germany, roam: true}]}
+    bind: {name: state, value: revenue}

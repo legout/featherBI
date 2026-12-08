@@ -871,3 +871,51 @@ test("lasso: after a local zoom the enclosed mark's id, and an author column nam
   await expect(chips(page)).toHaveText(["id: B×"]);
   expect(errors).toEqual([]);
 });
+
+// Spec 0013 task 6: the free map on examples/selection. Region keys and Revenue are worked from the fixture and the embedded
+// geometry (examples/selection/README.md): revenue is 10 x the alphabetical position, so Baden-Württemberg 10, Bayern 20, Berlin 30,
+// Sachsen 130, Sachsen-Anhalt 140, Thüringen 160. Centroids [lon, lat] are the polygons' area-weighted means.
+test("map: click, Ctrl-click, Lasso and Rectangle select regions of the shared state name", async ({ page }) => {
+  const errors = await open(page, "selection");
+  const map = "State revenue map";
+  await shows(page, "State revenue", "1,360");
+  await tile(page, map).getByRole("button", { name: "Lasso" }).click();
+  await lassoAround(page, map, [[8.0, 49.8], [12.8, 49.8], [12.8, 48.0], [8.0, 48.0]]); // Baden-Württemberg (9.05, 48.54) and Bayern (11.41, 48.94)
+  await shows(page, "State revenue", "30");
+  await expect(chips(page)).toHaveText(["state: Baden-Württemberg×", "state: Bayern×"]);
+  expect(hash(page)).toBe("#state=Baden-Württemberg&state=Bayern");
+  await tile(page, map).getByRole("button", { name: "Lasso" }).click(); // off: a click is a click
+  const berlin = await chartPoint(page, map, [13.4, 52.5]);
+  await page.keyboard.down("Control");
+  await page.mouse.click(berlin.x, berlin.y);
+  await page.keyboard.up("Control");
+  await shows(page, "State revenue", "60");
+  await expect(chips(page)).toHaveText(["state: Baden-Württemberg×", "state: Bayern×", "state: Berlin×"]);
+  // Every region stays; the selected are outlined and the rest dimmed.
+  const paint = () => tile(page, map).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getOption().series[0].data.map(d => [d.name, d.itemStyle?.opacity ?? 1]);
+  });
+  const dimmed = (await paint()).filter(([, o]) => o < 1).length;
+  expect(await paint()).toHaveLength(16);
+  expect(dimmed).toBe(13);
+  await clear(page, map).click();
+  await shows(page, "State revenue", "1,360");
+  await expect(chips(page)).toHaveCount(0);
+  // A plain click replaces; Rectangle over Sachsen, Sachsen-Anhalt and Thüringen (Brandenburg and Berlin lie north of 52.2): 130 + 140 + 160.
+  await page.mouse.click(berlin.x, berlin.y);
+  await shows(page, "State revenue", "30");
+  await tile(page, map).getByRole("button", { name: "Rectangle" }).click();
+  const a = await chartPoint(page, map, [10.5, 52.2]);
+  const b = await chartPoint(page, map, [13.8, 50.5]);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  expect(hash(page)).toBe("#state=Berlin"); // nothing applies while the button is down
+  await page.mouse.up();
+  await shows(page, "State revenue", "430");
+  await expect(chips(page)).toHaveText(["state: Sachsen×", "state: Sachsen-Anhalt×", "state: Thüringen×"]);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await shows(page, "State revenue", "1,360");
+  expect(errors).toEqual([]);
+});

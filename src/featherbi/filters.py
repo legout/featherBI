@@ -18,9 +18,9 @@ def col_of(spec, table):
 
 
 def excluded(tile):
-    """What a tile's placeholders leave out: its `exclude` (never `date`), and its own brush targets."""
-    brush = tile.get("brush")
-    return [n for n in tile.get("exclude") or [] if n != "date"] + ([] if brush is None else brush if isinstance(brush, list) else [brush])
+    """What a tile's placeholders leave out: its `exclude` (never `date`), and its own `select` targets. A tile with `click`
+    keeps filtering itself unless it excludes (`click` is the legacy key, its normalized `select` leaves nothing out)."""
+    return [n for n in tile.get("exclude") or [] if n != "date"] + (list((tile.get("select") or {}).values()) if tile.get("click") is None else [])
 
 
 # A range filter's endpoints (spec 0008 §1, revision 3): each None (open), a finite number, or the decimal digits of an

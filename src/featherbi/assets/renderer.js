@@ -351,7 +351,7 @@ const filtered = (sql, exclude) => expand(sql, state, filters.dims, filters.date
 function run(engine, tile, sql) {
   const x = filtered(sql, excluded(tile));
   // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
-  return engine.query(x.sql, x.params, tile.brush !== undefined);
+  return engine.query(x.sql, x.params, brushTargets(tile).length > 0);
 }
 
 const NO_DATA = "No data for the current filters.";
@@ -551,7 +551,7 @@ function chartOption(tile, preset, rows) {
   );
   if (Object.keys(text).length) rows = rows.map((r, i) => ({ ...r, ...Object.fromEntries(Object.entries(text).filter(([c]) => r[c] != null).map(([c, write]) => [c, write(r, i)])) }));
   // Name large integer categories by their exact digits. A DOUBLE's shortest spelling may not be the integer it stores.
-  const [onX, onY] = [].concat(tile.brush ?? []);
+  const [onX, onY] = brushTargets(tile);
   if (onX) {
     const named = preset.option.xAxis?.type === "category";
     const exactRange = named && brushKind(onX) === "range" && rows.numbers?.x === null;
@@ -561,8 +561,8 @@ function chartOption(tile, preset, rows) {
     })));
   }
   // A chart that excludes its click dimension keeps every element: dim those outside the selected set (spec 0007 §4).
-  const highlighted = [].concat(tile.click ?? []).flatMap((dim, i) =>
-    tile.exclude?.includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
+  const highlighted = clickDims(tile).flatMap((dim, i) =>
+    excluded(tile).includes(dim) && selected(state.dims, dim).length ? [{ dim, column: preset.click[i], values: selected(state.dims, dim) }] : [],
   );
   const isSelected = data => highlighted.every(({ dim, column, values }) => values.includes(asOption(dim, data?.[column])));
   const format = formatter(tile.format);
@@ -604,7 +604,7 @@ function chartOption(tile, preset, rows) {
     option.series = names.map((name, datasetIndex) => ({ ...option.series[0], name: String(name), datasetIndex }));
   }
   for (const series of option.series) {
-    series.cursor = tile.click && preset.click.length ? "pointer" : "default";
+    series.cursor = clickDims(tile).length && preset.click.length ? "pointer" : "default";
     if (highlighted.length) {
       const color = series.itemStyle?.color;
       series.itemStyle = {
@@ -747,9 +747,13 @@ function toolButton(name, icon) {
 // Nothing is applied before a brush button is released; the marked span is drawn from the filter state (chartOption).
 const brushTools = []; // each toolbar's fit to the filter state, run on every change of it
 const zoomResets = []; // local windows are not filter state; page Reset clears them explicitly
+// Spec 0013 §1: the page reads the build's normalized `select`. A tile with `click` keeps its click (and its array form);
+// otherwise `select` is a brush on line, area and scatter and a click on every other chart.
+const brushTargets = tile => (tile.click == null && ["line", "area", "scatter"].includes(tile.preset) ? Object.values(tile.select ?? {}) : []);
+const clickDims = tile => (tile.click != null ? [].concat(tile.click) : brushTargets(tile).length ? [] : Object.values(tile.select ?? {}));
 const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
 function mountTools(tile, host, getChart) {
-  const targets = tile.brush === undefined ? [] : [].concat(tile.brush);
+  const targets = brushTargets(tile);
   const zoom = zoomable(tile);
   const frame = host.appendChild(el("div", "flex size-full flex-col"));
   const bar = frame.appendChild(el("div", "relative z-10 flex justify-end gap-1")); // above the shell's no-data text
@@ -948,7 +952,7 @@ function mountFreeChart(tile, handle) {
     // A click filters the dashboard by the clicked row's `click` column, which `bind` names by role: `click: [region]` is a
     // dimension, and the row's value is the one bound to x (or name, for a pie).
     chart.on("click", p => {
-      const dims = [].concat(tile.click ?? []);
+      const dims = clickDims(tile);
       const raw = p.data;
       const value = Array.isArray(raw) ? raw[0] : raw?.name ?? p.name;
       if (!dims.length || value == null) return;
@@ -976,7 +980,7 @@ function mountChart(tile, handle) {
   const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
   let chart;
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
-  const tools = tile.brush === undefined && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
+  const tools = !brushTargets(tile).length && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
   downloadButton(handle, tile);
 
   const start = () => {
@@ -986,7 +990,7 @@ function mountChart(tile, handle) {
     new ResizeObserver(() => chart.resize()).observe(node);
     // A click selects the clicked element's key columns in the tile's click dimensions; with Ctrl or Cmd it toggles them.
     chart.on("click", p => {
-      const dims = [].concat(tile.click ?? []).slice(0, preset.click.length);
+      const dims = clickDims(tile).slice(0, preset.click.length);
       const values = dims.map((dim, i) => asOption(dim, p.data?.[preset.click[i]]));
       if (!dims.length || values.some(v => v == null)) return;
       const mouse = p.event?.event;

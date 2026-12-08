@@ -13,9 +13,10 @@ export const inOptionOrder = (values, options = []) => {
 // A dimension's set in a `dims` state object: its own entry only, as a dimension may be named `constructor`.
 export const selected = (dims, name) => (dims && Object.hasOwn(dims, name) ? dims[name] : []);
 
-// What a tile's placeholders leave out: its `exclude`, and its own brush targets, so a brushing chart keeps the full
-// context around the span it marks (spec 0008 §2). A brush on `date` leaves out the date range; `exclude` never does.
-export const excluded = tile => [...(tile.exclude ?? []).filter(name => name !== "date"), ...[].concat(tile.brush ?? [])];
+// What a tile's placeholders leave out: its `exclude`, and its own `select` targets, so a selecting chart keeps the full
+// context around what it marks (spec 0008 §2, spec 0013 §1). A target `date` leaves out the date range; `exclude` never does.
+// A tile with `click` keeps filtering itself unless it excludes: `click` is the legacy key, its normalized `select` leaves nothing out.
+export const excluded = tile => [...(tile.exclude ?? []).filter(name => name !== "date"), ...(tile.click == null ? Object.values(tile.select ?? {}) : [])];
 
 // A range filter's endpoints (spec 0008 §1, revision 3): each null (open), a finite number, or the decimal digits of an
 // integer a double cannot hold (a string), the minimum not above the maximum by their exact values.

@@ -5,7 +5,7 @@ import re
 import tempfile
 from importlib.resources import files
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import duckdb
 
@@ -257,6 +257,9 @@ def validate(config, snapshots):
             return _check_tiles(config, tiles, presets, columns, types, con)
 
 
+BRUSH_PRESETS = ["line", "area", "scatter"]
+CLICK_ROLE: dict[str, str] = {"source": "x", "target": "y"}  # the sankey's click columns, named by axis like the others
+
 # A scalar number type, as a range filter and a brushed value axis need it: `INTEGER[]` is not one.
 NUMERIC = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL\(\d+,\d+\)")
 
@@ -356,8 +359,44 @@ def _check_tiles(config, tiles, presets, columns, types, con):
             if dim not in dims:
                 fail(f'click on "{dim}", which is not declared in `dims`')
 
-        # Spec 0008 §2: `brush` names one target along x (`date`, a range filter or a dimension), on a scatter also two (x, y).
+        # Spec 0013 §3: `select` names, per role, the dimension, range or `date` a gesture sets. The gesture is the chart's own:
+        # the brush on line, area and scatter, the click elsewhere. A legacy `click` or `brush` gets the same normalized
+        # `select`, which the page reads; `excluded` keeps a `click` tile filtering itself.
         brush = tile.get("brush")
+        select: Any = tile.get("select")
+        brushes = typ == "echarts" and tile.get("preset") in BRUSH_PRESETS
+        if typ == "echarts":
+            # The roles a gesture sets, in the order of the preset's click columns (a free tile has one).
+            bound = tile.get("bind") or {}
+            clicks = [str(CLICK_ROLE.get(c, c)) for c in preset["click"]] if preset is not None else ["name" if "name" in bound and "x" not in bound else "x"]
+            roles = ["x", "y"][: 2 if tile.get("preset") == "scatter" else 1] if brushes else clicks
+            if select is not None:
+                if click is not None or brush is not None:
+                    fail("`select` cannot be on the same tile as `click` or `brush`")
+                if isinstance(select, str):
+                    select = {roles[0]: select} if roles else select
+                elif isinstance(select, list):
+                    select = dict(zip(["x", "y"], select, strict=False)) if 1 <= len(select) <= 2 else None
+                if not isinstance(select, dict) or not select or not all(isinstance(t, str) for t in select.values()):
+                    fail("`select` is a target name, a list of two (x, y) or a mapping by role (x, y)")
+                if not roles:
+                    fail(f'`select` has nothing to select on the "{tile.get("preset")}" preset')
+                if list(select) != roles[: len(select)]:
+                    fail(f'`select` roles are {", ".join(map(str, roles))} in that order, not {", ".join(map(str, select))}')
+                for target in select.values():
+                    if target == "date" and not (brushes and config.get("date")):
+                        fail("select on `date` needs the line, area or scatter preset and a `date` in the config")
+                    if target != "date" and target not in dims and not (brushes and target in ranges):
+                        fail(f'select on "{target}", which is not {"`date`, a range filter in `ranges` or " if brushes else ""}a dimension in `dims`')
+                tile["select"] = select
+                if brushes:
+                    brush = list(select.values())
+            elif brush is not None:
+                tile["select"] = dict(zip(["x", "y"], brush if isinstance(brush, list) else [brush], strict=False))
+            elif click is not None:
+                tile["select"] = dict(zip(clicks, click if isinstance(click, list) else [click], strict=False))
+        elif select is not None:
+            fail("`select` is for echarts tiles")
         brush = [] if brush is None else brush if isinstance(brush, list) else [brush]
         if brush:
             if not (preset and tile.get("preset") in ["line", "area", "scatter"]):

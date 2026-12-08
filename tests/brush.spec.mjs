@@ -28,7 +28,9 @@ test.beforeAll(() => {
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/selection/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   fs.copyFileSync(`${root}examples/selection/dashboard.yaml`, path.join(tmp, "selection.yaml"));
   // The map alone restricted to revenue >= 20: Baden-Württemberg (10) stays in the state dimension but has no row on the map.
-  const subset = fs.readFileSync(`${root}examples/selection/dashboard.yaml`, "utf8").replace('FROM states WHERE {{filters:states}} ORDER BY 1"', 'FROM states WHERE {{filters:states}} AND revenue >= 20 ORDER BY 1"');
+  // A real state option spelled "undefined" (5) is also unplotted: a region without a bound row must not select it.
+  execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT * FROM read_parquet('states.parquet') UNION ALL SELECT 'undefined', 5) TO 'states-undefined.parquet'"], { cwd: tmp });
+  const subset = fs.readFileSync(`${root}examples/selection/dashboard.yaml`, "utf8").replace('FROM states WHERE {{filters:states}} ORDER BY 1"', 'FROM states WHERE {{filters:states}} AND revenue >= 20 ORDER BY 1"').replace("read_parquet('states.parquet')", "read_parquet('states-undefined.parquet')");
   if (!subset.includes("AND revenue >= 20")) throw new Error("the selection example's map query changed");
   fs.writeFileSync(path.join(tmp, "selection-subset.yaml"), subset);
   // Lasso keys beyond the plotted numbers: two BIGINTs a double cannot tell apart on a free scatter whose `series` is one object, and DATE keys beside a NULL x.

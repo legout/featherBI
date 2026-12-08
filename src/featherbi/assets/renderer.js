@@ -895,7 +895,8 @@ function regionCentroids(chart, rowOf) {
     const data = series.getData();
     for (const { properties, geometry } of geo.features) {
       const at = data.indexOfName(properties.name); // an outline without a plotted row selects nothing
-      if (at < 0) continue;
+      const row = at < 0 ? undefined : rowOf(series, data.getRawIndex(at));
+      if (!row) continue; // ECharts also lists unplotted regions, without a bound row
       let area = 0, x = 0, y = 0;
       for (const polygon of geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates) {
         const ring = polygon[0];
@@ -905,7 +906,7 @@ function regionCentroids(chart, rowOf) {
           area += cross / 2; x += (x0 + x1) * cross; y += (y0 + y1) * cross;
         }
       }
-      if (area) out.push([series.coordinateSystem.dataToPoint([x / (6 * area), y / (6 * area)]), rowOf(series, data.getRawIndex(at))]);
+      if (area) out.push([series.coordinateSystem.dataToPoint([x / (6 * area), y / (6 * area)]), row]);
     }
   });
   return out;
@@ -1310,7 +1311,7 @@ function mountChart(tile, handle) {
   let chart;
   const legend = legendBinding(tile);
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
-  // A lasso reads each painted mark's key by its source row (`withKeys`); ECharts copies a dataset without symbol keys, so they are kept here.
+  // A lasso reads each painted mark's key from its source row (`withKeys`); ECharts copies a dataset without symbol keys, so they are kept here.
   let keys = [];
   const tools = !brushTargets(tile).length && !zoomable(tile) && !tile.lasso ? null : mountTools(tile, handle.host, () => chart, (_, raw) => keys[raw]);
   downloadButton(handle, tile);
@@ -1380,7 +1381,7 @@ function mountChart(tile, handle) {
           return { ...zoom, startValue, endValue };
         });
         chart.setOption(option, true);
-        keys = rows.map(r => r[KEY]); // published with the paint they belong to
+        keys = rows; // the painted rows, published with the paint they belong to; a lasso reads each mark's [KEY]
       } else {
         carriedZoom.clear();
         chart.clear();

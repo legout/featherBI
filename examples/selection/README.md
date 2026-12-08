@@ -13,4 +13,10 @@ featherbi build dashboard.yaml
 | Readings | 270 | three stations × 90 days from 2025-01-01 |
 | State revenue | 1,360 | sixteen states, revenue 10 × alphabetical position: 10 × (1 + … + 16) = 1,360 |
 
-`select: channel` on the bar names what a click sets: a click on Online gives Revenue $1,020.00. The bar is not filtered by its own selection.
+`select: {x: channel, color: region}` on the bar names what a gesture sets. The bar is not filtered by its own selection.
+
+| Gesture | Result |
+|---|---|
+| click the Online bar | Revenue $1,020.00 (Ctrl/Cmd toggles, Shift adds a channel) |
+| then click the EU legend entry | Revenue $360.00: Online EU 100.00 + 120.00 + 140.00 (Ctrl/Cmd toggles, a plain click on the only selected entry clears it) |
+| Alt-click the US legend entry | hides the US series in this chart only; Revenue and the link stay as they were |

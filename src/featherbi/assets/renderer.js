@@ -957,6 +957,52 @@ function mountTools(tile, host, getChart) {
   };
 }
 
+// Spec 0013 §2: a legend bound to the tile's `select` colour role filters that dimension. Plain click replaces, Ctrl/Cmd
+// toggles, Alt only hides the series in this chart (kept across redraws). An unbound legend keeps ECharts' own behaviour.
+function legendBinding(tile) {
+  const dim = tile.click == null ? tile.select?.color : undefined;
+  if (dim === undefined) return null;
+  const hidden = new Set();
+  let keys = {};
+  return {
+    attach(chart, host) {
+      // ECharts' legend event carries no mouse event: note the modifiers of the click that is being dispatched.
+      host.addEventListener("click", event => {
+        keys = { alt: event.altKey, toggle: event.ctrlKey || event.metaKey, add: event.shiftKey };
+        setTimeout(() => (keys = {}));
+      }, true);
+      chart.on("legendselectchanged", ({ name, selected: shown }) => {
+        if (keys.alt) {
+          for (const [n, on] of Object.entries(shown)) on ? hidden.delete(n) : hidden.add(n);
+          return;
+        }
+        // ECharts has toggled the entry: put the local hide state back, then filter.
+        chart.setOption({ legend: { selected: Object.fromEntries(Object.keys(shown).map(n => [n, !hidden.has(n)])) } });
+        pick([dim], [name], Boolean(keys.toggle), Boolean(keys.add));
+      });
+    },
+    // The legend and series follow the filter state (also after a link or Reset): the selected entries are bold, the others dim.
+    decorate(option) {
+      const series = [].concat(option.series ?? []).filter(item => typeof item.name === "string");
+      if (!option.legend || Array.isArray(option.legend) || !series.length) return option;
+      const chosen = selected(state.dims, dim);
+      const inside = name => !chosen.length || chosen.includes(optionOf(dim, name));
+      const muted = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-base-content")).replace("rgb(", "rgba(").replace(")", ", 0.65)");
+      option.legend = {
+        ...option.legend,
+        selected: Object.fromEntries(series.map(item => [item.name, !hidden.has(item.name)])),
+        ...(chosen.length && { data: series.map(item => ({ name: item.name, textStyle: inside(item.name) ? { fontWeight: "bold" } : { color: muted } })) }),
+      };
+      for (const item of series) {
+        if (inside(item.name)) continue;
+        item.itemStyle = { ...item.itemStyle, opacity: 0.3 };
+        item.lineStyle = { ...item.lineStyle, opacity: 0.3 };
+      }
+      return option;
+    },
+  };
+}
+
 let echarts; // the chart library, loaded once when the dashboard has a chart tile
 const charts = [];
 let vegaEmbed; // vega-embed, loaded once when the dashboard has a vega tile
@@ -964,6 +1010,7 @@ let vegaEmbed; // vega-embed, loaded once when the dashboard has a vega tile
 // Mounts a chart tile in its loading state and returns the function that draws it from its rows.
 function mountFreeChart(tile, handle) {
   let chart;
+  const legend = legendBinding(tile);
   downloadButton(handle, tile);
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
@@ -979,8 +1026,9 @@ function mountFreeChart(tile, handle) {
       const value = Array.isArray(raw) ? raw[0] : Array.isArray(raw?.value) ? raw.value[0] : raw?.name ?? p.name;
       if (!dims.length || value == null) return;
       const mouse = p.event?.event;
-      pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey));
+      pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey), Boolean(mouse?.shiftKey));
     });
+    legend?.attach(chart, handle.host);
   };
   return async (engine, current) => {
     try {
@@ -989,7 +1037,7 @@ function mountFreeChart(tile, handle) {
       if (!current()) return;
       if (!chart) start();
       handle.update({ empty: rows.length ? null : NO_DATA });
-      if (rows.length) chart.setOption(freeOption(tile, rows), true);
+      if (rows.length) chart.setOption(legend ? legend.decorate(freeOption(tile, rows)) : freeOption(tile, rows), true);
       else chart.clear();
     } finally {
       if (current()) handle.update({ busy: false });
@@ -1001,6 +1049,7 @@ function mountChart(tile, handle) {
   const preset = config.presets[tile.preset];
   const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
   let chart;
+  const legend = legendBinding(tile);
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
   const tools = !brushTargets(tile).length && !zoomable(tile) ? null : mountTools(tile, handle.host, () => chart);
   downloadButton(handle, tile);
@@ -1018,11 +1067,12 @@ function mountChart(tile, handle) {
       if (!dims.length || values.some(v => v == null)) return;
       const mouse = p.event?.event;
       const toggle = Boolean(mouse?.ctrlKey || mouse?.metaKey);
-      const apply = () => pick(dims, values, toggle);
+      const apply = () => pick(dims, values, toggle, Boolean(mouse?.shiftKey));
       if (zoomable(tile)) tools.deferClick(mouse, apply);
       else apply();
     });
     if (tools) chart.getZr().on("click", tools.onClick);
+    legend?.attach(chart, node);
     if (zoomable(tile)) {
       chart.getZr().on("dblclick", tools.onDoubleClick);
       chart.on("datazoom", event => {
@@ -1048,6 +1098,7 @@ function mountChart(tile, handle) {
         // notMerge replaces the data, but an overlapping local view survives with its domain endpoint identities.
         const previous = zoomable(tile) ? chart.getOption() : null;
         const option = chartOption(tile, preset, rows);
+        legend?.decorate(option);
         if (previous?.dataZoom) option.dataZoom = option.dataZoom.map((zoom, i) => {
           const { start, end } = previous.dataZoom[i];
           let { startValue, endValue } = previous.dataZoom[i];
@@ -1560,11 +1611,12 @@ const optionOf = (dim, value) => {
 // clears it when that value is already the only selection; a toggle click adds or removes the value, the others stay.
 // The clicked value becomes the dimension's own option, also when the tile wrote it as text (`id::VARCHAR AS x` over a
 // numeric dimension): the state holds options only, so the shell's chip and checkbox act on it. No such option: no click.
-function pick(dims, clicked, toggle = false) {
+// A shift click adds the value to the set (a toggle wins over it).
+function pick(dims, clicked, toggle = false, add = false) {
   const values = dims.map((dim, i) => optionOf(dim, clicked[i]));
   if (values.includes(undefined)) return;
   const only = dims.every((dim, i) => selected(state.dims, dim).length === 1 && selected(state.dims, dim)[0] === values[i]);
-  dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : only ? [] : [values[i]]));
+  dims.forEach((dim, i) => setDim(dim, toggle ? toggled(dim, values[i]) : add ? [...new Set([...selected(state.dims, dim), values[i]])] : only ? [] : [values[i]]));
   changed();
 }
 

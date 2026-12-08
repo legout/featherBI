@@ -266,6 +266,64 @@ test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click t
   expect(errors).toEqual([]);
 });
 
+// examples/selection: x = channel, color = region (the series). Legend entries are canvas text, so a click lands on the entry's pixels.
+test("bound legend: plain click filters, Ctrl toggles, Alt only hides; Shift on a bar adds; Reset clears the marks", async ({ page }) => {
+  const errors = watch(page);
+  const dir = path.join(tmp, "selection");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const file of ["make.sql", "dashboard.yaml"]) fs.copyFileSync(`${root}examples/selection/${file}`, path.join(dir, file));
+  execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql"), "utf8"), stdio: "pipe" });
+  const out = path.join(dir, "selection.html");
+  execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", out]), { cwd: dir, stdio: "pipe" });
+  await page.goto(pathToFileURL(out).href);
+  const img = tile(page, "Revenue by channel").getByRole("img");
+  await expect(page.getByText("$2,260.50", { exact: true })).toBeVisible();
+  const at = (kind, name) =>
+    img.evaluate(async (node, [kind, name]) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const chart = (await import(charts.url)).getInstanceByDom(node);
+      const box = node.getBoundingClientRect();
+      if (kind === "bar") {
+        const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, [name, 100]);
+        return { x: box.x + x - 20, y: box.y + y };
+      }
+      const text = chart.getZr().storage.getDisplayList().find(e => e.style?.text === name);
+      const r = text.getBoundingRect().clone();
+      r.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
+      return { x: box.x + r.x + r.width / 2, y: box.y + r.y + r.height / 2 };
+    }, [kind, name]);
+  const click = async (kind, name, modifier) => {
+    const p = await at(kind, name);
+    if (modifier) await page.keyboard.down(modifier);
+    await page.mouse.click(p.x, p.y);
+    if (modifier) await page.keyboard.up(modifier);
+  };
+  const shown = () => img.evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getOption().legend[0].selected;
+  });
+  await click("bar", "Online");
+  await revenueIs(page, "$1,020.00");
+  expect(hash(page)).toBe("#channel=Online");
+  await click("legend", "EU");
+  await revenueIs(page, "$360.00");
+  expect(hash(page)).toBe("#channel=Online&region=EU");
+  await click("legend", "US", "Alt");
+  await expect.poll(shown).toEqual({ EU: true, US: false });
+  await revenueIs(page, "$360.00");
+  expect(hash(page)).toBe("#channel=Online&region=EU");
+  await click("bar", "Retail", "Shift"); // adds
+  await revenueIs(page, "$850.00");
+  expect(hash(page)).toBe("#channel=Online&channel=Retail&region=EU");
+  expect(await shown()).toEqual({ EU: true, US: false }); // the local hide survives the refresh
+  await click("legend", "US", "Control"); // toggles US into the set (still hidden here)
+  expect(hash(page)).toBe("#channel=Online&channel=Retail&region=EU&region=US");
+  await page.getByRole("button", { name: "Reset" }).click();
+  await revenueIs(page, "$2,260.50");
+  expect(hash(page)).toBe("");
+  expect(errors).toEqual([]);
+});
+
 test("selection highlight: a chart excluding its own dimension dims only unselected elements, and clearing restores all", async ({ page }) => {
   const errors = watch(page);
   await page.goto(built("classic-bi"));

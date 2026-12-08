@@ -27,3 +27,17 @@ A drag spans the chart's own axis (the Select range tool, on by default). The ti
 |---|---|
 | drag across the Online and Retail bars | channel: Online, Retail; Revenue stays $2,260.50 |
 | drag 2025-02-01 to 2025-02-28 on Daily revenue (a time axis) | date inputs 2025-02-01 – 2025-02-28, hash `date=2025-02-01..2025-02-28`, Revenue $790.00; the line keeps all six days and dims the four outside |
+
+`select: [x, y]` makes the drag a Rectangle (the toolbar names it; a single target keeps Select range). Both targets are set when the button is released; the chart keeps all its data and marks the rectangle.
+
+| Gesture | Result |
+|---|---|
+| Rectangle over temperature 10–15 × precipitation 2–8 on the scatter | Readings 15, chips `temperature: 10 – 15` and `precipitation: 2 – 8`, hash `temperature=10..15&precipitation=2..8` |
+| Rectangle over Coast and Valley × Mon–Wed on the heatmap | Readings 76, chips `station: Coast`, `station: Valley`, `weekday: Mon`, `weekday: Tue`, `weekday: Wed` |
+| Rectangle over Coast and Peak × precipitation 3–8 on the free chart (a set × a range) | Readings 30, chips `station: Coast`, `station: Peak`, `precipitation: 3 – 8` |
+
+Rain falls on days d = 5, 11, …, 89 of each station (15 days) at 4 mm (Coast), 2 mm (Valley), 8 mm (Peak); temperature is the station's base (10, 14, 2) + d mod 10.
+
+- 10–15 °C × 2–8 mm: Coast 9 (10 + d mod 10 ≤ 15), Valley 3 (14 + d mod 10 ≤ 15), Peak 3 (2 + d mod 10 ≥ 10) = 15.
+- Heatmap: 2025-01-01 is a Wednesday, so each station has 38 readings on Mon, Tue and Wed over 90 days; Coast + Valley = 76.
+- Mixed: Coast's 15 rainy readings (4 mm) and Peak's 15 (8 mm) lie in 3–8 mm; Valley (2 mm) and dry days do not: 30.

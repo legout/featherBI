@@ -24,6 +24,9 @@ test.beforeAll(() => {
   const both = weather.replace("  temperature: {col: temp_c}\n", "  temperature: {col: temp_c}\n  precipitation: {col: precip_mm}\n").replace("brush: temperature\n", "brush: [temperature, precipitation]\n");
   if (!both.includes("precipitation: {col: precip_mm}") || !both.includes("brush: [temperature, precipitation]")) throw new Error("the weather example no longer has the range or the brush this test rewrites");
   fs.writeFileSync(path.join(tmp, "weather-2d.yaml"), both);
+  // Spec 0013 task 4: the selection example's rectangles (its observations are the weather ones).
+  execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/selection/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
+  fs.copyFileSync(`${root}examples/selection/dashboard.yaml`, path.join(tmp, "selection.yaml"));
   // Two counters a double cannot tell apart; the line's SQL returns the upper one only.
   fs.writeFileSync(path.join(tmp, "counters.yaml"), `title: Counters
 name: counters
@@ -110,12 +113,12 @@ async function chartPoint(page, title, point) {
   }, point);
 }
 // A real mouse drag between two data points, `pad` pixels wider at both ends; without `release` the button stays down.
-async function drag(page, title, from, to, { pad = 0, release = true } = {}) {
+async function drag(page, title, from, to, { pad = 0, padY = 0, release = true } = {}) {
   const a = await chartPoint(page, title, from);
   const b = await chartPoint(page, title, to);
-  await page.mouse.move(a.x - pad, a.y);
+  await page.mouse.move(a.x - pad, a.y - padY);
   await page.mouse.down();
-  await page.mouse.move(b.x + pad, b.y, { steps: 8 });
+  await page.mouse.move(b.x + pad, b.y + padY, { steps: 8 });
   if (release) await page.mouse.up();
 }
 // Whether the chart has painted anything at a data point: a symbol, a line or the marked span.
@@ -574,5 +577,35 @@ test("calendar brush: a drag over empty day cells spans those days, a populated-
   await dragDays("2025-02-10", "2025-02-25"); // populated ends, several weeks
   await shows(page, "Orders", "2");
   expect(hash(page)).toBe(""); // the span equals the default range, so no hash
+  expect(errors).toEqual([]);
+});
+
+// Spec 0013 acceptance 3 and 4 (rectangle part): examples/selection, derived in its README. A set x a range is the mixed case.
+test("rectangle: two ranges, two sets and a set x a range apply both targets on release", async ({ page }) => {
+  const errors = await open(page, "selection");
+  const scatter = "Precipitation against temperature";
+  await shows(page, "Readings", "270");
+  await expect(tile(page, scatter).getByRole("button", { name: "Rectangle" })).toHaveAttribute("aria-pressed", "true");
+  await drag(page, scatter, [10, 8], [15, 2], { release: false });
+  expect(hash(page)).toBe(""); // nothing before release
+  await page.mouse.up();
+  await shows(page, "Readings", "15");
+  await expect(chips(page)).toHaveText(["temperature: 10 – 15×", "precipitation: 2 – 8×"]);
+  expect(hash(page)).toBe("#temperature=10..15&precipitation=2..8");
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await shows(page, "Readings", "270");
+
+  await drag(page, "Readings by station and weekday", ["Coast", "Mon"], ["Valley", "Wed"], { pad: 3, padY: -3 });
+  await shows(page, "Readings", "76");
+  await expect(chips(page)).toHaveText(["station: Coast×", "station: Valley×", "weekday: Mon×", "weekday: Tue×", "weekday: Wed×"]);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+
+  const mixed = "Precipitation by station";
+  await drag(page, mixed, ["Coast", 8], ["Peak", 3], { pad: 3 });
+  await shows(page, "Readings", "30");
+  await expect(chips(page)).toHaveText(["station: Coast×", "station: Peak×", "precipitation: 3 – 8×"]);
+  await clear(page, mixed).click(); // the toolbar's clear takes both targets
+  await shows(page, "Readings", "270");
+  await expect(chips(page)).toHaveCount(0);
   expect(errors).toEqual([]);
 });

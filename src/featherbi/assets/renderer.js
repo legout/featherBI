@@ -746,12 +746,13 @@ function brushSelection(chart, spans, box, dragEnds = []) {
     const model = calendar ? null : chart.getOption()[`${axis}Axis`][0];
     // The values inside the span: a day cell whose centre is in the box, a category whose position is; a value or time axis gives its two ends.
     const days = calendar ? chart.getOption().series[0].data.map(d => d.value[0]) : null;
-    // A calendar spans the days under its two drag ends (the nearest cell centre), so a drag along one week still gives a span.
+    // A calendar spans the days under its two drag ends (the cell under it, else the nearest populated one), so a drag along one week still gives a span.
     const nearest = point => days.reduce((best, day) => (Math.hypot(...chart.convertToPixel({ calendarIndex: 0 }, day).map((p, i) => p - point[i])) < Math.hypot(...chart.convertToPixel({ calendarIndex: 0 }, best).map((p, i) => p - point[i])) ? day : best));
     const onValues = !calendar && model.type !== "category" && kind === "dim";
     // A dimension on a value axis: the bound marks whose position is in the span carry its values.
     const marks = onValues ? chart.getOption().series.flatMap(s => (s.data ?? []).map(d => (Array.isArray(d) ? d : d?.value)?.[0])).filter(v => v != null && chart.convertToPixel(where, v) >= low && chart.convertToPixel(where, v) <= high) : null;
-    const inside = calendar ? (days.length && dragEnds.length ? dragEnds.map(nearest) : []) : onValues ? [...new Set(marks)] : model.type === "category" ? model.data.filter((_, c) => chart.convertToPixel(where, c) >= low && chart.convertToPixel(where, c) <= high) : null;
+    const cellDay = point => { const d = chart.convertFromPixel({ calendarIndex: 0 }, point); return Number.isFinite(d) ? new Date(d).toISOString().slice(0, 10) : nearest(point); }; // the day cell under the pixel, empty cells too
+    const inside = calendar ? (days.length && dragEnds.length ? dragEnds.map(cellDay) : []) : onValues ? [...new Set(marks)] : model.type === "category" ? model.data.filter((_, c) => chart.convertToPixel(where, c) >= low && chart.convertToPixel(where, c) <= high) : null;
     const ends = inside ? null : [low, high].map(pixel => chart.convertFromPixel(where, pixel)).sort((a, b) => a - b);
     if (kind === "dim") {
       const values = inside.map(x => optionOf(target, asOption(target, x))).filter(v => v !== undefined);

@@ -46,6 +46,17 @@ tiles:
   - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}" }
   - { type: echarts, preset: line, title: Tick, brush: tick, sql: "SELECT tick AS x, 10 AS y FROM t WHERE {{filters:t}}" }
 `);
+  // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
+  fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
+name: cal
+sources:
+  o:
+    read: "(VALUES (DATE '2025-02-10', 5), (DATE '2025-02-25', 7)) v(order_date, amount)"
+date: {col: order_date, default: all}
+tiles:
+  - { type: kpi, title: Orders, sql: "SELECT COUNT(*) AS value FROM o WHERE {{filters:o}}" }
+  - { type: echarts, preset: calendar, title: Orders by day, select: {x: date}, sql: "SELECT order_date AS x, SUM(amount) AS y FROM o WHERE {{filters:o}} GROUP BY 1 ORDER BY 1" }
+`);
   // The hand data in German: a line with one series per region and a scatter over days.
   fs.writeFileSync(path.join(tmp, "hand-de.yaml"), `title: Hand brush, German
 name: hand-de
@@ -532,5 +543,36 @@ test("a scatter over days labels its x axis with dates in the config's locale", 
   const labels = await inChart(page, scatter, "x labels");
   expect(labels.length).toBeGreaterThan(1);
   for (const label of labels) expect(label).toMatch(/^\d\d\.\d\d\.2025$/); // de-DE: 05.02.2025
+  expect(errors).toEqual([]);
+});
+
+test("calendar brush: a drag over empty day cells spans those days, a populated-day drag keeps its span", async ({ page }) => {
+  const errors = await open(page, "cal");
+  const title = "Orders by day";
+  const cell = day => tile(page, title).getByRole("img").evaluate(async (node, day) => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const echarts = await import(charts.url);
+    const [x, y] = echarts.getInstanceByDom(node).convertToPixel({ calendarIndex: 0 }, day);
+    const box = node.getBoundingClientRect();
+    return { x: box.x + x, y: box.y + y };
+  }, day);
+  const dragDays = async (from, to) => {
+    await expect(tile(page, title)).not.toHaveAttribute("aria-busy", "true");
+    await tile(page, title).scrollIntoViewIfNeeded();
+    const a = await cell(from), b = await cell(to);
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 8 });
+    await page.mouse.up();
+  };
+  await shows(page, "Orders", "2");
+  await dragDays("2025-02-11", "2025-02-13"); // Tue to Thu, no order on any of them
+  await expect.poll(() => hash(page)).toBe("#date=2025-02-11..2025-02-13");
+  await shows(page, "Orders", "0");
+  await clear(page, title).click();
+  await expect.poll(() => hash(page)).toBe("");
+  await dragDays("2025-02-10", "2025-02-25"); // populated ends, several weeks
+  await shows(page, "Orders", "2");
+  expect(hash(page)).toBe(""); // the span equals the default range, so no hash
   expect(errors).toEqual([]);
 });

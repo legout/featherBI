@@ -884,15 +884,18 @@ function spanAxes(tile) {
 const brushTargets = tile => spanAxes(tile).map(span => span.target);
 // Spec 0013 §2 (task 6): a free map with a `name` target selects regions by click, Rectangle and Lasso; the dimension, or undefined.
 const regionTarget = tile => (tile.click == null && !tile.preset && [].concat(tile.option?.series ?? []).some(item => item.type === "map") ? tile.select?.name : undefined);
-// The regions of the map series on screen: [pixel of the region's centroid, name]. The centroid is the area-weighted mean of the
+// The regions of the map series on screen that have a plotted row: [pixel of the region's centroid, that row's identity]. The centroid is the area-weighted mean of the
 // embedded geometry's outer rings (holes ignored), projected by the series' own view, so it follows what is plotted.
 // shortcut: planar mean in longitude/latitude, as the map's own projection is linear; upgrade with a projected map.
-function regionCentroids(chart) {
+function regionCentroids(chart, rowOf) {
   const out = [];
   chart.getModel().eachSeries(series => {
     const geo = series.subType === "map" ? config.maps?.[series.get("map")] : null;
     if (!geo || !series.coordinateSystem?.dataToPoint) return;
+    const data = series.getData();
     for (const { properties, geometry } of geo.features) {
+      const at = data.indexOfName(properties.name); // an outline without a plotted row selects nothing
+      if (at < 0) continue;
       let area = 0, x = 0, y = 0;
       for (const polygon of geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates) {
         const ring = polygon[0];
@@ -902,7 +905,7 @@ function regionCentroids(chart) {
           area += cross / 2; x += (x0 + x1) * cross; y += (y0 + y1) * cross;
         }
       }
-      if (area) out.push([series.coordinateSystem.dataToPoint([x / (6 * area), y / (6 * area)]), properties.name]);
+      if (area) out.push([series.coordinateSystem.dataToPoint([x / (6 * area), y / (6 * area)]), rowOf(series, data.getRawIndex(at))]);
     }
   });
   return out;
@@ -923,8 +926,8 @@ const clickPairs = tile => {
 };
 const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
 const zoomable = tile => ["line", "area", "scatter"].includes(tile.preset) && tile.zoom !== false;
-// `keyOf(series, rawIndex)`: the mark's source row index, which a local zoom does not renumber.
-function mountTools(tile, host, getChart, keyOf = () => undefined) {
+// `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
+function mountTools(tile, host, getChart, rowOf = () => undefined) {
   const spans = spanAxes(tile);
   const targets = spans.map(span => span.target);
   const regions = regionTarget(tile); // a map's `name` dimension: Rectangle and Lasso select its regions
@@ -1118,7 +1121,7 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
     // The marks ECharts has laid out on a cartesian plot: legend-hidden series are not in the model, an absent or non-finite
     // value has no position, and each series is read on its own axes. Other series and coordinate systems select nothing.
     const marks = () => {
-      if (regions) return regionCentroids(getChart());
+      if (regions) return regionCentroids(getChart(), rowOf);
       const out = [];
       getChart().getModel().eachSeries(series => {
         const plane = series.coordinateSystem;
@@ -1126,7 +1129,7 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
         const data = series.getData();
         for (let i = 0; i < data.count(); i++) {
           const at = data.getItemLayout(i);
-          if (at && Number.isFinite(at[0]) && Number.isFinite(at[1]) && plane.containPoint(at)) out.push([at, keyOf(series, data.getRawIndex(i))]);
+          if (at && Number.isFinite(at[0]) && Number.isFinite(at[1]) && plane.containPoint(at)) out.push([at, rowOf(series, data.getRawIndex(i))?.[KEY]]);
         }
       });
       return out;
@@ -1155,8 +1158,8 @@ function mountTools(tile, host, getChart, keyOf = () => undefined) {
         stop();
         if (e.type !== "pointerup" || !dragged || shape.length < 3 || !getChart()) return;
         const keys = new Set();
-        for (const [at, name] of marks()) {
-          const key = regions ? optionOf(regions, asOption(regions, name)) : name;
+        for (const [at, found] of marks()) {
+          const key = regions ? optionOf(regions, asOption(regions, found?.name)) : found;
           if (key !== undefined && inside(shape, at)) keys.add(key);
         }
         if (!keys.size) return; // a lasso around nothing selects nothing
@@ -1257,7 +1260,7 @@ function mountFreeChart(tile, handle) {
   let sources = []; // per series, the bound values of each data point's source row
   const legend = legendBinding(tile);
   // A free cartesian chart with a span target gets the same toolbar, over the plot it owns.
-  const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) ? mountTools(tile, handle.host, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]?.[KEY]) : null;
+  const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) ? mountTools(tile, handle.host, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]) : null;
   downloadButton(handle, tile);
   const start = () => {
     // The map geometries this page carries, registered once the library is there.

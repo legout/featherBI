@@ -27,6 +27,10 @@ test.beforeAll(() => {
   // Spec 0013 task 4: the selection example's rectangles (its observations are the weather ones).
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/selection/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   fs.copyFileSync(`${root}examples/selection/dashboard.yaml`, path.join(tmp, "selection.yaml"));
+  // The map alone restricted to revenue >= 20: Baden-Württemberg (10) stays in the state dimension but has no row on the map.
+  const subset = fs.readFileSync(`${root}examples/selection/dashboard.yaml`, "utf8").replace('FROM states WHERE {{filters:states}} ORDER BY 1"', 'FROM states WHERE {{filters:states}} AND revenue >= 20 ORDER BY 1"');
+  if (!subset.includes("AND revenue >= 20")) throw new Error("the selection example's map query changed");
+  fs.writeFileSync(path.join(tmp, "selection-subset.yaml"), subset);
   // Lasso keys beyond the plotted numbers: two BIGINTs a double cannot tell apart on a free scatter whose `series` is one object, and DATE keys beside a NULL x.
   execFileSync("duckdb", ["-no-agent", "-c", `COPY (SELECT * FROM (VALUES (1, 1, 9007199254740992::BIGINT), (2, 2, 9007199254740993::BIGINT)) t(x, y, id)) TO 'big.parquet';
 COPY (SELECT * FROM (VALUES (0::DOUBLE, 1::DOUBLE, DATE '2025-01-04'), (1, 1, DATE '2025-01-01'), (2, 2, DATE '2025-01-02'), (NULL, 3, DATE '2025-01-03')) t(x, y, day)) TO 'days.parquet'`], { cwd: tmp });
@@ -917,5 +921,12 @@ test("map: click, Ctrl-click, Lasso and Rectangle select regions of the shared s
   await expect(chips(page)).toHaveText(["state: Sachsen×", "state: Sachsen-Anhalt×", "state: Thüringen×"]);
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await shows(page, "State revenue", "1,360");
-  expect(errors).toEqual([]);
+  // A region in the outlines and the state options but not in this map's rows selects nothing: only Bayern lies in the southern shape.
+  const subset = await open(page, "selection-subset");
+  await tile(page, map).getByRole("button", { name: "Lasso" }).click();
+  await lassoAround(page, map, [[8.0, 49.8], [12.8, 49.8], [12.8, 48.0], [8.0, 48.0]]);
+  await shows(page, "State revenue", "20");
+  await expect(chips(page)).toHaveText(["state: Bayern×"]);
+  expect(hash(page)).toBe("#state=Bayern");
+  expect([...errors, ...subset]).toEqual([]);
 });

@@ -1138,6 +1138,35 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     const from = Math.max(0, Math.min(100 - next, anchor - (anchor - start) * next / span));
     chart.dispatchAction({ type: "dataZoom", dataZoomIndex: xIndex, start: from, end: from + next });
   }, { capture: true, passive: false });
+  // ECharts' pinch steps the zoom by a fixed 1.1 on every two-finger move, even a parallel one (it reads as zoom out). Two touches that
+  // keep their starting separation translate the x window instead, span unchanged, and ECharts never sees those moves. Once the
+  // separation changes past the tolerance the gesture is a pinch and ECharts handles it as before.
+  if (zoom) {
+    let start = null; // the two touches and the window when the second finger landed
+    let pinching = false;
+    const read = event => [...event.touches].map(t => [t.clientX, t.clientY]);
+    const gap = ([a, b]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    plot.addEventListener("touchstart", event => {
+      const chart = getChart();
+      const current = chart?.getOption()?.dataZoom?.[zoomIndexOn(chart, "x")];
+      start = event.touches.length === 2 && current ? { at: read(event), start: current.start, end: current.end } : null;
+      pinching = false;
+    }, { capture: true, passive: true });
+    plot.addEventListener("touchend", () => { start = null; }, { capture: true, passive: true });
+    plot.addEventListener("touchmove", event => {
+      const rect = area();
+      if (!start || pinching || !rect || event.touches.length !== 2) return;
+      const now = read(event);
+      // shortcut: 8 px or 10% separation tolerance (fingers are never exactly parallel); a slow pinch pans until it passes.
+      if (Math.abs(gap(now) - gap(start.at)) > Math.max(8, gap(start.at) / 10)) return void (pinching = true);
+      event.stopImmediatePropagation();
+      const span = start.end - start.start;
+      const moved = (now[0][0] + now[1][0] - start.at[0][0] - start.at[1][0]) / 2;
+      const chart = getChart();
+      const from = Math.max(0, Math.min(100 - span, start.start - moved / rect.width * span)); // the data follows the fingers
+      chart.dispatchAction({ type: "dataZoom", dataZoomIndex: zoomIndexOn(chart, "x"), start: from, end: from + span });
+    }, { capture: true, passive: true });
+  }
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
   const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both

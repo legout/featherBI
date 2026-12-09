@@ -514,6 +514,16 @@ test.describe("touch zoom", () => {
     await shows(page, "Readings", "270");
     await expect.poll(async () => (await zoomWindow(page, title)).end - (await zoomWindow(page, title)).start).toBeLessThan(100);
     expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has("temperature")).toBe(false);
+    // Two fingers moved together at a fixed 80 px separation pan the narrowed window with them: it translates, keeps its span, and sets no filter.
+    const narrowed = await zoomWindow(page, title);
+    await touch("touchStart", { x: mid.x - 40, y: mid.y }, { x: mid.x + 40, y: mid.y });
+    for (let dx = 5; dx <= 45; dx += 5) { await touch("touchMove", { x: mid.x - 40 + dx, y: mid.y }, { x: mid.x + 40 + dx, y: mid.y }); }
+    await touch("touchEnd");
+    const panned = await zoomWindow(page, title);
+    expect(panned.end - panned.start).toBeCloseTo(narrowed.end - narrowed.start, 0);
+    expect(panned.start).toBeLessThan(narrowed.start - 1); // fingers moved right: the data follows, so the window moves toward lower x
+    await shows(page, "Readings", "270");
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has("temperature")).toBe(false);
     expect(errors).toEqual([]);
   });
   test("zoom false lets the primary brush finish after a secondary pointerdown", async ({ page, browserName }) => {

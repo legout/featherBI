@@ -41,23 +41,65 @@ tiles:
 
 ## Filters in tile SQL
 
-`{{filters:<table>}}` expands to the active filters that apply to that table (`TRUE` when none). With an alias: `{{filters:sales AS s}}`. A join uses one placeholder per table. `exclude: [dim]` on a tile drops that dimension from its placeholders, so a tile does not filter itself. Each dimension holds a **set** of values (none selected means All): one value expands to `col = $1`, several to `col IN ($1, $2, …)`, always as bound parameters. The viewer picks values in the dimension's filter control (a checkbox list) or by clicking a chart: a plain click replaces the set with the clicked value (and clears it when that value is the only selection), Ctrl+click or Cmd+click adds or removes the clicked value. The URL hash carries one `<dim>=<value>` part per selected value (`#region=EU&region=US`). There is no per-dimension switch back to a single value.
+`{{filters:<table>}}` expands to the active filters that apply to that table (`TRUE` when none). With an alias: `{{filters:sales AS s}}`. A join uses one placeholder per table. `exclude: [dim]` on a tile drops that dimension from its placeholders, so a tile does not filter itself. Each dimension holds a **set** of values (none selected means All): one value expands to `col = $1`, several to `col IN ($1, $2, …)`, always as bound parameters. The viewer picks values in the dimension's filter control (a checkbox list) or by selecting on a chart (*Selection and zoom* below; a plain click): a plain click replaces the set with the clicked value (and clears it when that value is the only selection), Ctrl+click or Cmd+click adds or removes the clicked value. The URL hash carries one `<dim>=<value>` part per selected value (`#region=EU&region=US`). There is no per-dimension switch back to a single value.
 
 A **range filter** (`ranges`) holds a minimum and a maximum, each a number or empty. A set endpoint is inclusive; both empty means no filter. Both set expands to `col BETWEEN $1 AND $2`, a minimum alone to `col >= $1`, a maximum alone to `col <= $1`, always as bound parameters, and it combines with the dimensions and the date range by `AND`. A table without the column is not filtered by that range, and `exclude: [<range name>]` drops it from a tile, as for a dimension. The URL hash carries `<range>=<min>..<max>` with an open endpoint left empty (`#temperature=10..20`, `#temperature=10..`, `#temperature=..20`); a part with an undeclared name, no endpoint, a value that is not a finite number, or a minimum above the maximum is ignored. An integer column keeps every digit, also beyond 2^53 (a `BIGINT` counter): bounds, inputs, chip, link and SQL use the exact value. In the inputs, an edit that is not a number, lies outside the snapshot's bounds or puts the minimum above the maximum is explained and changes nothing; a link may carry a value outside the bounds. Range filters are for number columns only: filter text with a dimension and dates with `date`.
 
-**Brush.** `brush: <target>` on a `line`, `area` or `scatter` tile lets the viewer set a filter by dragging over the chart: `date` (the date range), a range filter, a dimension (its set), or on a scatter `[<x target>, <y target>]`. The tile's placeholders leave out its own brush targets, also the date range for `brush: date`, so it keeps the full context and marks the selection; `brush` and `click` cannot be on the same tile. Details and the build's rejections: `presets.md`.
+## Selection and zoom
+
+`select:` is the one key to write. A selection a viewer draws or clicks becomes page filter state that already exists: a **set** on a dimension, a **range** (a `ranges` filter or the `date` range), or one of each per axis for a rectangle. Chips, the URL hash, Reset and every other tile follow it. A tile is never filtered by its own selection targets: it keeps its full data, marks the selected part and dims the rest, so no `exclude` is needed for them.
+
+```yaml
+- {type: echarts, preset: bar, select: {x: channel, color: region}, sql: "…"}   # bars set channel, legend entries set region
+- {type: echarts, preset: line, select: date, sql: "…"}                         # a drag sets the date range
+- {type: echarts, preset: scatter, select: [temperature, precipitation], lasso: station, sql: "…"}
+- {type: echarts, select: state, option: {series: [{type: map, map: germany}]}, bind: {name: state, value: revenue}, sql: "…"}
+- {type: vega, select: {x: date, color: channel}, spec: {…}, sql: "…"}
+```
+
+`select` is a target name (a dimension, a range filter, or `date`), a list `[<x target>, <y target>]`, or a mapping from a role to a target. Roles are `x`, `y`, `color` (the legend) and `name` (a map's region) on `echarts`, and `x`, `y`, `color` on `vega`; a role must exist in the preset's columns, the free tile's `bind` or the spec's encodings. A bare name reads the preset's click column (`x`, else `name`). A range target needs a numeric column, `date` a `DATE` or `TIMESTAMP` column and a `date:` in the config, and a dimension must be in `dims`; the build checks each against the tile's SQL result and names the tile when one does not fit. `select` cannot be combined with `click` or `brush` on the same tile.
+
+| Gesture | Sets | Where |
+|---|---|---|
+| click a mark | the mark's key as the target's set; clicking the only selected key clears it | a chart with a click key (see `presets.md`), a Vega-Lite tile, a map region |
+| Ctrl/Cmd-click toggles, Shift-click adds | the set | the same |
+| legend entry (the `color` role) | that series value as the target's set; Ctrl/Cmd adds or removes. **Alt-click only hides** the series in that chart, without filtering | a chart with a legend |
+| drag (**Select range**) | a span of the chart's own axis: a category span, a date span, or a numeric range, applied on release | every cartesian chart with a span target (`presets.md`) |
+| drag (**Rectangle**) | both axes at once: two ranges, two sets, or a set and a range | two targets: `select: [x, y]` on a scatter or heatmap, a free chart with `x` and `y`, a bar with a range on `y`; also a map |
+| drag (**Lasso**) | the key set of the marks inside the shape (never the rows under it) | `lasso: <dim>` or `select: {key: <dim>}` on a scatter preset or a free chart with a `scatter` series and `bind` `x` and `y`; a map with `select: <dim>` |
+
+A **map** (a free `map` series with a `name` target) selects regions by click (Ctrl/Cmd toggles), Rectangle and Lasso. Rectangle and Lasso pick the regions whose **centroid** (the area-weighted mean of the embedded geometry's outer rings, holes ignored) lies inside the shape; a region without a plotted row selects nothing. Bind `name` to the geometry's own spelling (`maps/README.md`). Roam stays as configured until Rectangle or Lasso is chosen.
+
+**Toolbar.** Every selecting chart has a named group, **Chart actions**, in its tile header with the tools it really supports: **Select range** (or **Rectangle** with two targets), **Rectangle** and **Lasso** on a map, **Lasso**, **Zoom box**, **Reset zoom** and **Clear selection**. Each is a button reachable by Tab; the active drag tool has `aria-pressed`. **Clear selection** removes only what the chart's own targets set (also from the keyboard, with focus kept in the group). Escape during a drag drops the shape without selecting. A chart with only click or legend, and a Vega-Lite tile, has **Clear selection** alone. On touch, a one-finger drag does what the active tool does and a tap is a click; two fingers zoom and pan the view (and drop a selection in progress); there is no long-press. Selection drawing uses Pointer Events; the two-finger pan on an ECharts plot uses ECharts' own touch events at the library boundary, which keeps its native pinch.
+
+**Key sets and the link.** A lasso or a map selection is a set on its dimension. The hash carries a set of up to **200** values, one `<dim>=<value>` part each. With **201** or more the selection stays applied on the page, but the link does not carry it: no part for that dimension is written and the page shows `Not in the link: <dim> (<n> values).`. Reset clears it.
+
+**Vega-Lite.** `select` maps an encoding of a single or layered spec to the filter a selection sets, both ways: a brush or click sets the filter, and a change elsewhere (inputs, chip, link, Reset) is written back into the chart. A selection `param` of the spec's own (`point` or `interval`) that matches the encoding or field takes precedence and the page adds none; otherwise it adds one. A `select` role the spec has no encoding for, a `select` next to `click`, and concat, facet and repeat specs are build errors. Lasso does not apply.
+
+**Zoom.** Zoom is a view, never a filter, on every chart with a date or number axis: `line`, `area`, `scatter`, the other plain cartesian presets, free cartesian `echarts` tiles and `vega` tiles (`zoom: false` removes it; a map's roam is its own). **Zoom box**, the slider, Ctrl/Cmd + wheel and a two-finger pinch change the window; an unmodified wheel scrolls the page; **Reset zoom** (a double-click too) and the page's Reset restore the full view.
+
+```yaml
+- {type: echarts, preset: line, id: temperatures, zoom: {sync: days}, sql: "…"}
+- {type: echarts, preset: line, id: rainfall,     zoom: {sync: days}, sql: "…"}
+```
+
+`zoom: {sync: <group>}` (letters, digits, `_`, `-`) pulls the charts of one group along; a chart joins by its primary axis kind (a date window with dates, a number window with numbers). The window is kept in the URL hash as `zoom=<group>:<start>..<end>` and is never a filter: filters, KPIs, queries and selections are unchanged, and a link restores the view. A chart links **one** primary axis, x when it is a date or a number, otherwise y; a standalone chart links by its tile `id` (`zoom=<id>:<start>..<end>`; without an `id`, `tile-<position>`). The other axis and a map's roam stay local: neither is in the link nor synchronized. A group that holds both a date and a number window keeps one `zoom=<group>:…` part per kind, told apart by their endpoints. Only `zoom=<key>:<start>..<end>` with a literal colon and a declared key is a viewport; any other `zoom` part (an escaped colon, an unknown key, an invalid window) stays an ordinary filter value of a dimension or range that is itself named `zoom`.
+
+**Legacy keys.** `click: <dim>` and `brush: <target>` keep building, silently and with the same meaning; the build normalizes them to `select`. Prefer `select:` in new configs. A tile with `click` or `brush` keeps exactly that behavior (a legacy `click` tile gets no span tool) and cannot also have `select`. `lasso` has no legacy form.
+
+Worked examples: `examples/selection` (`dashboard.yaml`, `vega.yaml` and its README with the hand-derived figures), and the legacy forms in `examples/weather` and `fixtures/hand/brush.yaml`. Which preset supports which gesture: `presets.md`.
 
 ## Tiles
 
 | `type` | Keys | SQL result |
 |---|---|---|
 | `kpi` | `sql`, `compare`, `spark`, `format`, `note` (plain text under the value, at most 200 characters) | see `presets.md` |
-| `echarts` | `preset`, `sql`, `click`, `brush`, `exclude`, `format`, `option` | the preset's columns, see `presets.md` |
-| `echarts` (free) | `option` with `series`, `bind`, `sql`, `click`, `exclude` — no `preset` | the columns `bind` names; see below |
+| `echarts` | `preset`, `sql`, `select`, `lasso`, `zoom`, `click`, `brush`, `exclude`, `format`, `option` | the preset's columns, see `presets.md` |
+| `echarts` (free) | `option` with `series`, `bind`, `sql`, `select`, `lasso`, `zoom`, `click`, `exclude` — no `preset` | the columns `bind` names; see below |
 | `pivot` | `sql`, `click`, `format` | rows `r, c, v`; optional booleans `r_total, c_total` mark total rows/columns |
 | `table` | `source`, `columns` | none: the renderer pages the source table; every column must exist in it |
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
-| `vega` | `spec`, `sql`, `click`, `exclude`, `size` | any: the rows become the spec's `data.values` |
+| `vega` | `spec`, `sql`, `select`, `zoom`, `click`, `exclude`, `size` | any: the rows become the spec's `data.values` |
 | `text` | `markdown` | none |
 | `custom` | `entry`, `queries`, optional `styles`, `assets`, `exclude` | one named `{columns, rows}` result per query; see below |
 
@@ -70,7 +112,7 @@ spec fills the tile's host unless it sets its own `width` or `height`; the page'
 unless the spec sets its own. `click: [<dim>]` filters the dashboard by the clicked mark's row: the value comes from the
 row's column of the dimension's name, and a plain click replaces the selection, Ctrl/Cmd-click toggles, as on a chart tile.
 Vega, Vega-Lite and vega-embed are loaded only when a dashboard has a `vega` tile, from the CDN or inlined by `--offline`
-(about 840 KB); the tile also has the Download menu. There are no presets, and `brush` and `zoom` do not apply.
+(about 840 KB); the tile also has the Download menu. There are no presets. `select` links the chart's selections to the filters and `zoom: {sync}` joins its `bind: scales` view to a zoom group (see *Selection and zoom*); `brush` and `lasso` do not apply.
 
 ```yaml
 - type: vega

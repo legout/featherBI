@@ -1,5 +1,5 @@
 // Spec 0012 §2: the query panel on a dashboard with only a KPI and a table (it needs no chart tile of its own).
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -141,6 +141,47 @@ for (const placement of ["default", "dock"]) {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 }
+
+test("keep as tile saves the dock result in the current filtered Dashboard tab", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-keep-tabs-"));
+  fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+  fs.copyFileSync(path.join(root, "fixtures/hand/sections.yaml"), path.join(dir, "dashboard.yaml"));
+  const port = 8920 + Math.floor(Math.random() * 30);
+  const server = spawn(cliCommand, cliArgs(["serve", "dashboard.yaml", "--port", String(port), "--debounce", "0.1"]), { cwd: dir, stdio: "ignore" });
+  try {
+    await expect.poll(async () => {
+      try { return (await (await fetch(`http://127.0.0.1:${port}/`)).text()).includes("<title>Hand sections</title>"); }
+      catch { return false; }
+    }, { timeout: 20000 }).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await setFilter(page, "region", "EU");
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    const editor = page.getByRole("textbox", { name: "SQL statement" });
+    const panel = editor.locator("xpath=ancestor::*[.//button[normalize-space(.)='Chart']][1]");
+    await editor.click();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("SELECT channel, SUM(revenue) AS total FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1");
+    await page.keyboard.press("Control+Enter");
+    // Hand fixture: EU Online 100+120+140, Retail 150+180+160.
+    await expect(panel.locator("tbody tr")).toHaveText(["Online360.00", "Retail490.00"]);
+    await page.getByRole("tab", { name: "Detail", exact: true }).click();
+    await expect(editor).toBeVisible();
+    await panel.getByRole("button", { name: "Keep as tile" }).click();
+    const saved = page.getByRole("group", { name: "Query 1", exact: true });
+    await expect(saved).toBeVisible({ timeout: 15000 });
+    await expect(saved).toContainText("360.00");
+    await expect(saved).toContainText("490.00");
+    expect(new URL(page.url()).hash).toBe("#region=EU&tab=2");
+    await expect(page.getByRole("group", { name: "Orders", exact: true }).getByText("6", { exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Overview", exact: true }).click();
+    await expect(saved).not.toBeVisible();
+  } finally {
+    server.kill("SIGINT");
+    await new Promise(done => server.once("exit", done));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("tab Query returns to the filtered second Dashboard section without changing its link or result", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-tab-"));

@@ -171,7 +171,7 @@ test("latest state wins: EU then US before the first result paints only US; the 
 });
 
 // Spec 0001 acceptance 1 and 3, in full, on fixtures/hand/acceptance.yaml. Every value is from fixtures/hand/README.md.
-test("acceptance 1 and 3: every tile renders; EU click, channel Online and Reset give the README values", async ({ page }) => {
+test("acceptance 1 and 3: every tile renders; EU click, channel Online and Reset give the README values", { tag: "@firefox" }, async ({ page }) => {
   build("fixtures/hand/acceptance.yaml");
   const errors = await open(page, "fixtures/hand/dist/hand-acceptance.html");
   const kpi = amount => expect(tile(page, "Revenue").getByText(amount, { exact: true })).toBeVisible();
@@ -367,7 +367,7 @@ test("SQL table: a click on a DATE row sets the day it shows; BIGINT identifiers
 });
 
 // Spec 0001 acceptance 8a on every tile: EU then US while the engine lags; no tile ever paints an EU-only value, all end on US.
-test("latest state wins on every tile: EU then US before the first result paints only US values in all tiles", async ({ page }) => {
+test("latest state wins on every tile: EU then US before the first result paints only US values in all tiles", { tag: "@firefox" }, async ({ page }) => {
   build("fixtures/hand/acceptance.yaml");
   await page.addInitScript(() => {
     const post = Worker.prototype.postMessage;

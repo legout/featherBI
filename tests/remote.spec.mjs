@@ -93,7 +93,7 @@ test.afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a remote dashboard shows when its data expires, one progress bar while loading, then the hand values", async ({ page }) => {
+test("a remote dashboard shows when its data expires, one progress bar while loading, then the hand values", { tag: "@firefox" }, async ({ page }) => {
   let release;
   s3.hold = new Promise(resolve => (release = resolve));
   const errors = await open(page, page_(two).url);

@@ -1,6 +1,6 @@
 # Plan 0014: Query placement and keeping tiles in a tab
 
-Status: **proposed**. Source: [Spec 0014 revision 1](../specs/2026-12-09-0014-query-workspace.md), [owner approval of written revision `52d97ec`](https://github.com/legout/featherBI/pull/283#issuecomment-7559972360). Goal: ship both non-modal Query placements and save locally into the intended dashboard tab. This plan needs separate approval before issues or implementation are dispatched.
+Status: **approved** ([owner approval of the written plan](https://github.com/legout/featherBI/pull/284#issuecomment-7560991339)). Source: [Spec 0014 revision 1](../specs/2026-12-09-0014-query-workspace.md), [owner approval of written revision `52d97ec`](https://github.com/legout/featherBI/pull/283#issuecomment-7559972360). Goal: ship both non-modal Query placements and save locally into the intended dashboard tab. [Epic #286](https://github.com/legout/featherBI/issues/286#issuecomment-7561043248) owns the approved T1–T3 and V issue bodies. Keep the existing lane and evidence obligations; the Foreman update neither restarts settled reviews nor changes this run.
 
 Capture checkpoint: the specification and `CONTEXT.md` distinguish Query placement, the Query view, and Dashboard tabs. Neither presentation changes the shell's required v4 interfaces; no ADR. Only the local preview writes configs. Planning contract v1; installed provenance unknown. Use existing Python, browser libraries and CLI. No new dependency, global UI refresh, deployment, release, or replacement of the v0.4.0 gallery.
 

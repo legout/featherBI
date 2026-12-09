@@ -33,7 +33,9 @@
 | **Shell** | The browser module that renders the page chrome through a versioned shell contract. The builder requires `shell: 4` for every dashboard; v4 replaces Explore's members with the query panel's host and launcher and adds a toolbar slot for a tile's buttons. The default ships with the builder; `build --shell <file>` swaps it (spec 0005 §6, ADR 0003, spec 0012). |
 | **Status region** | The page's single `role="status"` live region, which announces settled filter rounds (spec 0011 §3). |
 | **Query panel** | The page's SQL panel over the snapshot tables: a CodeMirror editor with completion, a result as a table or a chart, and **Keep as tile**. It replaces the former Explore panel and opens from the header of every dashboard unless `query: false` (spec 0012). |
-| **Keep as tile** | Write the query panel's last successful run into `dashboard.yaml` as a new tile, through the preview server; the file is replaced only when the dashboard builds from the candidate (spec 0012). |
+| **Query placement** | Where the standard shell presents the Query panel: docked beside the dashboard or in a dedicated Query tab (spec 0014). |
+| **Dashboard tab** | The visible tab for a dashboard section in a `tabs` layout. The dedicated Query tab is not a dashboard section or a destination for saved tiles (spec 0014). |
+| **Keep as tile** | Save the query panel's last successful run as a new tile in a preview: in the flat dashboard or the active dashboard tab (specs 0012 and 0014). |
 | **Free ECharts tile** | An `echarts` tile with an ECharts `option` and a `bind` from SQL columns instead of a preset; for every chart ECharts can draw (spec 0012). |
 | **Map geometry** | A GeoJSON file from Natural Earth that the build embeds under a `map:` name when a tile names it: `world`, `europe`, `germany` (spec 0012). |
 | **Brainstorming mode** | The skill flow for "make me a dashboard from this data": profile, domain guess, one interview round, three proposals, build the picked one (spec 0004). Skipped when the request is specific. |

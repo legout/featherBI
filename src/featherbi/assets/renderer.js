@@ -2269,6 +2269,7 @@ const page = {
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
   query: Boolean(config.query),
+  queryPlacement: config.query?.placement,
   defaultDates: filters.date ? { ...filters.range } : null,
   dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
   ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),
@@ -2565,7 +2566,7 @@ async function buildQueryPanel() {
   const problem = root.appendChild(el("p", "text-sm text-error"));
   problem.setAttribute("role", "alert");
   problem.hidden = true;
-  const result = root.appendChild(el("div", "min-h-0 flex-1 overflow-auto"));
+  const result = root.appendChild(el("div", "min-h-0 flex-1 overflow-auto max-lg:min-h-64"));
 
   let last = null; // the last successful run
   let lastSql = "SELECT 1";

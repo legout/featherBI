@@ -28,6 +28,15 @@ function build(dir, extra = "", ...flags) {
   return out;
 }
 
+function buildSections(dir, placement) {
+  fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+  const config = fs.readFileSync(path.join(root, "fixtures/hand/sections.yaml"), "utf8");
+  fs.writeFileSync(path.join(dir, "dashboard.yaml"), `${config}\n${placement ? `query: ${placement}\n` : ""}`);
+  const html = path.join(dir, "page.html");
+  execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", html]), { cwd: dir, stdio: "pipe" });
+  return html;
+}
+
 test("the panel completes a column, runs a statement under the filters, charts it, and keeps the last result on an error", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-panel-"));
   try {
@@ -41,8 +50,8 @@ test("the panel completes a column, runs a statement under the filters, charts i
     await expect(page.locator("script[src*='gridjs'], link[href*='gridjs']")).toHaveCount(0); // nothing of the panel before it opens
 
     await page.getByRole("button", { name: "Query" }).click();
-    const panel = page.getByRole("dialog", { name: "Query" });
-    const editor = panel.getByRole("textbox", { name: "SQL statement" });
+    const editor = page.getByRole("textbox", { name: "SQL statement" });
+    const panel = editor.locator("xpath=ancestor::*[.//button[normalize-space(.)='Chart']][1]");
     await expect(panel.locator("tbody tr")).toHaveCount(12); // the first statement: the 12 rows
 
     // Completion after a dot: orders.ch offers channel.
@@ -65,8 +74,14 @@ test("the panel completes a column, runs a statement under the filters, charts i
     expect(box.width).toBeGreaterThan(100);
     await panel.getByRole("button", { name: "Table", exact: true }).click();
 
+    // Closing and reopening keeps the statement and its last successful result.
+    await page.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Query" }).click();
+    await expect(editor).toHaveText("SELECT orders.channel, SUM(revenue) AS total FROM orders GROUP BY 1");
+    await expect(panel.locator("tbody tr")).toHaveText(["Online1,020.00", "Retail1,240.50"]);
+
     // A placeholder runs under the page's filters, and the line says so.
-    await panel.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Close" }).click();
     await setFilter(page, "region", "EU");
     await page.getByRole("button", { name: "Query" }).click();
     await editor.click();
@@ -88,6 +103,118 @@ test("the panel completes a column, runs a statement under the filters, charts i
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+for (const placement of ["default", "dock"]) {
+  test(`${placement} Query is a non-modal desktop side pane while Dashboard stays operable`, async ({ page }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-dock-"));
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const html = buildSections(dir, placement === "dock" ? "dock" : "");
+      await page.goto(pathToFileURL(html).href);
+      const revenue = page.getByRole("group", { name: "Revenue", exact: true });
+      await expect(revenue.getByText("$2,260.50")).toBeVisible();
+      await page.getByRole("button", { name: "Query" }).click();
+      const editor = page.getByRole("textbox", { name: "SQL statement" });
+      await expect(editor).toBeVisible();
+      expect(await editor.evaluate(el => !!el.closest('[aria-modal="true"], dialog:modal'))).toBe(false);
+      const [a, b] = await Promise.all([revenue.boundingBox(), editor.boundingBox()]);
+      expect(a.x + a.width <= b.x || b.x + b.width <= a.x).toBe(true);
+      const panel = editor.locator("xpath=ancestor::*[.//button[normalize-space(.)='Chart']][1]");
+      await expect(panel.locator("tbody tr")).toHaveCount(12);
+      const sql = "SELECT channel, SUM(revenue) AS total FROM sales GROUP BY 1 ORDER BY 1";
+      await editor.click();
+      await page.keyboard.press("Control+A");
+      await page.keyboard.type(sql);
+      await page.keyboard.press("Control+Enter");
+      await expect(panel.locator("tbody tr")).toHaveText(["Online1,020.00", "Retail1,240.50"]);
+      await page.getByRole("button", { name: "Close" }).click();
+      await page.getByRole("button", { name: "Query" }).click();
+      await expect(editor).toHaveText(sql);
+      await expect(panel.locator("tbody tr")).toHaveText(["Online1,020.00", "Retail1,240.50"]);
+      await setFilter(page, "region", "EU");
+      await expect(revenue.getByText("$850.00")).toBeVisible();
+      await page.getByRole("tab", { name: "Detail", exact: true }).click();
+      await expect(page.getByRole("group", { name: "Orders", exact: true }).getByText("6", { exact: true })).toBeVisible();
+      expect(new URL(page.url()).hash).toBe("#region=EU&tab=2");
+      await expect(editor).toBeVisible();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+}
+
+test("tab Query returns to the filtered second Dashboard section without changing its link or result", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-tab-"));
+  try {
+    const html = buildSections(dir, "tab");
+    await page.goto(`${pathToFileURL(html).href}#region=EU&tab=2`);
+    await expect(page.getByRole("group", { name: "Orders", exact: true }).getByText("6", { exact: true })).toBeVisible();
+    const sections = page.getByRole("tablist").filter({ has: page.getByRole("tab", { name: "Detail", exact: true }) });
+    await expect(sections.getByRole("tab")).toHaveText(["Overview", "Detail"]);
+    const querySwitch = page.getByRole("button", { name: "Query", exact: true }).or(page.getByRole("tab", { name: "Query", exact: true }));
+    await querySwitch.click();
+    expect(new URL(page.url()).hash).toBe("#region=EU&tab=2");
+    const editor = page.getByRole("textbox", { name: "SQL statement" });
+    await expect(editor).toBeVisible();
+    const panel = editor.locator("xpath=ancestor::*[.//button[normalize-space(.)='Chart']][1]");
+    await expect(panel.locator("tbody tr")).toHaveCount(12);
+    await editor.click();
+    await page.keyboard.press("Control+A");
+    const sql = "SELECT channel, SUM(revenue) AS total FROM sales GROUP BY 1 ORDER BY 1";
+    await page.keyboard.type(sql);
+    await page.keyboard.press("Control+Enter");
+    await expect(panel.locator("tbody tr")).toHaveText(["Online1,020.00", "Retail1,240.50"]);
+    await page.getByRole("button", { name: "Dashboard", exact: true }).or(page.getByRole("tab", { name: "Dashboard", exact: true })).click();
+    expect(new URL(page.url()).hash).toBe("#region=EU&tab=2");
+    await expect(page.getByRole("group", { name: "Orders", exact: true }).getByText("6", { exact: true })).toBeVisible();
+    await querySwitch.click();
+    expect(new URL(page.url()).hash).toBe("#region=EU&tab=2");
+    await expect(editor).toHaveText(sql);
+    await expect(panel.locator("tbody tr")).toHaveText(["Online1,020.00", "Retail1,240.50"]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("narrow dock returns by keyboard without page overflow", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-narrow-"));
+  try {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(pathToFileURL(build(dir)).href);
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    const launcher = page.getByRole("button", { name: "Query", exact: true });
+    await launcher.click();
+    const editor = page.getByRole("textbox", { name: "SQL statement" });
+    await expect(editor).toBeVisible();
+    expect(await editor.evaluate(el => !!el.closest('[aria-modal="true"], dialog:modal'))).toBe(false);
+    const back = page.getByRole("button", { name: "Back", exact: true });
+    await expect(back).toBeVisible();
+    await editor.focus();
+    for (let i = 0; i < 50 && !(await back.evaluate(el => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+    await expect(back).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    // The chart is reachable: after Chart, scrolling brings a real area of it into view through every clipping parent.
+    await page.getByRole("button", { name: "Chart", exact: true }).click();
+    const canvas = page.locator("canvas");
+    await expect(canvas).toHaveCount(1);
+    await canvas.scrollIntoViewIfNeeded();
+    const visible = await canvas.evaluate(el => {
+      let r = el.getBoundingClientRect();
+      let [l, t, rt, b] = [r.left, r.top, r.right, r.bottom];
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        if (getComputedStyle(p).overflow === "visible") continue;
+        const c = p.getBoundingClientRect();
+        [l, t, rt, b] = [Math.max(l, c.left), Math.max(t, c.top), Math.min(rt, c.right), Math.min(b, c.bottom)];
+      }
+      return { w: Math.min(rt, innerWidth) - Math.max(l, 0), h: Math.min(b, innerHeight) - Math.max(t, 0) };
+    });
+    expect(visible.h).toBeGreaterThan(100);
+    expect(visible.w).toBeGreaterThan(100);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await back.focus();
+    await expect(back).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(launcher.or(page.getByRole("button", { name: "Dashboard", exact: true })).or(page.getByRole("tab", { name: "Dashboard", exact: true }))).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("`query: false` leaves no Query button and no editor in the page", async ({ page }) => {

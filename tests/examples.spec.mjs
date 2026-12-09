@@ -344,7 +344,7 @@ tiles:
     await expect(page.getByRole("group", { name: "Revenue by channel", exact: true }).locator("svg rect, svg path").first()).toBeVisible();
     await expect(page.getByRole("group", { name: "Revenue by state", exact: true }).getByRole("img")).toHaveAttribute("aria-label", /Bayern is 120/);
     await page.getByRole("button", { name: "Query" }).click();
-    await expect(page.getByRole("dialog", { name: "Query" }).locator("tbody tr")).toHaveCount(12);
+    await expect(page.getByRole("region", { name: "Query", exact: true }).locator("tbody tr")).toHaveCount(12);
     expect(requests).toEqual([]);
     expect(errors).toEqual([]);
   } finally {

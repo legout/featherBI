@@ -1001,7 +1001,8 @@ const zoomParts = () => [
   { type: "inside", yAxisIndex: 0, disabled: true, filterMode: "none" },
 ];
 // `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
-function mountTools(tile, host, getChart, rowOf = () => undefined) {
+function mountTools(tile, handle, getChart, rowOf = () => undefined) {
+  const host = handle.host;
   const spans = spanAxes(tile);
   const targets = spans.map(span => span.target);
   const regions = regionTarget(tile); // a map's `name` dimension: Rectangle and Lasso select its regions
@@ -1011,7 +1012,8 @@ function mountTools(tile, host, getChart, rowOf = () => undefined) {
   const days = spans.length === 1 && spans[0].axis === "calendar"; // a day span runs from the start day to the end day, in both directions // a horizontal bar's categories run down the plot
   const zoom = zoomable(tile);
   const frame = host.appendChild(el("div", "relative flex size-full flex-col"));
-  const bar = frame.appendChild(el("div", "absolute right-0 top-0 z-10 flex justify-end gap-1")); // above the shell's no-data text; over the plot so the tile keeps its design height
+  // In the shell's toolbar beside the heading, outside the plot; a handle without one keeps an overlay (above the no-data text, so the tile keeps its design height).
+  const bar = handle.toolbar ? handle.toolbar.appendChild(el("div", "flex flex-wrap justify-end gap-1")) : frame.appendChild(el("div", "absolute right-0 top-0 z-10 flex justify-end gap-1"));
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", "Chart actions");
   const plot = frame.appendChild(el("div", "relative min-h-0 flex-1"));
@@ -1338,7 +1340,7 @@ function mountFreeChart(tile, handle) {
   const legend = legendBinding(tile);
   const link = zoomable(tile) && tile.zoomKey ? zoomLink(tile, () => chart) : null;
   // A free cartesian chart with a span target or a zoom gets the same toolbar, over the plot it owns.
-  const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) || zoomable(tile) ? mountTools(tile, handle.host, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]) : null;
+  const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) || zoomable(tile) ? mountTools(tile, handle, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]) : null;
   downloadButton(handle, tile);
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
@@ -1398,7 +1400,7 @@ function mountChart(tile, handle) {
   // Brush and zoom controls belong to the tile's chart host, not to the page shell.
   // A lasso reads each painted mark's key from its source row (`withKeys`); ECharts copies a dataset without symbol keys, so they are kept here.
   let keys = [];
-  const tools = !brushTargets(tile).length && !zoomable(tile) && !tile.lasso ? null : mountTools(tile, handle.host, () => chart, (_, raw) => keys[raw]);
+  const tools = !brushTargets(tile).length && !zoomable(tile) && !tile.lasso ? null : mountTools(tile, handle, () => chart, (_, raw) => keys[raw]);
   downloadButton(handle, tile);
 
   const start = () => {

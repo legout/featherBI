@@ -31,7 +31,7 @@ Two of them carry a second config: `weather/dashboard-timetable.yaml` (another d
 - **`query-panel`**: a KPI and a table; the **Query** button is the example: completion, `Ctrl+Enter`, table and chart views, the page's filters in a statement, Download and Keep as tile.
 - **`free-echarts`**: `echarts` tiles without a preset (`option` + `bind`): a bar, a clickable bar, a ring and a map of Germany.
 - **`vega-lite`**: `type: vega` tiles over the query's rows, with a click that filters.
-- **`selection`**: the fixtures of spec 0013 (orders, weather readings, sixteen states) with a KPI each; it grows with the selection tasks.
+- **`selection`**: spec 0013 end to end, over orders, weather readings, sixteen states and 201 points, with a KPI each: `dashboard.yaml` (bar, legend, spans, rectangle, lasso, a free chart, the Germany map, synchronized zoom) and `vega.yaml` (Vega-Lite both ways). Its [README](selection/README.md) lists each gesture with the hand-derived figure, and [vega.md](selection/vega.md) the Vega-Lite brush, reverse update and `pick` figures; `weather` and `fixtures/hand/brush.yaml` keep the legacy `click:` and `brush:` forms.
 
 ## Custom tiles
 

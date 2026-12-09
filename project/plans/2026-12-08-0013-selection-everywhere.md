@@ -109,7 +109,7 @@ Make the change easy first. The brush code in `renderer.js` (`brushKind`, `isBru
 ### 9. Toolbar, keyboard and touch (spec §2, §6; acceptance 8)
 
 - `renderer.js`, `mountTools`: one toolbar for every selectable chart, offering what the chart supports (range, rectangle, lasso, zoom box, reset zoom, clear selection), with names, `aria-pressed` and Tab order. Escape clears the selection in progress, and Clear selection is a button.
-- Touch: one finger drags with the active tool, two fingers zoom and pan, a tap is a click. Pointer events only, with no extra library.
+- Touch: one finger drags with the active tool, two fingers zoom and pan, a tap is a click. Selection drawing uses Pointer Events, with no extra library. Owner exception (#267, comment 7548592411): the two-finger pan adapter alone uses ECharts' native `touchstart`/`touchmove`/`touchend` at the ECharts event boundary, keeping native pinch; no dependency, shell or link-format change, and no broader touch handlers.
 - Example: acceptance 8 in Chromium with touch emulation (`hasTouch`). A one-finger rectangle gives the figures of acceptance 3, and a pinch zooms.
 - Done when the example shows it, and `tests/zoom.spec.mjs` stays green.
 

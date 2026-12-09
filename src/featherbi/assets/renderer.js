@@ -553,6 +553,9 @@ function freeOption(tile, rows, sources = []) {
     if (given.type === "map") {
       const any = chosen.some(dim => selected(state.dims, dim).length);
       const outline = resolve(getComputedStyle(document.documentElement).getPropertyValue("--color-primary"));
+      // The hover label paints under a held pointer; silent keeps the region (not its label) the target, so ZRender sees the same element at press and release.
+      given.label = { silent: true, ...given.label };
+      given.emphasis = { ...given.emphasis, label: { silent: true, ...given.emphasis?.label } };
       return [own(rows, rows.map(r => ({ name: String(cell(r, "name")), value: cell(r, "value"), ...(!any ? {} : marked(r) ? { itemStyle: { borderColor: outline, borderWidth: 2 } } : { itemStyle: { opacity: 0.3 } }) })))];
     }
     if (given.type === "scatter" && column("lat") && column("lon")) return [own(rows, rows.map(r => [cell(r, "lon"), cell(r, "lat"), cell(r, "value") ?? cell(r, "size")]))];

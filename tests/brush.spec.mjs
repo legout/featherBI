@@ -912,8 +912,11 @@ test("map: click, Ctrl-click, Lasso and Rectangle select regions of the shared s
   expect(hash(page)).toBe("#state=Baden-Württemberg&state=Bayern");
   await tile(page, map).getByRole("button", { name: "Lasso" }).click(); // off: a click is a click
   const berlin = await chartPoint(page, map, [13.4, 52.5]);
+  // A real press-and-hold: the hover label paints under the stationary pointer before the release, and the click must still land on the region.
   await page.keyboard.down("Control");
-  await page.mouse.click(berlin.x, berlin.y);
+  await Promise.all([page.mouse.move(berlin.x, berlin.y), page.mouse.down()]); // pressed before the label exists
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.mouse.up();
   await page.keyboard.up("Control");
   await shows(page, "State revenue", "60");
   await expect(chips(page)).toHaveText(["state: Baden-Württemberg×", "state: Bayern×", "state: Berlin×"]);

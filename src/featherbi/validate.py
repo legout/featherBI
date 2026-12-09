@@ -512,7 +512,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         # A standard preset is eligible by its actual axes (a category x over one value y, or two value axes) and plain series; its
         # columns x and y are then what the axes show.
         shape = (preset or {}).get("option") or {}
-        plain = preset is not None and {"x", "y"} <= set(preset["columns"]) and isinstance(shape.get("xAxis"), dict) and shape["xAxis"].get("type") in ("category", "value") and isinstance(shape.get("yAxis"), dict) and shape["yAxis"].get("type") == "value" and all(i.get("type") in ("bar", "line", "scatter") for i in shape.get("series") or [])
+        plain = preset is not None and {"x", "y"} <= set(preset["columns"]) and isinstance(shape.get("xAxis"), dict) and isinstance(shape.get("yAxis"), dict) and {shape["xAxis"].get("type"), shape["yAxis"].get("type")} <= {"category", "value"} and "value" in (shape["xAxis"].get("type"), shape["yAxis"].get("type")) and all(i.get("type") in ("bar", "line", "scatter") for i in shape.get("series") or [])
         capable = (typ == "echarts" and (tile.get("preset") in BRUSH_PRESETS or cartesian or plain)) or (typ == "vega" and not any(k in tile["spec"] for k in VEGA_COMPOSITE))
         if isinstance(zoom, dict) and not capable:
             fail("`zoom: {sync}` is for a chart with a line, area, scatter or bar preset, a free chart with a cartesian series, or a Vega-Lite tile")
@@ -526,17 +526,19 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     kinds[role] = ("date" if t == "temporal" else "number" if t == "quantitative" else None) if role in bound_roles else None
             else:
                 x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
-                category_x = preset is not None and (shape.get("xAxis") or {}).get("type") == "category"
+                # `hbar` draws its result's `y` on the physical x axis and `x` (the category) on y; the link follows the axis.
+                swap = tile.get("preset") == "hbar"
                 for role in ("x", "y"):
-                    column = role if preset is not None else tile["bind"].get(role)
-                    if column is None or (preset is not None and role not in preset["columns"]):
+                    column = ({"x": "y", "y": "x"}[role] if swap else role) if preset is not None else tile["bind"].get(role)
+                    if column is None or (preset is not None and column not in preset["columns"]):
                         continue
+                    category = preset is not None and (shape.get(f"{role}Axis") or {}).get("type") == "category"
                     try:
                         # pi-lens-ignore: python-sql-injection -- trusted author SQL; the quoted column is a preset or `bind` name
                         t = run(f'SELECT typeof(any_value("{column.replace(chr(34), chr(34) * 2)}")) FROM ({x})', params).fetchone()[0]
                     except _SqlError as e:
                         fail(f"SQL failed: {e}")
-                    kinds[role] = "date" if role == "x" and t == "DATE" else "number" if NUMERIC.fullmatch(t or "") and not (role == "x" and category_x) else None
+                    kinds[role] = "date" if role == "x" and t == "DATE" else "number" if NUMERIC.fullmatch(t or "") and not category else None
             # An author's own `dataZoom` components decide which axes of a free chart can be linked.
             given = [d for d in (lambda o: o if isinstance(o, list) else [] if o is None else [o])((tile.get("option") or {}).get("dataZoom")) if isinstance(d, dict)] if free else []
             if given:

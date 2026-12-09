@@ -865,10 +865,14 @@ const zoomResets = []; // local windows are not filter state; page Reset clears 
 // `state.zoom[key]` = {start, end} (ISO days or numbers), key = sync group or tile id. The chart's other axis stays local.
 // A peer applies a window silently (no event), so a window never travels back or starts a query.
 const zoomViews = new Map(); // key -> the members of its group, each {apply(window | null)}
+// The dataZoom component that zooms physical `axis` 0: one naming it, or (x only) an author's without any axis index, which the library binds to x.
+const zoomIndexOn = (chart, axis) => (chart?.getOption()?.dataZoom ?? []).findIndex(d => [].concat(d[`${axis}AxisIndex`] ?? []).includes(0) || (axis === "x" && !Object.keys(d).some(k => k.endsWith("AxisIndex") && d[k] != null)));
+// State by meaning: object key order is not part of it.
+const canon = v => JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
 function zoomLink(tile, getChart) {
   const key = zoomSlot(filters, tile.zoomKey, tile.zoomKind);
   // The component that zooms this tile's primary axis: the preset's own (0 for x, 2 for y), or the author's `dataZoom` on that axis.
-  const indexOf = chart => chart?.getOption()?.dataZoom?.findIndex(d => [].concat(d[`${tile.zoomAxis}AxisIndex`] ?? []).includes(0)) ?? -1;
+  const indexOf = chart => zoomIndexOn(chart, tile.zoomAxis);
   const date = tile.zoomKind === "date";
   const axisOf = chart => chart?.getOption()?.[`${tile.zoomAxis}Axis`]?.[0];
   const member = {
@@ -1090,9 +1094,8 @@ function mountTools(tile, host, getChart, rowOf = () => undefined) {
   if (zoom) plot.addEventListener("wheel", event => {
     if (!event.ctrlKey && !event.metaKey) return event.stopImmediatePropagation();
     const chart = getChart();
-    const zooms = chart?.getOption()?.dataZoom ?? [];
-    const xIndex = zooms.findIndex(d => [].concat(d.xAxisIndex ?? []).includes(0));
-    const current = zooms[xIndex];
+    const xIndex = zoomIndexOn(chart, "x");
+    const current = chart?.getOption()?.dataZoom?.[xIndex];
     const rect = area();
     if (!current || !rect || !event.deltaY) return;
     event.preventDefault();
@@ -1158,8 +1161,7 @@ function mountTools(tile, host, getChart, rowOf = () => undefined) {
         };
         const [x0, x1] = endpoints("x", box[0]);
         const [y0, y1] = endpoints("y", box[1]);
-        const zooms = chart.getOption().dataZoom ?? [];
-        const index = axis => zooms.findIndex(d => [].concat(d[`${axis}AxisIndex`] ?? []).includes(0));
+        const index = axis => zoomIndexOn(chart, axis);
         const batch = [["x", x0, x1], ["y", y0, y1]].flatMap(([axis, startValue, endValue]) => (index(axis) < 0 ? [] : [{ dataZoomIndex: index(axis), startValue, endValue }]));
         if (batch.length) chart.dispatchAction({ type: "dataZoom", batch });
         return;
@@ -2316,14 +2318,14 @@ addEventListener("pagehide", () => {
 });
 // From here on, so a fragment navigation while the engine starts applies too.
 addEventListener("hashchange", () => {
-  const before = JSON.stringify([state.dims, state.ranges, state.from, state.to, state.tab]);
+  const before = canon([state.dims, state.ranges, state.from, state.to, state.tab]);
   state.dims = {};
   state.ranges = {};
   state.zoom = {};
   Object.assign(state, filters.range, { tab: 1 }, parseHash(location.hash, filters));
   for (const [key, members] of zoomViews) for (const member of members) member.apply(Object.hasOwn(state.zoom, key) ? state.zoom[key] : null);
   // A link that moves only a viewport changes no filter: the views follow it and no tile queries.
-  if (JSON.stringify([state.dims, state.ranges, state.from, state.to, state.tab]) === before) return sync();
+  if (canon([state.dims, state.ranges, state.from, state.to, state.tab]) === before) return sync();
   drawFilters();
   if (tabbed) {
     hideOtherTabs(state.tab);

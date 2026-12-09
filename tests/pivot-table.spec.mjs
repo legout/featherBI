@@ -90,8 +90,19 @@ test("table discards a pending Reset page when sorted", async ({ page }) => {
   await expect(table).toContainText("12 rows (filtered)");
   await page.waitForFunction(() => window.tableDelivery.ready());
   const header = table.getByRole("columnheader", { name: "order_date", exact: true });
+  // Rendered rows each frame from the click until the sorted first page draws: the released Reset page must not empty the grid.
+  await table.evaluate(node => {
+    const counts = (window.shownRows = []);
+    const sample = () => {
+      const count = node.querySelectorAll(".tabulator-row").length;
+      counts.push(count);
+      if (!(count === 12 && node.querySelector("[aria-sort=ascending]"))) requestAnimationFrame(sample);
+    };
+    sample();
+  });
   await header.click();
   await expect(header).toHaveAttribute("aria-sort", "ascending");
+  expect(Math.min(...(await page.evaluate(() => window.shownRows)))).toBeGreaterThan(0);
   await expect(rows.first().getByRole("gridcell").first()).toHaveText("2025-01-05", { timeout: 5000 });
   await expect(rows).toHaveCount(12);
   const revenues = [];

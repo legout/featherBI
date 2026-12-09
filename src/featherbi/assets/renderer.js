@@ -1958,8 +1958,9 @@ function mountTable(tile, handle) {
         })),
         ajaxURL: "featherbi:rows",
         ajaxRequestFunc: page,
-        // Tabulator parses a response (and asks the next page of it) before its own order check: an obsolete one is emptied, with one page left, so it neither adds rows nor advances the pager.
-        ajaxResponse: (_url, params, response) => (issued.get(params) === head ? response : { last_page: 1, data: [] }),
+        // Tabulator parses a response (and asks the next page of it) before its own order check, so an obsolete one is answered with what the grid already shows: it neither empties the rows nor moves the pager.
+        ajaxResponse: (_url, params, response) =>
+          issued.get(params) === head ? response : { last_page: 1, data: table.getPage() === 1 ? table.getData() : [] },
         progressiveLoad: "scroll",
         paginationSize: 5,
         sortMode: "remote",

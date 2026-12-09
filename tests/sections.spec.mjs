@@ -243,8 +243,8 @@ test("stack: both section titles and all tiles are shown; the values equal the t
   await expect(section("Overview").getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
   await expect(section("Detail").getByRole("heading", { name: "Detail", exact: true })).toBeVisible();
   // Each tile sits in its own section.
-  await expect(section("Overview").getByRole("group")).toHaveCount(2);
-  await expect(section("Detail").getByRole("group")).toHaveCount(2);
+  await expect(section("Overview").getByRole("group").and(page.locator("[aria-labelledby]"))).toHaveCount(2);
+  await expect(section("Detail").getByRole("group").and(page.locator("[aria-labelledby]"))).toHaveCount(2);
   await expect(kpi(section("Overview"), "Revenue")).toHaveText("$2,260.50");
   await expect(tile(section("Overview"), "Revenue by region")).not.toHaveAttribute("aria-busy", "true");
   await expect(kpi(section("Detail"), "Orders")).toHaveText("12");

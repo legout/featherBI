@@ -111,7 +111,7 @@ test("selects narrow the KPI, chips appear and clear, Reset restores totals and 
 
   await page.getByLabel("From").fill("2025-03-01");
   await revenue("$380.00"); // Online since March: 140 + 240
-  await page.getByRole("button", { name: "Reset" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
   await revenue("$2,260.50");
   await expect(page.getByLabel("From")).toHaveValue("2024-04-01");
   await expect(chips).toBeEmpty();
@@ -164,7 +164,7 @@ test("latest state wins: EU then US before the first result paints only US; the 
   await expect(bad.getByLabel("From")).toHaveValue("2024-04-01");
   expect(badErrors).toEqual([]);
 
-  await page.getByRole("button", { name: "Reset" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(kpi).toHaveText("$2,260.50");
   expect(page.url()).not.toContain("#");
   expect(errors).toEqual([]);
@@ -206,7 +206,7 @@ test("acceptance 1 and 3: every tile renders; EU click, channel Online and Reset
   await kpi("$850.00");
   await expect(rows).toContainText("6 rows (filtered)");
 
-  await page.getByRole("button", { name: "Reset" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
   await kpi("$2,260.50");
   await expect(bars).toHaveAttribute("aria-label", labelOf("for EU is 0, 850,.*for US is 1, 1410\\.5\\.", "for EU is 0, 800,.*for US is 1, 1500\\."));
   await expect(pivot.getByRole("row", { name: /^US/ })).toHaveCount(1);

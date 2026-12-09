@@ -101,6 +101,7 @@ Make the change easy first. The brush code in `renderer.js` (`brushKind`, `isBru
 
 - `renderer.js`: zoom (box, slider, Ctrl+wheel, pinch, reset) on every chart with a value or time axis, as in spec 0008 §3. On Vega-Lite it is `bind: scales` added when the spec has none, and on maps ECharts' `roam`. `zoom: {sync: <group>}` forwards the zoomed window to the other charts of the group with the same axis kind, without a feedback loop: the receiving chart applies it silently.
 - `filters.mjs`: the hash carries zoom windows under a separate key, `zoom=<group or tile id>:<start>..<end>`, which is never a filter. On a link, an invalid part is dropped. Reset zoom and page Reset clear it.
+- Owner clarification (#248): one primary axis per chart is linked (x if eligible, else y), by tile id when standalone; the other axis and map roam stay local; no-hash assertions change only for a zoom entry; no new shell field.
 - **new-test** in `tests/filters.test.mjs`: a zoom part round-trips through `serializeHash`/`parseHash`, an invalid one is dropped, and it never appears in the filter state. The oracle is spec 0013 §6.
 - Example: acceptance 7. Two weather lines in one sync group: zooming one zooms the other, Readings stays 270, a reload restores both windows, and Reset zoom restores both.
 - Done when the example and the test show it.

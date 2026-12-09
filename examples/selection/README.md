@@ -56,3 +56,11 @@ Rain falls on days d = 5, 11, …, 89 of each station (15 days) at 4 mm (Coast),
 | Lasso around Baden-Württemberg (9.05, 48.54) and Bayern (11.41, 48.94) | State revenue 30 (10 + 20), chips `state: Baden-Württemberg`, `state: Bayern`, hash `state=Baden-Württemberg&state=Bayern` |
 | then Ctrl-click Berlin | State revenue 60 (+ 30) |
 | Rectangle from (10.5 °E, 52.2 °N) to (13.8 °E, 50.5 °N) | Sachsen (13.35, 51.04), Sachsen-Anhalt (11.7, 52.0), Thüringen (11.02, 50.9): 130 + 140 + 160 = 430 (Berlin and Brandenburg lie north of 52.2) |
+
+`zoom: {sync: <group>}` puts charts with the same kind of primary axis (x when it is a date or a number, otherwise y) in one zoom group. Zoom is a view, not a filter: Readings and the filter chips stay as they are, and nothing is queried. A chart without a group links its window by its `id` (`zoom=temperatures:…`). The other axis, and a map's roam, stay local.
+
+| Gesture | Result |
+|---|---|
+| Zoom box on Daily temperatures over 2025-02-01 – 2025-02-28 | Daily rainfall shows the same 28 days, Readings stays 270, hash `zoom=days:2025-02-01..2025-02-28` and nothing else |
+| reload that link | both lines open on February |
+| Reset zoom on either line, or the page's Reset | both lines show all 90 days, the hash has no `zoom` |

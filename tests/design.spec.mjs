@@ -411,7 +411,7 @@ test.describe("narrow 390×844", () => {
       bottom = at.y + at.height;
     }
     // Reading order is the document's order, not only the painted one: a screen reader meets the tiles in config order.
-    const reading = () => page.evaluate(() => [...document.querySelectorAll("main [role=group]")].map(group => document.getElementById(group.getAttribute("aria-labelledby")).textContent));
+    const reading = () => page.evaluate(() => [...document.querySelectorAll("main [role=group][aria-labelledby]")].map(group => document.getElementById(group.getAttribute("aria-labelledby")).textContent));
     // Polled: the tiles move on the media query's change event, which may come after setViewportSize returns.
     const inOrder = titles => expect.poll(reading).toEqual(titles.map(title => expect.stringMatching(new RegExp(`^${title}( ·|$)`))));
     await inOrder(TITLES);

@@ -1,5 +1,5 @@
 // Spec 0008 §3, §4 and acceptance 5–6: real CLI builds over file://, driven through the chart toolbar and pointer gestures.
-// Zoom is local to the chart: the hand fixture's $2,260.50 KPI and the URL hash are independent oracles.
+// Zoom is view metadata: the hand fixture's $2,260.50 KPI and filter hash remain independent.
 import { execFileSync } from "node:child_process";
 import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from "node:fs";
@@ -19,13 +19,56 @@ test.beforeAll(() => {
   fs.writeFileSync(path.join(tmp, "hand.yaml"), brush);
   const plain = brush.replace(/^    brush:.*\n/gm, "");
   if (plain.includes("brush:")) throw new Error("the hand brush fixture no longer has the brush keys this test removes");
-  fs.writeFileSync(path.join(tmp, "plain.yaml"), plain);
+  fs.writeFileSync(path.join(tmp, "plain.yaml"), plain.replace("    title: Daily revenue\n", "    title: Daily revenue\n    id: daily\n"));
+  execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/selection/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
+  const selection = fs.readFileSync(`${root}examples/selection/dashboard.yaml`, "utf8").split("tiles:\n")[0];
+  fs.writeFileSync(path.join(tmp, "sync.yaml"), selection + `tiles:
+  - { type: kpi, title: Readings, sql: "SELECT COUNT(*) AS value FROM observations WHERE {{filters:observations}}" }
+  - type: echarts
+    preset: line
+    id: temperatures
+    title: Daily temperatures
+    zoom: {sync: days}
+    sql: "SELECT day AS x, AVG(temp_c) AS y FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1"
+  - type: echarts
+    preset: line
+    id: rainfall
+    title: Daily rainfall
+    zoom: {sync: days}
+    sql: "SELECT day AS x, AVG(precip_mm) AS y FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1"
+`);
   const click = plain.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    click: day\n    exclude: [day, date]\n");
   if (!click.includes("click: day")) throw new Error("the hand fixture no longer has the line this test configures");
   fs.writeFileSync(path.join(tmp, "click.yaml"), click);
   const off = brush.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    zoom: false\n");
   if (!off.includes("zoom: false")) throw new Error("the hand brush fixture no longer has the line this test configures");
   fs.writeFileSync(path.join(tmp, "off.yaml"), off);
+  fs.writeFileSync(path.join(tmp, "compat.yaml"), `title: Zoom compatibility
+name: zoom-compatibility
+sources:
+  t: { read: "(VALUES (1, 8), (2, 16), (3, 24), (4, 32), (5, 40)) v(x, y)" }
+tiles:
+  - { type: echarts, preset: bar, id: bars, title: Bars, sql: "SELECT CAST(x AS VARCHAR) AS x, y FROM t ORDER BY x" }
+  - type: vega
+    id: authored
+    title: Authored Vega
+    zoom: {sync: numbers}
+    sql: "SELECT x, y FROM t ORDER BY x"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
+      params: [{name: viewport, select: {type: interval, encodings: [x]}, bind: scales}]
+  - type: vega
+    id: automatic
+    title: Automatic Vega
+    zoom: {sync: numbers}
+    sql: "SELECT x, y FROM t ORDER BY x"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
+`);
+  const compat = fs.readFileSync(path.join(tmp, "compat.yaml"), "utf8");
+  fs.writeFileSync(path.join(tmp, "auto.yaml"), compat.replace(/  - type: vega\n    id: authored[\s\S]*?(?=  - type: vega\n    id: automatic)/, "") + `  - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t" }\n`);
   fs.writeFileSync(path.join(tmp, "numeric.yaml"), `title: Numeric categories
 name: numeric-categories
 sources:
@@ -109,6 +152,40 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
   return data.slice(start, end + 1);
 });
 
+test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
+  const errors = await open(page, "compat", "#zoom=numbers:2..4");
+  await expect(zoomBox(page, "Bars")).toBeVisible();
+  await expect(tile(page, "Authored Vega").locator("svg")).toBeVisible();
+  await expect(tile(page, "Automatic Vega").locator("svg")).toBeVisible();
+  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("numbers:2..4");
+  expect(errors).toEqual([]);
+});
+
+test("ordinary bar zoom links its numeric y window", async ({ page }) => {
+  const errors = await open(page, "auto");
+  await expect(zoomBox(page, "Bars")).toBeVisible();
+  await boxZoom(page, "Bars", ["1", 8], ["4", 32]);
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toMatch(/^bars:/);
+  expect(errors).toEqual([]);
+});
+
+test("generated Vega binding leaves an unmodified wheel to page scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 400 });
+  const errors = await open(page, "auto");
+  const plot = tile(page, "Automatic Vega").locator("svg");
+  await expect(plot).toBeVisible();
+  await plot.scrollIntoViewIfNeeded();
+  const box = await plot.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const before = await page.evaluate(() => scrollY);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight - scrollY)).toBeGreaterThan(100);
+  const hash = new URL(page.url()).hash;
+  await page.mouse.wheel(0, 240);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(before);
+  expect(new URL(page.url()).hash).toBe(hash);
+  expect(errors).toEqual([]);
+});
+
 test("toolbar: named keyboard controls switch the drag tool, and zoom false removes zoom controls", async ({ page }) => {
   const errors = await open(page, "plain");
   await shows(page, "Revenue", "$2,260.50");
@@ -147,7 +224,7 @@ test("toolbar: named keyboard controls switch the drag tool, and zoom false remo
   expect(errors).toEqual([]);
 });
 
-test("box zoom narrows both axes without changing KPIs or the hash; Reset zoom and double-click restore the view", async ({ page }) => {
+test("standalone zoom links its window by tile id; Reset zoom and double-click restore the view", async ({ page }) => {
   const errors = await open(page, "plain");
   const title = "Daily revenue";
   await shows(page, "Revenue", "$2,260.50");
@@ -165,7 +242,11 @@ test("box zoom narrows both axes without changing KPIs or the hash; Reset zoom a
   const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   await expect.poll(() => paintedAt(page, title, midpoint)).toBe(true);
   await shows(page, "Revenue", "$2,260.50");
-  expect(page.url()).toBe(url);
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toMatch(/^daily:/);
+  const linked = page.url();
+  expect([...new URLSearchParams(new URL(linked).hash.slice(1)).keys()]).toEqual(["zoom"]);
+  await page.goto(linked);
+  await expect.poll(() => xLabels(page, title)).not.toEqual(allLabels);
 
   await resetZoom(page, title).click();
   await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
@@ -176,6 +257,44 @@ test("box zoom narrows both axes without changing KPIs or the hash; Reset zoom a
   await expect.poll(() => xLabels(page, title)).toEqual(allLabels);
   await shows(page, "Revenue", "$2,260.50");
   expect(page.url()).toBe(url);
+  expect(errors).toEqual([]);
+});
+
+test("synchronized weather zoom restores from its link and both reset controls clear it", async ({ page }) => {
+  const errors = await open(page, "sync");
+  const first = "Daily temperatures", second = "Daily rainfall";
+  await shows(page, "Readings", "270");
+  const all = await zoomCategories(page, first);
+  expect(all).toHaveLength(90);
+  const february = all.slice(31, 59);
+  expect([february[0], february.at(-1)]).toEqual(["2025-02-01", "2025-02-28"]);
+  await boxZoom(page, first, ["2025-02-01", 6], ["2025-02-28", 14]);
+  await expect.poll(() => zoomCategories(page, first)).toEqual(february);
+  await expect.poll(() => zoomCategories(page, second)).toEqual(february);
+  await shows(page, "Readings", "270");
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("days:2025-02-01..2025-02-28");
+  const link = page.url();
+  expect([...new URLSearchParams(new URL(link).hash.slice(1)).keys()]).toEqual(["zoom"]);
+  await page.goto(link);
+  await expect.poll(() => zoomCategories(page, first)).toEqual(february);
+  await expect.poll(() => zoomCategories(page, second)).toEqual(february);
+  await shows(page, "Readings", "270");
+  await resetZoom(page, second).click();
+  await expect.poll(() => zoomCategories(page, first)).toEqual(all);
+  await expect.poll(() => zoomCategories(page, second)).toEqual(all);
+  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has("zoom")).toBe(false);
+  await page.goto(link);
+  await expect.poll(() => zoomCategories(page, first)).toEqual(february);
+  await resetZoom(page, first).click();
+  await expect.poll(() => zoomCategories(page, second)).toEqual(all);
+  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has("zoom")).toBe(false);
+  await page.goto(link);
+  await expect.poll(() => zoomCategories(page, second)).toEqual(february);
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect.poll(() => zoomCategories(page, first)).toEqual(all);
+  await expect.poll(() => zoomCategories(page, second)).toEqual(all);
+  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has("zoom")).toBe(false);
+  await shows(page, "Readings", "270");
   expect(errors).toEqual([]);
 });
 
@@ -257,7 +376,6 @@ test("the x slider and Ctrl/Cmd wheel zoom locally; a plain wheel only scrolls t
   const errors = await open(page, "plain");
   const title = "Daily revenue";
   await shows(page, "Revenue", "$2,260.50");
-  const url = page.url();
   const point = await chartPoint(page, title, ["2025-02-15", 100]);
   await page.mouse.move(point.x, point.y);
   const scroll = await page.evaluate(() => scrollY);
@@ -276,7 +394,9 @@ test("the x slider and Ctrl/Cmd wheel zoom locally; a plain wheel only scrolls t
       return end - start;
     }).toBeLessThan(100);
     await shows(page, "Revenue", "$2,260.50");
-    expect(page.url()).toBe(url);
+    const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+    expect(params.get("zoom")).toMatch(/^daily:/);
+    expect([...params.keys()]).toEqual(["zoom"]);
   }
 
   await resetZoom(page, title).click();
@@ -295,7 +415,9 @@ test("the x slider and Ctrl/Cmd wheel zoom locally; a plain wheel only scrolls t
   await page.mouse.up();
   await expect.poll(async () => (await zoomWindow(page, title)).end).toBeLessThan(100);
   await shows(page, "Revenue", "$2,260.50");
-  expect(page.url()).toBe(url);
+  const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+  expect(params.get("zoom")).toMatch(/^daily:/);
+  expect([...params.keys()]).toEqual(["zoom"]);
   expect(errors).toEqual([]);
 });
 
@@ -321,12 +443,11 @@ test("x-only wheel zoom keeps the y axis automatic after removing a filter", asy
 
 test.describe("touch zoom", () => {
   test.use({ hasTouch: true });
-  test("a two-finger pinch zooms x without a filter or hash change", async ({ page, browserName }) => {
+  test("a two-finger pinch zooms x without a filter change", async ({ page, browserName }) => {
     test.skip(browserName !== "chromium", "CDP touch emulation is Chromium-only");
     const errors = await open(page, "hand");
     const title = "Daily revenue";
     await shows(page, "Revenue", "$2,260.50");
-    const url = page.url();
     const center = await chartPoint(page, title, ["2025-02-15", 100]);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
@@ -338,7 +459,9 @@ test.describe("touch zoom", () => {
       return end - start;
     }).toBeLessThan(100);
     await shows(page, "Revenue", "$2,260.50");
-    expect(page.url()).toBe(url);
+    const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+    expect(params.get("zoom")).toBeTruthy();
+    expect([...params.keys()]).toEqual(["zoom"]);
     expect(errors).toEqual([]);
   });
   test("zoom false lets the primary brush finish after a secondary pointerdown", async ({ page, browserName }) => {
@@ -372,6 +495,15 @@ test("box zoom selects numeric categories 2 through 4, not their zero-based posi
   const errors = await open(page, "numeric");
   const title = "Numeric categories";
   await expect.poll(() => zoomCategories(page, title)).toEqual([1, 2, 3, 4, 5]);
+  // Wheel affects the categorical x axis only, not the eligible primary y window.
+  const point = await chartPoint(page, title, [2, 24]);
+  await page.mouse.move(point.x, point.y);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
+  await expect.poll(async () => (await zoomWindow(page, title)).end - (await zoomWindow(page, title)).start).toBeLessThan(100);
+  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has("zoom")).toBe(false);
+  await resetZoom(page, title).click();
   // On a category axis these conversion inputs are ordinals 1..3, hence the displayed labels 2..4; y is 8*x.
   await boxZoom(page, title, [1, 16], [3, 32]);
   await expect.poll(() => zoomCategories(page, title)).toEqual([2, 3, 4]);

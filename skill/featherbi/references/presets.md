@@ -29,7 +29,7 @@ All tile SQL runs in the browser over the snapshot tables. Put `{{filters:<table
 - type: echarts
   preset: bar
   title: Revenue vs target by region
-  click: region               # optional: a declared dimension
+  select: region              # optional: a declared dimension (`select: {x: region}` is the same)
   exclude: [region]           # optional: keep every region visible after a click
   format: currency            # optional: tooltip number format
   sql: >
@@ -44,7 +44,7 @@ Rows are drawn in the order the SQL returns them, so add an `ORDER BY`.
 
 **Dates on a category axis.** The click key column of a preset (`x`, `name`, ...) is its category. A `DATE` there is shown as `2025-01-05` and a `TIMESTAMP` as `2025-01-05 14:30:00` (the fraction of the second is kept to the column's precision, as in `14:30:00.25`; a `TIMESTAMP WITH TIME ZONE` is shown in UTC as `14:30:00+00`), one category per distinct value, so `SELECT order_date AS x, SUM(revenue) AS y ... GROUP BY 1 ORDER BY 1` works as written, and a click sets a dimension on that column to the same value as its select. Use `strftime` only to change the grain or the label: `strftime(order_date, '%Y-%m') AS x` for one point per month, `strftime(ts, '%Y-%m-%d %H:00') AS x` per hour. Raw timestamps give one category per distinct instant, so aggregate them first. The axis has no gaps for missing days: it shows the categories the SQL returns.
 
-**Selection and zoom.** `select:` is the key for every gesture (what a drag, click or legend entry sets, the toolbar, lasso, the 200-value link cap and zoom sync are in `config.md`, *Selection and zoom*). This section says which preset supports which form. Only the forms below exist: a preset not listed for a gesture has no such tool, and `select` on it that needs one is a build error naming the tile.
+**Selection and zoom.** `select:` is the key for every gesture (what a drag, click or legend entry sets, the toolbar, lasso, the 200-value link cap and zoom sync are in `config.md`, *Selection and zoom*). This section says which preset supports which form. Only the forms below exist: a preset not listed for a gesture has no such tool. The build checks roles, columns and types of each `select` and names the tile when one does not fit; it does not promise a refusal for every tool a preset lacks, so check the table first.
 
 ```yaml
 - type: echarts
@@ -58,24 +58,24 @@ Rows are drawn in the order the SQL returns them, so add an `ORDER BY`.
 
 | Preset | Click or legend (a dimension) | Span (a drag along one axis) | Rectangle | Lasso | Zoom |
 |---|---|---|---|---|---|
-| `line`, `area` | `x` (a point; `color` binds the legend) | `x`: `date`, a range filter, or a dimension (the `x` values inside) | no | no | yes |
+| `line`, `area` | `x` (a point; `color` binds the legend) | `x`: `date`, a range filter, or a dimension (the `x` values inside) | with an explicit range target on `y`: `select: {x: station, y: precipitation}` (the shipped `Max rain line`) | no | yes |
 | `scatter` | none | `x` a number or date: `date` or a range filter | `select: [x target, y range filter]` | `lasso: <dim>` | yes |
 | `bar`, `stacked-bar` | `x` (`color` binds the legend) | `x`: a category span (a dimension), or a range filter on a numeric `x`; a range target on `y` adds a Rectangle | with a `y` range | no | yes |
-| `hbar` | `x` (the category) | the category span, or a numeric range along the bars | no | no | yes |
+| `hbar` | `x` (the category) | the category span, or a numeric range along the bars | `select: {x: amount, y: channel}`: roles are **physical**, so the numeric range on physical `x` binds SQL `y` and the category on physical `y` binds SQL `x` | no | yes |
 | `heatmap` | `x`, `y` | `x` | `select: [x dim, y dim]` | no | no |
-| `waterfall`, `pareto`, `candlestick`, `histogram`, `boxplot`, `calendar` | the preset's key column (`candlestick`, `boxplot`, `waterfall`, `pareto`: yes; `histogram`, `calendar`: none) | `x` (a date span on `candlestick` and `calendar`, `name` on `boxplot`, `lo` on `histogram`) | no | no | `pareto` only |
+| `waterfall`, `pareto`, `candlestick`, `histogram`, `boxplot`, `calendar` | the preset's key column (`candlestick`, `boxplot`, `waterfall`, `pareto`: yes; `histogram`, `calendar`: none) | `x` (a date span on `candlestick` and `calendar`, `name` on `boxplot`, `lo` on `histogram`) | no | no | no |
 | `pie`, `donut`, `funnel`, `treemap`, `sunburst`, `sankey`, `timeline` | `name` (`source`, `target` on `sankey`) | none (no axis to span; `select: date` or a range there is a build error) | no | no | no |
 | `gauge` | none | none | no | no | no |
 
-`select` roles: `x`, `y`, `color` (the legend), `name`. A legacy `click` tile keeps its click and gets no span tool. A free `echarts` tile with a cartesian series spans its bound `x`, adds a Rectangle with a bound `y`, has a Lasso when it has a `scatter` series, and a `map` series selects regions (`config.md`). Pick the preset by the question, not by the gesture it offers: a tool a preset lacks is a reason to use a free tile or a table, not to expect it.
+`select` roles: `x`, `y`, `color` (the legend), `name`. A legacy `click` tile keeps its click and gets no span tool. A free `echarts` tile with a cartesian series spans its bound `x`, adds a Rectangle with a bound `y`, has a Lasso when it has a `scatter` series, and a `map` series selects regions (`config.md`). Pick the preset by the question, not by the gesture it offers: a tool a preset lacks is a reason to use a free tile or a table, not to expect it (and not a promised build error).
 
 **Legacy `brush`.** `brush: <target>` on a `line`, `area` or `scatter` tile (and `[<x target>, <y target>]` on a scatter) keeps building silently with the meaning it always had; it is normalized to `select`. A tile with `brush` or `click` cannot also have `select`, and its own build errors are unchanged (an undeclared target, `brush: date` without `date`, a non-numeric range axis, a dimension on a `scatter`). Write `select:` in new configs.
 
 - A tile is **not filtered by its own targets**: it keeps every point and marks the selection. A span follows the filter wherever it is changed (inputs, chip, link, Reset).
-- On `line` and `area` a drag selects the `x` values the SQL returns inside the span, so for `select: date` return one row per day (also for days without data) when a drag should be able to end on any day. On a `scatter` a drag selects the dragged interval itself.
+- On `line` and `area` a drag selects the `x` values the SQL returns inside the span, so on a **category** axis with `select: date` return one row per day (also for days without data) when a drag should be able to end on any day. On a **time** axis (`option: {xAxis: {type: time}}`) the span is the dragged interval, so its endpoints need not be rows: the shipped `examples/selection` daily line has only six order dates and still selects February 1–28 ($790). Do not fill the missing dates. On a `scatter` a drag selects the dragged interval itself.
 - A drag of a few pixels is a click, not a selection.
 
-**Zoom.** Local zoom is on by default for `line`, `area` and `scatter` and for the other plain charts with a category and a value axis (`bar`, `stacked-bar`, `hbar`, `pareto`); `zoom: false` removes its controls. Without a span target, **Zoom box** is the default drag tool; a rectangle zooms both axes, and a chart's slider zooms or pans its x axis (a chart whose value axis is y or `hbar`'s x links that one). Ctrl/Cmd + wheel and a two-finger pinch zoom; an unmodified wheel scrolls the page. **Reset zoom** or a double-click restores the full view. `zoom: {sync: <group>}` and the link (`zoom=<group>:<start>..<end>`) are in `config.md`; zoom never changes filters or queries.
+**Zoom.** Local zoom is on by default for `line`, `area` and `scatter` and for the other plain charts with a category and a value axis (`bar`, `stacked-bar`, `hbar`); `pareto` has more than one y axis and is not eligible, so an ordinary Pareto has no zoom controls. `zoom: false` removes the controls. These are ECharts controls (**Zoom box**, the slider, **Reset zoom**); a `vega` tile has none of them: its view is Vega-Lite's own scale binding (`config.md`). Without a span target, **Zoom box** is the default drag tool; a rectangle zooms both axes, and a chart's slider zooms or pans its x axis (a chart whose value axis is y or `hbar`'s x links that one). Ctrl/Cmd + wheel and a two-finger pinch zoom; an unmodified wheel scrolls the page. **Reset zoom** or a double-click restores the full view. `zoom: {sync: <group>}` and the link (`zoom=<group>:<start>..<end>`) are in `config.md`; zoom never changes filters or queries.
 
 ### The 21 presets
 

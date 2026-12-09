@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   detect:
+    if: github.ref != 'refs/heads/release-verify/v0.4.0'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -49,6 +50,7 @@ jobs:
           path: impeccable.sarif
 
   test:
+    if: github.ref != 'refs/heads/release-verify/v0.4.0'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -88,3 +90,49 @@ jobs:
           name: test-results
           path: test-results/
           if-no-files-found: ignore
+
+  # Temporary release qualification; this branch is never merged.
+  release-wheel:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/release-verify/v0.4.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CANDIDATE: 9509f04f018500f23aab0e4e6ed3e692bf5afe09
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: 0.13.12
+      - name: Build and verify the installed wheel on x86_64
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git -C candidate status --porcelain)"
+          uv python install 3.13
+          dist="$RUNNER_TEMP/featherbi-dist"
+          (cd candidate && uv build --out-dir "$dist")
+          bash release-probe/cli.sh "$PWD/candidate" "$RUNNER_TEMP/smoke" \
+            "$dist/featherbi-0.4.0-py3-none-any.whl"
+          (cd "$dist" && sha256sum *.whl *.tar.gz > SHA256SUMS)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Open the installed-wheel output with network blocked
+        run: node release-probe/browser.mjs "$RUNNER_TEMP/smoke/run/brush.html"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: featherbi-0.4.0-qualified
+          path: ${{ runner.temp }}/featherbi-dist/
+          if-no-files-found: error

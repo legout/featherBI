@@ -1267,7 +1267,12 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
         const data = series.getData();
         for (let i = 0; i < data.count(); i++) {
           const at = data.getItemLayout(i);
-          if (at && Number.isFinite(at[0]) && Number.isFinite(at[1]) && plane.containPoint(at)) out.push([at, rowOf(series, data.getRawIndex(i))?.[KEY]]);
+          if (!at || !Number.isFinite(at[0]) || !Number.isFinite(at[1])) continue;
+          // A mark laid out on the grid's edge can land a float-rounding hair outside it (x=444.00000000000006 on a 444 edge). Clamping to the plot
+          // reconciles only a drift under a millionth of a pixel; the axis range and the window still decide, and the mark keeps its own position.
+          const area = plane.getArea();
+          const edge = [Math.min(Math.max(at[0], area.x), area.x + area.width), Math.min(Math.max(at[1], area.y), area.y + area.height)];
+          if (Math.hypot(edge[0] - at[0], edge[1] - at[1]) < 1e-6 && plane.containPoint(edge)) out.push([at, rowOf(series, data.getRawIndex(i))?.[KEY]]);
         }
       });
       return out;

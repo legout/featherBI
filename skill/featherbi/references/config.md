@@ -66,7 +66,7 @@ A **range filter** (`ranges`) holds a minimum and a maximum, each a number or em
 | legend entry (the `color` role) | that series value as the target's set; Ctrl/Cmd adds or removes. **Alt-click only hides** the series in that chart, without filtering | a chart with a legend |
 | drag (**Select range**) | a span of the chart's own axis: a category span, a date span, or a numeric range, applied on release | every cartesian chart with a span target (`presets.md`) |
 | drag (**Rectangle**) | both axes at once: two ranges, two sets, or a set and a range | two targets: `select: [x, y]` on a scatter or heatmap, `select: {x: station, y: precipitation}` on a `line` or `area` (an explicit range on `y`), a free chart with `x` and `y`, a bar with a range on `y`, an `hbar` with `select: {x: amount, y: channel}` (roles are physical: the numeric range on physical `x` binds SQL `y`, the category on physical `y` binds SQL `x`); also a map |
-| drag (**Lasso**) | the key set of the marks inside the shape (never the rows under it) | `lasso: <dim>` or `select: {key: <dim>}` on a scatter preset or a free chart with a `scatter` series and `bind` `x` and `y`; a map with `select: <dim>`. The query must return the key **under the dimension's name** as a column, besides `x` and `y`: declaring `dims.station` alone does not build `lasso: station` |
+| drag (**Lasso**) | the key set of the marks inside the shape (never the rows under it) | `lasso: <dim>` or `select: {key: <dim>}` on a scatter preset or a free chart with a `scatter` series and `bind` `x` and `y` (the query must return the key **under the dimension's name** as a column, besides the scatter's `x` and `y`: declaring `dims.station` alone does not build `lasso: station`); or a map with `select: <dim>` (it reads its bound `name` with the geometry centroids, no scatter columns) |
 
 A **map** (a free `map` series with a `name` target) selects regions by click (Ctrl/Cmd toggles), Rectangle and Lasso. Rectangle and Lasso pick the regions whose **centroid** (the area-weighted mean of the embedded geometry's outer rings, holes ignored) lies inside the shape; a region without a plotted row selects nothing. Bind `name` to the geometry's own spelling (`maps/README.md`). Roam stays as configured until Rectangle or Lasso is chosen.
 
@@ -109,20 +109,27 @@ A `vega` tile draws any [Vega-Lite](https://vega.github.io/vega-lite/) chart ove
 result in as `data.values`, so the spec names no `data` of its own (the build refuses it, naming the tile). The build checks
 nothing else in the spec — a spec Vega-Lite rejects names the wrong field in the tile's error in the browser console. The
 spec fills the tile's host unless it sets its own `width` or `height`; the page's theme colours are the spec's `config`
-unless the spec sets its own. `select: {x: <dim>}` (the role of the encoding that draws it) filters the dashboard by the clicked mark's row; the legacy `click: [<dim>]` does the same: the value comes from the
-row's column of the dimension's name, and a plain click replaces the selection, Ctrl/Cmd-click toggles, as on a chart tile.
+unless the spec sets its own. `select: {<role>: <dim>}` names the encoding that draws the mark (`x`, `y` or `color`) and reads that **mapped encoding field**, which need not share the dimension's name. For a click, author a point selection param in the spec (below): it captures clicks on the mark. A bare nominal `select: {x: channel}` with no `param` of your own makes the page add an **interval** (a category brush), not a click. The legacy `click: [<dim>]` reads the row's column of the dimension's name and keeps its existing modifiers (a plain click replaces the selection, Ctrl/Cmd-click toggles, as on a chart tile). Do not rely on the same modifiers or point behaviour for every Vega-Lite spec: they belong to the library's own selection.
 Vega, Vega-Lite and vega-embed are loaded only when a dashboard has a `vega` tile, from the CDN or inlined by `--offline`
 (about 840 KB); the tile also has the Download menu. There are no presets. `select` links the chart's selections to the filters and `zoom: {sync}` joins its `bind: scales` view to a zoom group (see *Selection and zoom*); `brush` and `lasso` do not apply.
 
 ```yaml
 - type: vega
   title: Revenue by channel
-  sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1"
-  select: {x: channel}
+  sql: "SELECT channel, SUM(revenue) AS revenue FROM orders WHERE {{filters:orders}} GROUP BY 1 ORDER BY 1"
+  select: {color: channel}
   spec:
-    mark: {type: bar, tooltip: true}
-    encoding: {x: {field: channel, type: nominal}, y: {field: revenue, type: quantitative}}
+    params:
+      - {name: pick, select: {type: point, fields: [channel]}}
+    mark: bar
+    encoding:
+      x: {field: channel, type: nominal}
+      y: {field: revenue, type: quantitative}
+      color: {field: channel, type: nominal, legend: null}
+      opacity: {condition: {param: pick, value: 1}, value: 0.35}
 ```
+
+The spec's own `pick` point selection on `channel` is what captures a click on Online; the page adds none. It is the worked recipe in `examples/selection/vega.yaml`.
 
 ### Custom tiles
 

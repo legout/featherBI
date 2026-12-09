@@ -185,7 +185,7 @@ export function mount(root, page, actions) {
   if (page.logo) header.append(Object.assign(el("img", "fb-logo"), { src: page.logo, alt: "" }));
   const h1 = header.appendChild(el("h1", D.title, page.title));
   const meta = D.meta ? header.appendChild(el("div", D.meta)) : null;
-  // Query: the launcher in the header (hidden until the renderer says the panel is ready), a modal dialog with the renderer's panel host.
+  // Query: the launcher in the header (hidden until the renderer says the panel is ready), a pane with the renderer's panel host.
   const launcher = page.query ? header.appendChild(el("button", "btn btn-sm btn-ghost", "Query")) : null;
   if (launcher) {
     launcher.hidden = true;
@@ -428,23 +428,41 @@ export function mount(root, page, actions) {
   wide.addEventListener("change", place);
   place();
 
-  let dialog = null;
+  // Query (spec 0014 §1): one pane in the page, never a modal. `dock`: beside the dashboard from `lg`, in place of it below;
+  // `tab`: in place of the dashboard at every width. The dashboard parts are only hidden, so the section, the filters
+  // and the hash stay as they were.
+  let pane = null;
   let queryHost = null;
+  let showQuery = () => {};
   if (launcher) {
-    dialog = root.appendChild(el("dialog", "rounded-box bg-base-100 shadow-sm"));
-    dialog.setAttribute("aria-label", "Query");
-    dialog.style.cssText = "width:95vw;height:90vh;max-width:none;max-height:none;margin:auto;padding:0"; // preflight drops the dialog's centring
-    const close = el("button", "btn btn-sm btn-ghost", "Close");
-    close.onclick = () => actions.closeQuery();
-    dialog.oncancel = event => {
-      event.preventDefault();
+    const dashboard = el("div", D.root.replace("min-h-screen", "min-w-0 flex-1"));
+    const workspace = el("div", "flex flex-1 flex-col lg:flex-row");
+    dashboard.append(...[...root.children].filter(node => node !== status && node !== header));
+    pane = el("section", "flex flex-col border-base-300 bg-base-100");
+    pane.setAttribute("aria-label", "Query");
+    pane.hidden = true;
+    const back = el("button", "btn btn-sm btn-ghost");
+    back.type = "button";
+    back.onclick = () => {
       actions.closeQuery();
+      launcher.focus();
     };
-    const head = el("div", "flex items-center gap-3 px-4");
-    head.append(el("h2", "flex-1 text-sm font-semibold", "Query"), close);
-    queryHost = el("div", "overflow-auto");
-    queryHost.style.height = "calc(100% - 3rem)";
-    dialog.append(head, queryHost);
+    const head = el("div", "flex shrink-0 items-center gap-3 px-4 py-2");
+    head.append(el("h2", "flex-1 text-sm font-semibold", "Query"), back);
+    queryHost = el("div", "min-h-0 flex-1 overflow-auto");
+    pane.append(head, queryHost);
+    workspace.append(dashboard, pane);
+    root.append(workspace);
+    let isOpen = false;
+    showQuery = open => {
+      isOpen = open;
+      const beside = page.queryPlacement !== "tab" && wide.matches;
+      pane.hidden = !open;
+      dashboard.hidden = open && !beside;
+      pane.className = `flex flex-col border-base-300 bg-base-100 ${beside ? "lg:sticky lg:top-0 lg:h-screen lg:w-[min(28rem,40vw)] lg:shrink-0 lg:self-start lg:border-l" : "h-[85vh] min-h-96 w-full"}`;
+      back.textContent = page.queryPlacement === "tab" ? "Dashboard" : beside ? "Close" : "Back";
+    };
+    wide.addEventListener("change", () => showQuery(isOpen));
   }
 
   // A dimension's control (spec 0007 §5): a button that says what is selected and opens a list with a checkbox per
@@ -773,9 +791,7 @@ export function mount(root, page, actions) {
     query(phase) {
       if (!launcher) return;
       launcher.hidden = phase === "hidden";
-      if (phase === "open") {
-        if (!dialog.open) dialog.showModal();
-      } else if (dialog.open) dialog.close();
+      showQuery(phase === "open");
     },
     remote(text, loading) {
       if (text == null) until = (until?.remove(), null);

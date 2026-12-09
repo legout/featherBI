@@ -2263,6 +2263,7 @@ const page = {
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
   query: Boolean(config.query),
+  queryPlacement: config.query?.placement,
   defaultDates: filters.date ? { ...filters.range } : null,
   dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
   ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),

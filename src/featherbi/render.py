@@ -98,7 +98,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         # The query panel (spec 0012 §2): the editor bundle rides in the page and is imported on the first open; its result table
         # loads then too, from the CDN with its hash or, offline, from the inlined copy.
         grid = {"js": inlined(off["gridjs"]["url"]), "css": inlined(off["gridjs"]["css"])} if off else {"js": lock["gridjs"], "css": lock["gridjs"]["css"]}
-        data["query"] = {"editor": read("assets/editor.bundle.js"), "grid": grid}
+        data["query"] = {"editor": read("assets/editor.bundle.js"), "grid": grid, "placement": config.get("query", "dock")}
     if "sections" in config:
         data["sections"] = [{"title": s["title"], "tiles": len(s["tiles"])} for s in config["sections"]]
         data["layout"] = config.get("layout", "stack")

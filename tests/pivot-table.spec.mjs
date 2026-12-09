@@ -48,16 +48,23 @@ test("pivot renders SQL totals and clicking a data row filters the dashboard", a
 
 test("table discards a pending Reset page when sorted", async ({ page }) => {
   await page.addInitScript(() => {
-    let Tabulator, armed = false, tailReady = false, releaseTail;
+    let Tabulator, armed = false, tailReady = false, releaseTail, staleSeen;
     const tailGate = new Promise(resolve => { releaseTail = resolve; });
-    window.tableDelivery = { arm: () => { armed = true; }, ready: () => tailReady };
+    const staleDelivered = new Promise(resolve => { staleSeen = resolve; });
+    window.tableDelivery = { arm: () => { armed = true; }, ready: () => tailReady, rowsAtStale: null };
     Object.defineProperty(window, "Tabulator", {
       configurable: true,
       get: () => Tabulator,
       set: constructor => {
         Tabulator = new Proxy(constructor, {
           construct(target, [element, options]) {
-            const request = options.ajaxRequestFunc;
+            const request = options.ajaxRequestFunc, response = options.ajaxResponse;
+            // The old Reset page reaching the grid's response handler is the causal acknowledgement that it was delivered.
+            if (response) options.ajaxResponse = function (url, params, data) {
+              const result = response.call(this, url, params, data);
+              if (armed && !params.sort?.length && params.page === 3) staleSeen();
+              return result;
+            };
             if (request) options.ajaxRequestFunc = async function (url, config, params) {
               const sorted = params.sort?.some(sort => sort.field === "order_date" && sort.dir === "asc");
               if (armed && sorted && params.page === 1) releaseTail();
@@ -66,9 +73,11 @@ test("table discards a pending Reset page when sorted", async ({ page }) => {
                 tailReady = true;
                 await tailGate;
               }
-              // Allow the released response to reach the grid, even if it is discarded.
+              // Hold the current sorted reply until the old Reset page has been delivered and the grid has had two frames to show it.
               if (armed && sorted && params.page === 1) {
+                await staleDelivered;
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                window.tableDelivery.rowsAtStale = element.querySelectorAll(".tabulator-row").length;
               }
               return result;
             };
@@ -103,6 +112,8 @@ test("table discards a pending Reset page when sorted", async ({ page }) => {
   await header.click();
   await expect(header).toHaveAttribute("aria-sort", "ascending");
   expect(Math.min(...(await page.evaluate(() => window.shownRows)))).toBeGreaterThan(0);
+  // The stale page was delivered while the 10 rows already shown stayed put.
+  expect(await page.evaluate(() => window.tableDelivery.rowsAtStale)).toBe(10);
   await expect(rows.first().getByRole("gridcell").first()).toHaveText("2025-01-05", { timeout: 5000 });
   await expect(rows).toHaveCount(12);
   const revenues = [];

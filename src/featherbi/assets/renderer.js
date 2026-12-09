@@ -1010,8 +1010,8 @@ function mountTools(tile, host, getChart, rowOf = () => undefined) {
   const onY = spans.length === 1 && spans[0].axis === "y";
   const days = spans.length === 1 && spans[0].axis === "calendar"; // a day span runs from the start day to the end day, in both directions // a horizontal bar's categories run down the plot
   const zoom = zoomable(tile);
-  const frame = host.appendChild(el("div", "flex size-full flex-col"));
-  const bar = frame.appendChild(el("div", "relative z-10 flex justify-end gap-1")); // above the shell's no-data text
+  const frame = host.appendChild(el("div", "relative flex size-full flex-col"));
+  const bar = frame.appendChild(el("div", "absolute right-0 top-0 z-10 flex justify-end gap-1")); // above the shell's no-data text; over the plot so the tile keeps its design height
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", "Chart actions");
   const plot = frame.appendChild(el("div", "relative min-h-0 flex-1"));

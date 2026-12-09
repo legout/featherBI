@@ -863,7 +863,9 @@ test("lasso: after a local zoom the enclosed mark's id, and an author column nam
   await tile(page, preset).getByRole("button", { name: "Lasso" }).click();
   await lassoAround(page, preset, [[2.9, 3.2], [3.1, 3.2], [3.1, 2.8], [2.9, 2.8]]);
   await expect(chips(page)).toHaveText(["id: C×"]);
-  expect(hash(page)).toBe("#id=C");
+  const parts = hash(page).slice(1).split("&"); // the lasso's own filter, and the independent standalone zoom window kept beside it
+  expect(parts[0]).toBe("id=C");
+  expect(parts.slice(1)).toEqual([expect.stringMatching(/^zoom=tile-2:1\.6\.\.5$/)]);
   await clear(page, preset).click();
   const axis = await tile(page, "Axis kept").getByRole("img").evaluate(async node => {
     const { charts } = JSON.parse(document.getElementById("dashboard").textContent);

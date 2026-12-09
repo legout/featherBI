@@ -246,7 +246,7 @@ test("--split served by http.server shows the acceptance 1 values: totals, EU cl
     await setFilter(page, "channel", "Online");
     await kpi("$360.00");
     await expect(bars).toHaveAttribute("aria-label", /representing target\..*for EU is 0, 800,.*for US is 1, 1500\./s);
-    await page.getByRole("button", { name: "Reset" }).click();
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
     await kpi("$2,260.50");
     await expect(pivotRow("US")).toHaveCount(1);
     await expect(page.getByRole("group", { name: "Sales rows" })).toContainText("12 rows (filtered)");

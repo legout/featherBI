@@ -528,9 +528,14 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
                 # `hbar` draws its result's `y` on the physical x axis and `x` (the category) on y; the link follows the axis.
                 swap = tile.get("preset") == "hbar"
+                try:  # a column the result lacks is left to the missing-column diagnostic below, not inferred here
+                    # pi-lens-ignore: python-sql-injection -- trusted author SQL
+                    have = {d[0] for d in run(f"SELECT * FROM ({x}) LIMIT 0", params).description}
+                except _SqlError:
+                    have = None
                 for role in ("x", "y"):
                     column = ({"x": "y", "y": "x"}[role] if swap else role) if preset is not None else tile["bind"].get(role)
-                    if column is None or (preset is not None and column not in preset["columns"]):
+                    if column is None or (preset is not None and column not in preset["columns"]) or (have is not None and column not in have):
                         continue
                     category = preset is not None and (shape.get(f"{role}Axis") or {}).get("type") == "category"
                     try:

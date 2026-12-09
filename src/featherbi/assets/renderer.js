@@ -1000,6 +1000,34 @@ const zoomParts = () => [
   { type: "slider", xAxisIndex: 0, height: 20, bottom: 0 },
   { type: "inside", yAxisIndex: 0, disabled: true, filterMode: "none" },
 ];
+// The dimensions a chart's click and bound legend set (spec 0013 §2): with the span targets, what Clear selection clears.
+const ownedDims = tile => [...new Set([...clickDims(tile), ...(tile.click == null && tile.select?.color !== undefined ? [tile.select.color] : [])])];
+// The tool's Clear selection leaves a button that is about to switch off: focus goes to another control of the tile, else the tile's own host.
+function parkFocus(handle, ...others) {
+  const next = [...others, handle.toolbar?.querySelector("select")].find(Boolean);
+  if (next) return next.focus();
+  handle.host.tabIndex = -1;
+  handle.host.focus();
+}
+// A chart with a click or legend but no drag tool: the same named group, with Clear selection only (the shell's toolbar; none, no button).
+function mountClear(handle, owned) {
+  if (!handle.toolbar || !owned.length) return;
+  const bar = handle.toolbar.appendChild(el("div", "flex flex-wrap justify-end gap-1"));
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Chart actions");
+  const clear = bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6")));
+  clear.onclick = () => {
+    owned.forEach(clearBrush);
+    changed();
+  };
+  const sync = () => {
+    const none = !owned.some(isBrushed);
+    if (none && document.activeElement === clear) parkFocus(handle);
+    clear.disabled = none;
+  };
+  brushTools.push(sync);
+  sync();
+}
 // `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
 function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const host = handle.host;
@@ -1007,7 +1035,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const targets = spans.map(span => span.target);
   const regions = regionTarget(tile); // a map's `name` dimension: Rectangle and Lasso select its regions
   const lasso = tile.lasso ?? regions; // spec 0013 §4: the dimension whose key set a lasso selects
-  const marked = lasso ? [...targets, lasso] : targets; // what Clear selection clears
+  const marked = [...new Set([...targets, ...(lasso ? [lasso] : []), ...ownedDims(tile)])]; // what Clear selection clears
   const onY = spans.length === 1 && spans[0].axis === "y";
   const days = spans.length === 1 && spans[0].axis === "calendar"; // a day span runs from the start day to the end day, in both directions // a horizontal bar's categories run down the plot
   const zoom = zoomable(tile);
@@ -1039,7 +1067,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     if (regions) getChart()?.setOption({ series: [].concat(tile.option.series).map(item => (item.type === "map" ? { roam: active === "none" ? item.roam ?? false : false } : {})) });
     if (!marked.length) return;
     const none = !marked.some(isBrushed);
-    if (none && document.activeElement === clear) (select ?? rectButton ?? lassoButton).focus(); // the keyboard does not stay on a button that switches off
+    if (none && document.activeElement === clear) parkFocus(handle, select, rectButton, lassoButton, box, reset); // the keyboard does not stay on a button that switches off
     clear.disabled = none;
   };
   const choose = tool => {
@@ -1110,6 +1138,35 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     const from = Math.max(0, Math.min(100 - next, anchor - (anchor - start) * next / span));
     chart.dispatchAction({ type: "dataZoom", dataZoomIndex: xIndex, start: from, end: from + next });
   }, { capture: true, passive: false });
+  // ECharts' pinch steps the zoom by a fixed 1.1 on every two-finger move, even a parallel one (it reads as zoom out). Two touches that
+  // keep their starting separation translate the x window instead, span unchanged, and ECharts never sees those moves. Once the
+  // separation changes past the tolerance the gesture is a pinch and ECharts handles it as before.
+  if (zoom) {
+    let start = null; // the two touches and the window when the second finger landed
+    let pinching = false;
+    const read = event => [...event.touches].map(t => [t.clientX, t.clientY]);
+    const gap = ([a, b]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    plot.addEventListener("touchstart", event => {
+      const chart = getChart();
+      const current = chart?.getOption()?.dataZoom?.[zoomIndexOn(chart, "x")];
+      start = event.touches.length === 2 && current ? { at: read(event), start: current.start, end: current.end } : null;
+      pinching = false;
+    }, { capture: true, passive: true });
+    plot.addEventListener("touchend", () => { start = null; }, { capture: true, passive: true });
+    plot.addEventListener("touchmove", event => {
+      const rect = area();
+      if (!start || pinching || !rect || event.touches.length !== 2) return;
+      const now = read(event);
+      // shortcut: 8 px or 10% separation tolerance (fingers are never exactly parallel); a slow pinch pans until it passes.
+      if (Math.abs(gap(now) - gap(start.at)) > Math.max(8, gap(start.at) / 10)) return void (pinching = true);
+      event.stopImmediatePropagation();
+      const span = start.end - start.start;
+      const moved = (now[0][0] + now[1][0] - start.at[0][0] - start.at[1][0]) / 2;
+      const chart = getChart();
+      const from = Math.max(0, Math.min(100 - span, start.start - moved / rect.width * span)); // the data follows the fingers
+      chart.dispatchAction({ type: "dataZoom", dataZoomIndex: zoomIndexOn(chart, "x"), start: from, end: from + span });
+    }, { capture: true, passive: true });
+  }
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
   const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
@@ -1118,13 +1175,15 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   let dragged = false;
   let multiTouch = false;
   let stop = null; // ends the listening of the gesture in progress
+  // Escape drops the shape in progress and its pending release: no state changes, and the next gesture starts clean.
+  document.addEventListener("keydown", event => event.key === "Escape" && stop?.());
   plot.addEventListener("pointerdown", event => {
     if (event.isPrimary) dragged = false;
     // The second finger turns the rectangle gesture into ECharts' pinch; its later primary release applies no selection.
     if (zoom && !event.isPrimary && stop) {
       multiTouch = true;
       dragged = true;
-      band.hidden = true;
+      stop(); // the shape in progress (box, rectangle or lasso) is dropped, never completed
       return;
     }
     const rect = area();
@@ -1217,6 +1276,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
       const rect = area();
       if (!["lasso", "rect"].includes(active) || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...local(event))) return;
       stop?.();
+      multiTouch = false;
       const tool = active;
       const start = local(event);
       const shape = [start];
@@ -1341,6 +1401,7 @@ function mountFreeChart(tile, handle) {
   const link = zoomable(tile) && tile.zoomKey ? zoomLink(tile, () => chart) : null;
   // A free cartesian chart with a span target or a zoom gets the same toolbar, over the plot it owns.
   const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) || zoomable(tile) ? mountTools(tile, handle, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]) : null;
+  if (!tools) mountClear(handle, ownedDims(tile));
   downloadButton(handle, tile);
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
@@ -1401,6 +1462,7 @@ function mountChart(tile, handle) {
   // A lasso reads each painted mark's key from its source row (`withKeys`); ECharts copies a dataset without symbol keys, so they are kept here.
   let keys = [];
   const tools = !brushTargets(tile).length && !zoomable(tile) && !tile.lasso ? null : mountTools(tile, handle, () => chart, (_, raw) => keys[raw]);
+  if (!tools) mountClear(handle, ownedDims(tile));
   downloadButton(handle, tile);
 
   const start = () => {
@@ -1486,6 +1548,7 @@ function mountChart(tile, handle) {
 // `config` unless the spec sets its own. `click: [<dim>]` filters by the clicked mark's row, like a chart tile: the value
 // comes from the row's column of the dimension's name. A spec the page rejects (Vega-Lite's own message) fails the tile.
 function mountVega(tile, handle) {
+  mountClear(handle, [...new Set([...[].concat(tile.click ?? []), ...vegaLinks(tile).map(link => link.target)])]);
   downloadButton(handle, tile);
   let rows = []; // the last rows, re-embedded when the theme switches
   let view = null; // the live Vega view; a filter change updates it in place

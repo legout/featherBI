@@ -581,6 +581,7 @@ test("an exactly stored DOUBLE: link, brush and maximum input keep the exact val
   const value = "1000000000000000128";
   const reset = async () => {
     await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(page.getByRole("status")).toHaveText("Filters reset.");
     await expect(chips(page)).toHaveCount(0);
     expect(hash(page)).toBe("");
     await marked(page, "Tick", [0, 7.3]).toBe(false);
@@ -593,6 +594,7 @@ test("an exactly stored DOUBLE: link, brush and maximum input keep the exact val
   // A brush selects it.
   await drag(page, "Tick", [0, 7.3], [0, 7.3], { pad: 40 });
   await expect.poll(() => hash(page)).toBe(`#tick=${value}..${value}`);
+  await expect(page.getByRole("status")).toHaveText(`Filters applied: tick ${value} – ${value}.`);
   await shows(page, "Rows", "1");
   await marked(page, "Tick", [0, 7.3]).toBe(true);
   await reset();
@@ -602,6 +604,7 @@ test("an exactly stored DOUBLE: link, brush and maximum input keep the exact val
   await max.fill(value);
   await max.blur();
   await expect.poll(() => hash(page)).toBe(`#tick=..${value}`);
+  await expect(page.getByRole("status")).toHaveText(`Filters applied: tick ≤ ${value}.`);
   await shows(page, "Rows", "1");
   await marked(page, "Tick", [0, 7.3]).toBe(true);
   expect(errors).toEqual([]);

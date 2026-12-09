@@ -7,6 +7,8 @@ import { expect, test } from "@playwright/test";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const output = "fixtures/hand/dist/hand-pivot-table.html";
+// README order: ascending dates; tied dates retain snapshot __row order.
+const expected = [100, 200, 150, 250, 120, 220, 180, 270, 140, 240, 160, 230.5];
 
 test.beforeAll(() => {
   execFileSync(
@@ -44,6 +46,62 @@ test("pivot renders SQL totals and clicking a data row filters the dashboard", a
   expect(errors).toEqual([]);
 });
 
+test("table discards a pending Reset page when sorted", async ({ page }) => {
+  await page.addInitScript(() => {
+    let Tabulator, armed = false, tailReady = false, releaseTail;
+    const tailGate = new Promise(resolve => { releaseTail = resolve; });
+    window.tableDelivery = { arm: () => { armed = true; }, ready: () => tailReady };
+    Object.defineProperty(window, "Tabulator", {
+      configurable: true,
+      get: () => Tabulator,
+      set: constructor => {
+        Tabulator = new Proxy(constructor, {
+          construct(target, [element, options]) {
+            const request = options.ajaxRequestFunc;
+            if (request) options.ajaxRequestFunc = async function (url, config, params) {
+              const sorted = params.sort?.some(sort => sort.field === "order_date" && sort.dir === "asc");
+              if (armed && sorted && params.page === 1) releaseTail();
+              const result = await request.call(this, url, config, params);
+              if (armed && !params.sort?.length && params.page === 3) {
+                tailReady = true;
+                await tailGate;
+              }
+              // Allow the released response to reach the grid, even if it is discarded.
+              if (armed && sorted && params.page === 1) {
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              }
+              return result;
+            };
+            return Reflect.construct(target, [element, options]);
+          },
+        });
+      },
+    });
+  });
+  const errors = await open(page);
+  const table = tile(page, "Sales rows");
+  const rows = table.locator(".tabulator-row");
+  await expect(rows).toHaveCount(12);
+  await tile(page, "Region × month").getByRole("button", { name: "EU", exact: true }).click();
+  await expect(table).toContainText("6 rows (filtered)");
+  await expect(rows).toHaveCount(6);
+  await page.evaluate(() => window.tableDelivery.arm());
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(table).toContainText("12 rows (filtered)");
+  await page.waitForFunction(() => window.tableDelivery.ready());
+  const header = table.getByRole("columnheader", { name: "order_date", exact: true });
+  await header.click();
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  await expect(rows.first().getByRole("gridcell").first()).toHaveText("2025-01-05", { timeout: 5000 });
+  await expect(rows).toHaveCount(12);
+  const revenues = [];
+  for (let index = 0; index < expected.length; index++) {
+    revenues.push(Number(await rows.nth(index).getByRole("gridcell").last().textContent()));
+  }
+  expect(revenues).toEqual(expected);
+  expect(errors).toEqual([]);
+});
+
 test("table counts filters, pages tied dates without gaps and follows the theme", async ({ page }) => {
   const errors = await open(page);
   const table = tile(page, "Sales rows");
@@ -64,8 +122,6 @@ test("table counts filters, pages tied dates without gaps and follows the theme"
   await expect(dataRow(0).getByRole("gridcell").first()).toHaveText("2025-01-05");
   const height = await dataRow(0).evaluate(node => node.getBoundingClientRect().height);
   const viewport = table.locator(".tabulator-tableholder");
-  // README order: ascending dates; tied dates retain snapshot __row order.
-  const expected = [100, 200, 150, 250, 120, 220, 180, 270, 140, 240, 160, 230.5];
   for (let start = 0; start < expected.length; start += 5) {
     await viewport.evaluate((node, top) => (node.scrollTop = top), start * height);
     const actual = [];

@@ -26,10 +26,11 @@ tiles:
       allCounters: "SELECT counter FROM t ORDER BY counter"
 `;
 
-async function dashboard(page, module, run, config, env = process.env) {
+async function dashboard(page, module, run, config, env = process.env, files = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-tile-'));
   try {
     fs.writeFileSync(path.join(dir, 'tile.mjs'), module);
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
     fs.writeFileSync(path.join(dir, 'dashboard.yaml'), config ?? defaultConfig);
     const html = path.join(dir, 'dashboard.html');
     execFileSync(cliCommand, cliArgs(['build', path.join(dir, 'dashboard.yaml'), '--out', html, '--offline']), { cwd: root, stdio: 'pipe', env });
@@ -519,49 +520,6 @@ export function mount(host) { return {update({results}) { host.textContent = '${
   }
 });
 
-test('mount APIs are live during setup and revoked after failure', async ({page}) => {
-  const config = `title: Mount API
-name: mount-api
-sources:
-  t: {read: "(VALUES (7), (11)) v(amount)"}
-ranges:
-  amount: {col: amount}
-tiles:
-  - type: custom
-    title: Setup API
-    entry: ./tile.mjs
-    queries: {values: "SELECT amount FROM t"}
-  - type: custom
-    id: failed-mount
-    entry: ./tile.mjs
-    queries: {values: "SELECT amount FROM t"}
-  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t"}
-`;
-  await dashboard(page, `
-export const manifest = {customTile: 1};
-export function mount(host, api) {
-  if (api.id === 'failed-mount') {
-    window.failedMountApi = api;
-    throw new Error('mount failed');
-  }
-  api.reportError(new Error('mount report'));
-  const reported = [...document.querySelectorAll('[role=alert]')].some(node => node.textContent.includes('Setup API'));
-  let rejected = false;
-  try { api.asset('missing'); } catch { rejected = true; }
-  host.textContent = 'mount report: ' + reported + '; asset rejected: ' + rejected;
-  return {update() {}};
-}`, async () => {
-    await expect(page.getByText('mount report: true; asset rejected: true', {exact: true})).toBeVisible();
-    await expect(page.getByRole('alert').filter({hasText: 'failed-mount'})).toBeVisible();
-    const total = page.getByRole('group', {name: 'Total', exact: true});
-    await expect(total.getByText('18', {exact: true})).toBeVisible();
-    const hash = new URL(page.url()).hash;
-    await page.evaluate(() => window.failedMountApi.range('amount', 11, null));
-    expect(new URL(page.url()).hash).toBe(hash);
-    await expect(total.getByText('18', {exact: true})).toBeVisible();
-  }, config);
-});
-
 test('clearing a range restores all rows', async ({page}) => {
   await dashboard(page, `
 export const manifest = {customTile: 1};
@@ -582,61 +540,73 @@ export function mount(host, api) {
   });
 });
 
-test('a reported custom error is attributed while a built-in tile remains usable', async ({page}) => {
-  const config = `title: Isolation
-name: isolation
+test('custom tile failures are attributed to their own tile while a built-in tile stays usable', async ({page}) => {
+  const config = `title: Custom failures
+name: custom-failures
 sources:
   t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, amount)"}
 dims:
   region: {col: region}
+ranges:
+  amount: {col: amount}
 tiles:
   - type: custom
-    title: Broken custom
+    title: Setup API
     entry: ./tile.mjs
-    queries: {values: "SELECT region FROM t"}
+    queries: {values: "SELECT amount FROM t"}
+  - type: custom
+    id: failed-mount
+    entry: ./tile.mjs
+    queries: {values: "SELECT amount FROM t"}
+  - type: custom
+    id: reports-later
+    title: Reports later
+    entry: ./tile.mjs
+    queries: {values: "SELECT amount FROM t"}
+  - type: custom
+    title: No manifest
+    entry: ./no-manifest.mjs
+    queries: {values: "SELECT amount FROM t"}
   - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
 `;
   await dashboard(page, `
 export const manifest = {customTile: 1};
 export function mount(host, api) {
-  const button = host.appendChild(document.createElement('button'));
-  button.textContent = 'Report failure';
-  button.onclick = () => api.reportError(new Error('custom async failure'));
+  if (api.id === 'failed-mount') {
+    window.failedMountApi = api;
+    throw new Error('mount failed');
+  }
+  if (api.id === 'reports-later') {
+    const button = host.appendChild(document.createElement('button'));
+    button.textContent = 'Report failure';
+    button.onclick = () => api.reportError(new Error('custom async failure'));
+    return {update() {}};
+  }
+  api.reportError(new Error('mount report'));
+  const reported = [...document.querySelectorAll('[role=alert]')].some(node => node.textContent.includes('Setup API'));
+  let rejected = false;
+  try { api.asset('missing'); } catch { rejected = true; }
+  host.textContent = 'mount report: ' + reported + '; asset rejected: ' + rejected;
   return {update() {}};
 }`, async () => {
-    await page.getByRole('button', {name: 'Report failure'}).click();
-    await expect(page.getByRole('alert').filter({hasText: 'Broken custom'})).toBeVisible();
-    const total = page.getByRole('group', {name: 'Total', exact: true});
-    await expect(total.getByText('18', {exact: true})).toBeVisible();
-    await page.getByRole('button', {name: 'region'}).click();
-    await page.getByRole('option', {name: 'EU', exact: true}).click();
-    await expect(total.getByText('7', {exact: true})).toBeVisible();
-  }, config);
-});
-
-test('a missing manifest cannot mount or stop a sibling KPI', async ({page}) => {
-  const config = `title: Isolation
-name: isolation
-sources:
-  t: {read: "(VALUES ('EU', 7), ('US', 11)) v(region, amount)"}
-dims:
-  region: {col: region}
-tiles:
-  - type: custom
-    title: Broken custom
-    entry: ./tile.mjs
-    queries: {values: "SELECT region FROM t"}
-  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
-`;
-  await dashboard(page, 'export function mount() { document.body.append("mount was called"); }', async () => {
-    await expect(page.getByRole('alert').filter({hasText: 'Broken custom'})).toBeVisible();
+    await expect(page.getByText('mount report: true; asset rejected: true', {exact: true})).toBeVisible();
+    const alertFor = name => page.getByRole('alert').filter({hasText: name});
+    await expect(alertFor('failed-mount')).toBeVisible();
+    await expect(alertFor('No manifest')).toBeVisible();
     await expect(page.getByText('mount was called')).toHaveCount(0);
+    await expect(alertFor('Reports later')).toHaveCount(0);
+    await page.getByRole('button', {name: 'Report failure'}).click();
+    await expect(alertFor('Reports later')).toBeVisible();
     const total = page.getByRole('group', {name: 'Total', exact: true});
+    await expect(total.getByText('18', {exact: true})).toBeVisible();
+    const hash = new URL(page.url()).hash;
+    await page.evaluate(() => window.failedMountApi.range('amount', 11, null));
+    expect(new URL(page.url()).hash).toBe(hash);
     await expect(total.getByText('18', {exact: true})).toBeVisible();
     await page.getByRole('button', {name: 'region'}).click();
     await page.getByRole('option', {name: 'EU', exact: true}).click();
     await expect(total.getByText('7', {exact: true})).toBeVisible();
-  }, config);
+  }, config, process.env, {'no-manifest.mjs': 'export function mount() { document.body.append("mount was called"); }'});
 });
 
 function queryConfig(sql, extra = '') {

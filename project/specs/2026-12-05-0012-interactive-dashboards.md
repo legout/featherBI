@@ -10,6 +10,8 @@ A **Download** button on every `table`, `echarts` and `vega` tile and on the que
 
 ## 2. The query panel
 
+[Spec 0014](2026-12-09-0014-query-workspace.md) defines the next Query placements and adds a save destination for tabbed layouts. The remaining query behavior below still applies.
+
 **Query** in the header opens a panel; `query: false` in the config removes it (then an `--offline` page embeds nothing for it).
 
 - A CodeMirror editor with SQL highlighting and completion of keywords, the snapshot's table names and their columns after a dot. `Ctrl+Enter` runs the statement over the snapshot tables; a trailing semicolon is allowed. It starts with `SELECT * FROM <first table> LIMIT 100`.

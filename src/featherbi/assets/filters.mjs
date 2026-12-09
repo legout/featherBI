@@ -154,10 +154,13 @@ export function serializeHash(state, model) {
   }
   if (model.date && (state.from !== model.range.from || state.to !== model.range.to)) parts.push(`date=${state.from}..${state.to}`);
   if (model.tabs && state.tab > 1) parts.push(`tab=${state.tab}`);
-  // Zoom windows (spec 0013 §6) are view metadata, never a filter: one part per declared key with a window, `zoom=<key>:<start>..<end>`.
+  // Zoom windows (spec 0013 §6) are view metadata, never a filter: one part per declared key and kind with a window, `zoom=<key>:<start>..<end>`.
   for (const key of Object.keys(model.zooms ?? {})) {
-    const w = state.zoom && Object.hasOwn(state.zoom, key) ? state.zoom[key] : null;
-    if (w) parts.push(`zoom=${encodeURIComponent(key)}:${w.start}..${w.end}`);
+    for (const kind of [].concat(model.zooms[key])) {
+      const slot = zoomSlot(model, key, kind);
+      const w = state.zoom && Object.hasOwn(state.zoom, slot) ? state.zoom[slot] : null;
+      if (w) parts.push(`zoom=${encodeURIComponent(key)}:${w.start}..${w.end}`);
+    }
   }
   return parts.length ? `#${parts.join("&")}` : "";
 }
@@ -171,6 +174,9 @@ const isoDate = s => {
 // A range endpoint in the hash: empty (open), or a plain decimal number as the state writes it (`10`, `-2.5`, `1e+21`); an
 // integer keeps its exact digits.
 const endpointOf = text => (text === "" ? null : numeral(text));
+
+// Where a key's window of one kind lives in `state.zoom`: the key itself, or key + kind when the group holds both a date and a number window.
+const zoomSlot = (model, key, kind) => (Array.isArray(model.zooms?.[key]) ? `${key}\0${kind}` : key);
 
 // A zoom window's endpoint of its key's kind: a real calendar day, or a plain decimal number; undefined when it is neither.
 const zoomEnd = (kind, text) => (kind === "date" ? (isoDate(text) ? text : undefined) : /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(text) && Number.isFinite(Number(text)) ? Number(text) : undefined);
@@ -190,17 +196,28 @@ export function parseHash(hash, model) {
       const at = part.indexOf("=");
       if (at < 1) continue;
       const [name, value] = [decodeURIComponent(part.slice(0, at)), decodeURIComponent(part.slice(at + 1))];
+      // A viewport is `zoom=<key>:<start>..<end>` with a literal colon in the raw part and a declared key; an escaped colon, or a part
+      // that is no valid viewport, is an ordinary filter value of a dimension or range that happens to be named `zoom`.
+      const raw = part.slice(at + 1);
+      let viewport = false;
+      if (name === "zoom" && raw.includes(":") && model.zooms) {
+        const colon = raw.indexOf(":");
+        const key = decodeURIComponent(raw.slice(0, colon));
+        if (colon > 0 && Object.hasOwn(model.zooms, key)) {
+          for (const kind of [].concat(model.zooms[key])) {
+            const [start, end, ...rest] = decodeURIComponent(raw.slice(colon + 1)).split("..").map(text => zoomEnd(kind, text));
+            if (start !== undefined && end !== undefined && !rest.length && start <= end) {
+              put((out.zoom ??= {}), zoomSlot(model, key, kind), { start, end });
+              viewport = true;
+              break;
+            }
+          }
+        }
+      }
+      if (viewport) continue;
       if (name === "date") {
         const [from, to, ...rest] = value.split("..");
         if (model.date && !rest.length && isoDate(from) && isoDate(to) && from <= to) Object.assign(out, { from, to });
-      } else if (name === "zoom") {
-        // `<key>:<start>..<end>` of a declared key only; start <= end. Several keys are several parts.
-        const at = value.indexOf(":");
-        const key = value.slice(0, at);
-        if (at > 0 && model.zooms && Object.hasOwn(model.zooms, key)) {
-          const [start, end, ...rest] = value.slice(at + 1).split("..").map(text => zoomEnd(model.zooms[key], text));
-          if (start !== undefined && end !== undefined && !rest.length && start <= end) put((out.zoom ??= {}), key, { start, end });
-        }
       } else if (name === "tab") {
         if (/^[1-9]\d*$/.test(value) && Number(value) <= model.tabs) out.tab = Number(value); // no tabs: never true
       } else if (Object.hasOwn(model.dims, name)) {

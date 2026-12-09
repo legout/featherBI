@@ -589,8 +589,10 @@ function freeOption(tile, rows, sources = []) {
   if (cartesian && zoomable(tile)) {
     const x = [].concat(option.xAxis)[0];
     if (x.type === "category" && !x.data) x.data = [...new Set(rows.map(r => cell(r, "x")))];
-    option.grid = { ...option.grid, bottom: 36 };
-    option.dataZoom = zoomParts();
+    if (!tile.option?.dataZoom) {
+      option.grid = { ...option.grid, bottom: 36 };
+      option.dataZoom = zoomParts();
+    } // an author's own dataZoom stays as written
   }
   // The selected span stays marked on the chart that made it; its points all stay (a dimension is shown by dimmed points).
   const spans = spanAxes(tile);
@@ -864,15 +866,17 @@ const zoomResets = []; // local windows are not filter state; page Reset clears 
 // A peer applies a window silently (no event), so a window never travels back or starts a query.
 const zoomViews = new Map(); // key -> the members of its group, each {apply(window | null)}
 function zoomLink(tile, getChart) {
-  const key = tile.zoomKey;
-  const index = tile.zoomAxis === "y" ? 2 : 0;
-  const date = filters.zooms?.[key] === "date";
+  const key = zoomSlot(filters, tile.zoomKey, tile.zoomKind);
+  // The component that zooms this tile's primary axis: the preset's own (0 for x, 2 for y), or the author's `dataZoom` on that axis.
+  const indexOf = chart => chart?.getOption()?.dataZoom?.findIndex(d => [].concat(d[`${tile.zoomAxis}AxisIndex`] ?? []).includes(0)) ?? -1;
+  const date = tile.zoomKind === "date";
   const axisOf = chart => chart?.getOption()?.[`${tile.zoomAxis}Axis`]?.[0];
   const member = {
     apply(window) {
       const chart = getChart();
       const axis = axisOf(chart);
-      if (!axis) return;
+      const index = indexOf(chart);
+      if (!axis || index < 0) return;
       const silent = { silent: true };
       if (!window) return void chart.dispatchAction({ type: "dataZoom", dataZoomIndex: index, start: 0, end: 100 }, silent);
       let [startValue, endValue] = [window.start, window.end];
@@ -887,7 +891,7 @@ function zoomLink(tile, getChart) {
     // The window the chart shows on its primary axis: null when it is whole, undefined when unknown.
     read() {
       const chart = getChart();
-      const zoom = chart?.getOption()?.dataZoom?.[index];
+      const zoom = chart?.getOption()?.dataZoom?.[indexOf(chart)];
       if (!zoom) return undefined;
       if (zoom.start === 0 && zoom.end === 100) return null;
       const axis = axisOf(chart);
@@ -985,7 +989,7 @@ const clickPairs = tile => {
 };
 const clickDims = tile => clickPairs(tile).map(([dim]) => dim);
 const freeCartesian = tile => !tile.preset && tile.bind?.x !== undefined && [].concat(tile.option?.series ?? []).some(item => CARTESIAN.has(item.type));
-const zoomable = tile => (["line", "area", "scatter"].includes(tile.preset) || freeCartesian(tile)) && tile.zoom !== false;
+const zoomable = tile => (["line", "area", "scatter"].includes(tile.preset) || freeCartesian(tile) || (tile.zoomAxis !== undefined && tile.type === "echarts")) && tile.zoom !== false;
 // The local view's components: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
 const zoomParts = () => [
   { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false },
@@ -1024,7 +1028,7 @@ function mountTools(tile, host, getChart, rowOf = () => undefined) {
     }
     plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" || active === "lasso" || active === "rect" ? "none" : "pan-y";
     // A drag pans x only while neither rectangle tool owns it.
-    if (zoom) getChart()?.setOption({ dataZoom: [{ moveOnMouseMove: active === "none" }, {}, {}] });
+    if (zoom && !tile.option?.dataZoom) getChart()?.setOption({ dataZoom: [{ moveOnMouseMove: active === "none" }, {}, {}] });
     // A drag belongs to Rectangle and Lasso while one is chosen; the map's own roam (as configured) returns with no tool.
     if (regions) getChart()?.setOption({ series: [].concat(tile.option.series).map(item => (item.type === "map" ? { roam: active === "none" ? item.roam ?? false : false } : {})) });
     if (!marked.length) return;
@@ -1086,7 +1090,9 @@ function mountTools(tile, host, getChart, rowOf = () => undefined) {
   if (zoom) plot.addEventListener("wheel", event => {
     if (!event.ctrlKey && !event.metaKey) return event.stopImmediatePropagation();
     const chart = getChart();
-    const current = chart?.getOption()?.dataZoom?.[0];
+    const zooms = chart?.getOption()?.dataZoom ?? [];
+    const xIndex = zooms.findIndex(d => [].concat(d.xAxisIndex ?? []).includes(0));
+    const current = zooms[xIndex];
     const rect = area();
     if (!current || !rect || !event.deltaY) return;
     event.preventDefault();
@@ -1097,7 +1103,7 @@ function mountTools(tile, host, getChart, rowOf = () => undefined) {
     const at = Math.max(0, Math.min(1, (x - rect.x) / rect.width));
     const anchor = start + span * at;
     const from = Math.max(0, Math.min(100 - next, anchor - (anchor - start) * next / span));
-    chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, start: from, end: from + next });
+    chart.dispatchAction({ type: "dataZoom", dataZoomIndex: xIndex, start: from, end: from + next });
   }, { capture: true, passive: false });
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
@@ -1152,7 +1158,10 @@ function mountTools(tile, host, getChart, rowOf = () => undefined) {
         };
         const [x0, x1] = endpoints("x", box[0]);
         const [y0, y1] = endpoints("y", box[1]);
-        chart.dispatchAction({ type: "dataZoom", batch: [{ dataZoomIndex: 0, startValue: x0, endValue: x1 }, { dataZoomIndex: 2, startValue: y0, endValue: y1 }] });
+        const zooms = chart.getOption().dataZoom ?? [];
+        const index = axis => zooms.findIndex(d => [].concat(d[`${axis}AxisIndex`] ?? []).includes(0));
+        const batch = [["x", x0, x1], ["y", y0, y1]].flatMap(([axis, startValue, endValue]) => (index(axis) < 0 ? [] : [{ dataZoomIndex: index(axis), startValue, endValue }]));
+        if (batch.length) chart.dispatchAction({ type: "dataZoom", batch });
         return;
       }
       const selection = brushSelection(chart, spans, box, [clamp(start), clamp(local(e))]);
@@ -1351,7 +1360,9 @@ function mountFreeChart(tile, handle) {
       const value = row ? row[clickRoles(tile)[0]] : Array.isArray(raw) ? raw[0] : Array.isArray(raw?.value) ? raw.value[0] : raw?.name ?? p.name;
       if (!dims.length || value == null) return;
       const mouse = p.event?.event;
-      pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey), Boolean(mouse?.shiftKey));
+      const apply = () => pick(dims.slice(0, 1), [asOption(dims[0], value)], Boolean(mouse?.ctrlKey || mouse?.metaKey), Boolean(mouse?.shiftKey));
+      if (zoomable(tile)) tools.deferClick(mouse, apply); // a double-click's two clicks never select; the reset cancels them
+      else apply();
     });
     legend?.attach(chart, node);
   };
@@ -1489,8 +1500,9 @@ function mountVega(tile, handle) {
   // The page's own writes (`quiet`) never come back as a gesture.
   let quiet = false;
   const field = [tile.spec, ...vegaUnits(tile.spec)].map(u => u.encoding?.[tile.zoomAxis]).find(e => typeof e?.field === "string")?.field;
-  const signal = `featherbi_zoom_${field}`;
-  const date = filters.zooms?.[tile.zoomKey] === "date";
+  const signal = `${tile.zoomParam ?? "featherbi_zoom"}_${field}`; // the author's own scale-bound parameter, else the generated one
+  const slot = zoomSlot(filters, tile.zoomKey, tile.zoomKind);
+  const date = tile.zoomKind === "date";
   const has = v => { try { v.signal(signal); return true; } catch { return false; } }; // the signal is undefined, not absent, while unzoomed
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const group = {
@@ -1501,7 +1513,7 @@ function mountVega(tile, handle) {
       view.runAsync().finally(() => (quiet = false));
     },
     paint() {
-      if (Object.hasOwn(state.zoom, tile.zoomKey)) group.apply(state.zoom[tile.zoomKey]);
+      if (Object.hasOwn(state.zoom, slot)) group.apply(state.zoom[slot]);
     },
   };
   const zoomUp = embedded => {
@@ -1510,17 +1522,17 @@ function mountVega(tile, handle) {
       if (quiet || view !== embedded) return;
       const next = Array.isArray(domain) && domain.length === 2 ? { start: Math.min(...domain), end: Math.max(...domain) } : null;
       if (next && date) [next.start, next.end] = [dayOf(next.start), dayOf(next.end)];
-      if (same(next, Object.hasOwn(state.zoom, tile.zoomKey) ? state.zoom[tile.zoomKey] : null)) return;
-      if (next) put(state.zoom, tile.zoomKey, next);
-      else delete state.zoom[tile.zoomKey];
+      if (same(next, Object.hasOwn(state.zoom, slot) ? state.zoom[slot] : null)) return;
+      if (next) put(state.zoom, slot, next);
+      else delete state.zoom[slot];
       sync();
-      for (const peer of zoomViews.get(tile.zoomKey)) if (peer !== group) peer.apply(next);
+      for (const peer of zoomViews.get(slot)) if (peer !== group) peer.apply(next);
     });
     group.paint();
   };
   if (tile.zoomKey && tile.zoom !== false) {
-    if (!zoomViews.has(tile.zoomKey)) zoomViews.set(tile.zoomKey, new Set());
-    zoomViews.get(tile.zoomKey).add(group);
+    if (!zoomViews.has(slot)) zoomViews.set(slot, new Set());
+    zoomViews.get(slot).add(group);
     zoomResets.push(() => group.apply(null));
   }
   const embed = async () => {
@@ -1629,7 +1641,8 @@ function vegaSpec(tile, links, data) {
     bound[link.role] = found;
   }
   // Spec 0013 §6: native wheel zoom on the primary axis when the author binds none; the drag stays with the selections.
-  if (tile.zoomAxis && tile.zoom !== false) (units.at(-1).params ??= []).push({ name: "featherbi_zoom", bind: "scales", select: { type: "interval", encodings: [tile.zoomAxis], zoom: "wheel!", translate: false } });
+  // Wheel zoom is Ctrl/Cmd only, so a plain wheel scrolls the page. An author's own scale binding is the viewport and stays as written.
+  if (tile.zoomAxis && tile.zoom !== false && !tile.zoomParam) (units.at(-1).params ??= []).push({ name: "featherbi_zoom", bind: "scales", select: { type: "interval", encodings: [tile.zoomAxis], zoom: "wheel![event.ctrlKey || event.metaKey]", translate: false } });
   return { spec, bound };
 }
 const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
@@ -2303,11 +2316,14 @@ addEventListener("pagehide", () => {
 });
 // From here on, so a fragment navigation while the engine starts applies too.
 addEventListener("hashchange", () => {
+  const before = JSON.stringify([state.dims, state.ranges, state.from, state.to, state.tab]);
   state.dims = {};
   state.ranges = {};
   state.zoom = {};
   Object.assign(state, filters.range, { tab: 1 }, parseHash(location.hash, filters));
   for (const [key, members] of zoomViews) for (const member of members) member.apply(Object.hasOwn(state.zoom, key) ? state.zoom[key] : null);
+  // A link that moves only a viewport changes no filter: the views follow it and no tile queries.
+  if (JSON.stringify([state.dims, state.ranges, state.from, state.to, state.tab]) === before) return sync();
   drawFilters();
   if (tabbed) {
     hideOtherTabs(state.tab);

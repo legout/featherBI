@@ -1910,8 +1910,12 @@ function mountTable(tile, handle) {
   let table;
   let latest = { dates: [], numbers: {} }; // the newest page: its column types format the cells
   let live = { engine: null, current: null }; // the engine and generation the page requests ask
+  let head = 0; // counts first-page requests: a later one (sort, filter) makes every earlier page obsolete
+  const issued = new WeakMap(); // request params -> the head it was asked under
   const page = async (_url, _config, params) => {
     const { engine, current } = live;
+    const mine = params.page === 1 ? ++head : head;
+    issued.set(params, mine);
     const size = params.size, start = (params.page - 1) * size;
     try {
       const selected = ["__row", ...tile.columns].map(ident).join(", ");
@@ -1921,7 +1925,7 @@ function mountTable(tile, handle) {
       sort.push(ident("__row"));
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`${x.sql} ORDER BY ${sort.join(", ")} LIMIT ? OFFSET ?`, [...x.params, size, start]);
-      if (!current()) return { last_page: params.page, data: [] };
+      if (!current() || mine !== head) return { last_page: 1, data: [] }; // an obsolete page is dropped, never applied
       latest = rows;
       handle.update({ error: null });
       return { last_page: Math.max(1, Math.ceil(live.count / size)), data: rows.map(r => ({ ...r })) };
@@ -1954,6 +1958,8 @@ function mountTable(tile, handle) {
         })),
         ajaxURL: "featherbi:rows",
         ajaxRequestFunc: page,
+        // Tabulator parses a response (moving the pager and asking the next page) before its own order check. An obsolete one is answered without `data`, which its parser returns on before touching rows or pager; the order guard then drops it with a warning.
+        ajaxResponse: (_url, params, response) => (issued.get(params) === head ? response : { last_page: table.getPageMax() }),
         progressiveLoad: "scroll",
         paginationSize: 5,
         sortMode: "remote",

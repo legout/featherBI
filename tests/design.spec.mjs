@@ -60,7 +60,8 @@ test.beforeAll(() => {
   expect(chart).toContain("    title: Revenue by channel\n");
   const wideChart = chart.replace("    title: Revenue by channel\n", "    title: Chart wide\n    size: wide\n");
   for (const design of OTHER_DESIGNS) fs.writeFileSync(path.join(tmp, `${design}-sized.yaml`), `design: ${design}\n${head}${sized}${wideChart}`);
-  fs.writeFileSync(path.join(tmp, "corporate.yaml"), `design: timetable-board\ntheme: corporate\n${large}`);
+  // Spec 0006 acceptance 7: the real `theme: corporate` over timetable-board, on the six-pair page of the layout case.
+  fs.writeFileSync(path.join(tmp, "timetable-board-plain.yaml"), `design: timetable-board\ntheme: corporate\n${yaml}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -247,54 +248,20 @@ test.describe("desktop 1440×900", () => {
       expect(errors).toEqual([]);
     });
 
-    // Spec 0005 acceptance 7 in this design.
-    // Tabs are shared shell code: sections.spec covers the default design, one other design here (ADR 0008).
-    if (design === "market-desk") test(`${design}: tabs query only when open, carry a filter and the hash, and switch by keyboard`, async ({ page, context }) => {
-      await recordSql(context);
-      const errors = watch(page);
-      await page.goto(built(`${design}-tabs.yaml`));
-      const tab = (name, on = page) => on.getByRole("tablist").getByRole("tab", { name, exact: true });
-      const orders = (on, count) => expect(tile(on, "Orders").getByText(count, { exact: true })).toBeVisible();
-      await expect(page.getByRole("tab")).toHaveText(["Overview", "Detail"]);
-      await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
-      await revenueIs(page, "$2,260.50");
-      await expect(tile(page, "Orders")).toBeHidden();
-      expect(await queried(page)).toContain("SUM(revenue) AS value");
-      expect(await queried(page)).not.toContain("COUNT(*)"); // the Orders KPI of the closed tab
-      await setFilter(page, "region", "EU");
-      await revenueIs(page, "$850.00");
-      expect(await queried(page)).not.toContain("COUNT(*)");
-      await tab("Detail").click();
-      await expect(tab("Detail")).toHaveAttribute("aria-selected", "true");
-      await orders(page, "6"); // README: EU, 6 rows
-      await expect(tile(page, "Revenue")).toBeHidden();
-      expect(page.url()).toMatch(/#region=EU&tab=2$/);
-      // The same URL in a fresh page opens tab 2 with EU; tab 1 does not query there.
-      const fresh = await context.newPage();
-      await fresh.goto(page.url());
-      await expect(tab("Detail", fresh)).toHaveAttribute("aria-selected", "true");
-      await orders(fresh, "6");
-      expect(await queried(fresh)).not.toContain("SUM(revenue) AS value");
-      await fresh.close();
-      await page.bringToFront();
-      await tab("Detail").focus();
-      for (const [key, name, hash] of [["ArrowLeft", "Overview", /#region=EU$/], ["ArrowRight", "Detail", /#region=EU&tab=2$/], ["Home", "Overview", /#region=EU$/], ["End", "Detail", /#region=EU&tab=2$/]]) {
-        await page.keyboard.press(key);
-        await expect(tab(name)).toHaveAttribute("aria-selected", "true");
-        await expect(tab(name)).toBeFocused();
-        await expect(page.getByRole("tabpanel", { name })).toBeVisible();
-        expect(page.url()).toMatch(hash);
-      }
-      expect(errors).toEqual([]);
-    });
   }
 
   for (const design of ["default", ...OTHER_DESIGNS])
-  test(`${design} design: a medium tile alone in the last row spans its grid, also after a resize and in each tab; pairs of medium tiles keep sharing a row`, async ({ page }) => {
+  test(`${design} design: a medium tile alone in the last row spans its grid, also after a resize and in each tab; pairs of medium tiles keep sharing a row`, async ({ page, context }) => {
+    // market-desk also carries the tabs journey of spec 0005 acceptance 7 (tabs are shared shell code: sections.spec
+    // covers the default design); timetable-board also carries spec 0006 acceptance 7 (`theme: corporate`).
+    if (design === "market-desk") await recordSql(context);
     const errors = watch(page);
+    const token = name => page.evaluate(name => getComputedStyle(document.documentElement).getPropertyValue(name).trim(), name);
     await page.goto(built(`${design}-sales.yaml`));
     await expect(tile(page, "Orders").getByText("1,000", { exact: true })).toBeVisible(); // examples/sales-ecommerce/README.md
     await expect(tile(page, "Revenue by channel")).not.toHaveAttribute("aria-busy", "true");
+    // The design's own primary is not the corporate theme's.
+    if (design === "timetable-board") expect(await token("--color-primary")).not.toBe("#1d4f91");
     const closed = async () => {
       await spansItsGrid(page, "Revenue by channel");
       await shareARow(page, "Daily revenue", "Revenue by category");
@@ -320,33 +287,59 @@ test.describe("desktop 1440×900", () => {
     await page.goto(built(`${design}-tabs.yaml`));
     await revenueIs(page, "$2,260.50");
     await spansItsGrid(page, "Revenue by region");
-    await page.getByRole("tab", { name: "Detail", exact: true }).click();
-    await expect(tile(page, "Revenue by channel")).toBeVisible();
-    await spansItsGrid(page, "Revenue by channel");
+    if (design === "market-desk") {
+      const tab = (name, on = page) => on.getByRole("tablist").getByRole("tab", { name, exact: true });
+      const orders = (on, count) => expect(tile(on, "Orders").getByText(count, { exact: true })).toBeVisible();
+      await expect(page.getByRole("tab")).toHaveText(["Overview", "Detail"]);
+      await expect(tab("Overview")).toHaveAttribute("aria-selected", "true");
+      await expect(tile(page, "Orders")).toBeHidden();
+      expect(await queried(page)).toContain("SUM(revenue) AS value");
+      expect(await queried(page)).not.toContain("COUNT(*)"); // the Orders KPI of the closed tab
+      await setFilter(page, "region", "EU");
+      await revenueIs(page, "$850.00");
+      expect(await queried(page)).not.toContain("COUNT(*)");
+      await tab("Detail").click();
+      await expect(tab("Detail")).toHaveAttribute("aria-selected", "true");
+      await orders(page, "6"); // README: EU, 6 rows
+      await expect(tile(page, "Revenue")).toBeHidden();
+      expect(page.url()).toMatch(/#region=EU&tab=2$/);
+      await expect(tile(page, "Revenue by channel")).toBeVisible();
+      await spansItsGrid(page, "Revenue by channel");
+      // The same URL in a fresh page opens tab 2 with EU; tab 1 does not query there.
+      const fresh = await context.newPage();
+      await fresh.goto(page.url());
+      await expect(tab("Detail", fresh)).toHaveAttribute("aria-selected", "true");
+      await orders(fresh, "6");
+      expect(await queried(fresh)).not.toContain("SUM(revenue) AS value");
+      await fresh.close();
+      await page.bringToFront();
+      await tab("Detail").focus();
+      for (const [key, name, hash] of [["ArrowLeft", "Overview", /#region=EU$/], ["ArrowRight", "Detail", /#region=EU&tab=2$/], ["Home", "Overview", /#region=EU$/], ["End", "Detail", /#region=EU&tab=2$/]]) {
+        await page.keyboard.press(key);
+        await expect(tab(name)).toHaveAttribute("aria-selected", "true");
+        await expect(tab(name)).toBeFocused();
+        await expect(page.getByRole("tabpanel", { name })).toBeVisible();
+        expect(page.url()).toMatch(hash);
+      }
+    } else {
+      await page.getByRole("tab", { name: "Detail", exact: true }).click();
+      await expect(tile(page, "Revenue by channel")).toBeVisible();
+      await spansItsGrid(page, "Revenue by channel");
+    }
     // An even count of medium tiles is untouched: the six of the acceptance fixture stay three pairs.
     await page.goto(built(`${design}-plain.yaml`));
     await revenueIs(page, "$2,260.50");
     await shareARow(page, "Revenue vs target by region", "Revenue by channel");
     await shareARow(page, "Region × month", "Sales rows");
     await shareARow(page, "Revenue by region \\(SQL\\)", "Note");
-    expect(errors).toEqual([]);
-  });
-
-  test("theme corporate with timetable-board: the theme's colour tokens and corners, the design's filter bar above the tiles", async ({ page }) => {
-    const errors = watch(page);
-    const token = name => page.evaluate(name => getComputedStyle(document.documentElement).getPropertyValue(name).trim(), name);
-    // The design's own primary is not the theme's.
-    await page.goto(built("timetable-board.yaml"));
-    await revenueIs(page, "$2,260.50");
-    expect(await token("--color-primary")).not.toBe("#1d4f91");
-    await page.goto(built("corporate.yaml"));
-    await settled(page);
-    // themes/corporate.yaml, light.
-    for (const [name, value] of [["--color-primary", "#1d4f91"], ["--color-base-100", "#ffffff"], ["--color-base-200", "#f3f5f8"], ["--color-base-content", "#1f2a37"], ["--color-neutral", "#27313f"], ["--color-accent", "#0f766e"], ["--radius-box", "0"]]) expect(await token(name), name).toBe(value);
-    const tiles = [await box(tile(page, "Revenue")), await box(tile(page, "Revenue vs target by region"))];
-    for (const control of controls(page)) {
-      await expect(control).toBeVisible();
-      FILTERS_AT["timetable-board"](await box(control), tiles);
+    if (design === "timetable-board") {
+      // themes/corporate.yaml, light; the design's filter bar stays above the KPI and the chart.
+      for (const [name, value] of [["--color-primary", "#1d4f91"], ["--color-base-100", "#ffffff"], ["--color-base-200", "#f3f5f8"], ["--color-base-content", "#1f2a37"], ["--color-neutral", "#27313f"], ["--color-accent", "#0f766e"], ["--radius-box", "0"]]) expect(await token(name), name).toBe(value);
+      const tiles = [await box(tile(page, "Revenue")), await box(tile(page, "Revenue vs target by region"))];
+      for (const control of controls(page)) {
+        await expect(control).toBeVisible();
+        FILTERS_AT["timetable-board"](await box(control), tiles);
+      }
     }
     expect(errors).toEqual([]);
   });

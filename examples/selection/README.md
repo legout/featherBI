@@ -64,3 +64,15 @@ Rain falls on days d = 5, 11, …, 89 of each station (15 days) at 4 mm (Coast),
 | Zoom box on Daily temperatures over 2025-02-01 – 2025-02-28 | Daily rainfall shows the same 28 days, Readings stays 270, hash `zoom=days:2025-02-01..2025-02-28` and nothing else |
 | reload that link | both lines open on February |
 | Reset zoom on either line, or the page's Reset | both lines show all 90 days, the hash has no `zoom` |
+
+Every selecting chart has a named “Chart actions” group in its tile header: the tools the chart really supports (`aria-pressed` marks the active tool only), Reset zoom (view only) and Clear selection. Click- or legend-only charts and Vega-Lite tiles get Clear selection alone. Clear removes only what the chart's own targets set, then focus moves to another control of the group.
+
+With touch (Chromium `hasTouch`, 390 px wide):
+
+| Gesture | Result |
+|---|---|
+| one finger drags 10–15 °C × 2–8 mm on the scatter (Rectangle is on) | applied once on release: Readings 15, chips `temperature: 10 – 15`, `precipitation: 2 – 8`, hash `temperature=10..15&precipitation=2..8` |
+| Escape during a drag | the shape disappears, the release changes nothing, the next drag works; a committed selection stays |
+| Tab to Clear selection, Enter | Readings 270, no hash, the button switches off and focus stays in the group |
+| two fingers pinch or move | the window changes, Readings stays 270 and the hash has no `temperature`; the first finger's drag is dropped, not completed |
+| tap the Online bar | the click: Revenue $1,020.00, hash `channel=Online` |

@@ -43,6 +43,7 @@ test.beforeAll(() => {
   const off = brush.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    zoom: false\n");
   if (!off.includes("zoom: false")) throw new Error("the hand brush fixture no longer has the line this test configures");
   fs.writeFileSync(path.join(tmp, "off.yaml"), off);
+  fs.copyFileSync(`${root}examples/selection/dashboard.yaml`, path.join(tmp, "selection.yaml"));
   fs.writeFileSync(path.join(tmp, "compat.yaml"), `title: Zoom compatibility
 name: zoom-compatibility
 sources:
@@ -462,6 +463,57 @@ test.describe("touch zoom", () => {
     const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
     expect(params.get("zoom")).toBeTruthy();
     expect([...params.keys()]).toEqual(["zoom"]);
+    expect(errors).toEqual([]);
+  });
+  test("touch: a one-finger Rectangle applies once on release, Escape drops it, Clear selection restores, and two fingers zoom instead", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP touch emulation is Chromium-only");
+    const errors = await open(page, "selection");
+    const title = "Precipitation against temperature";
+    await shows(page, "Readings", "270");
+    const group = tile(page, title).getByRole("group", { name: "Chart actions" });
+    await expect(group.getByRole("button", { name: "Rectangle" })).toHaveAttribute("aria-pressed", "true");
+    const a = await chartPoint(page, title, [10, 8]);
+    const b = await chartPoint(page, title, [15, 2]);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    const touch = (type, ...points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(({ x, y }, id) => ({ x, y, id })) });
+    // Escape in the middle of a drag cancels it: the release changes nothing and the next drag works.
+    await touch("touchStart", a);
+    await touch("touchMove", { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    await page.keyboard.press("Escape");
+    await touch("touchMove", b);
+    await touch("touchEnd");
+    await shows(page, "Readings", "270");
+    expect(new URL(page.url()).hash).toBe("");
+    await touch("touchStart", a);
+    await touch("touchMove", b);
+    await touch("touchEnd");
+    await shows(page, "Readings", "15");
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).toString()).toBe("temperature=10..15&precipitation=2..8");
+    // A second drag cancelled by Escape leaves the committed selection intact.
+    await touch("touchStart", a);
+    await touch("touchMove", { x: a.x + 5, y: a.y + 9 });
+    await page.keyboard.press("Escape");
+    await touch("touchEnd");
+    await shows(page, "Readings", "15");
+    // Clear selection from the keyboard; the focus does not stay on the button that switches off.
+    const clear = group.getByRole("button", { name: "Clear selection" });
+    await clear.focus();
+    await page.keyboard.press("Enter");
+    await shows(page, "Readings", "270");
+    await expect(clear).toBeDisabled();
+    await expect(clear).not.toBeFocused();
+    expect(await page.evaluate(() => document.activeElement?.closest("[role=group]")?.getAttribute("aria-label"))).toBe("Chart actions");
+    // Two fingers: the first finger's drag is dropped and the window changes, never the filter.
+    const mid = await chartPoint(page, title, [12.5, 5]);
+    await touch("touchStart", { x: mid.x - 20, y: mid.y });
+    await touch("touchMove", { x: mid.x - 30, y: mid.y });
+    await touch("touchStart", { x: mid.x - 30, y: mid.y }, { x: mid.x + 30, y: mid.y });
+    await touch("touchMove", { x: mid.x - 90, y: mid.y }, { x: mid.x + 90, y: mid.y });
+    await touch("touchEnd");
+    await shows(page, "Readings", "270");
+    await expect.poll(async () => (await zoomWindow(page, title)).end - (await zoomWindow(page, title)).start).toBeLessThan(100);
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has("temperature")).toBe(false);
     expect(errors).toEqual([]);
   });
   test("zoom false lets the primary brush finish after a secondary pointerdown", async ({ page, browserName }) => {

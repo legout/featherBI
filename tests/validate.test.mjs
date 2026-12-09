@@ -30,6 +30,7 @@ const sections = (...list) => c => {
 // [name, config change, CLI args, expected message]
 const cases = [
   ["unknown query placement", c => (c.query = "floating"), [], /^(?=[\s\S]*query)(?=[\s\S]*dock)(?=[\s\S]*tab)(?=[\s\S]*false)/i],
+  ["numeric query placement 0 (YAML 0 and 0.0 both load as 0)", c => (c.query = 0), [], /^(?=[\s\S]*query)(?=[\s\S]*dock)(?=[\s\S]*tab)(?=[\s\S]*false)/i],
   ["unknown tile type", tile({ type: "gantt", sql: "SELECT 1" }), [], /tile "?t1"?.*type.*gantt/is],
   ["unknown preset", tile({ type: "echarts", preset: "spiral", sql: "SELECT 1 AS x, 1 AS y" }), [], /tile "?t1"?.*preset.*spiral/is],
   ["kpi without value column", tile({ type: "kpi", sql: "SELECT 1 AS total" }), [], /tile "?t1"?.*missing.*value/is],

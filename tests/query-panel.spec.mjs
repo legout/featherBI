@@ -191,6 +191,26 @@ test("narrow dock returns by keyboard without page overflow", async ({ page }) =
     for (let i = 0; i < 50 && !(await back.evaluate(el => el === document.activeElement)); i++) await page.keyboard.press("Tab");
     await expect(back).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    // The chart is reachable: after Chart, scrolling brings a real area of it into view through every clipping parent.
+    await page.getByRole("button", { name: "Chart", exact: true }).click();
+    const canvas = page.locator("canvas");
+    await expect(canvas).toHaveCount(1);
+    await canvas.scrollIntoViewIfNeeded();
+    const visible = await canvas.evaluate(el => {
+      let r = el.getBoundingClientRect();
+      let [l, t, rt, b] = [r.left, r.top, r.right, r.bottom];
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        if (getComputedStyle(p).overflow === "visible") continue;
+        const c = p.getBoundingClientRect();
+        [l, t, rt, b] = [Math.max(l, c.left), Math.max(t, c.top), Math.min(rt, c.right), Math.min(b, c.bottom)];
+      }
+      return { w: Math.min(rt, innerWidth) - Math.max(l, 0), h: Math.min(b, innerHeight) - Math.max(t, 0) };
+    });
+    expect(visible.h).toBeGreaterThan(100);
+    expect(visible.w).toBeGreaterThan(100);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await back.focus();
+    await expect(back).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(launcher.or(page.getByRole("button", { name: "Dashboard", exact: true })).or(page.getByRole("tab", { name: "Dashboard", exact: true }))).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);

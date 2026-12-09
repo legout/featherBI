@@ -45,7 +45,7 @@ def check(value, schema, at, errors, root=None):
     types = types if isinstance(types, list) else [types]
     if types and kind(value) not in types:
         return errors.append(f"{at}: must be {' or '.join(types)}")
-    if "enum" in schema and value not in schema["enum"]:
+    if "enum" in schema and not any(value == v and type(value) is type(v) for v in schema["enum"]):  # 0 == False in Python
         errors.append(f"{at}: must be one of {', '.join(str(v).lower() if isinstance(v, bool) else str(v) for v in schema['enum'])}")
     if isinstance(value, str):
         if schema.get("minLength") and len(value) < schema["minLength"]:

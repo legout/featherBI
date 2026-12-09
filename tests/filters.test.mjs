@@ -283,6 +283,35 @@ test("hash: a zoom window round-trips separately from filters", () => {
   }
 });
 
+test("hash: legacy zoom dimension values remain filters alongside a viewport", () => {
+  const page = { ...tabbed, dims: { ...dims, zoom: { col: "region" } }, options: { ...tabbed.options, zoom: ["North", "days:2025-02-01..2025-02-28"] }, zooms: { days: "date" } };
+  for (const [wire, value] of [["North", "North"], ["days%3A2025-02-01..2025-02-28", "days:2025-02-01..2025-02-28"]]) {
+    const expected = { ...state({ region: ["EU"], zoom: [value] }), tab: 2, zoom: { days: { start: "2025-02-01", end: "2025-02-28" } } };
+    const parsed = parseHash(`#region=EU&zoom=${wire}&tab=2&zoom=days:2025-02-01..2025-02-28`, page);
+    assert.deepEqual(parsed, expected);
+    assert.deepEqual(parseHash(serializeHash(parsed, page), page), expected);
+  }
+});
+
+test("hash: a legacy zoom range remains a filter", () => {
+  const page = { ...tabbed, ranges: { zoom: { col: "revenue" } }, zooms: { days: "date" } };
+  const expected = { ...rstate({ zoom: { min: 1, max: 4 } }, { region: ["EU"] }), tab: 2 };
+  assert.deepEqual(parseHash("#region=EU&zoom=1..4&tab=2", page), expected);
+  assert.deepEqual(parseHash(serializeHash(expected, page), page), expected);
+});
+
+test("hash: mixed-kind group windows independently round-trip", () => {
+  // Builder-facing seam: an array denotes the two kinds available under one group key.
+  const page = { ...tabbed, zooms: { shared: ["date", "number"] } };
+  const link = "#region=EU&tab=2&zoom=shared:2025-02-01..2025-02-28&zoom=shared:1..4";
+  const parsed = parseHash(link, page);
+  const parts = new URLSearchParams(serializeHash(parsed, page).slice(1));
+  assert.equal(parts.get("region"), "EU");
+  assert.equal(parts.get("tab"), "2");
+  assert.deepEqual(parts.getAll("zoom").sort(), ["shared:1..4", "shared:2025-02-01..2025-02-28"]);
+  assert.deepEqual(parseHash(serializeHash(parsed, page), page), parsed);
+});
+
 test("sequence: a result for an older number is never painted, and the newest state is the one painted", async () => {
   const gates = [];
   const painted = [];

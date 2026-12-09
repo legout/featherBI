@@ -43,6 +43,32 @@ test.beforeAll(() => {
   const off = brush.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    zoom: false\n");
   if (!off.includes("zoom: false")) throw new Error("the hand brush fixture no longer has the line this test configures");
   fs.writeFileSync(path.join(tmp, "off.yaml"), off);
+  fs.writeFileSync(path.join(tmp, "compat.yaml"), `title: Zoom compatibility
+name: zoom-compatibility
+sources:
+  t: { read: "(VALUES (1, 8), (2, 16), (3, 24), (4, 32), (5, 40)) v(x, y)" }
+tiles:
+  - { type: echarts, preset: bar, id: bars, title: Bars, sql: "SELECT CAST(x AS VARCHAR) AS x, y FROM t ORDER BY x" }
+  - type: vega
+    id: authored
+    title: Authored Vega
+    zoom: {sync: numbers}
+    sql: "SELECT x, y FROM t ORDER BY x"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
+      params: [{name: viewport, select: {type: interval, encodings: [x]}, bind: scales}]
+  - type: vega
+    id: automatic
+    title: Automatic Vega
+    zoom: {sync: numbers}
+    sql: "SELECT x, y FROM t ORDER BY x"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
+`);
+  const compat = fs.readFileSync(path.join(tmp, "compat.yaml"), "utf8");
+  fs.writeFileSync(path.join(tmp, "auto.yaml"), compat.replace(/  - type: vega\n    id: authored[\s\S]*?(?=  - type: vega\n    id: automatic)/, "") + `  - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t" }\n`);
   fs.writeFileSync(path.join(tmp, "numeric.yaml"), `title: Numeric categories
 name: numeric-categories
 sources:
@@ -124,6 +150,40 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
   const start = typeof startValue === "number" ? startValue : data.indexOf(startValue);
   const end = typeof endValue === "number" ? endValue : data.indexOf(endValue);
   return data.slice(start, end + 1);
+});
+
+test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
+  const errors = await open(page, "compat", "#zoom=numbers:2..4");
+  await expect(zoomBox(page, "Bars")).toBeVisible();
+  await expect(tile(page, "Authored Vega").locator("svg")).toBeVisible();
+  await expect(tile(page, "Automatic Vega").locator("svg")).toBeVisible();
+  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("numbers:2..4");
+  expect(errors).toEqual([]);
+});
+
+test("ordinary bar zoom links its numeric y window", async ({ page }) => {
+  const errors = await open(page, "auto");
+  await expect(zoomBox(page, "Bars")).toBeVisible();
+  await boxZoom(page, "Bars", ["1", 8], ["4", 32]);
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toMatch(/^bars:/);
+  expect(errors).toEqual([]);
+});
+
+test("generated Vega binding leaves an unmodified wheel to page scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 400 });
+  const errors = await open(page, "auto");
+  const plot = tile(page, "Automatic Vega").locator("svg");
+  await expect(plot).toBeVisible();
+  await plot.scrollIntoViewIfNeeded();
+  const box = await plot.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const before = await page.evaluate(() => scrollY);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight - scrollY)).toBeGreaterThan(100);
+  const hash = new URL(page.url()).hash;
+  await page.mouse.wheel(0, 240);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(before);
+  expect(new URL(page.url()).hash).toBe(hash);
+  expect(errors).toEqual([]);
 });
 
 test("toolbar: named keyboard controls switch the drag tool, and zoom false removes zoom controls", async ({ page }) => {

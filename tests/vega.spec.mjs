@@ -67,7 +67,8 @@ test("a vega tile's selection sets the filters and follows them, and an author `
 
     // Drag February: from the February tick (1 Feb) to the March tick (1 Mar), half a day inside each end.
     const daily = page.getByRole("group", { name: "Daily revenue", exact: true });
-    await expect(daily.locator(".mark-rect.role-brush, svg").first()).toBeVisible();
+    const chart = daily.getByLabel("Vega visualization", { exact: true }).locator("svg"); // the Vega view only: the Clear button has a decorative svg too
+    await expect(chart).toHaveCount(1);
     const dragFebruary = async (release = "inside") => {
       const tick = async name => { const box = await daily.locator("g.role-axis-label text", { hasText: name }).first().boundingBox(); return box.x + box.width / 2; };
       const [feb, mar] = [await tick("February"), await tick("March")];
@@ -96,21 +97,21 @@ test("a vega tile's selection sets the filters and follows them, and an author `
     await page.getByLabel("From", { exact: true }).press("Enter");
     await expect(kpi.getByText("$1,490.00")).toBeVisible();
     await expect.poll(async () => (await rect.boundingBox()).width).toBeGreaterThan(before.width * 1.5);
-    expect((await daily.locator("svg").count())).toBe(1); // the same view: no second embed
+    await expect(chart).toHaveCount(1); // the same view: no second embed
     await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
 
     // Another filter changes the rows (Online only): the live view is updated in place, and the next drag is still a gesture.
-    await daily.locator("svg").evaluate(node => { node.dataset.live = "yes"; });
+    await chart.evaluate(node => { node.dataset.live = "yes"; });
     await page.evaluate(() => { location.hash = "channel=Online"; });
     await expect(kpi.getByText("$1,020.00")).toBeVisible();
-    await expect(daily.locator("svg[data-live=yes]")).toHaveCount(1); // the node that was there, not a second embed
+    await expect(chart.and(page.locator("svg[data-live=yes]"))).toHaveCount(1); // the node that was there, not a second embed
     await dragFebruary("outside"); // released below the chart: the completed drag is applied all the same
     await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
     await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
     await expect(kpi.getByText("$340.00")).toBeVisible(); // Online in February: 120 + 220
     await expect(page).toHaveURL(/channel=Online/);
     await expect(page).toHaveURL(/date=2025-02-01\.\.2025-02-28/);
-    await expect(daily.locator("svg[data-live=yes]")).toHaveCount(1);
+    await expect(chart.and(page.locator("svg[data-live=yes]"))).toHaveCount(1);
 
     // The author's `pick` is the only selection parameter; a click on Online sets channel.
     await page.getByRole("button", { name: /Reset/ }).click();

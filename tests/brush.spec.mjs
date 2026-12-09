@@ -576,20 +576,35 @@ test("category brush on a BIGINT range: the brushed counter keeps every digit an
   expect(errors).toEqual([]);
 });
 
-test("category brush on an exactly stored DOUBLE marks the linked value", async ({ page }) => {
+// Spec 0008 r3: 10^18 + 2^7 is stored exactly by the DOUBLE; each gesture starts from a cleared page, so no earlier range masks it.
+test("an exactly stored DOUBLE: link, brush and maximum input keep the exact value and its row", async ({ page }) => {
   const value = "1000000000000000128";
-  await open(page, "float-brush", `#tick=${value}..${value}`);
+  const reset = async () => {
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(chips(page)).toHaveCount(0);
+    expect(hash(page)).toBe("");
+    await marked(page, "Tick", [0, 7.3]).toBe(false);
+  };
+  const errors = await open(page, "float-brush", `#tick=${value}..${value}`);
+  // A link marks the value.
   await shows(page, "Rows", "1");
   await marked(page, "Tick", [0, 7.3]).toBe(true);
-});
-
-test("category brush on an exactly stored DOUBLE selects its row", async ({ page }) => {
-  const value = "1000000000000000128";
-  await open(page, "float-brush");
-  await shows(page, "Rows", "1");
+  await reset();
+  // A brush selects it.
   await drag(page, "Tick", [0, 7.3], [0, 7.3], { pad: 40 });
   await expect.poll(() => hash(page)).toBe(`#tick=${value}..${value}`);
   await shows(page, "Rows", "1");
+  await marked(page, "Tick", [0, 7.3]).toBe(true);
+  await reset();
+  // The maximum input bound is the stored double exactly, and entering it keeps the row.
+  const max = page.getByRole("spinbutton", { name: "tick maximum" });
+  await expect(max).toHaveAttribute("max", value);
+  await max.fill(value);
+  await max.blur();
+  await expect.poll(() => hash(page)).toBe(`#tick=..${value}`);
+  await shows(page, "Rows", "1");
+  await marked(page, "Tick", [0, 7.3]).toBe(true);
+  expect(errors).toEqual([]);
 });
 
 // The chart library itself, for what a canvas does not expose: a legend click, the labels an axis shows.

@@ -60,8 +60,9 @@ test("table discards a pending Reset page when sorted", async ({ page }) => {
           construct(target, [element, options]) {
             const request = options.ajaxRequestFunc, response = options.ajaxResponse;
             // The old Reset page reaching the grid's response handler is the causal acknowledgement that it was delivered.
-            if (response) options.ajaxResponse = function (url, params, data) {
-              const result = response.call(this, url, params, data);
+            // Without an original handler the data passes through unchanged.
+            options.ajaxResponse = function (url, params, data) {
+              const result = response ? response.call(this, url, params, data) : data;
               if (armed && !params.sort?.length && params.page === 3) staleSeen();
               return result;
             };
@@ -111,9 +112,10 @@ test("table discards a pending Reset page when sorted", async ({ page }) => {
   });
   await header.click();
   await expect(header).toHaveAttribute("aria-sort", "ascending");
-  expect(Math.min(...(await page.evaluate(() => window.shownRows)))).toBeGreaterThan(0);
-  // The stale page was delivered while the 10 rows already shown stayed put.
+  // The stale page was delivered while the 10 rows already shown stayed put; wait for that sample to be recorded.
+  await page.waitForFunction(() => window.tableDelivery.rowsAtStale !== null);
   expect(await page.evaluate(() => window.tableDelivery.rowsAtStale)).toBe(10);
+  expect(Math.min(...(await page.evaluate(() => window.shownRows)))).toBeGreaterThan(0);
   await expect(rows.first().getByRole("gridcell").first()).toHaveText("2025-01-05", { timeout: 5000 });
   await expect(rows).toHaveCount(12);
   const revenues = [];

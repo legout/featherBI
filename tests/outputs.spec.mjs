@@ -115,7 +115,7 @@ tiles:
     markdown: "Twelve **rows** of sales."
 `;
 
-test("--offline: with every non-file: request blocked, every tile renders; on the alternative engine the KPI renders", async ({ page }) => {
+test("--offline: with every non-file: request blocked, every tile renders; on the alternative engine the KPI renders", { tag: "@firefox" }, async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "outputs-offline-"));
   try {
     for (const f of ["sales.parquet", "targets.xlsx"]) fs.copyFileSync(path.join(root, "fixtures/hand", f), path.join(dir, f));
@@ -186,7 +186,7 @@ test("--offline: with every non-file: request blocked, every tile renders; on th
   }
 });
 
-test("--split served by http.server shows the acceptance 1 values: totals, EU click, channel Online, Reset", async ({ page }) => {
+test("--split served by http.server shows the acceptance 1 values: totals, EU click, channel Online, Reset", { tag: "@firefox" }, async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "outputs-split-"));
   let server;
   try {

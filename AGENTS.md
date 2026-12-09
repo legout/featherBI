@@ -8,7 +8,7 @@ One **foreman** agent session runs this project. It triages GitHub issues, route
 - Setup: `npm ci` and `uv sync --locked` (dev only; tests need Node >= 22, uv and the DuckDB CLI >= 2.0 on PATH). The builder is the Python CLI `uv run --locked featherbi`; Node is for tests and asset tools only.
 - Python candidate checks: `npm run test:python` (node:test against the Python CLI).
 - Focused local checks: `node --test tests/<file>.test.mjs` or `npx playwright test tests/<file>.spec.mjs --project=chromium`. Use Firefox locally only when the change or a specific failure hypothesis needs it. Run the full suite on GitHub, not locally.
-- Full gate (CI): `npm test` (node:test + Playwright: everything in Chrome, a smoke run in Firefox)
+- Full gate (CI): the `CI` workflow — `npm test` (node:test + Playwright: everything in Chrome, a smoke run in Firefox), then `npm run test:python`; workers do not run it locally
 - Sources of truth: `project`, `CONTEXT.md`. If they conflict with each other or with an issue, stop and ask the foreman.
 
 ## Authority (owner grant)
@@ -43,22 +43,21 @@ Each issue body holds these fields:
 - **Goal**
 - **Acceptance criteria** (checkable)
 - **Touches** (expected files or modules)
-- **Source** (spec, ADR, or parent issue)
+- **Source** (approved owner request, spec, ADR, or parent issue)
+- **Validation** (agreed check and expected result, or applicable existing evidence)
 - **Depends on #n**
 
-One issue produces one branch (`issue/<n>-<slug>`) and one PR, whose body says `Closes #n`. Only the foreman changes labels, merges, and closes issues.
+One implementation issue produces one branch (`issue/<n>-<slug>`) and one PR, whose body says `Closes #n`. Only the foreman changes labels, merges, and closes issues.
 
 ## Shared rules (every session)
 
 - Load the `agent-guardrails` skill before you implement, test, review, or claim completion.
 - Make the smallest change that meets the acceptance criteria. Put extra ideas in one line of your report, not in code.
-- **TDD** applies to every behavior change in the standard and deep lanes (the `tdd` skill):
-  - for each acceptance criterion without coverage, write one failing test whose expected values come from the acceptance criteria or a hand-worked example;
-  - show the red run, then the green run;
-  - before you add a test, extend an existing one if it fits.
+- **Standard:** use the agreed evidence against an independent expectation. A real bug with a cheap, stable reproduction gets a failing regression test first; extend an existing test if possible. New behavior does not automatically require a new test.
+- **Deep:** keep the independent tester's red → builder's green proof for behavior changes. Explicit project test and CI requirements apply in every lane.
 - Run only the checks your brief assigns. Do not rerun a check that is already green unless something relevant changed.
 - Run slow commands (full suites, builds, `gh run watch`) in the background where your host allows it, and never sleep-poll.
-- **Talking to the foreman** happens on GitHub: post the comment your role asks for, run the wake-up step if your brief specifies one, then end your turn.
+- **Talking to the foreman** happens on GitHub: post the comment your role asks for. If the brief assigns an attempt, include `Foreman-Attempt: <uuid>` and `Foreman-SHA: <full SHA>` on separate lines (the actual commit covered by the report; explain if a blocked preflight has none). Run the wake-up step if specified, then end your turn.
 - Workers are child sessions. Do not run `memo` or write shared memory, wiki, or knowledge notes; global "parent session" rules do not apply to you.
 - Workers never start other factory workers, merge, push to `main`, edit labels, or close issues.
 
@@ -74,17 +73,17 @@ One issue produces one branch (`issue/<n>-<slug>`) and one PR, whose body says `
 1. **Preflight before any write.** Check that your cwd, branch, and base match the brief. If anything differs, post `BLOCKED: <mismatch>` on the issue and end your turn.
 2. Do your role's part:
    - `tester`: write tests only, and commit them red with a run that shows them failing for the right reason.
-   - `builder`: red → green → refactor. In the deep lane, the tester's tests are the oracle: never weaken them. If you think a test is wrong, post `BLOCKED: <why>` and end your turn.
-3. For any decision the brief does not cover (scope, an interface, an ambiguous acceptance criterion), post `BLOCKED: <question>` on the issue and end your turn. Never guess an owner decision.
+   - `builder`: implement the goal and show the agreed result. In the deep lane, the tester's tests are the oracle: never weaken them. If you think a test is wrong, post `BLOCKED: <why>` and end your turn.
+3. Choose implementation details within the brief. If an unresolved choice changes scope, a promised interface, or acceptance, post `BLOCKED: <question>` on the issue and end your turn. Never guess an owner decision.
 4. Commit in small steps with messages like `<type>: <what> (#<n>)`, then push the branch.
    - Builders and writers open the PR with `gh pr create --fill --body "Closes #<n>"`.
    - Testers push only.
 5. Post a report as a PR comment, or as an issue comment if no PR exists. Include:
-   - each command you ran and its red/green result;
+   - what you ran or observed, compared with what you expected (red/green when required);
    - each acceptance criterion marked ✅ with evidence, or ❌ with the reason;
    - any checks you skipped;
    - one line of extra ideas.
-6. End your turn. A fix pass, if any, arrives as a follow-up message.
+6. End your turn. A fresh worker handles any next pass.
 
 ## Read-only workers (reviewer, verifier)
 

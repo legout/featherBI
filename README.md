@@ -7,17 +7,17 @@ A command-line builder that turns a short `dashboard.yaml` into one HTML file: K
 featherBI is a Python package with a `featherbi` command. It needs [uv](https://docs.astral.sh/uv/) (or any Python >= 3.13 installer); no Node, npm or DuckDB executable. The DuckDB engine and the page assets come with the package. Install it with uv:
 
 ```sh
-uv tool install git+https://github.com/legout/featherBI      # installs the `featherbi` command
+uv tool install git+https://github.com/legout/featherBI@v0.4.0
 featherbi build dashboard.yaml
 ```
 
-Without installing, run a fixed commit with `uvx`:
+Without installing, run the same release with `uvx`:
 
 ```sh
-uvx --from git+https://github.com/legout/featherBI@947da0bbd90dd2316a9fed5419442347c9e79620 featherbi build dashboard.yaml
+uvx --from git+https://github.com/legout/featherBI@v0.4.0 featherbi build dashboard.yaml
 ```
 
-featherBI is not on PyPI yet; `uvx featherbi@<version>` will work once it is.
+The [GitHub release](https://github.com/legout/featherBI/releases/tag/v0.4.0) also provides the Python wheel and source archive. featherBI is not on PyPI.
 
 ## Use
 

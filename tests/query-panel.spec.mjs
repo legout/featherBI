@@ -60,6 +60,9 @@ test("the panel completes a column, runs a statement under the filters, charts i
     // The chart view: a canvas, drawn from the same rows.
     await panel.getByRole("button", { name: "Chart", exact: true }).click();
     await expect(panel.locator("canvas")).toHaveCount(1);
+    const box = await panel.locator("canvas").boundingBox(); // a zero-height canvas is a chart nobody can see (#282)
+    expect(box.height).toBeGreaterThan(100);
+    expect(box.width).toBeGreaterThan(100);
     await panel.getByRole("button", { name: "Table", exact: true }).click();
 
     // A placeholder runs under the page's filters, and the line says so.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Query placement docs and example.** The authoring skill asks where Query goes (recommending `dock`, offering `tab` and `off`) when it creates a new dashboard without a choice, and the config reference documents `query: dock | tab | false` and where **Keep as tile** saves. New `examples/query-panel/dashboard-tabs.yaml` shows `query: tab` with Overview and Detail tabs. The placement and tabbed save are not in v0.4.0.
+
 ## 0.4.0 - 2026-12-09
 
 First GitHub release of the standalone Python builder. The old npm package is retired.

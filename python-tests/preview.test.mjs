@@ -181,6 +181,22 @@ test("keep as tile appends only to the selected Dashboard tab", async () => {
   });
 });
 
+test("keep as tile in a tab whose tile list is shared by anchor changes only that tab", async () => {
+  const shared = tabbedConfig.replace("id: total, ", "")
+    .replace(/  - title: Overview\n    tiles:\n      # overview comment\n(.*)\n/, "  - title: Overview\n    tiles: &starting_kpis\n      # overview comment\n$1\n")
+    .replace(/    tiles:\n      # detail comment\n.*\n/, "    tiles: *starting_kpis\n");
+  await withTabbedPreview(async ({ config, keep }) => {
+    const response = await keep(tabTile, { tab: 2 });
+    assert.equal(response.status, 200, await response.clone().text());
+    const yaml = fs.readFileSync(config, "utf8");
+    assert.ok(yaml.includes("# overview comment") && yaml.includes("# dashboard comment"));
+    assert.equal((yaml.match(/&starting_kpis/g) || []).length, 1, yaml);
+    const parsed = spawnSync("uv", ["run", "--locked", "--project", root, "python", "-c", "import json,sys; from ruamel.yaml import YAML; print(json.dumps(YAML(typ='safe').load(open(sys.argv[1]))))", config], { encoding: "utf8" });
+    assert.equal(parsed.status, 0, parsed.stderr);
+    assert.deepEqual(JSON.parse(parsed.stdout).sections.map(s => s.tiles.map(t => t.title)), [["Total"], ["Total", "Query 1"]]);
+  }, shared);
+});
+
 // Spec 0012 §2, Keep as tile: the page asks the preview to append a tile to the config file.
 test("keep as tile appends a tile, keeps comments and indentation, and a tile that does not build leaves the file as it was", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "featherbi-keep-"));
@@ -202,8 +218,8 @@ test("keep as tile appends a tile, keeps comments and indentation, and a tile th
   let said = "";
   server.stdout.on("data", d => (said += d));
   server.stderr.on("data", d => (said += d));
-  const keep = (tile, extra = {}) =>
-    fetch(`http://127.0.0.1:${port}/__featherbi/tile`, { method: "POST", headers: { "content-type": "application/json", ...extra }, body: JSON.stringify({ config, tile }) });
+  const keep = (tile, extra = {}, body = {}) =>
+    fetch(`http://127.0.0.1:${port}/__featherbi/tile`, { method: "POST", headers: { "content-type": "application/json", ...extra }, body: JSON.stringify({ config, tile, ...body }) });
   try {
     await waitFor(async () => (await get(port)).includes("<title>Keep</title>"), "the first build");
 
@@ -220,6 +236,13 @@ test("keep as tile appends a tile, keeps comments and indentation, and a tile th
     const before = fs.readFileSync(config);
     const bad = await keep({ type: "table", title: "Query 2", sql: "SELECT * FROM nothing" });
     assert.equal(bad.status, 422);
+    assert.deepEqual(fs.readFileSync(config), before);
+    assert.deepEqual(fs.readdirSync(dir).filter(f => f.includes("candidate")), [], "no candidate file is left");
+
+    // An older tabbed page still carrying a tab position against this flat file: refused, nothing built or replaced.
+    const stale = await keep(good, {}, { tab: 2 });
+    assert.ok(!stale.ok, "a tab position for a flat config is refused");
+    assert.ok((await stale.text()).length > 0, "refusal has a diagnostic");
     assert.deepEqual(fs.readFileSync(config), before);
     assert.deepEqual(fs.readdirSync(dir).filter(f => f.includes("candidate")), [], "no candidate file is left");
 

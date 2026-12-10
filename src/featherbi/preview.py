@@ -4,6 +4,7 @@ The preview is a development tool. The page it serves is the ordinary build plus
 the build number and reloads when it changes; an exported dashboard carries none of it.
 """
 import contextlib
+import copy
 import http.server
 import io
 import json
@@ -138,7 +139,21 @@ class Preview:
             target = sections[tab - 1]
             if not isinstance(target.get("tiles"), list):
                 return f"Dashboard tab {tab} has no `tiles` list to keep a tile in"
+            if any(o is not target and o.get("tiles") is target["tiles"] for o in sections if hasattr(o, "get")):
+                # A YAML alias shares one list between tabs: this tab gets its own copy, so only it changes. The shared
+                # list keeps its anchor and comment; the copy has neither.
+                shared = target["tiles"]
+                own = copy.deepcopy(shared)
+                if shared.anchor.value:
+                    shared.yaml_set_anchor(shared.anchor.value, always_dump=True)
+                own._yaml_anchor = None
+                own.ca.comment = None
+                target.ca.items.pop("tiles", None)
+                own.fa.set_block_style()
+                target["tiles"] = own
             target["tiles"].append(tile)
+        elif tab is not None:
+            return "this dashboard is not tabbed now, so it has no Dashboard tab to keep a tile in; reload the page"
         elif "tiles" not in data:
             return "this dashboard keeps its tiles in `sections`; Keep as tile needs a flat `tiles` list or `layout: tabs`"
         else:

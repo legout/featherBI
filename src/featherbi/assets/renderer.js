@@ -2707,7 +2707,7 @@ async function buildQueryPanel() {
       ? { type: "echarts", title, sql: lastSql, option: { series: [type === "area" ? { type: "line", areaStyle: {} } : { type }] }, bind: type === "pie" ? { name: cat, value: val } : { x: cat, y: val, ...(ser ? { color: ser } : {}) } }
       : { type: "table", title, sql: lastSql };
     try {
-      const res = await fetch("/__featherbi/tile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ config: window.__fbPreview.config, tile }) });
+      const res = await fetch("/__featherbi/tile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ config: window.__fbPreview.config, tile, ...(tabbed ? { tab: state.tab } : {}) }) });
       if (!res.ok) throw new Error((await res.json()).error);
       problem.hidden = true;
       info.textContent = `Kept as "${title}"; the page reloads.`;

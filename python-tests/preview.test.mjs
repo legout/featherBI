@@ -90,6 +90,115 @@ test("build --notify without a preview only builds", () => {
   }
 });
 
+// Tabbed saves use a one-based Dashboard position on the same local preview route.
+const tabbedConfig = `# dashboard comment
+title: Tabbed Keep
+name: tabbed-keep
+sources:
+  sales: {read: "(VALUES (1, 'a'), (2, 'b')) v(amount, kind)"}
+layout: tabs
+sections:
+  - title: Overview
+    tiles:
+      # overview comment
+      - {id: total, type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM sales"}
+  - title: Detail
+    tiles:
+      # detail comment
+      - {id: existing, type: table, title: Existing, sql: "SELECT kind, amount FROM sales"}
+`;
+
+async function withTabbedPreview(run, configText = tabbedConfig) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "featherbi-keep-tabs-"));
+  const config = path.join(dir, "dashboard.yaml");
+  fs.writeFileSync(config, configText);
+  const port = 8890 + Math.floor(Math.random() * 30);
+  const server = spawn("uv", cli("serve", config, "--port", port, "--debounce", "0.1"), { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  server.stdout.on("data", d => (said += d));
+  server.stderr.on("data", d => (said += d));
+  const keep = (tile, extra = {}) => fetch(`http://127.0.0.1:${port}/__featherbi/tile`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ config, tile, ...extra }),
+  });
+  try {
+    await waitFor(async () => (await get(port)).includes("<title>Tabbed Keep</title>"), "tabbed preview", 20000, () => said);
+    await run({ dir, config, port, keep });
+  } finally {
+    server.kill("SIGINT");
+    await new Promise(done => server.once("exit", done));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const tabTile = { type: "table", title: "Query 1", sql: "SELECT kind, amount FROM sales" };
+
+test("keep as tile refuses invalid tab destinations and failed builds without changing bytes", async () => {
+  await withTabbedPreview(async ({ dir, config, keep }) => {
+    const before = fs.readFileSync(config);
+    for (const extra of [{}, { tab: 3 }, { tab: "2" }, { tab: true }]) {
+      const response = await keep(tabTile, extra);
+      assert.ok(!response.ok, `accepted ${JSON.stringify(extra)}`);
+      assert.ok((await response.text()).length > 0, "refusal has a diagnostic");
+      assert.deepEqual(fs.readFileSync(config), before);
+      assert.deepEqual(fs.readdirSync(dir).filter(f => f.includes("candidate")), []);
+    }
+    const response = await keep({ ...tabTile, sql: "SELECT * FROM nothing" }, { tab: 2 });
+    assert.ok(!response.ok);
+    const diagnostic = await response.text();
+    assert.deepEqual(fs.readFileSync(config), before);
+    assert.deepEqual(fs.readdirSync(dir).filter(f => f.includes("candidate")), []);
+    assert.match(diagnostic, /nothing/i, "valid destination reaches candidate build");
+  });
+});
+
+test("keep as tile refuses stacked sections without changing bytes", async () => {
+  await withTabbedPreview(async ({ dir, config, keep }) => {
+    const before = fs.readFileSync(config);
+    const response = await keep(tabTile, { tab: 2 });
+    assert.ok(!response.ok);
+    assert.ok((await response.text()).length > 0);
+    assert.deepEqual(fs.readFileSync(config), before);
+    assert.deepEqual(fs.readdirSync(dir).filter(f => f.includes("candidate")), []);
+  }, tabbedConfig.replace("layout: tabs", "layout: stack"));
+});
+
+test("keep as tile appends only to the selected Dashboard tab", async () => {
+  await withTabbedPreview(async ({ config, port, keep }) => {
+    const response = await keep(tabTile, { tab: 2 });
+    assert.equal(response.status, 200, await response.clone().text());
+    const yaml = fs.readFileSync(config, "utf8");
+    for (const comment of ["# dashboard comment", "# overview comment", "# detail comment"]) assert.ok(yaml.includes(comment));
+    const parsed = spawnSync("uv", ["run", "--locked", "--project", root, "python", "-c", "import json,sys; from ruamel.yaml import YAML; print(json.dumps(YAML(typ='safe').load(open(sys.argv[1]))))", config], { encoding: "utf8" });
+    assert.equal(parsed.status, 0, parsed.stderr);
+    const doc = JSON.parse(parsed.stdout);
+    assert.equal(doc.tiles, undefined);
+    assert.deepEqual(doc.sections.map(s => s.title), ["Overview", "Detail"]);
+    assert.deepEqual(doc.sections.map(s => s.tiles.map(t => t.title)), [["Total"], ["Existing", "Query 1"]]);
+    assert.equal(doc.sections[0].tiles[0].id, "total");
+    assert.equal(doc.sections[1].tiles[0].id, "existing");
+    assert.equal(doc.sections[1].tiles[1].sql, tabTile.sql);
+    await waitFor(async () => (await get(port)).includes("Query 1"), "rebuilt page with kept tile");
+  });
+});
+
+test("keep as tile in a tab whose tile list is shared by anchor changes only that tab", async () => {
+  const shared = tabbedConfig.replace("id: total, ", "")
+    .replace(/  - title: Overview\n    tiles:\n      # overview comment\n(.*)\n/, "  - title: Overview\n    tiles: &starting_kpis\n      # overview comment\n$1\n")
+    .replace(/    tiles:\n      # detail comment\n.*\n/, "    ? tiles # Detail starts with Overview KPIs; keep regional breakdowns here.\n    : *starting_kpis\n");
+  await withTabbedPreview(async ({ config, keep }) => {
+    const response = await keep(tabTile, { tab: 2 });
+    assert.equal(response.status, 200, await response.clone().text());
+    const yaml = fs.readFileSync(config, "utf8");
+    assert.ok(yaml.includes("# overview comment") && yaml.includes("# dashboard comment"));
+    assert.equal((yaml.match(/&starting_kpis/g) || []).length, 1, yaml);
+    const detail = yaml.slice(yaml.indexOf("title: Detail"));
+    assert.equal((detail.match(/Detail starts with Overview KPIs; keep regional breakdowns here\./g) || []).length, 1, yaml);
+    const parsed = spawnSync("uv", ["run", "--locked", "--project", root, "python", "-c", "import json,sys; from ruamel.yaml import YAML; print(json.dumps(YAML(typ='safe').load(open(sys.argv[1]))))", config], { encoding: "utf8" });
+    assert.equal(parsed.status, 0, parsed.stderr);
+    assert.deepEqual(JSON.parse(parsed.stdout).sections.map(s => s.tiles.map(t => t.title)), [["Total"], ["Total", "Query 1"]]);
+  }, shared);
+});
+
 // Spec 0012 §2, Keep as tile: the page asks the preview to append a tile to the config file.
 test("keep as tile appends a tile, keeps comments and indentation, and a tile that does not build leaves the file as it was", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "featherbi-keep-"));
@@ -111,8 +220,8 @@ test("keep as tile appends a tile, keeps comments and indentation, and a tile th
   let said = "";
   server.stdout.on("data", d => (said += d));
   server.stderr.on("data", d => (said += d));
-  const keep = (tile, extra = {}) =>
-    fetch(`http://127.0.0.1:${port}/__featherbi/tile`, { method: "POST", headers: { "content-type": "application/json", ...extra }, body: JSON.stringify({ config, tile }) });
+  const keep = (tile, extra = {}, body = {}) =>
+    fetch(`http://127.0.0.1:${port}/__featherbi/tile`, { method: "POST", headers: { "content-type": "application/json", ...extra }, body: JSON.stringify({ config, tile, ...body }) });
   try {
     await waitFor(async () => (await get(port)).includes("<title>Keep</title>"), "the first build");
 
@@ -129,6 +238,13 @@ test("keep as tile appends a tile, keeps comments and indentation, and a tile th
     const before = fs.readFileSync(config);
     const bad = await keep({ type: "table", title: "Query 2", sql: "SELECT * FROM nothing" });
     assert.equal(bad.status, 422);
+    assert.deepEqual(fs.readFileSync(config), before);
+    assert.deepEqual(fs.readdirSync(dir).filter(f => f.includes("candidate")), [], "no candidate file is left");
+
+    // An older tabbed page still carrying a tab position against this flat file: refused, nothing built or replaced.
+    const stale = await keep(good, {}, { tab: 2 });
+    assert.ok(!stale.ok, "a tab position for a flat config is refused");
+    assert.ok((await stale.text()).length > 0, "refusal has a diagnostic");
     assert.deepEqual(fs.readFileSync(config), before);
     assert.deepEqual(fs.readdirSync(dir).filter(f => f.includes("candidate")), [], "no candidate file is left");
 

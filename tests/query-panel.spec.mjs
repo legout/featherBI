@@ -168,7 +168,7 @@ test("keep as tile saves the dock result in the current filtered Dashboard tab",
     await page.getByRole("tab", { name: "Detail", exact: true }).click();
     await expect(editor).toBeVisible();
     await panel.getByRole("button", { name: "Keep as tile" }).click();
-    const saved = page.getByRole("group", { name: "Query 1", exact: true });
+    const saved = page.getByRole("group", { name: "Query 1 · 2 rows", exact: true });
     await expect(saved).toBeVisible({ timeout: 15000 });
     await expect(saved).toContainText("360.00");
     await expect(saved).toContainText("490.00");

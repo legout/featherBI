@@ -114,7 +114,7 @@ class Preview:
                 print(f"featherbi: {self.config.name}: {e.__class__.__name__}: {e}", file=sys.stderr)
                 return 1
 
-    def keep_tile(self, tile):
+    def keep_tile(self, tile, tab=None):
         """Append `tile` to the config file (Keep as tile, spec 0012 §2) -> None, or the build's message when the result does
         not build. The file is read and written by ruamel.yaml's round trip, which keeps comments and quoting; a candidate
         beside it is built first and replaces the author's file only when that build succeeds."""
@@ -125,13 +125,24 @@ class Preview:
         data = yaml.load(text)
         # The indentation the author uses: that of the first item of the tile list.
         lines = text.splitlines()
-        at = next((i for i, line in enumerate(lines) if line.startswith("tiles:")), None)
+        key = "sections:" if data.get("layout") == "tabs" else "tiles:"
+        at = next((i for i, line in enumerate(lines) if line.startswith(key)), None)
         item = next((l for l in lines[at + 1:] if l.lstrip().startswith("- ")), "  - ") if at is not None else "  - "
         indent = len(item) - len(item.lstrip())
         yaml.indent(mapping=max(indent, 2), sequence=indent + 2, offset=indent)
-        if "tiles" not in data:
-            return "this dashboard keeps its tiles in `sections`; Keep as tile needs a flat `tiles` list"
-        data["tiles"].append(tile)
+        if data.get("layout") == "tabs":
+            sections = data.get("sections")
+            # an integer only: bool is an int in Python, and a string is not coerced
+            if type(tab) is not int or not isinstance(sections, list) or not 1 <= tab <= len(sections):
+                return f"Keep as tile needs a Dashboard tab number from 1 to {len(sections) if isinstance(sections, list) else 0} for this `layout: tabs` dashboard"
+            target = sections[tab - 1]
+            if not isinstance(target.get("tiles"), list):
+                return f"Dashboard tab {tab} has no `tiles` list to keep a tile in"
+            target["tiles"].append(tile)
+        elif "tiles" not in data:
+            return "this dashboard keeps its tiles in `sections`; Keep as tile needs a flat `tiles` list or `layout: tabs`"
+        else:
+            data["tiles"].append(tile)
         candidate = self.config.with_name(f".candidate-{self.config.name}")
         try:
             with candidate.open("w", encoding="utf-8") as f:
@@ -234,7 +245,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if config != self.preview.config:
             return self.json({"error": f"this preview serves {self.preview.config}"}, 409)
         with self.preview.lock:
-            problem = self.preview.keep_tile(tile)
+            problem = self.preview.keep_tile(tile, body.get("tab"))
         if problem:
             return self.json({"error": problem}, 422)
         self.json({"kept": True})

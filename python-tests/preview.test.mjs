@@ -184,13 +184,15 @@ test("keep as tile appends only to the selected Dashboard tab", async () => {
 test("keep as tile in a tab whose tile list is shared by anchor changes only that tab", async () => {
   const shared = tabbedConfig.replace("id: total, ", "")
     .replace(/  - title: Overview\n    tiles:\n      # overview comment\n(.*)\n/, "  - title: Overview\n    tiles: &starting_kpis\n      # overview comment\n$1\n")
-    .replace(/    tiles:\n      # detail comment\n.*\n/, "    tiles: *starting_kpis\n");
+    .replace(/    tiles:\n      # detail comment\n.*\n/, "    ? tiles # Detail starts with Overview KPIs; keep regional breakdowns here.\n    : *starting_kpis\n");
   await withTabbedPreview(async ({ config, keep }) => {
     const response = await keep(tabTile, { tab: 2 });
     assert.equal(response.status, 200, await response.clone().text());
     const yaml = fs.readFileSync(config, "utf8");
     assert.ok(yaml.includes("# overview comment") && yaml.includes("# dashboard comment"));
     assert.equal((yaml.match(/&starting_kpis/g) || []).length, 1, yaml);
+    const detail = yaml.slice(yaml.indexOf("title: Detail"));
+    assert.equal((detail.match(/Detail starts with Overview KPIs; keep regional breakdowns here\./g) || []).length, 1, yaml);
     const parsed = spawnSync("uv", ["run", "--locked", "--project", root, "python", "-c", "import json,sys; from ruamel.yaml import YAML; print(json.dumps(YAML(typ='safe').load(open(sys.argv[1]))))", config], { encoding: "utf8" });
     assert.equal(parsed.status, 0, parsed.stderr);
     assert.deepEqual(JSON.parse(parsed.stdout).sections.map(s => s.tiles.map(t => t.title)), [["Total"], ["Total", "Query 1"]]);

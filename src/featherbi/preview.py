@@ -148,7 +148,10 @@ class Preview:
                     shared.yaml_set_anchor(shared.anchor.value, always_dump=True)
                 own._yaml_anchor = None
                 own.ca.comment = None
-                target.ca.items.pop("tiles", None)
+                # Drop the shared list's comment tokens; keep only the note the author put on this tab's own `tiles` key.
+                note = (target.ca.items.pop("tiles", None) or [None])[0]
+                if note:
+                    target.ca.items["tiles"] = [None, None, note, None]
                 own.fa.set_block_style()
                 target["tiles"] = own
             target["tiles"].append(tile)

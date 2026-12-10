@@ -1,90 +1,52 @@
+# Release qualification only. Do not merge this branch.
 name: CI
-
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  detect:
+  release-wheel:
+    if: github.ref == 'refs/heads/release-verify/v0.5.0'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      CANDIDATE: 0d03aeb3ba93883f7c2e94411ff9b08cc6bc47f7
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v7
         with:
-          node-version: 22
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v7
         with:
           version: 0.13.12
-      - run: uv sync --locked
-      - name: Build the hand dashboard and run the detector
+      - name: Build archives and install the wheel on x86_64
         run: |
-          out=$(mktemp -d)
-          html="$out/dashboard.html"
-          uv run --locked featherbi build fixtures/hand/dashboard.yaml \
-            --out "$html"
-          code=0
-          npx --yes impeccable@4.13.0 detect --sarif \
-            src/featherbi/assets/app.css "$html" \
-            > impeccable.sarif || code=$?
-          if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then
-            echo "detector exited $code" >&2
-            exit 1
-          fi
-          jq -e . impeccable.sarif > /dev/null
-      - uses: actions/upload-artifact@v7
-        with:
-          name: impeccable-sarif
-          path: impeccable.sarif
-
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      DUCKDB_VERSION: 2.0.1
-      DUCKDB_URL: https://github.com/duckdb/duckdb/releases/download
-      DUCKDB_SHA256: >-
-        b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+          test "$(uname -m)" = x86_64
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git -C candidate status --porcelain)"
+          uv python install 3.13
+          dist="$RUNNER_TEMP/featherbi-dist"
+          (cd candidate && uv build --out-dir "$dist")
+          bash release-probe/cli.sh "$PWD/candidate" \
+            "$dist/featherbi-0.5.0-py3-none-any.whl" "$RUNNER_TEMP/smoke"
+          (cd "$dist" && sha256sum *.whl *.tar.gz > SHA256SUMS)
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-      - name: Install the DuckDB CLI
-        run: |
-          curl -fsSL -o duckdb.tar.gz \
-            "${DUCKDB_URL}/v${DUCKDB_VERSION}/duckdb-cli-linux-amd64.tar.gz"
-          echo "${DUCKDB_SHA256}  duckdb.tar.gz" | sha256sum -c -
-          mkdir -p "$HOME/.local/bin"
-          tar -xzf duckdb.tar.gz -C "$HOME/.local/bin" duckdb
-          rm duckdb.tar.gz
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - run: duckdb --version
-      - uses: astral-sh/setup-uv@v7
-        with:
-          version: 0.13.12
-      - run: uv sync --locked
       - run: npm ci
-      - run: npx playwright install --with-deps chromium firefox
-      - run: npm test
-      - run: npm run test:python
+      - run: npx playwright install --with-deps chromium
+      - name: Open installed-wheel Query output with network blocked
+        run: |
+          node release-probe/browser.cjs \
+            "$RUNNER_TEMP/smoke/run/query-tabs.html"
       - uses: actions/upload-artifact@v7
-        if: failure()
         with:
-          name: test-results
-          path: test-results/
-          if-no-files-found: ignore
+          name: featherbi-0.5.0-qualified
+          path: ${{ runner.temp }}/featherbi-dist/
+          if-no-files-found: error

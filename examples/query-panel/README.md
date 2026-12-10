@@ -7,15 +7,22 @@ Every dashboard has a **Query** button in its header. Placement is the `query:` 
 | `dashboard.yaml` | implicit `dock` | flat `tiles:`: one KPI and a table, so everything else you see comes from the panel |
 | `dashboard-tabs.yaml` | `query: tab` | `layout: tabs`: **Overview** (the KPI) and **Detail** (the table), design `timetable-board` |
 
-> **Unreleased.** The dock/tab placement and saving into a Dashboard tab are not in the published v0.4.0. Run them with a current checkout, not an older installed or `uvx …@v0.4.0` CLI. In the commands below, `<checkout>` is your featherBI clone; replace `featherbi` with `uv run --locked --project <checkout> featherbi` (a path to the config stays relative to where you run it).
+> **Unreleased.** The dock/tab placement and saving into a Dashboard tab are not in the published v0.4.0. Run them with a current checkout, not an older installed or `uvx …@v0.4.0` CLI.
+
+Keep as tile writes the served YAML, so work in a fresh disposable copy, never in the checkout. From the root of your featherBI checkout:
 
 ```sh
-cd examples/query-panel
-duckdb < make.sql                      # writes sales.parquet here (not committed)
-uv run --locked --project ../.. featherbi build dashboard.yaml --out /tmp/qp-flat.html
-uv run --locked --project ../.. featherbi build dashboard-tabs.yaml --out /tmp/qp-tabs.html
-uv run --locked --project ../.. featherbi serve dashboard.yaml   # local 127.0.0.1 preview; Keep as tile needs serve
+CHECKOUT="$PWD"                        # the checkout root; captured before changing directory
+WORK="$(mktemp -d)"                    # fresh scratch folder; both walkthroughs use it
+cp examples/query-panel/dashboard.yaml examples/query-panel/dashboard-tabs.yaml examples/query-panel/make.sql "$WORK"
+cd "$WORK"
+duckdb < make.sql                      # writes sales.parquet here
+uv run --locked --project "$CHECKOUT" featherbi build dashboard.yaml --out "$WORK/flat.html"
+uv run --locked --project "$CHECKOUT" featherbi build dashboard-tabs.yaml --out "$WORK/tabs.html"
+uv run --locked --project "$CHECKOUT" featherbi serve dashboard.yaml   # local 127.0.0.1 preview; Keep as tile needs serve
 ```
+
+Stop the preview with `Ctrl+C` before the tabbed walkthrough below.
 
 Try, in this order:
 
@@ -29,16 +36,14 @@ Try, in this order:
 
 ## Tabbed path: save into a Dashboard tab
 
-`dashboard-tabs.yaml` opens Query as its own view; the **Dashboard** switch returns to the last active tab. Keep as tile writes your config, so work on a disposable copy, never the repository file:
+`dashboard-tabs.yaml` opens Query as its own view; the **Dashboard** switch returns to the last active tab. In the same `$WORK` folder, with the flat preview stopped:
 
 ```sh
-mkdir /tmp/qp-try && cp dashboard-tabs.yaml make.sql /tmp/qp-try && cd /tmp/qp-try
-duckdb < make.sql
-uv run --locked --project <checkout> featherbi serve dashboard-tabs.yaml
+uv run --locked --project "$CHECKOUT" featherbi serve dashboard-tabs.yaml
 ```
 
-1. Open the **Detail** tab, then **Query**, run `SELECT orders.channel, SUM(revenue) AS total FROM orders GROUP BY 1` (Online 1,020.00, Retail 1,240.50) and press **Keep as tile**.
-2. The page reloads on **Detail** with a new `Query 1` table tile, **Overview** unchanged. `dashboard-tabs.yaml` in the copy now has the tile under the `Detail` section; comments stay. With the flat `dashboard.yaml` the tile is appended to `tiles:` as before.
-3. Switch to the chart view, go back to **Overview**, open Query again and keep the chart: it lands in **Overview**, the tab active when you pressed the button.
+1. Open the **Detail** tab, then **Query**, run `SELECT orders.channel, SUM(revenue) AS total FROM orders GROUP BY 1` (Online 1,020.00, Retail 1,240.50), look at it as **Table** or **Chart**, then press **Keep as tile**.
+2. The page reloads on **Detail** with a new `Query 1` table tile (an `echarts` tile if you kept the Chart view), **Overview** unchanged. The reload resets the panel to its starting query. Stop the preview and read the file back: `grep -n -B2 -A6 'Query 1' "$WORK/dashboard-tabs.yaml"` shows the tile under the `Detail` section; comments stay. With the flat `dashboard.yaml` the tile is appended to `tiles:` as before.
+3. To land one in **Overview**, serve again, open **Overview**, open Query, run the grouped query again, switch to **Chart** and press **Keep as tile**: it lands in **Overview**, the tab active when you pressed the button.
 
 A result that does not build, or a missing tab, changes nothing. A static file or a plain web server can run queries but only explains that it cannot keep a tile. With stacked sections (the default `layout: stack`) (sections without tabs) there is no active tab, so no automatic destination.

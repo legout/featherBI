@@ -19,6 +19,7 @@ Read this when the user gives data but not what to show, or asks for ideas. Skip
   - `timetable-board`: top bar, section rail, strong numeric rows, a large main chart;
   - `visible-grid`: visible grid, filters in a column, large KPI cells.
   Set the answer as `design:` in the config. For a specific request, ask only if the presentation would materially change the result; otherwise use the default.
+- **Query placement** (`dock` recommended, `tab`, off) is one of the five, in the same round, unless the user already chose it; never a second round. A specific request skips this mode but not that question: `SKILL.md` step 3.
 - Give a sensible default for every question, so "go with the defaults" is a valid answer.
 - Never ask what the profile already answers.
 - Use the host's structured question tool when there is one, otherwise plain text.

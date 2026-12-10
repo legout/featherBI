@@ -1,0 +1,26 @@
+# Same data as dashboard.yaml: two Dashboard tabs and a Query tab.
+# Keep as tile saves into the Dashboard tab that was active.
+title: Query panel, tabbed
+name: query-panel-tabs
+design: timetable-board
+layout: tabs
+query: tab
+sources:
+  orders: {read: "read_parquet('sales.parquet')"}
+dims:
+  region: {col: region}
+sections:
+  - title: Overview
+    tiles:
+      - type: kpi
+        title: Revenue
+        format: currency
+        sql: >-
+          SELECT SUM(revenue) AS value FROM orders
+          WHERE {{filters:orders}}
+  - title: Detail
+    tiles:
+      - type: table
+        title: Orders
+        source: orders
+        columns: [order_date, region, channel, revenue]

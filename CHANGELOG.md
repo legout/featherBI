@@ -2,7 +2,19 @@
 
 ## Unreleased
 
-- **Query placement docs and example.** The authoring skill asks where Query goes (recommending `dock`, offering `tab` and `off`) when it creates a new dashboard without a choice, and the config reference documents `query: dock | tab | false` and where **Keep as tile** saves. New `examples/query-panel/dashboard-tabs.yaml` shows `query: tab` with Overview and Detail tabs. The placement and tabbed save are not in v0.4.0.
+## 0.5.0 - 2026-12-10
+
+### Dashboards
+
+- **Query placement.** Query opens in a non-modal side pane by default, with a full-width view and a Back button on narrow screens. Set `query: tab` for a dedicated view or `query: false` to remove Query. Switching views keeps the editor, result and Dashboard filters. Custom v4 shells still control their own presentation. (#294)
+- **Keep as tile in a Dashboard tab.** The local `featherbi serve` preview saves a table or chart into the active Dashboard tab (or the last active one from the dedicated Query view). The same tab and filters are restored after reload. Invalid destinations and failed builds leave the YAML unchanged. Static files and shares cannot write back. (#299)
+- **Authoring.** The skill asks about Query placement for a new dashboard when none was chosen. The [Query examples](examples/query-panel) show both placements and how to save from a disposable local preview. (#300)
+
+### Fixes
+
+- Make Query charts visible in built dashboards by restoring the bundled layout rules. (#285)
+- Keep map clicks on a region working when its label appears under the pointer. (#293)
+- Discard obsolete table pages after a filter reset or sort instead of inserting stale rows. (#298)
 
 ## 0.4.0 - 2026-12-09
 

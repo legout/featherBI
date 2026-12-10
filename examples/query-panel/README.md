@@ -7,7 +7,7 @@ Every dashboard has a **Query** button in its header. Placement is the `query:` 
 | `dashboard.yaml` | implicit `dock` | flat `tiles:`: one KPI and a table, so everything else you see comes from the panel |
 | `dashboard-tabs.yaml` | `query: tab` | `layout: tabs`: **Overview** (the KPI) and **Detail** (the table), design `timetable-board` |
 
-> **Unreleased.** The dock/tab placement and saving into a Dashboard tab are not in the published v0.4.0. Run them with a current checkout, not an older installed or `uvx …@v0.4.0` CLI.
+> Dock/tab placement and saving into a Dashboard tab require featherBI v0.5.0 or later. The commands below use the checkout; if you installed the release, use `featherbi` in place of `uv run --locked --project "$CHECKOUT" featherbi`.
 
 Keep as tile writes the served YAML, so work in a fresh disposable copy, never in the checkout. From the root of your featherBI checkout:
 

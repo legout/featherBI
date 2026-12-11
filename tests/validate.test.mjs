@@ -127,6 +127,16 @@ const cases = [
   ["a scatter brush whose y target is no range", tile({ type: "echarts", preset: "scatter", brush: ["date", "region"], sql: "SELECT order_date AS x, revenue AS y FROM sales" }), [], /tile "?t1"?.*brush.*region.*y.*range/is],
   ["a scatter brush whose y is no number", c => { c.ranges = { amount: { col: "revenue" } }; tile({ type: "echarts", preset: "scatter", brush: ["date", "amount"], sql: "SELECT order_date AS x, region AS y FROM sales" })(c); }, [], /tile "?t1"?.*brush.*amount.*y.*VARCHAR.*numeric/is],
   ["--offline with --split", () => {}, ["--offline", "--split"], /--offline.*--split|--split.*--offline/is],
+  // Spec 0015 §1 and acceptance 8: every openable-source rejection names the source and the key.
+  // The schema checks the last two (like `ranges`), so their sample is the copied sales.parquet and the build reads it first.
+  ["open without {{file}} in read", c => (c.sources.ofen = { open: { sample: "sales.parquet" }, read: "read_parquet('sales.parquet')" }), [], /source "ofen".*`read`.*\{\{file\}\}/is],
+  ["open with attach", c => (c.sources.ofen = { open: { sample: "sales.parquet" }, attach: "sales.duckdb", table: "t" }), [], /source "ofen".*`open`.*`read`.*`attach`/is],
+  ["a remote open sample", c => (c.sources.ofen = { open: { sample: "s3://bucket/sales.parquet" }, read: "read_parquet({{file}})" }), [], /source "ofen".*`open\.sample`.*local/is],
+  ["a mixed open sample", c => (c.sources.ofen = { open: { sample: ["a.csv", "b.xlsx"] }, read: "read_csv({{file}})" }), [], /source "ofen".*`open\.sample`.*mix.*\.csv.*\.xlsx/is],
+  ["an unknown key in open", c => (c.sources.ofen = { open: { sample: "sales.parquet", colour: "red" }, read: "read_parquet({{file}})" }), [], /config\.sources\.ofen\.open.*unknown key.*colour/is],
+  ["an open start other than sample or empty", c => (c.sources.ofen = { open: { sample: "sales.parquet", start: "none" }, read: "read_parquet({{file}})" }), [], /config\.sources\.ofen\.open.*start.*sample.*empty/is],
+  ["an open sample that matches no files", c => (c.sources.ofen = { open: { sample: "nope.csv" }, read: "read_csv({{file}})" }), [], /source "ofen".*`open\.sample`.*matched no files/is],
+  ["an open sample of an unsupported type", c => (c.sources.ofen = { open: { sample: "a.xls" }, read: "read_xls({{file}})" }), [], /source "ofen".*`open\.sample`.*accepts.*\.xls/is],
   ...["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"].map(k => [
     `option key binds data: ${k}`,
     tile({ type: "echarts", preset: "bar", sql: "SELECT region AS x, 1 AS y FROM sales", option: { [k]: [] } }),

@@ -1,0 +1,49 @@
+# Open-data fixture (spec 0015): ofen and wochen open, ziele ordinary.
+title: Ofendaten Anlage 3
+name: ofendaten
+sources:
+  ofen:
+    open:
+      sample: [2026_07_Ofendaten.xlsx, 2026_08_Ofendaten.xlsx]
+      start: sample
+      label: Ofendaten (Excel-Export)
+      combine: "SELECT DISTINCT * FROM {{rows}}"
+    # A raw export: the title block sits above the range, the units row
+    # fails the gas_m3 cast, the dates are serials and dd.mm.yyyy text.
+    read: >-
+      (SELECT CASE WHEN datum ~ '^[0-9]+$'
+      THEN DATE '1899-12-30' + datum::INTEGER
+      ELSE STRPTIME(datum, '%d.%m.%Y')::DATE END AS datum,
+      ofen, schicht, gas_m3::DOUBLE AS gas_m3
+      FROM read_xlsx({{file}}, sheet='Daten', range='A3:D99',
+      header=true, all_varchar=true)
+      WHERE try_cast(gas_m3 AS DOUBLE) IS NOT NULL)
+  wochen:
+    open:
+      sample:
+        [week_2026_29.csv, week_2026_30.csv,
+         week_2026_31.csv, week_2026_32.csv]
+      start: sample
+      label: Wochenberichte (CSV)
+      combine: "SELECT DISTINCT * FROM {{rows}}"
+    read: >-
+      (SELECT datum::DATE AS datum, ofen, schicht, gas_m3::DOUBLE AS gas_m3
+      FROM read_csv({{file}}))
+  ziele:
+    read: >-
+      (SELECT 'O1' AS ofen, 600 AS ziel UNION ALL SELECT 'O2', 600
+      UNION ALL SELECT 'O3', 600)
+dims:
+  ofen: {col: ofen}
+date: {col: datum, default: all}
+tiles:
+  - type: kpi
+    title: Gas gesamt
+    sql: "SELECT SUM(gas_m3) AS value FROM ofen WHERE {{filters:ofen}}"
+  - type: kpi
+    title: Ziel
+    sql: "SELECT SUM(ziel) AS value FROM ziele WHERE {{filters:ziele}}"
+  - type: table
+    title: Wochenberichte
+    source: wochen
+    columns: [datum, ofen, schicht, gas_m3]

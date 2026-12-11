@@ -213,7 +213,7 @@ export function mount(root, page, actions) {
     list.setAttribute("aria-label", "Data status");
     for (const { label, value } of page.status) {
       const pair = list.appendChild(el("div", "flex min-w-0 items-baseline gap-1.5"));
-      pair.append(el("dt", "shrink-0 text-xs whitespace-nowrap text-base-content/70", label), el("dd", "min-w-0 text-sm tabular-nums wrap-anywhere", value));
+      pair.append(el("dt", "shrink-0 text-xs whitespace-nowrap text-base-content/80", label), el("dd", "min-w-0 text-sm tabular-nums wrap-anywhere", value));
     }
   }
 
@@ -256,7 +256,10 @@ export function mount(root, page, actions) {
     };
     activeFilters = el("div", "contents");
     block("Active filters", activeFilters);
-    if (page.headerLine != null) block("Data", ...page.headerLine.split(" · ").map(part => el("p", "text-base-content/80", part)));
+    // `header.status` (spec 0016 §1) in the context rail: pairs, the one line, or nothing.
+    const mode = page.header?.status ?? "row";
+    if (page.headerLine != null && mode === "line") block("Data", el("p", "text-base-content/80", page.headerLine));
+    if (page.status?.length && mode === "row") block("Data", ...page.status.map(({ label, value }) => el("p", "text-base-content/80", `${label} ${value}`)));
   }
   const notice = (kind, message) => {
     // An alert changes the layout; do not leave a top-layer filter list covering its recovery controls.

@@ -174,6 +174,20 @@ test("header tiers: a larger title, the subtitle, the data status as pairs; the 
     expect(await page.locator("header h1").evaluate(n => parseFloat(getComputedStyle(n).fontSize))).toBeGreaterThanOrEqual(24);
     expect((await page.locator("header").boundingBox()).height).toBeGreaterThanOrEqual(96);
     expect(await page.locator("header").textContent()).not.toContain("·");
+    // Floor (WCAG 1.4.3): each status label and value at 4.5:1 or more on the header, as the browser paints it (light).
+    const ratios = await pairs(page).locator("dt, dd").evaluateAll(nodes => {
+      const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const rgba = css => { pixel.clearRect(0, 0, 1, 1); pixel.fillStyle = css; pixel.fillRect(0, 0, 1, 1); return [...pixel.getImageData(0, 0, 1, 1).data]; };
+      const lum = ([r, g, b]) => [r, g, b].map(c => c / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+      const bg = rgba(getComputedStyle(document.querySelector("header")).backgroundColor);
+      return nodes.map(n => {
+        const [r, g, b, a] = rgba(getComputedStyle(n).color);
+        const fg = [r, g, b].map((c, i) => c * (a / 255) + bg[i] * (1 - a / 255));
+        const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+        return (hi + 0.05) / (lo + 0.05);
+      });
+    });
+    for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
     const together = () => pairs(page).evaluateAll(nodes => nodes.every(n => Math.abs(n.querySelector("dt").getBoundingClientRect().top - n.querySelector("dd").getBoundingClientRect().top) < n.querySelector("dd").getBoundingClientRect().height));
     for (const [width, size] of [[320, null], [1280, "32px"]]) {
       await page.setViewportSize({ width, height: 800 });
@@ -186,6 +200,11 @@ test("header tiers: a larger title, the subtitle, the data status as pairs; the 
     await exactly(page.locator("header p").last(), "Data as of 03/25/2025 · Period 01/05/2025 – 03/25/2025 · Source Sales export");
     await expect(pairs(page)).toHaveCount(0);
     expect(await page.locator("header h1").evaluate(n => getComputedStyle(n).fontSize)).toBe("18px");
+  });
+  // market-desk shows the status in its context rail: `status: none` removes it there too.
+  await generated(page, { design: "market-desk", source_label: "Sales export", header: { status: "none" }, tiles }, async () => {
+    await expect(page.getByRole("complementary", { name: "Context" }).getByText("Active filters")).toBeVisible();
+    await expect(page.getByText(/Data as of/)).toHaveCount(0);
   });
 });
 

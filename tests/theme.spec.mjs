@@ -137,6 +137,33 @@ test("--offline with the shipped Acme example: its font file and logo are embedd
   }
 });
 
+// Spec 0003 r4: with a palette per scheme, the first chart series takes that scheme's palette[0] and follows the toggle.
+// light #0b5fff = rgb(11, 95, 255); dark #ffaa00 = rgb(255, 170, 0).
+test("a palette per scheme colours the first series per scheme and switches with the toggle", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-split-"));
+  try {
+    const url = build(dir, THEME.replace('palette: ["#0b5fff", "#ff7a00", "#00a37a"]', 'palette: { light: ["#0b5fff"], dark: ["#ffaa00"] }'));
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(url);
+    const first = () =>
+      page
+        .getByRole("group", { name: "Revenue by region", exact: true })
+        .getByRole("img")
+        .evaluate(async node => {
+          const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+          const echarts = await import(charts.url);
+          return echarts.getInstanceByDom(node).getOption().color[0];
+        });
+    await expect.poll(first).toBe("#0b5fff");
+    await page.getByRole("checkbox", { name: "Dark theme" }).check();
+    await expect.poll(first).toBe("#ffaa00");
+    await page.getByRole("checkbox", { name: "Dark theme" }).uncheck();
+    await expect.poll(first).toBe("#0b5fff");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a light-only theme hides the toggle and stays light when the viewer prefers dark", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-light-"));
   try {

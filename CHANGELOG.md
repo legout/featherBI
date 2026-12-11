@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Palette per scheme.** A theme file's `palette` may be `{light: [...], dark: [...]}`: each scheme gets its own chart series colours and charts switch with the toggle. A single list works as before. See `skill/featherbi/references/themes.md`.
+
 ## 0.5.0 - 2026-12-10
 
 ### Dashboards

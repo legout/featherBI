@@ -9,6 +9,6 @@ export default defineConfig({
   projects: [
     { name: "chromium", use: devices["Desktop Chrome"] },
     // Firefox is a smoke run (ADR 0008): the journeys where a browser can differ — file://, offline Wasm, remote data.
-    { name: "firefox", use: devices["Desktop Firefox"], testMatch: /(journey|outputs|remote)\.spec\.mjs$/, grep: /@firefox/ },
+    { name: "firefox", use: devices["Desktop Firefox"], testMatch: /(journey|outputs|remote|open-data)\.spec\.mjs$/, grep: /@firefox/ },
   ],
 });

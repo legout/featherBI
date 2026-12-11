@@ -1,6 +1,6 @@
-# Shell contract v5
+# Shell contract v6
 
-The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress and alerts. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 5 (spec 0005 §6 r3 as changed by specs 0007–0009, 0012 and 0016, ADR 0003). Versions 1 to 4 are no longer supported: see the migration tables below.
+The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress and alerts. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 6 (spec 0005 §6 r3 as changed by specs 0007–0009, 0012, 0015 and 0016, ADR 0003). Versions 1 to 5 are no longer supported: see the migration tables below.
 
 Most dashboards never need this. Change colours, fonts and the logo with `theme:` (`references/themes.md`); write a shell only when the page needs another component library.
 
@@ -16,7 +16,7 @@ Most dashboards never need this. Change colours, fonts and the logo with `theme:
 - One UTF-8, self-contained browser ES module. Its **first line**, after an optional BOM and without its LF or CRLF, is exactly:
 
   ```js
-  export const manifest = { shell: 5 };
+  export const manifest = { shell: 6 };
   ```
 
   Its other required named export is `export function mount(root, page, actions) { … }`. No default export, global registry, Node entry point or sidecar file.
@@ -57,6 +57,7 @@ Read-only plain values. Strings are **text**, never HTML. `null` means absent. E
 | `defaultDates` | `{from, to}` \| null | The date range Reset restores; null without a date filter. Each end is `YYYY-MM-DD`, null, or a snapshot-derived DuckDB date string the input cannot represent (such as `infinity` or `-infinity`). Dates other than these are an active filter: show a chip whose × passes each default end unchanged to `actions.date`. A shell that ignores it still runs; it shows no date chip. |
 | `dimensions` | `[{name, options}]` | In config order. `options` are the original non-null option values (strings, numbers or booleans), not their DOM string forms. |
 | `ranges` | `[{name, min, max}]` | The config's range filters (`ranges`), in config order; empty without any. `min` and `max` are the snapshot's smallest and largest value of the range's column (a **range value**, see below, or null when it has no value): bounds for the inputs, not a selection. |
+| `open` | `[{name, label, accept, multiple}]` | The config's openable sources (`open:` on a source), in config order; empty without any. `name` is the source, `label` its button text (the source name when the config has none), `accept` the one file extension it takes (`.xlsx`, `.csv`, …), `multiple` is true. Show an **Open data** control only when the list is not empty. (v6) |
 | `layout` | `'flat'` \| `'stack'` \| `'tabs'` | `flat` without sections. |
 | `design` | string | The config's `design`, `classic-bi` without one: `classic-bi`, `market-desk`, `timetable-board` or `visible-grid`. A shell may use or ignore it. |
 | `groups` | `[{title, tiles}]` | In config order. `flat` has one group with `title: null`. Each tile is `{type, title, note, hasSpark, size}`: `type` is `kpi`, `echarts`, `pivot`, `table`, `text` or `custom`; `title` a string; `note` a string or null (KPI note); `hasSpark` true when a KPI has a sparkline; `size` is `small`, `medium`, `large` or `wide` (the config's `size`; without one `small` for a KPI, `medium` otherwise), the tile's priority, which a shell may use or ignore. |
@@ -80,6 +81,7 @@ The shell calls these for **user gestures only**, never in response to a setter.
 | `theme(dark)` | Ask for the dark (`true`) or light (`false`) scheme. |
 | `openQuery()` | The Query launcher was used (only when `page.query`). |
 | `closeQuery()` | Close the Query pane (the return control). |
+| `openData(name, files)` | The viewer chose `files` (a `FileList` or an array of `File`) for the openable source `name` (a `page.open` entry). Nothing leaves the browser. Ignored for another name or an empty list. (v6) |
 
 ## The view
 
@@ -93,6 +95,8 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 | `theme(dark)` | Reflect the scheme on the theme control; hide the control when `!canToggleTheme`. The renderer sets the document scheme itself (`data-theme` `winter`/`night` on the root element, before first paint: the system preference, or a one-scheme theme's scheme) and re-themes charts, grids and the viewer. Nothing is saved. |
 | `queryHost: HTMLElement \| null` | Null when `page.query` is false; otherwise a stable, sized element **inside** the shell's Query pane (non-modal in the standard shell; a custom shell may use a dialog; it keeps its contents while closed). The renderer builds the panel (editor, run button, result) in it on the first open. |
 | `query(phase)` | `hidden`: no launcher and no Query host shown (initially, and when the data link has expired). `closed`: launcher available, Query host not shown. `open`: show the Query host. In the standard shell this is a non-modal pane: the dashboard stays in the page, only hidden where the pane replaces it, so its section, filters and hash do not change, and the return control asks `closeQuery()` and focuses the launcher. An existing v4 custom shell may show a dialog instead, with Escape calling `closeQuery()`. |
+| `data({dimensions, ranges, defaultDates, status, headerLine, message})` | After data was opened: the data-derived `page` values again, with the shapes of the `page` members of the same names (`status` and `headerLine` as `page.status` and `page.headerLine`), so repaint the filter controls from the new options and bounds, the header's data status, and the date chip's default. The renderer calls `filters(…)` right after, with the selection pruned to values that still exist. `message` is a sentence for the status region (`Opened 2 files for Ofendaten: 24 rows.`); announce it. (v6) |
+| `opening(name, busy)` | An open is running for `name` (`busy` true) or has ended (false, also after a failure, which also calls `alert('error', …)`): disable that source's control and show progress. (v6) |
 | `remote(until, progress)` | `until`: the complete local-time line `Data available until …`, or null. `progress`: `{loaded, total}` in bytes, or null. Null removes that UI. One progress bar (`max`/`value`) labelled `Loading data x / y MB` (bytes / 2²⁰, one decimal). |
 | `alert(kind, message)` | `kind` is `'error'` or `'warning'`; `message` is plain text. Show one accessible alert (`role=alert`) per call: engine, library, snapshot and download errors, and the expiry warning. |
 
@@ -120,10 +124,10 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 
 ## Minimal example
 
-For a dashboard with `query: false` only: it returns `queryHost: null`, which the page rejects when the panel is on. It shows no filter bar, tabs or remote progress; the complete plain-DOM shell named below has them.
+For a dashboard with `query: false` and no openable source (`data` and `opening` are empty here; with `page.open` they must repaint and show progress): it returns `queryHost: null`, which the page rejects when the panel is on. It shows no filter bar, tabs or remote progress; the complete plain-DOM shell named below has them.
 
 ```js
-export const manifest = { shell: 5 };
+export const manifest = { shell: 6 };
 
 export function mount(root, page, actions) {
   const add = (tag, parent, text) => parent.appendChild(Object.assign(document.createElement(tag), text == null ? {} : { textContent: text }));
@@ -143,11 +147,15 @@ export function mount(root, page, actions) {
       if (p.kpi) value.textContent = p.kpi.value;
     } };
   });
-  return { tiles, queryHost: null, filters() {}, tab() {}, theme() {}, query() {}, remote() {}, alert(kind, message) { add("p", main, message).setAttribute("role", "alert"); } };
+  return { tiles, queryHost: null, filters() {}, tab() {}, theme() {}, query() {}, remote() {}, data() {}, opening() {}, alert(kind, message) { add("p", main, message).setAttribute("role", "alert"); } };
 }
 ```
 
 A complete plain-DOM shell with multi-value selectors, range inputs, dates, chips, tabs and remote progress is `tests/fixtures/plain-shell.js` in the featherBI repository.
+
+## Changes from v5
+
+Version 6 is **additive** (spec 0015, ADR 0010; numbered 6 because v0.7.0 already released v5 with spec 0016): `page.open`, `actions.openData(name, files)`, `view.data(…)` and `view.opening(name, busy)` are new. A v5 shell builds once its first line declares v6, but it then shows no **Open data** control and ignores the new members, so a dashboard with openable sources cannot be opened with it; add `page.open`, the control, `view.data` and `view.opening`. The builder rejects v5 and names v6; the page rejects a v5 shell with the same message.
 
 ## Changes from v4
 

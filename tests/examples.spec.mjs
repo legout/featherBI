@@ -18,7 +18,7 @@ const SECTIONS = ["Detection signals", "Interview questions", "Figures", "Tile i
 const INDUSTRY = ["sensor-time-series", "end-of-line-test", "spc-quality", "oee-downtime", "energy-smart-meter"];
 // examples/acme-theme is the theme example of spec 0003 (built in tests/theme.test.mjs), not a domain.
 // The feature examples (custom tiles, a shell) have no playbook; the test at the end of this file builds them.
-const FEATURES = ["custom-tile", "custom-tile-assets", "shell-v5", "room-sensors", "free-echarts", "vega-lite", "query-panel", "selection"];
+const FEATURES = ["custom-tile", "custom-tile-assets", "shell-v6", "room-sensors", "free-echarts", "vega-lite", "query-panel", "selection"];
 const domains = fs.readdirSync(path.join(root, "examples"), { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== "acme-theme" && !FEATURES.includes(d.name)).map(d => d.name).sort();
 
 test("the industry domains each have an example and a playbook with an index row", () => {
@@ -247,7 +247,7 @@ test("the feature examples build, and the custom tiles filter the dashboard both
   const errors = [];
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", e => errors.push(String(e)));
-  for (const [d, args] of [["room-sensors", []], ["custom-tile", []], ["custom-tile-assets", []], ["shell-v5", ["--shell", "shell.js"]]]) {
+  for (const [d, args] of [["room-sensors", []], ["custom-tile", []], ["custom-tile-assets", []], ["shell-v6", ["--shell", "shell.js"]]]) {
     const dir = path.join(root, "examples", d);
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "feature-"));
     try {

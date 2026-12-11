@@ -5,6 +5,11 @@
 ### Dashboards
 
 - **Open data (build).** A source marked `open: {sample, start, label, combine}` in `dashboard.yaml` becomes openable: the build reads the `sample` files (a path, a glob or a list, relative to the config) through the source's `read` once per file (`{{file}}`), stacks them with `UNION ALL BY NAME`, applies `combine` over `{{rows}}` and snapshots the result as before. The page carries that source's `read` and `combine` plus its **contract** (the prepared table's column names and types); an ordinary source's SQL still never reaches the page. `start: empty` embeds no rows for the source. Every rejection names the source and the key: a `read` without `{{file}}`, `open` with `attach`, a remote or mixed-type `sample`, an unknown key, a `start` other than `sample`/`empty`. (#320)
+- **Open data (page).** A dashboard with an openable source shows **Open data** in the header (a menu by label when there are several). The viewer picks one or several files; the page reads them in the browser with the source's `read` and `combine` (nothing is uploaded), checks them against the source's contract and replaces the source's data: tiles, filter options and bounds, the default date range and the header line follow, selected filter values that no longer exist drop out, and the header says `Opened <file>`. A file that does not fit (a missing column, a text value in a DATE column, an unreadable file) leaves the page as it was and shows one alert naming the file and the column. With `start: empty` the tiles of that source say *Open data to see this tile.* until data is opened. Excel files work in `--offline` pages too. (#321)
+
+### Shell contract
+
+- **`shell: 6`.** Adds `page.open`, `actions.openData(name, files)`, `view.data({dimensions, ranges, defaultDates, status, headerLine, message})` and `view.opening(name, busy)`. A shell that declares `shell: 5` is rejected by the builder and by the page; to migrate, add the Open data control and let `view.data` repaint the filter controls and the header status (`references/shell.md`, "Changes from v5"). `examples/shell-v5` is now `examples/shell-v6`. (#321)
 
 ## 0.7.0 - 2026-12-11
 

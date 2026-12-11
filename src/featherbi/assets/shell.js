@@ -1,5 +1,5 @@
-export const manifest = { shell: 5 };
-// featherBI default shell (contract v5, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
+export const manifest = { shell: 6 };
+// featherBI default shell (contract v6, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
 // only through mount(); everything it paints arrives as plain values, every user gesture leaves as an action.
 // Layout: one of the four designs of spec 0006 (`page.design`, DESIGNS below). classic-bi: header, section rail on the
 // left when the config has sections, the tile canvas, and the filter panel docked on the right. Below `lg` every design
@@ -188,6 +188,8 @@ const DESIGNS = {
 
 export function mount(root, page, actions) {
   const D = DESIGNS[page.design] ?? CLASSIC;
+  // The data-derived parts of `page`: view.data() replaces them when the viewer opens data (contract v6).
+  const live = { dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine };
   if (D !== CLASSIC) document.documentElement.dataset.design = page.design; // the design's tokens (tools/app.css)
   root.className = D.root;
   const status = root.appendChild(el("div", "sr-only"));
@@ -200,6 +202,58 @@ export function mount(root, page, actions) {
   const h1 = identity.appendChild(el("h1", `${D.title} ${TITLE_SIZE[page.header?.title] ?? TITLE_SIZE.large}`, page.title));
   const meta = D.meta ? header.appendChild(el("div", D.meta)) : null;
   const headerControls = (D.meta ? header : identity).appendChild(el("div", "ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 self-center"));
+  // Open data (spec 0015 §3): one source opens its file chooser directly, several give a small menu named by label. The
+  // file inputs are hidden; the buttons are the controls. `view.opening` disables a source while its files are read.
+  const openers = new Map();
+  if (page.open?.length) {
+    const group = headerControls.appendChild(el("div", "relative"));
+    const choose = page.open.map(({ name, label, accept, multiple }) => {
+      const input = Object.assign(el("input", "hidden"), { type: "file", multiple, accept });
+      input.setAttribute("aria-label", `Open data: ${label}`);
+      input.tabIndex = -1;
+      input.onchange = () => {
+        const files = [...input.files];
+        input.value = ""; // the same file can be opened again
+        if (files.length) actions.openData(name, files);
+      };
+      group.append(input);
+      return input;
+    });
+    const many = page.open.length > 1;
+    const button = group.appendChild(el("button", "btn btn-sm btn-ghost", "Open data"));
+    button.type = "button";
+    let menu = null;
+    if (many) {
+      button.setAttribute("aria-haspopup", "menu");
+      button.setAttribute("aria-expanded", "false");
+      menu = group.appendChild(el("div", "m-0 w-max flex-col gap-1 rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md open:flex"));
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", "Open data");
+      menu.popover = "auto";
+      menu.style.maxWidth = "min(20rem, calc(100vw - 1rem))";
+      button.popoverTargetElement = menu;
+      menu.addEventListener("toggle", event => button.setAttribute("aria-expanded", event.newState === "open"));
+      // Placed once it is open (a hidden popover has no size): under the button, inside the window, wrapping long labels.
+      menu.addEventListener("toggle", event => {
+        if (event.newState !== "open") return;
+        const at = button.getBoundingClientRect();
+        Object.assign(menu.style, { inset: "auto", top: `${at.bottom + 4}px`, left: `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px` });
+      });
+    }
+    // A busy source ignores its control (aria-disabled, so a focused control keeps the focus).
+    const busy = new Set();
+    page.open.forEach(({ name, label }, i) => {
+      const item = many ? menu.appendChild(el("button", "btn btn-sm btn-ghost h-auto min-h-8 justify-start py-1 text-left whitespace-normal wrap-anywhere", label)) : button;
+      item.type = "button";
+      if (many) item.setAttribute("role", "menuitem");
+      item.onclick = () => {
+        if (many) menu.hidePopover();
+        if (!busy.has(name)) choose[i].click();
+      };
+      openers.set(name, { item, label, busy });
+    });
+    openers.button = button;
+  }
   // Query: the launcher in the header (hidden until the renderer says the panel is ready), a pane with the renderer's panel host.
   const launcher = page.query ? headerControls.appendChild(el("button", "btn btn-sm btn-ghost", "Query")) : null;
   if (launcher) {
@@ -215,16 +269,22 @@ export function mount(root, page, actions) {
   const lower = meta ?? header;
   if (page.subtitle != null) lower.append(el("p", "text-sm text-base-content/80", page.subtitle));
   const statusMode = page.header?.status ?? "row";
-  if (page.headerLine != null && !D.context && statusMode === "line") lower.append(el("p", "text-xs text-base-content/80", page.headerLine));
-  if (page.status?.length && !D.context && statusMode === "row") {
-    // One pair per item: the label small and muted, the value at text colour; a pair never breaks inside.
-    const list = lower.appendChild(el("dl", "flex flex-wrap gap-x-6 gap-y-1"));
-    list.setAttribute("aria-label", "Data status");
-    for (const { label, value } of page.status) {
-      const pair = list.appendChild(el("div", "flex min-w-0 items-baseline gap-1.5"));
-      pair.append(el("dt", "shrink-0 text-xs whitespace-nowrap text-base-content/80", label), el("dd", "min-w-0 text-sm tabular-nums wrap-anywhere", value));
+  // The header's data status, painted again by view.data() after an open.
+  const statusHost = lower.appendChild(el("div", "contents"));
+  const paintStatus = () => {
+    statusHost.replaceChildren();
+    if (live.headerLine != null && !D.context && statusMode === "line") statusHost.append(el("p", "text-xs text-base-content/80", live.headerLine));
+    if (live.status?.length && !D.context && statusMode === "row") {
+      // One pair per item: the label small and muted, the value at text colour; a pair never breaks inside.
+      const list = statusHost.appendChild(el("dl", "flex flex-wrap gap-x-6 gap-y-1"));
+      list.setAttribute("aria-label", "Data status");
+      for (const { label, value } of live.status) {
+        const pair = list.appendChild(el("div", "flex min-w-0 items-baseline gap-1.5"));
+        pair.append(el("dt", "shrink-0 text-xs whitespace-nowrap text-base-content/80", label), el("dd", "min-w-0 text-sm tabular-nums wrap-anywhere", value));
+      }
     }
-  }
+  };
+  paintStatus();
 
   // In the DOM as on a wide screen: rail, canvas, panel. Below `lg` the panel moves above them as a disclosure.
   const frame = root.appendChild(el("div", D.frame));
@@ -253,6 +313,7 @@ export function mount(root, page, actions) {
   };
   // The context panel: which filters are set, and the header line, one part a line.
   let activeFilters = null;
+  let paintContext = () => {};
   if (D.context) {
     context = frame.appendChild(el("aside", D.context));
     context.id = "context";
@@ -263,13 +324,20 @@ export function mount(root, page, actions) {
     const block = (title, ...nodes) => {
       const section = body.appendChild(el("section", "flex flex-col items-start gap-1 lg:max-xl:flex-row lg:max-xl:flex-wrap lg:max-xl:items-center lg:max-xl:gap-x-3"));
       section.append(el("h3", "font-bold", title), ...nodes);
+      return section;
     };
     activeFilters = el("div", "contents");
     block("Active filters", activeFilters);
     // `header.status` (spec 0016 §1) in the context rail: pairs, the one line, or nothing.
     const mode = page.header?.status ?? "row";
-    if (page.headerLine != null && mode === "line") block("Data", el("p", "text-base-content/80", page.headerLine));
-    if (page.status?.length && mode === "row") block("Data", ...page.status.map(({ label, value }) => el("p", "text-base-content/80", `${label} ${value}`)));
+    let dataBlock = null;
+    paintContext = () => {
+      dataBlock?.remove();
+      dataBlock = null;
+      if (live.headerLine != null && mode === "line") dataBlock = block("Data", el("p", "text-base-content/80", live.headerLine));
+      if (live.status?.length && mode === "row") dataBlock = block("Data", ...live.status.map(({ label, value }) => el("p", "text-base-content/80", `${label} ${value}`)));
+    };
+    paintContext();
   }
   // Spec 0016 §2: on a desktop width a side column collapses to a strip with the button that expands it again. A view
   // state like the open Query pane: not in the hash, not saved. Below `lg` nothing changes.
@@ -861,8 +929,8 @@ export function mount(root, page, actions) {
     filters({ dims, from, to, ranges = {} }) {
       // The controls are built once and repainted, so an open list and the focus in it outlive a change.
       if (!controls) {
-        controls = page.dimensions.map((dimension, i) => dimensionControl(i, dimension));
-        spans = page.ranges.map(rangeControl);
+        controls = live.dimensions.map((dimension, i) => dimensionControl(i, dimension));
+        spans = live.ranges.map(rangeControl);
         dates = (page.hasDate ? [["from", "From"], ["to", "To"]] : []).map(([key, label]) => {
           const input = el("input", "input input-sm w-full");
           input.type = "date";
@@ -875,11 +943,11 @@ export function mount(root, page, actions) {
         reset.onclick = () => actions.reset();
         bar.append(...controls.map(control => control.wrap), ...spans.map(span => span.wrap), ...dates.map(date => date.wrap), ...(activeFilters ? [] : [chips, note]), reset);
       }
-      const sets = page.dimensions.map(({ name }) => (Object.hasOwn(dims, name) ? dims[name] : [])); // a missing name and an empty set are All; own entries only (a dimension may be named `constructor`)
+      const sets = live.dimensions.map(({ name }) => (Object.hasOwn(dims, name) ? dims[name] : [])); // a missing name and an empty set are All; own entries only (a dimension may be named `constructor`)
       // A missing name is open at both ends; own entries only, as for a dimension.
-      const bands = page.ranges.map(({ name }) => (Object.hasOwn(ranges, name) ? ranges[name] : { min: null, max: null }));
+      const bands = live.ranges.map(({ name }) => (Object.hasOwn(ranges, name) ? ranges[name] : { min: null, max: null }));
       // The dates count as a filter, with a chip, once they differ from the page's default range.
-      const dated = page.defaultDates != null && (from !== page.defaultDates.from || to !== page.defaultDates.to);
+      const dated = live.defaultDates != null && (from !== live.defaultDates.from || to !== live.defaultDates.to);
       const active = sets.filter(values => values.length).length + bands.filter(({ min, max }) => min != null || max != null).length + dated;
       disclosureLabel.textContent = active ? `Filters (${active})` : "Filters"; // the closed panel still says that filters apply
       // Spec 0016 §2: the collapsed panel counts what its chips would show, one per selected value, range and date range.
@@ -891,22 +959,22 @@ export function mount(root, page, actions) {
       const focused = [...chips.querySelectorAll("button")].indexOf(document.activeElement);
       chips.replaceChildren();
       filterValues = [];
-      for (const [i, { name }] of page.dimensions.entries()) {
+      for (const [i, { name }] of live.dimensions.entries()) {
         for (const value of sets[i]) chip(name, optionText(value), () => actions.toggle(name, value));
       }
       // Past 200 values the link does not carry a dimension's set (spec 0013 §4); the chips stay, and this says so.
-      const unlinked = page.dimensions.flatMap(({ name }, i) => (sets[i].length > 200 ? [`${name} (${sets[i].length} values)`] : []));
+      const unlinked = live.dimensions.flatMap(({ name }, i) => (sets[i].length > 200 ? [`${name} (${sets[i].length} values)`] : []));
       note.textContent = unlinked.length ? `Not in the link: ${unlinked.join(", ")}.` : "";
       note.hidden = !unlinked.length;
       // One chip per active range; its × opens both ends.
-      for (const [i, { name }] of page.ranges.entries()) {
+      for (const [i, { name }] of live.ranges.entries()) {
         if (bands[i].min != null || bands[i].max != null) chip(name, rangeText(bands[i]), () => actions.range(name, null, null));
       }
       // One chip for dates other than the default; its × restores the default range and leaves the other filters.
       if (dated) {
         chip("date", `${from ?? "…"} – ${to ?? "…"}`, () => {
-          actions.date("from", page.defaultDates.from);
-          actions.date("to", page.defaultDates.to);
+          actions.date("from", live.defaultDates.from);
+          actions.date("to", live.defaultDates.to);
         });
       }
       // The date range is a filter too: the rail never says "None" over a narrowed period.
@@ -914,6 +982,25 @@ export function mount(root, page, actions) {
       if (activeFilters) activeFilters.replaceChildren(...(active || range ? [chips, range, note].filter(Boolean) : [el("p", "text-base-content/80", "None")]));
       if (focused >= 0) ([...chips.querySelectorAll("button")].at(Math.min(focused, chips.childElementCount - 1)) ?? reset).focus();
       announced ??= filterSentence(); // the first load is silent, including one opened from a filtered link
+    },
+    // After the viewer opened data (contract v6): the data-derived values again. The controls are rebuilt from them at the
+    // next filters() call, which the renderer makes at once.
+    data({ dimensions, ranges, defaultDates, status: pairs, headerLine, message }) {
+      Object.assign(live, { dimensions, ranges, defaultDates, status: pairs, headerLine });
+      for (const part of [...(controls ?? []), ...spans, ...dates]) part.wrap.remove();
+      controls = null;
+      paintStatus();
+      paintContext();
+      if (message) status.textContent = message;
+    },
+    opening(name, busy) {
+      const opener = openers.get(name);
+      if (!opener) return;
+      opener.busy[busy ? "add" : "delete"](name);
+      opener.item.setAttribute("aria-disabled", String(opener.busy.size > 0));
+      opener.item.classList.toggle("btn-disabled", busy);
+      openers.button.setAttribute("aria-busy", String(opener.busy.size > 0));
+      openers.button.textContent = opener.busy.size ? "Opening…" : "Open data";
     },
     round() {
       const sentence = filterSentence();

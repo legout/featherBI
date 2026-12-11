@@ -100,6 +100,13 @@ self.fetch = (url, init) => { const b64 = __fbExt[url] ?? __fbLate.get(url); ret
       theWorker.postMessage({ featherbiLateExtension: [[entry.url, b64]] });
       await conn.query(`LOAD ${name}`);
     },
+    // A file the viewer chose, read in place by the engine under `name`: nothing is copied or uploaded (spec 0015 §3).
+    async register(name, file) {
+      await db.registerFileHandle(name, file, duckdb.DuckDBDataProtocol?.BROWSER_FILEREADER ?? 2, true);
+    },
+    async unregister(name) {
+      await db.dropFile(name).catch(() => {});
+    },
     // The raw Arrow result: the column types (dates, decimals) stay.
     async arrow(sql, params = []) {
       const statement = await conn.prepare(sql);
@@ -2262,8 +2269,11 @@ const tabbed = config.layout === "tabs";
 const day = iso => DAY.format(new Date(iso));
 // Header line (spec 0005 §4): the snapshot's first and last date, which the build carried, and the source label.
 // Spec 0016 §1: the same parts as label-value pairs, for a shell that sets them apart.
-const status = [...(boot.period ? [{ label: "Data as of", value: day(boot.period.max) }, { label: "Period", value: `${day(boot.period.min)} – ${day(boot.period.max)}` }] : []), ...(boot.source != null ? [{ label: "Source", value: boot.source }] : [])];
-const headerLine = status.map(({ label, value }) => `${label} ${value}`).join(" · ") || null;
+// `opened` is what the viewer opened (a file name or "<n> files"): the pair after the build's own (spec 0015 §3).
+const statusOf = (period, opened) => [...(period ? [{ label: "Data as of", value: day(period.max) }, { label: "Period", value: `${day(period.min)} – ${day(period.max)}` }] : []), ...(boot.source != null ? [{ label: "Source", value: boot.source }] : []), ...(opened != null ? [{ label: "Opened", value: opened }] : [])];
+const lineOf = pairs => pairs.map(({ label, value }) => `${label} ${value}`).join(" · ") || null;
+const status = statusOf(boot.period, null);
+const headerLine = lineOf(status);
 const page = {
   title: boot.title,
   logo: boot.logo,
@@ -2274,6 +2284,7 @@ const page = {
   panels: { sections: boot.panels?.sections ?? "open", filters: boot.panels?.filters ?? "open" },
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
+  open: Object.entries(config.open ?? {}).map(([name, o]) => ({ name, label: o.label ?? name, accept: o.accept, multiple: true })),
   query: Boolean(config.query),
   queryPlacement: config.query?.placement,
   defaultDates: filters.date ? { ...filters.range } : null,
@@ -2359,19 +2370,202 @@ const actions = Object.freeze({
   },
   openQuery: () => openQuery(),
   closeQuery: () => closeQuery(),
+  // The viewer chose files for an openable source (spec 0015 §3): only a declared source and real files count.
+  openData(name, files) {
+    const list = Array.from(files ?? []).filter(file => file instanceof File);
+    if (!Object.hasOwn(config.open ?? {}, name) || !list.length || !engine || openBusy) return;
+    openData(name, list);
+  },
 });
+
+// Open data (spec 0015 §3, ADR 0010): the viewer's files are read by the page's own engine with the source's `read`, stacked,
+// combined, checked against the source's contract and swapped in for its snapshot table. Nothing leaves the browser.
+const NOT_OPENED = "Open data to see this tile.";
+const sourceName = name => new RegExp(`(?:\\b(?:from|join)\\s+"?${name}"?(?![\\w"])|\\{\\{\\s*filters:\\s*${name}\\b)`, "i");
+// Sources that start empty and have not been opened: the tiles that read one show NOT_OPENED, not an empty chart.
+const unopened = new Set(Object.entries(config.open ?? {}).filter(([, o]) => o.start === "empty").map(([name]) => name));
+const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {})].filter(sql => typeof sql === "string");
+// The table references of every FROM clause, split at its top-level commas (`FROM a, b` reads both), ending at the clause's
+// own keyword or closing parenthesis.
+const fromItems = sql => {
+  const items = [];
+  for (const start of sql.matchAll(/\bfrom\b/gi)) {
+    let [depth, item] = [0, ""];
+    for (const token of sql.slice(start.index + 4).split(/(\(|\)|,|\b(?:where|group|order|having|limit|qualify|union|intersect|except|window)\b)/i)) {
+      if (token === "(") depth++;
+      else if (token === ")" && --depth < 0) break;
+      else if (depth === 0 && token === ",") (items.push(item), (item = ""));
+      else if (depth === 0 && /^(where|group|order|having|limit|qualify|union|intersect|except|window)$/i.test(token)) break;
+      else if (depth === 0) item += token;
+    }
+    items.push(item);
+  }
+  return items.map(item => item.trim());
+};
+const waiting = tile => [...unopened].some(name => tile.source === name || reads(tile).some(sql => sourceName(name).test(sql) || fromItems(sql).some(item => new RegExp(`^"?${name}"?(?![\\w"])`, "i").test(item))));
+const notes = new WeakMap();
+function showNotOpened(tile, handle) {
+  if (tile.type === "kpi") return handle.update({ kpi: { value: "–", delta: NOT_OPENED, points: "" }, busy: false });
+  handle.update({ busy: false, empty: NOT_OPENED });
+  if (!notes.has(handle) && handle.host && !["echarts", "vega", "pivot"].includes(tile.type)) {
+    notes.set(handle, handle.host.appendChild(el("p", "p-2 text-sm text-base-content/80", NOT_OPENED)));
+  }
+}
+function clearNotOpened(handle) {
+  notes.get(handle)?.remove();
+  notes.delete(handle);
+}
+let openBusy = false;
+let excel = null;
+const quoted = text => `'${text.replaceAll("'", "''")}'`;
+const named = (files, reason) => new Error(`${files.length > 2 ? `${files.length} files` : files.map(f => f.name).join(", ")}: ${reason}`);
+const firstLine = error => String(error?.message ?? error).split("\n")[0];
+
+// The opened rows as the contract's table, or an Error that names the file and the reason. Stages live in temporary tables.
+async function stageOpened(name, spec, files) {
+  const registered = files.map((file, i) => `featherbi-open-${name}-${i}${spec.accept}`);
+  const [raw, stack] = [files.map((_, i) => `__fb_open_${i}`), "__fb_open_stage"];
+  const dropRaw = () => Promise.all(raw.map(table => engine.query(`DROP TABLE IF EXISTS ${ident(table)}`)));
+  try {
+    // The bad extension first, then the engine's reader for each file in turn: its error is that file's.
+    for (const file of files) if (!file.name.toLowerCase().endsWith(spec.accept.toLowerCase())) throw named([file], `is not a ${spec.accept} file`);
+    if (spec.accept === ".xlsx") await (excel ??= engine.extension("excel").catch(error => ((excel = null), Promise.reject(error))));
+    for (const [i, file] of files.entries()) {
+      await engine.register(registered[i], file);
+      try {
+        await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(raw[i])} AS SELECT * FROM ${spec.read.replaceAll("{{file}}", quoted(registered[i]))}`);
+      } catch (error) {
+        throw named([file], firstLine(error).replaceAll(registered[i], file.name));
+      }
+    }
+    const rows = `(${raw.map(table => `SELECT * FROM ${ident(table)}`).join(" UNION ALL BY NAME ")})`;
+    try {
+      await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(stack)} AS ${spec.combine ? spec.combine.replaceAll("{{rows}}", rows) : `SELECT * FROM ${rows}`}`);
+    } catch (error) {
+      throw named(files, firstLine(error));
+    }
+    return await checkContract(spec, files, raw, stack);
+  } finally {
+    await dropRaw().catch(() => {});
+    await Promise.all(registered.map(file => engine.unregister(file)));
+  }
+}
+
+// Every contract column present with its type (or a numeric type that casts both ways without a change), at least one row.
+// Returns the SELECT list that makes the table; extra columns are left out.
+async function checkContract(spec, files, raw, stack) {
+  const typesOf = async table => new Map((await engine.query(`SELECT column_name, column_type FROM (DESCRIBE ${ident(table)})`)).map(r => [r.column_name, r.column_type]));
+  const [have, perFile] = [await typesOf(stack), await Promise.all(raw.map(typesOf))];
+  const select = [];
+  for (const { name, type } of spec.contract) {
+    // One file without a column the others have is that file's mistake, which the stacked table would hide as NULLs.
+    const lacking = perFile.findIndex(types => !types.has(name));
+    if (lacking >= 0 && perFile.some(types => types.has(name))) throw named([files[lacking]], `column ${name} is missing`);
+    if (!have.has(name)) throw named(files, `column ${name} is missing`);
+    const actual = have.get(name);
+    if (actual !== type) {
+      // Lossless: every value casts to the contract type and back to the same value (DATE → TIMESTAMP, INTEGER → BIGINT).
+      const lossless = await engine.query(`SELECT count(*) AS n FROM ${ident(stack)} WHERE ${ident(name)} IS NOT NULL AND (TRY_CAST(${ident(name)} AS ${type}) IS NULL OR TRY_CAST(TRY_CAST(${ident(name)} AS ${type}) AS ${actual}) IS DISTINCT FROM ${ident(name)})`).then(rows => rows[0].n === 0, () => false);
+      if (!lossless) {
+        const at = perFile.findIndex(types => types.get(name) !== type);
+        throw named(at >= 0 && perFile.length > 1 ? [files[at]] : files, `column ${name} is ${actual}, expected ${type}`);
+      }
+      select.push(`CAST(${ident(name)} AS ${type}) AS ${ident(name)}`);
+    } else select.push(ident(name));
+  }
+  if (!(await engine.query(`SELECT count(*) AS n FROM ${ident(stack)}`))[0].n) throw named(files, "no rows");
+  return select.join(", ");
+}
+
+// The model's data-derived parts over the tables now in the engine, as the build computes them (filters.py build_model).
+async function derive(table = t => t) {
+  const columns = filters.tableColumns;
+  const tablesOf = spec => Object.keys(columns).filter(t => columns[t].includes(colOf(spec, t)));
+  const options = {};
+  for (const [name, spec] of Object.entries(filters.dims)) {
+    const parts = tablesOf(spec).map(t => `SELECT ${ident(colOf(spec, t))} AS v FROM ${ident(table(t))}`);
+    // An integer beyond a double stays its exact digits, a DECIMAL is a number, anything else but a boolean its text.
+    const value = r => (/^(U?(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|FLOAT|DOUBLE|BOOLEAN)$/.test(r.t) ? (typeof r.v === "bigint" ? r.s : r.v) : r.t.startsWith("DECIMAL") ? Number(r.s) : r.s);
+    options[name] = parts.length ? (await engine.query(`SELECT v, v::VARCHAR AS s, typeof(v) AS t FROM (SELECT DISTINCT v FROM (${parts.join(" UNION ALL ")}) WHERE v IS NOT NULL) ORDER BY v`, [], true)).map(value) : [];
+  }
+  const bounds = [];
+  for (const t of filters.date ? tablesOf(filters.date) : []) {
+    const d = `CAST(${ident(colOf(filters.date, t))} AS DATE)`;
+    const [row] = await engine.query(`SELECT min(${d})::VARCHAR AS min, max(${d})::VARCHAR AS max, (min(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS first, (max(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS last FROM ${ident(table(t))}`);
+    if (row.min) bounds.push(row);
+  }
+  const limits = {};
+  for (const [name, spec] of Object.entries(filters.ranges ?? {})) {
+    const found = [];
+    for (const t of tablesOf(spec)) {
+      const c = ident(colOf(spec, t));
+      const float = /^(FLOAT|DOUBLE)$/.test(spec.types?.[t] ?? "");
+      const x = float ? `CAST(${c} AS DOUBLE)` : c;
+      const [row] = await engine.query(`SELECT min(${x})::VARCHAR AS min, max(${x})::VARCHAR AS max FROM ${ident(table(t))} WHERE isfinite(CAST(${x} AS DOUBLE))`);
+      const bound = text => (float ? (Math.abs(Number(text)) < 2 ** 53 ? Number(text) : BigInt(Number(text)).toString()) : numeral(text));
+      if (row.min != null) found.push({ min: bound(row.min), max: bound(row.max) });
+    }
+    const pick = (key, wins) => found.reduce((best, b) => (best === undefined || wins(exact(b[key]), exact(best)) ? b[key] : best), undefined) ?? null;
+    limits[name] = { min: pick("min", (b, a) => b < a), max: pick("max", (b, a) => b > a) };
+  }
+  const real = bounds.filter(b => b.first);
+  return { options, limits, range: defaultRange(filters.date, bounds), period: real.length ? { min: real.map(b => b.first).sort()[0], max: real.map(b => b.last).sort().at(-1) } : null };
+}
+
+async function openData(name, files) {
+  const spec = config.open[name];
+  const label = spec.label ?? name;
+  openBusy = true;
+  view.opening(name, true);
+  try {
+    const select = await stageOpened(name, spec, files);
+    const rows = Number((await engine.query(`SELECT count(*) AS n FROM ${ident("__fb_open_stage")}`))[0].n);
+    // The same __row as the build's snapshot: the row number after ORDER BY ALL. Built beside the live table, which is
+    // replaced only once the model derived from it too: a failure anywhere keeps the old table.
+    const staged = "__fb_open_next";
+    let next;
+    try {
+      await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(staged)} AS SELECT *, row_number() OVER () AS __row FROM (SELECT ${select} FROM ${ident("__fb_open_stage")} ORDER BY ALL) ORDER BY __row`);
+      next = await derive(t => (t === name ? staged : t));
+      await engine.query(`CREATE OR REPLACE TABLE ${ident(name)} AS SELECT * FROM ${ident(staged)} ORDER BY __row`);
+    } catch (error) {
+      throw named(files, firstLine(error));
+    }
+    const before = { ...filters.range };
+    Object.assign(filters.options, next.options);
+    Object.assign(filters.limits ?? {}, next.limits);
+    Object.assign(filters.range, next.range);
+    // A date range the viewer did not change follows the new default; a chosen one stays.
+    if (filters.date && state.from === before.from && state.to === before.to) Object.assign(state, next.range);
+    // A selected value the new data does not hold leaves the selection.
+    for (const dim of Object.keys(state.dims)) setDim(dim, selected(state.dims, dim).filter(v => filters.options[dim].some(o => Object.is(o, v))));
+    unopened.delete(name);
+    const opened = files.length === 1 ? files[0].name : `${files.length} files`;
+    Object.assign(page, { status: statusOf(next.period, opened), defaultDates: filters.date ? { ...filters.range } : null, dimensions: Object.keys(filters.dims).map(dim => ({ name: dim, options: [...filters.options[dim]] })), ranges: Object.keys(filters.ranges ?? {}).map(range => ({ name: range, ...filters.limits[range] })) });
+    page.headerLine = lineOf(page.status);
+    view.data({ dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine, message: `Opened ${files.length} file${files.length === 1 ? "" : "s"} for ${label}: ${rows} rows.` });
+    await changed();
+  } catch (error) {
+    console.error(error);
+    view.alert("error", firstLine(error));
+  } finally {
+    for (const table of ["__fb_open_stage", "__fb_open_next"]) await engine.query(`DROP TABLE IF EXISTS ${ident(table)}`).catch(() => {});
+    openBusy = false;
+    view.opening(name, false);
+  }
+}
 
 // Mount once, before any SQL. A shell that cannot be imported or breaks the contract stops the page with a diagnostic.
 const frame = document.getElementById("featherbi");
 let view;
 try {
   const shell = await import(boot.shell);
-  if (shell.manifest?.shell !== 5) throw new Error("it does not export manifest = { shell: 5 }");
+  if (shell.manifest?.shell !== 6) throw new Error("it does not export manifest = { shell: 6 }");
   if (typeof shell.mount !== "function") throw new Error("it does not export a mount function");
   // The hash as it is now, after the import: a navigation while the shell loaded counts.
   Object.assign(state, parseHash(location.hash, filters)); // untrusted: only the valid parts apply
   view = shell.mount(frame, page, actions);
-  const missing = ["filters", "tab", "theme", "query", "remote", "alert"].filter(name => typeof view?.[name] !== "function");
+  const missing = ["filters", "tab", "theme", "query", "remote", "alert", "data", "opening"].filter(name => typeof view?.[name] !== "function");
   if (missing.length) throw new Error(`mount() returned no ${missing.join(", ")} function`);
   if (!Array.isArray(view.tiles) || view.tiles.length !== config.tiles.length) throw new Error(`mount() returned ${Array.isArray(view.tiles) ? view.tiles.length : "no"} tile handles for ${config.tiles.length} tiles`);
   // Every index, so a hole in the array is caught here, not at the first patch.
@@ -2382,7 +2576,7 @@ try {
   }
   if (page.query ? !(view.queryHost instanceof HTMLElement) : view.queryHost !== null) throw new Error(`mount() must return queryHost as ${page.query ? "an element" : "null (the query panel is off)"}`);
 } catch (error) {
-  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v5 (${error.message}).`);
+  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v6 (${error.message}).`);
   throw error;
 }
 view.theme(dark);
@@ -2478,7 +2672,7 @@ const passes = groups.map((tiles, s) => latestWins(async newest => {
   const current = () => newest() && isOpen(s);
   return isOpen(s) && Promise.all(tiles.map(([tile, handle, fill]) =>
       // Only the current state's outcome sets or clears a tile's error.
-      fill(engine, current).then(
+      (waiting(tile) ? Promise.resolve(showNotOpened(tile, handle)) : (clearNotOpened(handle), fill(engine, current))).then(
         () => current() && tile.type !== "custom" && handle.update({ error: null }),
         error => {
           if (!current()) return;

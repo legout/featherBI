@@ -1,4 +1,4 @@
-export const manifest = { shell: 5 };
+export const manifest = { shell: 6 };
 
 export function mount(root, page, actions) {
   const el = (tag, parent, text) => {
@@ -13,7 +13,16 @@ export function mount(root, page, actions) {
   el('div', header, `Design: ${page.design}`);
   if (page.logo) { const img = el('img', header); img.src = page.logo; img.alt = ''; }
   if (page.subtitle) el('div', header, page.subtitle);
-  if (page.headerLine) el('div', header, page.headerLine);
+  const line = el('div', header, page.headerLine || ''); line.hidden = !page.headerLine;
+  const current = { defaultDates: page.defaultDates };
+  // Contract v6: a file input per openable source; the files go to the renderer, which answers with data() and opening().
+  const openers = new Map();
+  for (const source of page.open) {
+    const label = el('label', header, `Open data: ${source.label}`);
+    const input = el('input', label); input.type = 'file'; input.multiple = source.multiple; input.accept = source.accept;
+    input.onchange = () => { const files = [...input.files]; input.value = ''; if (files.length) actions.openData(source.name, files); };
+    openers.set(source.name, input);
+  }
   const theme = el('input', header); theme.type = 'checkbox'; theme.setAttribute('aria-label', 'Dark theme');
   theme.hidden = !page.canToggleTheme;
   theme.onchange = () => actions.theme(theme.checked);
@@ -21,26 +30,30 @@ export function mount(root, page, actions) {
   if (launcher) { launcher.hidden = true; launcher.onclick = () => actions.openQuery(); }
   const main = el('main', root);
   const bar = el('div', main);
-  const selects = new Map();
-  for (const dimension of page.dimensions) {
-    const label = el('label', bar, dimension.name);
-    const select = el('select', label); select.multiple = true; // nothing selected is All
-    dimension.options.forEach((value, i) => { el('option', select, String(value)).value = String(i + 1); });
-    select.onchange = () => actions.dim(dimension.name, dimension.options.filter((_, i) => select.options[i].selected));
-    selects.set(dimension.name, { select, options: dimension.options });
-  }
-  const bands = new Map();
-  for (const range of page.ranges) {
-    const inputs = ['minimum', 'maximum'].map(end => {
-      const input = el('input', bar); input.type = 'number'; input.step = 'any'; input.setAttribute('aria-label', `${range.name} ${end}`);
-      if (range.min != null) input.min = range.min;
-      if (range.max != null) input.max = range.max;
-      // An integer a number cannot hold is passed as its digits.
-      input.onchange = () => actions.range(range.name, ...inputs.map(i => (i.value === '' ? null : /^-?\d+$/.test(i.value) && !Number.isSafeInteger(Number(i.value)) ? i.value : Number(i.value))));
-      return input;
-    });
-    bands.set(range.name, inputs);
-  }
+  const holder = el('div', bar);
+  const selects = new Map(), bands = new Map();
+  const controls = ({ dimensions, ranges }) => {
+    holder.replaceChildren(); selects.clear(); bands.clear();
+    for (const dimension of dimensions) {
+      const label = el('label', holder, dimension.name);
+      const select = el('select', label); select.multiple = true; // nothing selected is All
+      dimension.options.forEach((value, i) => { el('option', select, String(value)).value = String(i + 1); });
+      select.onchange = () => actions.dim(dimension.name, dimension.options.filter((_, i) => select.options[i].selected));
+      selects.set(dimension.name, { select, options: dimension.options });
+    }
+    for (const range of ranges) {
+      const inputs = ['minimum', 'maximum'].map(end => {
+        const input = el('input', holder); input.type = 'number'; input.step = 'any'; input.setAttribute('aria-label', `${range.name} ${end}`);
+        if (range.min != null) input.min = range.min;
+        if (range.max != null) input.max = range.max;
+        // An integer a number cannot hold is passed as its digits.
+        input.onchange = () => actions.range(range.name, ...inputs.map(i => (i.value === '' ? null : /^-?\d+$/.test(i.value) && !Number.isSafeInteger(Number(i.value)) ? i.value : Number(i.value))));
+        return input;
+      });
+      bands.set(range.name, inputs);
+    }
+  };
+  controls(page);
   const dates = {};
   if (page.hasDate) for (const name of ['from', 'to']) {
     const label = el('label', bar, name === 'from' ? 'From' : 'To');
@@ -95,7 +108,7 @@ export function mount(root, page, actions) {
       } });
     });
   });
-  const remote = el('div', main), alerts = el('div', main);
+  const remote = el('div', main), alerts = el('div', main), announce = el('div', main); announce.setAttribute('role', 'status');
   const dialog = el('dialog', root);
   const queryHost = page.query ? el('div', dialog) : null;
   if (queryHost) {
@@ -124,7 +137,7 @@ export function mount(root, page, actions) {
         });
       }
       // Dates other than the default: one chip, whose × restores the default range and nothing else.
-      const usual = page.defaultDates;
+      const usual = current.defaultDates;
       if (usual && (from !== usual.from || to !== usual.to)) {
         const text = `date: ${from ?? '…'} – ${to ?? '…'}`;
         const remove = el('button', chips, `${text} ×`); remove.setAttribute('aria-label', `Remove ${text}`);
@@ -133,6 +146,13 @@ export function mount(root, page, actions) {
       if (dates.from) dates.from.value = from || '';
       if (dates.to) dates.to.value = to || '';
     },
+    // Contract v6: the data-derived values again after an open. The renderer calls filters() right after.
+    data({ dimensions, ranges, defaultDates, headerLine, message }) {
+      controls({ dimensions, ranges }); current.defaultDates = defaultDates;
+      line.textContent = headerLine || ''; line.hidden = !headerLine;
+      if (message) { announce.textContent = ''; announce.textContent = message; }
+    },
+    opening(name, busy) { if (openers.has(name)) openers.get(name).disabled = busy; },
     tab(n, focus) {
       if (page.layout !== 'tabs') return;
       tabs.forEach((tab, i) => { tab.setAttribute('aria-selected', String(i === n - 1)); tab.tabIndex = i === n - 1 ? 0 : -1; panels[i].hidden = i !== n - 1; });

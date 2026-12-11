@@ -37,6 +37,10 @@ dark:
   base-200: "#0b0d10"
   base-content: "#e8eaed"
 palette: ["#0b5fff", "#e05c00", "#00a37a"]   # chart series colours, both schemes
+# or one list per scheme:
+# palette:
+#   light: ["#0b5fff", "#e05c00"]
+#   dark: ["#6ea0ff", "#ff9a3d"]
 radius: 0.5rem                  # corners of tiles and controls: px, rem or em, or 0
 font:
   family: "Acme Sans, system-ui, sans-serif"
@@ -47,11 +51,11 @@ logo: ./logo.svg                # SVG or PNG, embedded, up to 200 KB, shown left
 - **Colours** are hex or `oklch()`, in quotes. Tokens: `base-100`, `base-200`, `base-300`, `base-content`, and `primary`, `secondary`, `accent`, `neutral`, `info`, `success`, `warning`, `error`, each with a `-content` colour for text on it.
 - A token you leave out takes the `default` theme's value for that scheme.
 - With both `light` and `dark` the page has the toggle and starts in the viewer's system setting. With one, the toggle is hidden and the page always shows that scheme.
-- Without `palette` the chart colours are derived from the theme's colours. A `palette` is used unchanged in light and dark, so pick colours that show on both surfaces.
+- Without `palette` the chart colours are derived from the theme's colours. A `palette` list is used unchanged in light and dark, so pick colours that show on both surfaces. When a brand has separate data colours for each scheme, give `palette: {light: [...], dark: [...]}`: each scheme uses its own list and the charts switch with the toggle. A scheme left out of the mapping keeps the derived colours.
 - File paths are relative to the theme file.
 - A mistake stops the build: `theme <file>: <key>: <problem>`. Fix that key.
 - **Contrast warning:** when `base-content` on `base-100` or `primary-content` on `primary` is below 4.5:1, the build warns with the ratio. Darken or lighten one of the two until the warning is gone, and pass any remaining warning on to the user.
-- A `palette` entry is a chart mark on the tile, a graphic, so its floor is 3:1 on `base-100` in each scheme the page uses. This theme builds and prints one warning, for light only (the same yellow is 14.64:1 on `#111111`):
+- A `palette` entry is a chart mark on the tile, a graphic, so its floor is 3:1 on `base-100` in each scheme the page uses (with a list per scheme, on that scheme's `base-100` only; the warning names `palette.light[i]` or `palette.dark[i]`). This theme builds and prints one warning, for light only (the same yellow is 14.64:1 on `#111111`):
 
   ```yaml
   name: Faded

@@ -123,11 +123,25 @@ def read(file, location):
             if token not in TOKENS:
                 fail(f"{scheme}.{token}", f"unknown colour token; the tokens are: {', '.join(TOKENS)}")
             colour(value, f"{scheme}.{token}")
+    # `palette` is one list for both schemes, or a list per scheme (`{light: [...], dark: [...]}`).
+    palettes = {}
     if "palette" in t:
-        if not isinstance(t["palette"], list) or not t["palette"]:
-            fail("palette", "must be a list of colours")
-        for i, value in enumerate(t["palette"]):
-            colour(value, f"palette[{i}]")
+        p = t["palette"]
+        if is_map(p):
+            if not p:
+                fail("palette", "give at least one of `light` and `dark`")
+            for scheme in p:
+                if scheme not in ["light", "dark"]:
+                    fail(f"palette.{scheme}", "unknown key; the keys are: light, dark")
+            keyed = {scheme: (p[scheme], f"palette.{scheme}") for scheme in p}
+        else:
+            keyed = {scheme: (p, "palette") for scheme in ["light", "dark"]}
+        for scheme, (entries, key) in keyed.items():
+            if not isinstance(entries, list) or not entries:
+                fail(key, "must be a list of colours, or `light` and `dark` lists" if key == "palette" else "must be a list of colours")
+            for i, value in enumerate(entries):
+                colour(value, f"{key}[{i}]")
+            palettes[scheme] = (entries, key)
     # These two are written into the page's CSS as they are.
     if "radius" in t and not re.fullmatch(r"0|\d*\.?\d+(px|rem|em)", js_str(t["radius"])):
         fail("radius", "must be a length in px, rem or em, like 0.5rem")
@@ -162,7 +176,7 @@ def read(file, location):
         if not isinstance(family, str) or not family.strip() or re.search(r"[;{}<>\\]", family):
             fail("font.family", 'must be a CSS font family list, like "Acme Sans, system-ui, sans-serif"')
         font = {"family": family, "file": None if "file" not in f else embed(f["file"], "font.file", FONT_TYPES, 500)}
-    return {**t, "schemes": schemes, "font": font, "logo": None if "logo" not in t else embed(t["logo"], "logo", LOGO_TYPES, 200)}
+    return {**t, "schemes": schemes, "palettes": palettes, "font": font, "logo": None if "logo" not in t else embed(t["logo"], "logo", LOGO_TYPES, 200)}
 
 
 def js_str(v):
@@ -196,10 +210,11 @@ def load_theme(value, config_dir):
             ratio = contrast(over(token(text), under), under)
             if ratio < 4.5:
                 print(f"featherbi: warning: theme {value}: {text} on {surface} ({scheme}) has a contrast of {ratio:.2f}:1, below 4.5:1", file=sys.stderr)
-        for i, entry in enumerate(t.get("palette", [])):
+        entries, key = t["palettes"].get(scheme, ([], "palette"))
+        for i, entry in enumerate(entries):
             ratio = contrast(over(parse_colour(entry), page), page)
             if ratio < 3:
-                print(f"featherbi: warning: theme {value}: palette[{i}] ({entry}) on base-100 ({scheme}) has a contrast of {ratio:.2f}:1, below 3:1", file=sys.stderr)
+                print(f"featherbi: warning: theme {value}: {key}[{i}] ({entry}) on base-100 ({scheme}) has a contrast of {ratio:.2f}:1, below 3:1", file=sys.stderr)
     radius = [] if "radius" not in t else [f"--radius-{part}:{js_str(t['radius'])}" for part in ["box", "field", "selector"]]
     # Every token of a scheme is written: the light rule also matches in dark, so a token only light sets would leak there.
     rules = [f"{SELECTOR[s]}{{{';'.join([*(f'--color-{k}:{c}' for k, c in {**fallback[s], **t[s]}.items()), *radius])}}}" for s in t["schemes"]]
@@ -214,4 +229,6 @@ def load_theme(value, config_dir):
         rules.append("label:has(#theme){display:none}")
     if t["logo"]:
         rules.append(".fb-logo{height:2rem;width:auto;margin-inline-end:.75rem}")
-    return {"css": "\n".join(rules), "logo": t["logo"], "schemes": t["schemes"], "palette": t.get("palette")}
+    # The page gets {light, dark}: each scheme's list, or null where the chart colours are derived from the theme.
+    palette = {scheme: t["palettes"][scheme][0] if scheme in t["palettes"] else None for scheme in ["light", "dark"]} if t["palettes"] else None
+    return {"css": "\n".join(rules), "logo": t["logo"], "schemes": t["schemes"], "palette": palette}

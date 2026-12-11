@@ -68,6 +68,10 @@ const INVALID = [
   ["an oklch() colour with a channel missing", "./t.yaml", { "t.yaml": 'light: { primary: "oklch(60% .1)" }\n' }, "./t.yaml", "light.primary"],
   ["a hex colour of five digits", "./t.yaml", { "t.yaml": 'light: { primary: "#12345" }\n' }, "./t.yaml", "light.primary"],
   ["a palette colour that is not hex or oklch()", "./t.yaml", { "t.yaml": `${LIGHT}palette: ["#0b5fff", "rgb(1,2,3)"]\n` }, "./t.yaml", "palette[1]"],
+  ["a palette with an unknown scheme", "./t.yaml", { "t.yaml": `${LIGHT}palette: { light: ["#0b5fff"], dim: ["#0b5fff"] }\n` }, "./t.yaml", "palette.dim"],
+  ["a palette per scheme that is not a list", "./t.yaml", { "t.yaml": `${LIGHT}palette: { dark: "#0b5fff" }\n` }, "./t.yaml", "palette.dark"],
+  ["a palette per scheme with a colour that is not hex or oklch()", "./t.yaml", { "t.yaml": `${LIGHT}palette: { light: ["#0b5fff", blue] }\n` }, "./t.yaml", "palette.light[1]"],
+  ["an empty palette mapping", "./t.yaml", { "t.yaml": `${LIGHT}palette: {}\n` }, "./t.yaml", "palette"],
   ["font file missing", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.woff2 }\n` }, "./t.yaml", "font.file"],
   ["font file of the wrong type", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.txt }\n`, "a.txt": "x" }, "./t.yaml", "font.file"],
   ["font file larger than 500 KB", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.woff2 }\n`, "a.woff2": Buffer.alloc(501 * KB) }, "./t.yaml", "font.file"],
@@ -162,6 +166,24 @@ test("a palette entry below 3:1 on base-100 warns with its ratio and nothing els
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.stderr.split("\n").filter(line => line.includes("warning")), ["featherbi: warning: theme ./faded.yaml: palette[0] (#ffe08a) on base-100 (light) has a contrast of 1.29:1, below 3:1"]);
     assert.ok(fs.existsSync(path.join(dir, "dist", "themed.html")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Spec 0003 r4: a palette per scheme is checked against that scheme's base-100 only, and its warning names the scheme's list.
+// Oracle, by hand as above: #ffe08a is 1.29:1 on white; #003366 (G 0.2 -> 0.0331, B 0.4 -> 0.1329, L = 0.7152 * 0.0331 +
+// 0.0722 * 0.1329 = 0.0333) is 0.0833 / 0.0556 = 1.50:1 on #111111.
+// Each list is fine on its own surface (#003366 on white 12.6:1, #ffe08a on #111111 14.64:1), so a swap would warn twice.
+test("a palette per scheme warns per scheme, naming the scheme's list", () => {
+  const dir = project("./split.yaml", { "split.yaml": 'light: { base-100: "#ffffff" }\ndark: { base-100: "#111111" }\npalette: { light: ["#003366", "#ffe08a"], dark: ["#ffe08a", "#003366"] }\n' }, { data: true });
+  try {
+    const r = build(["dashboard.yaml"], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.stderr.split("\n").filter(line => line.includes("warning")), [
+      "featherbi: warning: theme ./split.yaml: palette.light[1] (#ffe08a) on base-100 (light) has a contrast of 1.29:1, below 3:1",
+      "featherbi: warning: theme ./split.yaml: palette.dark[1] (#003366) on base-100 (dark) has a contrast of 1.50:1, below 3:1",
+    ]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

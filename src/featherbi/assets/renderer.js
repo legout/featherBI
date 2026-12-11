@@ -2261,12 +2261,16 @@ function pick(dims, clicked, toggle = false, add = false, keep = false) {
 const tabbed = config.layout === "tabs";
 const day = iso => DAY.format(new Date(iso));
 // Header line (spec 0005 §4): the snapshot's first and last date, which the build carried, and the source label.
-const headerLine = [...(boot.period ? [`Data as of ${day(boot.period.max)}`, `Period ${day(boot.period.min)} – ${day(boot.period.max)}`] : []), ...(boot.source != null ? [`Source ${boot.source}`] : [])].join(" · ") || null;
+// Spec 0016 §1: the same parts as label-value pairs, for a shell that sets them apart.
+const status = [...(boot.period ? [{ label: "Data as of", value: day(boot.period.max) }, { label: "Period", value: `${day(boot.period.min)} – ${day(boot.period.max)}` }] : []), ...(boot.source != null ? [{ label: "Source", value: boot.source }] : [])];
+const headerLine = status.map(({ label, value }) => `${label} ${value}`).join(" · ") || null;
 const page = {
   title: boot.title,
   logo: boot.logo,
   subtitle: boot.subtitle,
   headerLine,
+  status,
+  header: { title: boot.header?.title ?? "large", status: boot.header?.status ?? "row" },
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
   query: Boolean(config.query),
@@ -2361,7 +2365,7 @@ const frame = document.getElementById("featherbi");
 let view;
 try {
   const shell = await import(boot.shell);
-  if (shell.manifest?.shell !== 4) throw new Error("it does not export manifest = { shell: 4 }");
+  if (shell.manifest?.shell !== 5) throw new Error("it does not export manifest = { shell: 5 }");
   if (typeof shell.mount !== "function") throw new Error("it does not export a mount function");
   // The hash as it is now, after the import: a navigation while the shell loaded counts.
   Object.assign(state, parseHash(location.hash, filters)); // untrusted: only the valid parts apply
@@ -2377,7 +2381,7 @@ try {
   }
   if (page.query ? !(view.queryHost instanceof HTMLElement) : view.queryHost !== null) throw new Error(`mount() must return queryHost as ${page.query ? "an element" : "null (the query panel is off)"}`);
 } catch (error) {
-  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v4 (${error.message}).`);
+  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v5 (${error.message}).`);
   throw error;
 }
 view.theme(dark);

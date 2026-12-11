@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Header.** The page title is larger, the subtitle sits on its own line, and the data status shows as label–value pairs (*Data as of*, *Period*, *Source*) instead of one dotted line, in all four designs. `header: {title: medium | large | x-large, status: row | line | none}` adjusts it; `{title: medium, status: line}` gives the previous header. (#309)
+- **Shell contract v5.** Adds `page.status` and `page.header`; nothing else changes. A v4 shell builds again once its first line says `shell: 5`. The shell example is now `examples/shell-v5`. (#309)
 ## 0.6.0 - 2026-12-11
 
 ### Themes

@@ -1,0 +1,24 @@
+# Monthly Excel exports: the build reads July, the viewer opens August.
+title: Ofendaten, Monatsexport
+name: open-data-excel
+sources:
+  monat:
+    open:
+      sample: 2026_07_Ofendaten.xlsx
+      label: Ofendaten (Excel-Export)
+      combine: "SELECT DISTINCT * FROM {{rows}}"
+    read: "(SELECT datum::DATE AS datum, ofen, schicht, gas_m3::DOUBLE AS gas_m3 FROM read_xlsx({{file}}, sheet='Daten'))"
+dims:
+  ofen: {col: ofen}
+date: {col: datum, default: all}
+tiles:
+  - type: kpi
+    title: Gas gesamt
+    sql: "SELECT SUM(gas_m3) AS value FROM monat WHERE {{filters:monat}}"
+  - type: kpi
+    title: Meldungen
+    sql: "SELECT COUNT(*) AS value FROM monat WHERE {{filters:monat}}"
+  - type: table
+    title: Monatsexport
+    source: monat
+    columns: [datum, ofen, schicht, gas_m3]

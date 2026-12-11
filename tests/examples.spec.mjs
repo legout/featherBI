@@ -18,7 +18,7 @@ const SECTIONS = ["Detection signals", "Interview questions", "Figures", "Tile i
 const INDUSTRY = ["sensor-time-series", "end-of-line-test", "spc-quality", "oee-downtime", "energy-smart-meter"];
 // examples/acme-theme is the theme example of spec 0003 (built in tests/theme.test.mjs), not a domain.
 // The feature examples (custom tiles, a shell) have no playbook; the test at the end of this file builds them.
-const FEATURES = ["custom-tile", "custom-tile-assets", "shell-v6", "room-sensors", "free-echarts", "vega-lite", "query-panel", "selection"];
+const FEATURES = ["custom-tile", "custom-tile-assets", "shell-v6", "room-sensors", "free-echarts", "vega-lite", "query-panel", "selection", "open-data"];
 const domains = fs.readdirSync(path.join(root, "examples"), { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== "acme-theme" && !FEATURES.includes(d.name)).map(d => d.name).sort();
 
 test("the industry domains each have an example and a playbook with an index row", () => {
@@ -247,13 +247,13 @@ test("the feature examples build, and the custom tiles filter the dashboard both
   const errors = [];
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", e => errors.push(String(e)));
-  for (const [d, args] of [["room-sensors", []], ["custom-tile", []], ["custom-tile-assets", []], ["shell-v6", ["--shell", "shell.js"]]]) {
+  for (const [d, args, config = "dashboard.yaml"] of [["room-sensors", []], ["custom-tile", []], ["custom-tile-assets", []], ["shell-v6", ["--shell", "shell.js"]], ["open-data", []], ["open-data", [], "dashboard-excel.yaml"]]) {
     const dir = path.join(root, "examples", d);
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "feature-"));
     try {
       duckdb(dir, fs.readFileSync(path.join(dir, "make.sql"), "utf8"));
       const file = path.join(out, `${d}.html`);
-      execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", file, ...args]), { cwd: dir, stdio: "pipe" });
+      execFileSync(cliCommand, cliArgs(["build", config, "--out", file, ...args]), { cwd: dir, stdio: "pipe" });
       for (const f of fs.readdirSync(dir)) if (f.endsWith(".parquet")) fs.rmSync(path.join(dir, f)); // the page must not need the sources
       await page.goto(pathToFileURL(file).href);
       for (const t of await page.getByRole("group").all()) await expect(t).not.toHaveAttribute("aria-busy", "true");
@@ -278,6 +278,11 @@ test("the feature examples build, and the custom tiles filter the dashboard both
         await expect(page.getByRole("listitem")).toHaveText(["App €175.00", "Store €175.00", "Web €150.00", "Marketplace €150.00"]);
         await expect(page.locator("ul.mix li img").first()).toHaveAttribute("src", /^data:image\/svg\+xml/);
         await expect(page.locator("ul.mix")).toHaveCSS("list-style-type", "none"); // from the embedded stylesheet
+      } else if (d === "open-data") {
+        // README: the sample shows 630 (weekly CSV) or 900 (July workbook) over 6 rows; the Open data button is there.
+        await expect(page.getByRole("group", { name: "Gas gesamt", exact: true })).toContainText(config === "dashboard.yaml" ? "630" : "900");
+        await expect(page.getByRole("group", { name: "Meldungen", exact: true })).toContainText("6");
+        await expect(page.getByRole("button", { name: /Open data/ })).toBeVisible();
       } else {
         await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sales and e-commerce"); // the example shell rendered the page
         await expect(page.getByText("Plain shell")).toBeVisible();

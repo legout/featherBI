@@ -1,0 +1,24 @@
+# Weekly CSV reports: the build reads weeks 29 and 30, the viewer opens weeks 31 and 32.
+title: Ofendaten, Wochenberichte
+name: open-data
+sources:
+  wochen:
+    open:
+      sample: [week_2026_29.csv, week_2026_30.csv]
+      label: Wochenberichte (CSV)
+      combine: "SELECT DISTINCT * FROM {{rows}}"
+    read: "(SELECT datum::DATE AS datum, ofen, schicht, gas_m3::DOUBLE AS gas_m3 FROM read_csv({{file}}))"
+dims:
+  ofen: {col: ofen}
+date: {col: datum, default: all}
+tiles:
+  - type: kpi
+    title: Gas gesamt
+    sql: "SELECT SUM(gas_m3) AS value FROM wochen WHERE {{filters:wochen}}"
+  - type: kpi
+    title: Meldungen
+    sql: "SELECT COUNT(*) AS value FROM wochen WHERE {{filters:wochen}}"
+  - type: table
+    title: Wochenberichte
+    source: wochen
+    columns: [datum, ofen, schicht, gas_m3]

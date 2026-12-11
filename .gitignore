@@ -6,3 +6,5 @@ fixtures/volume/*.parquet
 examples/*/*.parquet
 .venv/
 __pycache__/
+examples/open-data/*.csv
+examples/open-data/*.xlsx

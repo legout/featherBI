@@ -1,6 +1,6 @@
 # Remote source handoffs
 
-Reference for the sources that need a network, a server or a login. Local files (CSV, JSON, Parquet, XLSX, SQLite, Delta, Iceberg metadata file, DuckLake local catalog) are covered by the CI fixtures and are not listed here.
+Reference for the sources that need a network, a server or a login. Local files (CSV, JSON, Parquet, XLSX, SQLite, Delta, Iceberg metadata file, DuckLake local catalog) are covered by the CI fixtures and are not listed here. A local file source can also be `open`, so a viewer opens their own file in the built page (`open` in `config.md`).
 
 ## Rules for every remote source
 

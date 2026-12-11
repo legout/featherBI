@@ -66,6 +66,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "period": period if config.get("date") else None,
         "source": config.get("source_label") or None,
         "header": config.get("header") or {},
+        "panels": config.get("panels") or {},
         "canToggleTheme": not (theme and len(theme["schemes"]) == 1),
     }
     importmap = {"imports": {"apache-arrow": (off["imports"].get(lock["apache-arrow"]["url"]) if off else None) or lock["apache-arrow"]["url"], **(off["imports"] if off else {}), **modules}}

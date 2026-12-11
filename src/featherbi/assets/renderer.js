@@ -2271,6 +2271,7 @@ const page = {
   headerLine,
   status,
   header: { title: boot.header?.title ?? "large", status: boot.header?.status ?? "row" },
+  panels: { sections: boot.panels?.sections ?? "open", filters: boot.panels?.filters ?? "open" },
   canToggleTheme: boot.canToggleTheme,
   hasDate: Boolean(filters.date),
   query: Boolean(config.query),

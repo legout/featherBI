@@ -12,7 +12,7 @@ You write one `dashboard.yaml`; `build` turns it into one HTML file. Never write
 Every command below is written as `featherbi …`. Before the first one, find out how to run it and use that form for the whole task:
 
 1. `command -v featherbi` finds a command: use `featherbi …`.
-2. Otherwise `command -v uvx` finds [uv](https://docs.astral.sh/uv/): use `uvx --from git+https://github.com/legout/featherBI@v0.6.0 featherbi …`. Keep the tag; it pins the CLI this skill was written for. featherBI is not on PyPI.
+2. Otherwise `command -v uvx` finds [uv](https://docs.astral.sh/uv/): use `uvx --from git+https://github.com/legout/featherBI@v0.7.0 featherbi …`. Keep the tag; it pins the CLI this skill was written for. featherBI is not on PyPI.
 3. Neither: stop and tell the user "featherBI needs an installed `featherbi` command or uv (https://docs.astral.sh/uv/). Install uv and ask again." Do not install anything yourself and do not build the page by hand.
 
 No Node, npm or DuckDB executable is needed. An installed `featherbi` can be older than this skill: if it rejects an option or a config key that this skill documents, say so and suggest updating it (`references/troubleshooting.md`).

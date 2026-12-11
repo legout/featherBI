@@ -1,6 +1,6 @@
 # ADR 0010: Viewers can open their own data files in the page
 
-Status: **proposed** (2026-12-11), with [spec 0015](../specs/2026-12-11-0015-open-data.md). Owner request (2026-12-11): a recurring export (weekly, monthly) is a common need; "Daten öffnen" belongs in featherBI itself, not only in the Siemens edition. Owner choices: CSV, Parquet and Excel; the source SQL prepares the opened file in the page; the start state is chosen per dashboard; several files of one export can be opened together. Until accepted, the snapshot model below stands as before.
+Status: **accepted** (owner, 2026-12-11: "ja" to ADR 0010, spec 0015 and spec 0016 revision 1), with [spec 0015](../specs/2026-12-11-0015-open-data.md). Owner request (2026-12-11): a recurring export (weekly, monthly) is a common need; "Daten öffnen" belongs in featherBI itself, not only in the Siemens edition. Owner choices: CSV, Parquet and Excel; the source SQL prepares the opened file in the page; the start state is chosen per dashboard; several files of one export can be opened together.
 
 Amends [CONTEXT.md](../../CONTEXT.md) (**Snapshot**: "The browser only ever reads the snapshot"; **Source SQL**: "never shipped") and [spec 0001](../specs/2026-11-24-0001-featherbi-v1.md) ("[source SQL] is never shipped to the browser") for sources the author marks `open`. Supersedes the 2026-11-26 note "Datei-Drop zur Laufzeit nicht übernehmen (bricht Snapshot-Modell)" for those sources.
 

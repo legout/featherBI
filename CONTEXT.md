@@ -6,9 +6,12 @@
 | **Skill** | The optional instructions and playbooks that teach an agent to author a dashboard config and use the builder. |
 | **Dashboard config** | The author’s `dashboard.yaml`, which declares the sources, filters and tiles. It can be written by a person or by an agent. |
 | **Source** | A named DuckDB table expression that is read at build time (a file, table format, database or object store). |
-| **Snapshot** | The Parquet data `build` writes from the sources and embeds in or ships with the HTML. The browser only ever reads the snapshot. |
+| **Snapshot** | The Parquet data `build` writes from the sources and embeds in or ships with the HTML. The browser reads the snapshot, or the opened data that replaces an openable source's table (ADR 0010). |
 | **Snapshot table** | One table of the snapshot, named after its source. Tile SQL may reference only snapshot tables. |
-| **Source SQL** | The DuckDB expression or query that reads a source. It runs only at build time and is never shipped. |
+| **Source SQL** | The DuckDB expression or query that reads a source. It runs at build time and is not shipped, except for an openable source, whose `read` and `combine` the page runs over opened files (ADR 0010). |
+| **Openable source** | A local file source marked `open`, whose prepared rows a viewer can replace in the page with their own files (spec 0015). |
+| **Opened data** | The rows a viewer's files produced for an openable source; they replace its snapshot table until the page is reloaded. |
+| **Source contract** | The column names and types of an openable source's prepared table, fixed by the build; opened data must match it. |
 | **Tile SQL** | The SQL of a tile. It runs in the browser over snapshot tables, with `{{filters:<table>}}` placeholders, and must meet its tile type's result contract. |
 | **Tile** | One element of the dashboard. Built-in tiles are configured; a custom tile supplies its own trusted rendering code (spec 0009). |
 | **Custom tile** | A tile declared with `type: custom`, a local ES-module `entry` and named `queries`. Its module receives typed `{columns, rows}` results and active filters, renders into a shell-provided host, and interacts through validated filter actions. It is trusted browser code, not sandboxed (spec 0009). |

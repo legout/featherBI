@@ -258,3 +258,29 @@ tiles:
     await chooser(page, "Gas").setInputFiles(path.join(dir, "date-only.csv"));
     await expect(kpi(page, "Gas")).toHaveText("900"); // 400 + 500
   }));
+
+test("range bounds follow the opened file: new limits show and a value inside them filters", async ({ page }) =>
+  scratch(async (dir, build) => {
+    fs.writeFileSync(path.join(dir, "sample.csv"), "gas\n100.0\n200.0\n");
+    fs.writeFileSync(path.join(dir, "big.csv"), "gas\n400.0\n450.0\n500.0\n");
+    await page.goto(build(`title: Gas
+name: gas
+sources:
+  gas:
+    open: {sample: sample.csv, label: Gas}
+    read: (SELECT gas::DOUBLE AS gas FROM read_csv({{file}}))
+ranges:
+  gas: {col: gas}
+tiles:
+  - {type: kpi, title: Gas, sql: "SELECT SUM(gas) AS value FROM gas WHERE {{filters:gas}}"}
+`));
+    await expect(kpi(page, "Gas")).toHaveText("300"); // 100 + 200
+    await expect(page.getByLabel("gas minimum")).toHaveAttribute("min", "100");
+    await chooser(page, "Gas").setInputFiles(path.join(dir, "big.csv"));
+    await expect(kpi(page, "Gas")).toHaveText("1,350"); // 400 + 450 + 500
+    await expect(page.getByLabel("gas minimum")).toHaveAttribute("min", "400");
+    await expect(page.getByLabel("gas maximum")).toHaveAttribute("max", "500");
+    await page.getByLabel("gas minimum").fill("450");
+    await page.getByLabel("gas minimum").press("Tab");
+    await expect(kpi(page, "Gas")).toHaveText("950"); // 450 + 500
+  }));

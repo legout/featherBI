@@ -2501,7 +2501,7 @@ async function derive(table = t => t) {
       const c = ident(colOf(spec, t));
       const float = /^(FLOAT|DOUBLE)$/.test(spec.types?.[t] ?? "");
       const x = float ? `CAST(${c} AS DOUBLE)` : c;
-      const [row] = await engine.query(`SELECT min(${x})::VARCHAR AS min, max(${x})::VARCHAR AS max FROM ${ident(t)} WHERE isfinite(CAST(${x} AS DOUBLE))`);
+      const [row] = await engine.query(`SELECT min(${x})::VARCHAR AS min, max(${x})::VARCHAR AS max FROM ${ident(table(t))} WHERE isfinite(CAST(${x} AS DOUBLE))`);
       const bound = text => (float ? (Math.abs(Number(text)) < 2 ** 53 ? Number(text) : BigInt(Number(text)).toString()) : numeral(text));
       if (row.min != null) found.push({ min: bound(row.min), max: bound(row.max) });
     }

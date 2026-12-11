@@ -83,8 +83,12 @@ def build(args):
     out = Path(os.path.abspath(args.out)) if args.out else folder / "dist" / target
     replace = earlier_build(out) if mode == "split" else []
     custom = custom_inputs(config, folder)  # before snapshot, upload or output, in every mode
-    snapshots = snapshot(config["sources"], folder)
+    snapshots, opens = snapshot(config["sources"], folder)
     model, period = validate(config, snapshots)
+    # start: empty (spec 0015 §1): the tiles were checked against the sample, and the page embeds only the contract.
+    for name, o in opens.items():
+        if o["empty"] is not None:
+            snapshots[name] = o["empty"]
     mb = sum(len(b) for b in snapshots.values()) / 2**20
     remote_data = None
     if args.remote is not None:
@@ -97,7 +101,7 @@ def build(args):
         remote_data = remote(snapshots, args.remote, expires, os.environ)
     elif mode != "split" and mb > 25:
         print(f"featherbi: warning: the embedded Parquet is {mb:.1f} MB, above 25 MB, which makes the page slow to open and share. Build with --split, or aggregate in the source SQL.", file=sys.stderr)
-    html = render(config, theme, snapshots, model, period, shell, mode, remote_data, custom=custom)
+    html = render(config, theme, snapshots, model, period, shell, mode, remote_data, custom=custom, opens=opens)
     for f in replace:  # only now, after every step that can fail has passed
         f.unlink()
     if mode == "split":

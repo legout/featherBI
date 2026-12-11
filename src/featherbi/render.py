@@ -4,6 +4,7 @@ import base64
 import json
 import re
 from importlib.resources import files
+from pathlib import Path
 
 from .assets import offline_assets
 from .config import preset_key, tiles_of
@@ -35,9 +36,10 @@ def map_names(tiles):
     return sorted(names)
 
 
-def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, *, custom):
+def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, *, opens=None, custom):
     """`shell`: the checked shell bytes. Modes (spec 0001 §Outputs): default embeds the snapshot and loads the libraries from
-    the CDN with SRI; offline inlines every library too; split ships the snapshot as Parquet files next to the page."""
+    the CDN with SRI; offline inlines every library too; split ships the snapshot as Parquet files next to the page.
+    `opens`: the openable sources' {name: {contract, empty}} from the snapshot phase (spec 0015 §2)."""
     # pi-lens-ignore: unchecked-throwing-call-python
     lock = json.loads(read("assets/vendor.lock.json"))
     engine = lock["engines"][config["engine"]]
@@ -105,6 +107,20 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         data["sections"] = [{"title": s["title"], "tiles": len(s["tiles"])} for s in config["sections"]]
         data["layout"] = config.get("layout", "stack")
     data["filters"] = model
+    if opens:
+        # Openable sources (spec 0015 §2, ADR 0010 decision 2): their read and combine travel so the page can run them over
+        # the viewer's files; an ordinary source's SQL never does. `accept` is the sample's one file type.
+        def first(sample):
+            return sample if isinstance(sample, str) else sample[0]
+
+        data["open"] = {}
+        for name, spec in config["sources"].items():
+            if "open" not in spec:
+                continue
+            o = spec["open"]
+            entry = {"read": spec["read"], "accept": Path(first(o["sample"])).suffix, "contract": opens[name]["contract"], "start": o.get("start") or "sample"}
+            entry.update({k: o[k] for k in ("label", "combine") if k in o})
+            data["open"][name] = entry
     if theme and theme.get("palette") is not None:
         data["palette"] = theme["palette"]
     if theme and theme["charts"].get("legend"):

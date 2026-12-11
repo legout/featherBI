@@ -14,7 +14,26 @@
     "panels": { "type": "object", "additionalProperties": false, "properties": { "sections": { "enum": ["open", "closed", "fixed"] }, "filters": { "enum": ["open", "closed", "fixed"] } } },
     "header": { "type": "object", "additionalProperties": false, "properties": { "title": { "enum": ["medium", "large", "x-large"] }, "status": { "enum": ["row", "line", "none"] } } },
     "query": { "enum": ["dock", "tab", false] },
-    "sources": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "object" } },
+    "sources": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "open": {
+            "type": "object",
+            "required": ["sample"],
+            "additionalProperties": false,
+            "properties": {
+              "sample": { "type": ["string", "array"], "minLength": 1, "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "start": { "enum": ["sample", "empty"] },
+              "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "combine": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
     "dims": {
       "type": "object",
       "additionalProperties": {

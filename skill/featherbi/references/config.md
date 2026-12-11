@@ -25,7 +25,7 @@ tiles:
 | `title` | Required. Page title. |
 | `name` | Output file name; letters and digits, kebab-cased. Defaults to `title`. |
 | `engine` | `duckdb-wasm` (default; upstream, DuckDB 2.0.1) or `haybarn` (Haybarn-Wasm 2.0.1-rc3). Both work with `--offline`. |
-| `sources` | Required. Name → one of `read` (a DuckDB table expression) or `attach` + `table`/`sql`. The name must be a plain identifier (`[A-Za-z_][A-Za-z0-9_]*`) and becomes the table name in tile SQL. Remote sources: `sources.md`. |
+| `sources` | Required. Name → one of `read` (a DuckDB table expression) or `attach` + `table`/`sql`; a source may also be marked `open` (see *Open data* below). The name must be a plain identifier (`[A-Za-z_][A-Za-z0-9_]*`) and becomes the table name in tile SQL. Remote sources: `sources.md`. |
 | `dims` | Filterable dimensions: `name: { col, cols? }`. `cols` overrides the column per table (`cols: { targets: region_code }`). A table without the column is not filtered by that dimension. `date` and `tab` are reserved (the URL hash uses them); do not name a dimension `date` or `tab`. |
 | `date` | `{ col, cols?, default }`. `default`: `last_12_months` (the 12 months ending at the latest date in the data), `all`, or `{ from: 2025-01-01, to: 2025-03-31 }`. A table without a date column is not date-filtered. With `date` the header shows a line under the title: `Data as of <last date> · Period <first date> – <last date>`, the first and last date of all dated tables in the snapshot (an open-ended `infinity` date is left out), fixed at build time and written in `locale`. |
 | `ranges` | Optional. Named numeric range filters: `name: { col, cols? }`, shaped like `dims` (`ranges: { temperature: { col: temp_c } }`; `cols` gives the column per table and may stand alone). The page shows a minimum and a maximum number input per range, with the snapshot's smallest and largest value as their bounds. The column must be a scalar number type (an integer type, `FLOAT`, `DOUBLE` or `DECIMAL`; not a list of numbers) in every source that has it and be in at least one; a range may not share its name with a dimension, nor be named `date` or `tab`. Each of these stops the build with an error naming the range. |
@@ -40,6 +40,46 @@ tiles:
 | `tiles` | The tiles, at least one; a config has either `tiles` or `sections`. Optional `id` (letters, digits, `_`, `-`) names the tile in error messages. |
 | `sections` | In place of `tiles`: a list of `{ title, tiles }`. `title` is required and unique; every section has at least one tile; tile ids are unique across all sections. Filters, chips, Reset, clicks and the URL hash work across all sections. Errors name the section and the tile: `section "<title>", tile "<id or number>": …`. |
 | `layout` | Only with `sections`. `stack` (default): each section is a titled group in config order, its KPIs in their own row at its top; the section rail jumps to a section. `tabs`: one tab per section in the section rail, the first open on load. Tiles in a closed tab do not query; opening a tab queries them for the current filters. The open tab is in the URL hash as `tab=<n>` (1-based) when it is not the first. |
+
+## Open data
+
+A file source can be **openable**: the viewer opens their own export in the built page, and every tile,
+filter and the header line follow it. Nothing is uploaded; the page's own engine runs the source's SQL
+over the chosen files.
+
+```yaml
+sources:
+  schichten:
+    open:
+      sample: data/2026_07_Ofendaten.xlsx   # file(s) the build reads; a glob or a list
+      start: sample                         # sample (default): page starts with the sample; empty: no data
+      label: Ofendaten (Excel-Export)       # optional, on the button and in the dialog
+      combine: "SELECT DISTINCT * FROM {{rows}}"   # optional, SQL over the stacked rows
+    read: >-
+      (SELECT … FROM read_xlsx({{file}}, sheet='2026', range='A3:AQ5000',
+      header=false, all_varchar=true) …)
+```
+
+| Key | Meaning |
+|---|---|
+| `sample` | Required. A path, a glob or a list of them, relative to the config file. One file type: `.csv`, `.tsv`, `.parquet`, `.json`, `.ndjson` or `.xlsx`; local files only (no `s3://`, `https://` …). |
+| `start` | `sample` (default): the page starts with the sample's snapshot. `empty`: the page embeds no rows; tiles say **Open data to see this tile.** until the viewer opens a file. |
+| `label` | Optional. Plain text on the button and in the dialog (default: the source's name). |
+| `combine` | Optional. SQL over the stacked rows of all opened files as `{{rows}}` — dedup, a sort, a derived column. Without it the stacked rows are the table. |
+
+`read` names the file as `{{file}}` and must not use `attach`. The build and the page run `read` **once
+per file** (`{{file}}` is the file, quoted) and stack the results with `UNION ALL BY NAME`, then apply
+`combine`. The build snapshots that result exactly as for any source and checks every tile against it.
+
+The prepared table's column names and DuckDB types (without `__row`) are the source's **contract**; the
+page carries them with the source's `read` and `combine` and checks every opened file against them.
+An ordinary source's SQL still never reaches the page — only a source you mark `open` shares its SQL,
+so do not mark it `open` if the SQL must stay private.
+
+**Limits.** Local files only; `.xlsx`, not `.xls`; files are limited by the viewer's browser memory; an
+opened file must produce the contract's columns (extra columns are dropped) and at least one row. A
+source that reads `.xlsx` needs the `excel` extension, which `--offline` inlines. Worked fixture:
+`fixtures/open` in the repository.
 
 ## Filters in tile SQL
 

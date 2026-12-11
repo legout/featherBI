@@ -164,6 +164,33 @@ test("a palette per scheme colours the first series per scheme and switches with
   }
 });
 
+// Spec 0003 r5: `shadow: false` flattens cards and KPIs; `charts` sets every legend's side and marker and turns zoom off,
+// and a tile's own `option.legend` and `zoom` still win. The second tile is the first with those two keys added.
+test("theme shadow and chart defaults apply to every tile, and a tile's own legend and zoom win", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-flat-"));
+  try {
+    const own = '  - { type: echarts, preset: bar, title: Own, zoom: true, option: { legend: { left: center, icon: rect } }, sql: "SELECT region AS x, SUM(revenue) AS y FROM sales GROUP BY 1 ORDER BY 1" }\n';
+    const url = build(dir, `${THEME}shadow: false\ncharts: { legend: { position: right, icon: circle }, zoom: false }\n`);
+    fs.appendFileSync(path.join(dir, "dashboard.yaml"), own);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", path.join(dir, "page.html")]), { cwd: dir, stdio: "pipe" });
+    await page.goto(url);
+    const chart = name =>
+      page
+        .getByRole("group", { name, exact: true })
+        .getByRole("img")
+        .evaluate(async node => {
+          const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+          const option = (await import(charts.url)).getInstanceByDom(node).getOption();
+          return { left: option.legend[0].left, icon: option.legend[0].icon, zoom: (option.dataZoom ?? []).length > 0 };
+        });
+    await expect.poll(() => chart("Revenue by region")).toEqual({ left: "right", icon: "circle", zoom: false });
+    await expect.poll(() => chart("Own")).toEqual({ left: "center", icon: "rect", zoom: true });
+    for (const name of ["Revenue", "Revenue by region"]) expect(await page.getByRole("group", { name, exact: true }).evaluate(n => getComputedStyle(n).boxShadow)).toBe("none");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a light-only theme hides the toggle and stays light when the viewer prefers dark", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-light-"));
   try {

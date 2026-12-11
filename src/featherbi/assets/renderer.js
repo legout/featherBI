@@ -424,7 +424,8 @@ function chartTheme() {
     grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
     categoryAxis: axis,
     valueAxis: axis,
-    legend: { textStyle: { color: text }, top: 0 },
+    // A theme's `charts.legend` (spec 0003 r5): its side and marker, under every tile's own `option.legend`.
+    legend: { textStyle: { color: text }, top: 0, ...(config.legend?.position && { left: config.legend.position }), ...(config.legend?.icon && { icon: config.legend.icon }) },
     dataZoom: { backgroundColor: surface, fillerColor: blend("primary", 15, "base-100"), borderColor: line, textStyle: { color: muted }, handleStyle: { color: tone("primary") }, moveHandleStyle: { color: tone("primary") } },
     tooltip: { backgroundColor: surface, borderColor: line, textStyle: { color: text } },
     visualMap: { inRange: { color: [blend("primary", 15, "base-100"), tone("primary")] }, textStyle: { color: muted } },

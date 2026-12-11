@@ -13,7 +13,10 @@ from typing import NoReturn
 BUILT_IN = Path(str(files("featherbi").joinpath("themes")))
 NAMES = ["primary", "secondary", "accent", "neutral", "info", "success", "warning", "error"]
 TOKENS = ["base-100", "base-200", "base-300", "base-content", *[t for n in NAMES for t in (n, f"{n}-content")]]
-KEYS = ["name", "light", "dark", "palette", "radius", "font", "logo"]
+KEYS = ["name", "light", "dark", "palette", "radius", "font", "logo", "shadow", "charts"]
+LEGEND_POSITIONS = ["left", "center", "right"]
+# ECharts' built-in legend markers (an `image://` or `path://` icon is left to a tile's `option`).
+LEGEND_ICONS = ["circle", "rect", "roundRect", "triangle", "diamond", "pin", "arrow", "none"]
 # The schemes ride on the two themes of the prebuilt CSS (winter, night), so a token the file leaves out keeps its default.
 SELECTOR = {"light": ":root,[data-theme=winter]", "dark": ":root:has(input.theme-controller[value=night]:checked),[data-theme=night]"}
 HEX = re.compile(r"#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})", re.IGNORECASE)
@@ -164,6 +167,26 @@ def read(file, location):
             fail(key, f"{value} is {math.ceil(size / KB)} KB; the limit is {max_kb} KB")
         return f"data:{kind};base64,{base64.b64encode(at.read_bytes()).decode()}"
 
+    if "shadow" in t and not isinstance(t["shadow"], bool):
+        fail("shadow", "must be true or false")
+    charts = t.get("charts", {})
+    if not is_map(charts):
+        fail("charts", "must be a mapping with `legend` and/or `zoom`")
+    for key in charts:
+        if key not in ["legend", "zoom"]:
+            fail(f"charts.{key}", "unknown key; the keys are: legend, zoom")
+    if "zoom" in charts and not isinstance(charts["zoom"], bool):
+        fail("charts.zoom", "must be true or false")
+    legend = charts.get("legend", {})
+    if not is_map(legend):
+        fail("charts.legend", "must be a mapping with `position` and/or `icon`")
+    for key, allowed in legend.items():
+        options = {"position": LEGEND_POSITIONS, "icon": LEGEND_ICONS}.get(key)
+        if options is None:
+            fail(f"charts.legend.{key}", "unknown key; the keys are: position, icon")
+        if allowed not in options:
+            fail(f"charts.legend.{key}", f"must be one of: {', '.join(options)}")
+
     font = None
     if "font" in t:
         f = t["font"]
@@ -229,6 +252,9 @@ def load_theme(value, config_dir):
         rules.append("label:has(#theme){display:none}")
     if t["logo"]:
         rules.append(".fb-logo{height:2rem;width:auto;margin-inline-end:.75rem}")
+    # Flat surfaces: the default shell's soft shadow (`shadow-sm`) goes; overlays keep their `shadow-md`.
+    if t.get("shadow") is False:
+        rules.append(".shadow-sm{box-shadow:none}")
     # The page gets {light, dark}: each scheme's list, or null where the chart colours are derived from the theme.
     palette = {scheme: t["palettes"][scheme][0] if scheme in t["palettes"] else None for scheme in ["light", "dark"]} if t["palettes"] else None
-    return {"css": "\n".join(rules), "logo": t["logo"], "schemes": t["schemes"], "palette": palette}
+    return {"css": "\n".join(rules), "logo": t["logo"], "schemes": t["schemes"], "palette": palette, "charts": t.get("charts", {})}

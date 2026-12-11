@@ -226,13 +226,15 @@ export function mount(root, page, actions) {
     if (many) {
       button.setAttribute("aria-haspopup", "menu");
       button.setAttribute("aria-expanded", "false");
-      menu = group.appendChild(el("div", "m-0 w-max max-w-[min(20rem,calc(100vw-1rem))] flex-col gap-1 rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md open:flex"));
+      menu = group.appendChild(el("div", "m-0 w-max flex-col gap-1 rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md open:flex"));
       menu.setAttribute("role", "menu");
       menu.setAttribute("aria-label", "Open data");
       menu.popover = "auto";
+      menu.style.maxWidth = "min(20rem, calc(100vw - 1rem))";
       button.popoverTargetElement = menu;
       menu.addEventListener("toggle", event => button.setAttribute("aria-expanded", event.newState === "open"));
-      menu.addEventListener("beforetoggle", event => {
+      // Placed once it is open (a hidden popover has no size): under the button, inside the window, wrapping long labels.
+      menu.addEventListener("toggle", event => {
         if (event.newState !== "open") return;
         const at = button.getBoundingClientRect();
         Object.assign(menu.style, { inset: "auto", top: `${at.bottom + 4}px`, left: `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px` });
@@ -241,7 +243,7 @@ export function mount(root, page, actions) {
     // A busy source ignores its control (aria-disabled, so a focused control keeps the focus).
     const busy = new Set();
     page.open.forEach(({ name, label }, i) => {
-      const item = many ? menu.appendChild(el("button", "btn btn-sm btn-ghost justify-start", label)) : button;
+      const item = many ? menu.appendChild(el("button", "btn btn-sm btn-ghost h-auto min-h-8 justify-start py-1 text-left whitespace-normal wrap-anywhere", label)) : button;
       item.type = "button";
       if (many) item.setAttribute("role", "menuitem");
       item.onclick = () => {

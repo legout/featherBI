@@ -124,7 +124,7 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 
 ## Minimal example
 
-For a dashboard with `query: false` only: it returns `queryHost: null`, which the page rejects when the panel is on. It shows no filter bar, tabs or remote progress; the complete plain-DOM shell named below has them.
+For a dashboard with `query: false` and no openable source (`data` and `opening` are empty here; with `page.open` they must repaint and show progress): it returns `queryHost: null`, which the page rejects when the panel is on. It shows no filter bar, tabs or remote progress; the complete plain-DOM shell named below has them.
 
 ```js
 export const manifest = { shell: 6 };
@@ -147,7 +147,7 @@ export function mount(root, page, actions) {
       if (p.kpi) value.textContent = p.kpi.value;
     } };
   });
-  return { tiles, queryHost: null, filters() {}, tab() {}, theme() {}, query() {}, remote() {}, alert(kind, message) { add("p", main, message).setAttribute("role", "alert"); } };
+  return { tiles, queryHost: null, filters() {}, tab() {}, theme() {}, query() {}, remote() {}, data() {}, opening() {}, alert(kind, message) { add("p", main, message).setAttribute("role", "alert"); } };
 }
 ```
 

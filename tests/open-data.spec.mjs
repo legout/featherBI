@@ -119,17 +119,20 @@ tiles:
 test("acceptance 4: start empty shows no figure until data is opened, then the figures of acceptance 1", async ({ page }) =>
   scratch(async (dir, build) => {
     const table = `  - {type: table, title: Zeilen, source: ofen, columns: [datum, ofen, schicht, gas_m3]}
-  - {type: kpi, title: Konstante, sql: "SELECT 1 AS value"}\n`;
+  - {type: kpi, title: Konstante, sql: "SELECT 1 AS value"}
+  - {type: kpi, title: Verbund, sql: "SELECT COUNT(*) AS value FROM (SELECT 1 AS k) z, ofen o"}\n`;
     const url = build(excelDashboard("empty", table));
     await page.goto(url);
     await expect(kpi(page, "Gas gesamt")).toHaveText("–");
     await expect(page.getByRole("group", { name: "Gas gesamt", exact: true })).toContainText("Open data to see this tile.");
     await expect(page.getByRole("group", { name: "Zeilen", exact: true })).toContainText("Open data to see this tile.");
+    await expect(page.getByRole("group", { name: "Verbund", exact: true })).toContainText("Open data to see this tile."); // a comma join waits like a CROSS JOIN
     await expect(kpi(page, "Konstante")).toHaveText("1"); // a tile of another source is not waiting
     await expect(page.getByRole("group", { name: "Konstante", exact: true })).not.toContainText("Open data to see this tile.");
     await chooser(page, "Ofendaten").setInputFiles(path.join(dir, "2026_08_Ofendaten.xlsx"));
     await expect(kpi(page, "Gas gesamt")).toHaveText("1,260");
     await expect(page.getByText("Open data to see this tile.")).toHaveCount(0);
+    await expect(kpi(page, "Verbund")).toHaveText("12"); // one row of z times the 12 deduped August rows
     await expect(page.getByRole("group", { name: /^Zeilen/ })).toContainText("12 rows"); // README: 2026_08 deduped
   }));
 
@@ -188,7 +191,7 @@ test("several openable sources: the header offers a menu by label", async ({ pag
 test("the Open data control fits 320 px and has a visible focus ring", async ({ page }) =>
   scratch(async (dir, build) => {
     await page.setViewportSize({ width: 320, height: 700 });
-    await page.goto(build(fs.readFileSync(path.join(fixtures, "dashboard.yaml"), "utf8")));
+    await page.goto(build(fs.readFileSync(path.join(fixtures, "dashboard.yaml"), "utf8").replace("Ofendaten (Excel-Export)", "Ofendaten der Produktionsanlagen (Excel-Export)")));
     await expect(kpi(page, "Gas gesamt")).toHaveText("2,490");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320); // ADR 0007 Floor: no horizontal scroll
     const button = page.getByRole("button", { name: "Open data" });
@@ -199,4 +202,59 @@ test("the Open data control fits 320 px and has a visible focus ring", async ({ 
     const box = await page.getByRole("menuitem").first().boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(320);
+    await expect(page.getByRole("menuitem").first()).toContainText("Produktionsanlagen (Excel-Export)"); // wrapped, not clipped
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    // And at a desktop width.
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await page.keyboard.press("Escape");
+    await button.click();
+    const wide = await page.getByRole("menuitem").first().boundingBox();
+    expect(wide.x + wide.width).toBeLessThanOrEqual(1280);
+  }));
+
+test("a file that passes the contract but breaks a filter keeps the old table and names the file", async ({ page }) =>
+  scratch(async (dir, build) => {
+    fs.writeFileSync(path.join(dir, "sample.csv"), "datum,gas\n2026-07-01,100.0\n2026-07-02,200.0\n");
+    fs.writeFileSync(path.join(dir, "invalid-date.csv"), "datum,gas\nnot-a-date,999.0\n");
+    await page.goto(build(`title: Gas
+name: gas
+sources:
+  gas:
+    open: {sample: sample.csv, label: Gas}
+    read: (SELECT datum::VARCHAR AS datum, gas::DOUBLE AS gas FROM read_csv({{file}}, all_varchar=true))
+date: {col: datum, default: all}
+tiles:
+  - {type: kpi, title: Gas, sql: "SELECT SUM(gas) AS value FROM gas WHERE {{filters:gas}}"}
+  - {type: kpi, title: Zeilen, sql: "SELECT COUNT(*) AS value FROM gas"}
+`));
+    await expect(kpi(page, "Gas")).toHaveText("300"); // 100 + 200
+    await chooser(page, "Gas").setInputFiles(path.join(dir, "invalid-date.csv"));
+    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect(page.getByRole("alert")).toContainText("invalid-date.csv");
+    await expect(kpi(page, "Gas")).toHaveText("300");
+    await page.getByRole("button", { name: "Reset" }).click();
+    await expect(kpi(page, "Gas")).toHaveText("300");
+    await expect(kpi(page, "Zeilen")).toHaveText("2"); // the sample's two rows, not the invalid one
+  }));
+
+test("a DATE export fits a TIMESTAMP contract: lossless casts count, lossy ones do not", async ({ page }) =>
+  scratch(async (dir, build) => {
+    fs.writeFileSync(path.join(dir, "sample.csv"), "datum,gas\n2026-07-01 00:00:00,100.0\n2026-07-02 00:00:00,200.0\n");
+    fs.writeFileSync(path.join(dir, "date-only.csv"), "datum,gas\n2026-08-01,400.0\n2026-08-02,500.0\n");
+    fs.writeFileSync(path.join(dir, "text.csv"), "datum,gas\nsoon,1.0\n");
+    await page.goto(build(`title: Gas
+name: gas
+sources:
+  gas:
+    open: {sample: sample.csv, label: Gas}
+    read: (SELECT * FROM read_csv({{file}}))
+tiles:
+  - {type: kpi, title: Gas, sql: "SELECT SUM(gas) AS value FROM gas"}
+`));
+    await expect(kpi(page, "Gas")).toHaveText("300");
+    await chooser(page, "Gas").setInputFiles(path.join(dir, "text.csv"));
+    await expect(page.getByRole("alert").filter({ hasText: "text.csv: column datum is VARCHAR, expected TIMESTAMP" })).toHaveCount(1);
+    await expect(kpi(page, "Gas")).toHaveText("300");
+    await chooser(page, "Gas").setInputFiles(path.join(dir, "date-only.csv"));
+    await expect(kpi(page, "Gas")).toHaveText("900"); // 400 + 500
   }));

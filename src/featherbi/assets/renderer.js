@@ -2381,12 +2381,28 @@ const actions = Object.freeze({
 // Open data (spec 0015 §3, ADR 0010): the viewer's files are read by the page's own engine with the source's `read`, stacked,
 // combined, checked against the source's contract and swapped in for its snapshot table. Nothing leaves the browser.
 const NOT_OPENED = "Open data to see this tile.";
-const NUMERIC = /^(U?(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|FLOAT|DOUBLE|DECIMAL\(\d+,\s*\d+\))$/;
 const sourceName = name => new RegExp(`(?:\\b(?:from|join)\\s+"?${name}"?(?![\\w"])|\\{\\{\\s*filters:\\s*${name}\\b)`, "i");
 // Sources that start empty and have not been opened: the tiles that read one show NOT_OPENED, not an empty chart.
 const unopened = new Set(Object.entries(config.open ?? {}).filter(([, o]) => o.start === "empty").map(([name]) => name));
 const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {})].filter(sql => typeof sql === "string");
-const waiting = tile => [...unopened].some(name => tile.source === name || reads(tile).some(sql => sourceName(name).test(sql)));
+// The table references of every FROM clause, split at its top-level commas (`FROM a, b` reads both), ending at the clause's
+// own keyword or closing parenthesis.
+const fromItems = sql => {
+  const items = [];
+  for (const start of sql.matchAll(/\bfrom\b/gi)) {
+    let [depth, item] = [0, ""];
+    for (const token of sql.slice(start.index + 4).split(/(\(|\)|,|\b(?:where|group|order|having|limit|qualify|union|intersect|except|window)\b)/i)) {
+      if (token === "(") depth++;
+      else if (token === ")" && --depth < 0) break;
+      else if (depth === 0 && token === ",") (items.push(item), (item = ""));
+      else if (depth === 0 && /^(where|group|order|having|limit|qualify|union|intersect|except|window)$/i.test(token)) break;
+      else if (depth === 0) item += token;
+    }
+    items.push(item);
+  }
+  return items.map(item => item.trim());
+};
+const waiting = tile => [...unopened].some(name => tile.source === name || reads(tile).some(sql => sourceName(name).test(sql) || fromItems(sql).some(item => new RegExp(`^"?${name}"?(?![\\w"])`, "i").test(item))));
 const notes = new WeakMap();
 function showNotOpened(tile, handle) {
   if (tile.type === "kpi") return handle.update({ kpi: { value: "–", delta: NOT_OPENED, points: "" }, busy: false });
@@ -2448,9 +2464,10 @@ async function checkContract(spec, files, raw, stack) {
     if (!have.has(name)) throw named(files, `column ${name} is missing`);
     const actual = have.get(name);
     if (actual !== type) {
-      const lossless = NUMERIC.test(actual) && NUMERIC.test(type) && (await engine.query(`SELECT count(*) AS n FROM ${ident(stack)} WHERE ${ident(name)} IS NOT NULL AND (TRY_CAST(${ident(name)} AS ${type}) IS NULL OR TRY_CAST(TRY_CAST(${ident(name)} AS ${type}) AS ${actual}) IS DISTINCT FROM ${ident(name)})`))[0].n === 0;
+      // Lossless: every value casts to the contract type and back to the same value (DATE → TIMESTAMP, INTEGER → BIGINT).
+      const lossless = await engine.query(`SELECT count(*) AS n FROM ${ident(stack)} WHERE ${ident(name)} IS NOT NULL AND (TRY_CAST(${ident(name)} AS ${type}) IS NULL OR TRY_CAST(TRY_CAST(${ident(name)} AS ${type}) AS ${actual}) IS DISTINCT FROM ${ident(name)})`).then(rows => rows[0].n === 0, () => false);
       if (!lossless) {
-        const at = perFile.findIndex(types => types.get(name) !== type && !(NUMERIC.test(types.get(name)) && NUMERIC.test(type)));
+        const at = perFile.findIndex(types => types.get(name) !== type);
         throw named(at >= 0 && perFile.length > 1 ? [files[at]] : files, `column ${name} is ${actual}, expected ${type}`);
       }
       select.push(`CAST(${ident(name)} AS ${type}) AS ${ident(name)}`);
@@ -2461,12 +2478,12 @@ async function checkContract(spec, files, raw, stack) {
 }
 
 // The model's data-derived parts over the tables now in the engine, as the build computes them (filters.py build_model).
-async function derive() {
+async function derive(table = t => t) {
   const columns = filters.tableColumns;
   const tablesOf = spec => Object.keys(columns).filter(t => columns[t].includes(colOf(spec, t)));
   const options = {};
   for (const [name, spec] of Object.entries(filters.dims)) {
-    const parts = tablesOf(spec).map(t => `SELECT ${ident(colOf(spec, t))} AS v FROM ${ident(t)}`);
+    const parts = tablesOf(spec).map(t => `SELECT ${ident(colOf(spec, t))} AS v FROM ${ident(table(t))}`);
     // An integer beyond a double stays its exact digits, a DECIMAL is a number, anything else but a boolean its text.
     const value = r => (/^(U?(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|FLOAT|DOUBLE|BOOLEAN)$/.test(r.t) ? (typeof r.v === "bigint" ? r.s : r.v) : r.t.startsWith("DECIMAL") ? Number(r.s) : r.s);
     options[name] = parts.length ? (await engine.query(`SELECT v, v::VARCHAR AS s, typeof(v) AS t FROM (SELECT DISTINCT v FROM (${parts.join(" UNION ALL ")}) WHERE v IS NOT NULL) ORDER BY v`, [], true)).map(value) : [];
@@ -2474,7 +2491,7 @@ async function derive() {
   const bounds = [];
   for (const t of filters.date ? tablesOf(filters.date) : []) {
     const d = `CAST(${ident(colOf(filters.date, t))} AS DATE)`;
-    const [row] = await engine.query(`SELECT min(${d})::VARCHAR AS min, max(${d})::VARCHAR AS max, (min(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS first, (max(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS last FROM ${ident(t)}`);
+    const [row] = await engine.query(`SELECT min(${d})::VARCHAR AS min, max(${d})::VARCHAR AS max, (min(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS first, (max(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS last FROM ${ident(table(t))}`);
     if (row.min) bounds.push(row);
   }
   const limits = {};
@@ -2503,9 +2520,17 @@ async function openData(name, files) {
   try {
     const select = await stageOpened(name, spec, files);
     const rows = Number((await engine.query(`SELECT count(*) AS n FROM ${ident("__fb_open_stage")}`))[0].n);
-    // The same __row as the build's snapshot: the row number after ORDER BY ALL. One statement, so a failure keeps the old table.
-    await engine.query(`CREATE OR REPLACE TABLE ${ident(name)} AS SELECT *, row_number() OVER () AS __row FROM (SELECT ${select} FROM ${ident("__fb_open_stage")} ORDER BY ALL) ORDER BY __row`);
-    const next = await derive();
+    // The same __row as the build's snapshot: the row number after ORDER BY ALL. Built beside the live table, which is
+    // replaced only once the model derived from it too: a failure anywhere keeps the old table.
+    const staged = "__fb_open_next";
+    let next;
+    try {
+      await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(staged)} AS SELECT *, row_number() OVER () AS __row FROM (SELECT ${select} FROM ${ident("__fb_open_stage")} ORDER BY ALL) ORDER BY __row`);
+      next = await derive(t => (t === name ? staged : t));
+      await engine.query(`CREATE OR REPLACE TABLE ${ident(name)} AS SELECT * FROM ${ident(staged)} ORDER BY __row`);
+    } catch (error) {
+      throw named(files, firstLine(error));
+    }
     const before = { ...filters.range };
     Object.assign(filters.options, next.options);
     Object.assign(filters.limits ?? {}, next.limits);
@@ -2524,7 +2549,7 @@ async function openData(name, files) {
     console.error(error);
     view.alert("error", firstLine(error));
   } finally {
-    await engine.query(`DROP TABLE IF EXISTS ${ident("__fb_open_stage")}`).catch(() => {});
+    for (const table of ["__fb_open_stage", "__fb_open_next"]) await engine.query(`DROP TABLE IF EXISTS ${ident(table)}`).catch(() => {});
     openBusy = false;
     view.opening(name, false);
   }

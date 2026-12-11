@@ -7,7 +7,7 @@ from pathlib import Path
 from ruamel.yaml import YAML
 from ruamel.yaml.constructor import SafeConstructor
 
-from .sources import CREDENTIAL_KEY
+from .sources import CREDENTIAL_KEY, OPEN_EXT
 from .theme import load_theme
 
 ENGINES = ["duckdb-wasm", "haybarn"]  # the first is the default
@@ -45,6 +45,27 @@ def tiles_of(config):
     return [t for section in config["sections"] for t in section["tiles"]]
 
 
+def check_open(source, spec, attach, need):
+    """An openable source (spec 0015 §1): local files the viewer re-opens in the page. The shape of `open`
+    itself (types, `start`'s enum, unknown keys) is the JSON schema's, like `ranges`; the semantics are here,
+    before any source is read. Every message names the source and the key."""
+    if "open" not in spec:
+        return
+    o = spec["open"]
+    need(isinstance(o, dict), f'source "{source}": `open` must be a mapping of `sample`, `start`, `label` and `combine`')
+    o = o if isinstance(o, dict) else {}
+    need(not attach, f'source "{source}": `open` needs `read`, not `attach`')
+    need(isinstance(spec.get("read"), str) and "{{file}}" in spec["read"], f'source "{source}": `read` must name the opened file as {{{{file}}}}')
+    sample = o.get("sample")
+    entries = [sample] if isinstance(sample, str) else sample if isinstance(sample, list) else []
+    need(entries and all(isinstance(e, str) and e.strip() for e in entries), f'source "{source}": `open.sample` must be a path, a glob or a list of them, relative to the config file')
+    need(not [e for e in entries if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", e)], f'source "{source}": `open.sample` must be a local file, not a remote path')
+    exts = sorted({Path(e).suffix.lower() for e in entries})
+    need(all(e in OPEN_EXT for e in exts), f'source "{source}": `open.sample` accepts {', '.join(OPEN_EXT)}, not {', '.join(e for e in exts if e not in OPEN_EXT)}')
+    need(len(exts) == 1, f'source "{source}": `open.sample` mixes {', '.join(exts)}; an openable source reads files of one type')
+    need("combine" not in o or (isinstance(o.get("combine"), str) and "{{rows}}" in o["combine"]), f'source "{source}": `open.combine` must be SQL over the stacked rows as {{{{rows}}}}')
+
+
 def load_config(file):
     c = parse(Path(file).read_text(encoding="utf-8"))
 
@@ -71,6 +92,7 @@ def load_config(file):
         attach = isinstance(spec.get("attach"), str)
         need(isinstance(spec.get("read"), str) != attach, f'source "{source}": give either `read` (a DuckDB table expression) or `attach`')
         need(not attach or isinstance(spec.get("table"), str) != isinstance(spec.get("sql"), str), f'source "{source}": `attach` needs `table` or `sql`')
+        check_open(source, spec, attach, need)
 
     theme = c.get("theme")
     need(theme is None or (isinstance(theme, str) and theme), "`theme` must be a built-in theme name or the path of a theme file")

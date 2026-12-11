@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import decimal
+import glob
 import json
 import re
 import tempfile
@@ -14,6 +15,11 @@ import duckdb
 
 # Secrets come only from the environment or DuckDB secrets, never from the config.
 CREDENTIAL_KEY = re.compile(r"password|passwd|secret|key_id|token", re.IGNORECASE)
+
+# The file types an openable source accepts (spec 0015 §1); one type per source, taken from `sample`.
+OPEN_EXT = (".csv", ".tsv", ".parquet", ".json", ".ndjson", ".xlsx")
+# Fixed Parquet options keep the snapshot identical between builds.
+PARQUET = "(FORMAT parquet, PARQUET_VERSION v1, COMPRESSION zstd, ROW_GROUP_SIZE 122880)"
 
 # Extensions a source needs, found from its table expression or attach prefix.
 EXTENSIONS = [
@@ -98,27 +104,59 @@ def opened(prelude, cwd):
             con.close()
 
 
+def sample_files(spec, cwd):
+    """An openable source's `sample` files: a path, a glob or a list, relative to the config file, in a fixed order."""
+    sample = spec["open"]["sample"]
+    files = []
+    for entry in [sample] if isinstance(sample, str) else sample:
+        files += glob.glob(str(Path(cwd, entry)))
+    return sorted(files)
+
+
+def open_query(spec, files):
+    """An openable source's query: `read` once per file ({{file}} bound to it), stacked with UNION ALL BY NAME, then
+    `combine` over the stack as {{rows}} (spec 0015 §1)."""
+    read = spec["read"]
+    # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL; the file paths are quoted literals
+    stack = "(" + " UNION ALL BY NAME ".join(f"SELECT * FROM {read.replace('{{file}}', quote(str(f)))}" for f in files) + ")"
+    combine = spec["open"].get("combine")
+    # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL
+    return combine.replace("{{rows}}", stack) if combine else f"SELECT * FROM {stack}"
+
+
 def snapshot(sources, cwd):
-    """{name: Parquet bytes}, one ordered snapshot per source."""
-    tables = {}
+    """({name: Parquet bytes}, {name: {contract, empty}} of the openable sources): one ordered snapshot per source."""
+    tables, opens = {}, {}
     with tempfile.TemporaryDirectory(prefix="featherbi-") as tmp:
         for name, spec in sources.items():
             file = Path(tmp, f"{name}.parquet")
             prelude, query = plan(spec)
+            if "open" in spec:
+                files = sample_files(spec, cwd)
+                if not files:
+                    sample = spec["open"]["sample"]
+                    named = sample if isinstance(sample, str) else ", ".join(map(str, sample))
+                    raise ValueError(f'source "{name}": `open.sample` matched no files: {named}')
+                query = open_query(spec, files)
             # A fixed row order and fixed Parquet options keep the snapshot identical between builds.
             # __row is the row number after ORDER BY ALL.
-            sql = (
-                f"COPY (SELECT *, row_number() OVER () AS __row FROM ({query} ORDER BY ALL) ORDER BY __row) TO {quote(file)} "
-                "(FORMAT parquet, PARQUET_VERSION v1, COMPRESSION zstd, ROW_GROUP_SIZE 122880)"
-            )
+            sql = f"COPY (SELECT *, row_number() OVER () AS __row FROM ({query} ORDER BY ALL) ORDER BY __row) TO {quote(file)} {PARQUET}"  # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL, as the snapshot always ran
             try:
                 # pi-lens-ignore: python-sql-injection
                 with opened(prelude, cwd) as con:
-                    con.execute(sql)
+                    con.execute(sql)  # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL
+                    if "open" in spec:
+                        # The contract (spec 0015 §2): the prepared table's columns, fixed by the build for the page to check.
+                        opens[name] = {"contract": rows(con, f"SELECT column_name AS name, column_type AS type FROM (DESCRIBE {query})"), "empty": None}  # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL
+                        if spec["open"].get("start") == "empty":
+                            empty = Path(tmp, f"{name}-empty.parquet")
+                            # start: empty (spec 0015 §1): the page embeds the snapshot's shape with no rows.
+                            con.execute(f"COPY (SELECT *, row_number() OVER () AS __row FROM ({query}) LIMIT 0) TO {quote(empty)} {PARQUET}")  # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL
+                            opens[name]["empty"] = empty.read_bytes()
             except duckdb.Error as e:
                 raise ValueError(f'source "{name}": DuckDB could not read the source: {e}') from None
             tables[name] = file.read_bytes()
-    return tables
+    return tables, opens
 
 
 INT_WIDE = re.compile(r"^U?(BIG|HUGE)INT$|^BIGNUM$")

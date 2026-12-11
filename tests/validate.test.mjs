@@ -136,6 +136,7 @@ const cases = [
   ["an unknown key in open", c => (c.sources.ofen = { open: { sample: "sales.parquet", colour: "red" }, read: "read_parquet({{file}})" }), [], /config\.sources\.ofen\.open.*unknown key.*colour/is],
   ["an open start other than sample or empty", c => (c.sources.ofen = { open: { sample: "sales.parquet", start: "none" }, read: "read_parquet({{file}})" }), [], /config\.sources\.ofen\.open.*start.*sample.*empty/is],
   ["an open sample that matches no files", c => (c.sources.ofen = { open: { sample: "nope.csv" }, read: "read_csv({{file}})" }), [], /source "ofen".*`open\.sample`.*matched no files/is],
+  ["an open sample with one missing file", c => (c.sources.ofen = { open: { sample: ["sales.parquet", "missing.parquet"] }, read: "read_parquet({{file}})" }), [], /source "ofen".*`open\.sample`.*matched no files.*missing\.parquet/is],
   ["an open sample of an unsupported type", c => (c.sources.ofen = { open: { sample: "a.xls" }, read: "read_xls({{file}})" }), [], /source "ofen".*`open\.sample`.*accepts.*\.xls/is],
   ...["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"].map(k => [
     `option key binds data: ${k}`,

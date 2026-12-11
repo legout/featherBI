@@ -104,12 +104,17 @@ def opened(prelude, cwd):
             con.close()
 
 
-def sample_files(spec, cwd):
-    """An openable source's `sample` files: a path, a glob or a list, relative to the config file, in a fixed order."""
+def sample_files(spec, source, cwd):
+    """An openable source's `sample` files: a path, a glob or a list, relative to the config file, in a fixed order.
+    Every entry must match a file (spec 0015 §1–2: the build reads the sample and checks it); a missing one names
+    itself, so a mistyped weekly export cannot become a partial snapshot."""
     sample = spec["open"]["sample"]
     files = []
     for entry in [sample] if isinstance(sample, str) else sample:
-        files += glob.glob(str(Path(cwd, entry)))
+        found = glob.glob(str(Path(cwd, entry)))
+        if not found:
+            raise ValueError(f'source "{source}": `open.sample` matched no files: {entry}')
+        files += found
     return sorted(files)
 
 
@@ -132,12 +137,7 @@ def snapshot(sources, cwd):
             file = Path(tmp, f"{name}.parquet")
             prelude, query = plan(spec)
             if "open" in spec:
-                files = sample_files(spec, cwd)
-                if not files:
-                    sample = spec["open"]["sample"]
-                    named = sample if isinstance(sample, str) else ", ".join(map(str, sample))
-                    raise ValueError(f'source "{name}": `open.sample` matched no files: {named}')
-                query = open_query(spec, files)
+                query = open_query(spec, sample_files(spec, name, cwd))
             # A fixed row order and fixed Parquet options keep the snapshot identical between builds.
             # __row is the row number after ORDER BY ALL.
             sql = f"COPY (SELECT *, row_number() OVER () AS __row FROM ({query} ORDER BY ALL) ORDER BY __row) TO {quote(file)} {PARQUET}"  # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL, as the snapshot always ran

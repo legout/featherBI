@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Dashboards
+
+- **Open data (build).** A source marked `open: {sample, start, label, combine}` in `dashboard.yaml` becomes openable: the build reads the `sample` files (a path, a glob or a list, relative to the config) through the source's `read` once per file (`{{file}}`), stacks them with `UNION ALL BY NAME`, applies `combine` over `{{rows}}` and snapshots the result as before. The page carries that source's `read` and `combine` plus its **contract** (the prepared table's column names and types); an ordinary source's SQL still never reaches the page. `start: empty` embeds no rows for the source. Every rejection names the source and the key: a `read` without `{{file}}`, `open` with `attach`, a remote or mixed-type `sample`, an unknown key, a `start` other than `sample`/`empty`. (#320)
+
 ## 0.7.0 - 2026-12-11
 
 ### Dashboards

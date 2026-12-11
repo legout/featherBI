@@ -307,8 +307,8 @@ export function mount(root, page, actions) {
       state.count = count;
       apply();
     };
-    collapse.onclick = () => state.set(true, true);
-    expand.onclick = () => state.set(false, true);
+    collapse.onclick = () => ((state.byHand = true), state.set(true, true));
+    expand.onclick = () => ((state.byHand = true), state.set(false, true));
     desktop.addEventListener("change", apply);
     apply();
     return state;
@@ -559,21 +559,56 @@ export function mount(root, page, actions) {
       actions.closeQuery();
       launcher.focus();
     };
+    // Spec 0016 §3: the docked pane can take the page's full width; Escape gives the dock back.
+    const maximize = iconButton("Maximize", "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5");
+    maximize.setAttribute("aria-pressed", "false");
     const head = el("div", "flex shrink-0 items-center gap-3 px-4 py-2");
-    head.append(el("h2", "flex-1 text-sm font-semibold", "Query"), back);
+    head.append(el("h2", "flex-1 text-sm font-semibold", "Query"), maximize, back);
     queryHost = el("div", "min-h-0 flex-1 overflow-auto");
     pane.append(head, queryHost);
     workspace.append(dashboard, pane);
     root.append(workspace);
     let isOpen = false;
+    let maximized = false;
+    // While the dock is beside the tiles an open filter panel steps aside, unless the viewer set it by hand (spec 0016 §3).
+    let stepped = false;
+    const filtersAside = on => {
+      const filters = panelState.filters;
+      if (!filters || filters.byHand) return;
+      if (on && !filters.collapsed) {
+        stepped = true;
+        filters.set(true);
+      } else if (!on && stepped) {
+        stepped = false;
+        filters.set(false);
+      }
+    };
     showQuery = open => {
+      if (!open) maximized = false; // reopening starts docked
       isOpen = open;
       const beside = page.queryPlacement !== "tab" && wide.matches;
+      const full = beside && maximized;
       pane.hidden = !open;
-      dashboard.hidden = open && !beside;
-      pane.className = `flex flex-col border-base-300 bg-base-100 ${beside ? "lg:sticky lg:top-0 lg:h-screen lg:w-[min(28rem,40vw)] lg:shrink-0 lg:self-start lg:border-l" : "h-[85vh] min-h-96 w-full"}`;
+      dashboard.hidden = open && (!beside || full);
+      pane.className = `flex flex-col border-base-300 bg-base-100 ${beside && !full ? "lg:sticky lg:top-0 lg:h-screen lg:w-[min(28rem,40vw)] lg:shrink-0 lg:self-start lg:border-l" : "h-[85vh] min-h-96 w-full"}`;
       back.textContent = page.queryPlacement === "tab" ? "Dashboard" : beside ? "Close" : "Back";
+      maximize.hidden = !beside;
+      maximize.setAttribute("aria-pressed", String(full));
+      maximize.setAttribute("aria-label", full ? "Restore" : "Maximize");
+      filtersAside(open && beside && !full);
     };
+    maximize.onclick = () => {
+      maximized = !maximized;
+      showQuery(true);
+      maximize.focus();
+    };
+    pane.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !maximized || event.defaultPrevented) return;
+      event.preventDefault();
+      maximized = false;
+      showQuery(true);
+      maximize.focus();
+    });
     wide.addEventListener("change", () => showQuery(isOpen));
   }
 

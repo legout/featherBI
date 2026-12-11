@@ -132,6 +132,8 @@ for (const placement of ["default", "dock"]) {
       await page.getByRole("button", { name: "Query" }).click();
       await expect(editor).toHaveText(sql);
       await expect(panel.locator("tbody tr")).toHaveText(["Online1,020.00", "Retail1,240.50"]);
+      // Spec 0016 §3: the open dock collapses the filter panel; the viewer expands it and filters as before.
+      await page.getByRole("button", { name: "Expand filters" }).click();
       await setFilter(page, "region", "EU");
       await expect(revenue.getByText("$850.00")).toBeVisible();
       await page.getByRole("tab", { name: "Detail", exact: true }).click();
@@ -141,6 +143,57 @@ for (const placement of ["default", "dock"]) {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 }
+
+// Spec 0016 §3 and acceptance 3: Maximize gives the dock the page's width and hides the dashboard without touching its
+// section, filters or link; Escape restores; Close brings back the filter panel the dock had collapsed; reopening starts
+// docked; a filter panel the viewer collapsed by hand stays collapsed; `query: tab` has no Maximize.
+test("maximize Query: full width, Escape restores, the filter panel steps aside and comes back", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-max-"));
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pathToFileURL(buildSections(dir, "")).href + "#region=EU&tab=2");
+    const orders = page.getByRole("group", { name: "Orders", exact: true });
+    await expect(orders.getByText("6", { exact: true })).toBeVisible(); // README: 6 EU rows
+    const collapseFilters = page.getByRole("button", { name: "Collapse filters" });
+    await expect(collapseFilters).toBeVisible();
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    const pane = page.getByRole("region", { name: "Query" });
+    await expect(pane.getByRole("textbox", { name: "SQL statement" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Expand filters, 1 active" })).toBeVisible();
+    const maximize = pane.getByRole("button", { name: "Maximize" });
+    await expect(maximize).toHaveAttribute("aria-pressed", "false");
+    await maximize.click();
+    const restore = pane.getByRole("button", { name: "Restore" });
+    await expect(restore).toHaveAttribute("aria-pressed", "true");
+    await expect(restore).toBeFocused();
+    expect((await pane.boundingBox()).width).toBe(1440);
+    await expect(orders).toBeHidden();
+    expect(new URL(page.url()).hash).toBe("#region=EU&tab=2");
+    await page.keyboard.press("Escape");
+    await expect(maximize).toHaveAttribute("aria-pressed", "false");
+    await expect(pane).toBeVisible();
+    await expect(orders.getByText("6", { exact: true })).toBeVisible();
+    await maximize.click();
+    await pane.getByRole("button", { name: "Close" }).click();
+    await expect(collapseFilters).toBeVisible(); // the dock had collapsed it; Close brings it back
+    await expect(orders.getByText("6", { exact: true })).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("#region=EU&tab=2");
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    await expect(pane.getByRole("button", { name: "Maximize" })).toHaveAttribute("aria-pressed", "false"); // reopening starts docked
+    await pane.getByRole("button", { name: "Close" }).click();
+    await collapseFilters.click(); // by hand: the dock leaves it as it is
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    await pane.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("button", { name: "Expand filters, 1 active" })).toBeVisible();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const tabDir = fs.mkdtempSync(path.join(os.tmpdir(), "query-max-tab-"));
+  try {
+    await page.goto(pathToFileURL(buildSections(tabDir, "tab")).href);
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "SQL statement" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Maximize" })).toBeHidden();
+  } finally { fs.rmSync(tabDir, { recursive: true, force: true }); }
+});
 
 test("keep as tile saves the dock result in the current filtered Dashboard tab", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-keep-tabs-"));

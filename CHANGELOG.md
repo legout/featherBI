@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Maximize Query.** The docked Query pane has a **Maximize** button that gives it the full width; Escape or **Restore** docks it again. While the dock is open, an open filter panel collapses to make room and comes back when Query closes, unless the viewer set it by hand. (#311)
 - **Collapsible side panels.** On a desktop width the section rail and the filter panel collapse to a narrow strip and back; the strip of a collapsed filter panel shows how many filters apply. The tabs keep working from the keyboard while the rail is collapsed. `panels: {sections, filters}` with `open`, `closed` or `fixed` sets the start state or removes the button. (#310)
 - **Header.** The page title is larger, the subtitle sits on its own line, and the data status shows as label–value pairs (*Data as of*, *Period*, *Source*) instead of one dotted line, in all four designs. `header: {title: medium | large | x-large, status: row | line | none}` adjusts it; `{title: medium, status: line}` gives the previous header. (#309)
 - **Shell contract v5.** Adds `page.status` and `page.header`; nothing else changes. A v4 shell builds again once its first line says `shell: 5`. The shell example is now `examples/shell-v5`. (#309)

@@ -8,7 +8,7 @@ Amends [spec 0012 §2](2026-12-05-0012-interactive-dashboards.md#2-the-query-pan
 
 | YAML | Standard shell behavior |
 |---|---|
-| Omitted or `query: dock` | **Query** opens a closable side pane beside the dashboard when there is room. The dashboard and its filters remain operable. When there is not room, Query is a full-width view with a **Back** action to the dashboard. Neither view is a modal. |
+| Omitted or `query: dock` | **Query** opens a closable side pane beside the dashboard when there is room. The dashboard and its filters remain operable. When there is not room, Query is a full-width view with a **Back** action to the dashboard. Neither view is a modal. The docked pane can be maximized to the full width ([spec 0016 §3](2026-12-11-0016-page-chrome.md#3-query-pane-maximize)). |
 | `query: tab` | **Query** opens a dedicated Query tab in the same page. This is a separate view, not a browser tab or a dashboard section. The **Dashboard** view switch returns to the last active dashboard section. |
 | `query: false` | No Query launcher, host, or Query assets, as before. |
 

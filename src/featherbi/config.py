@@ -77,4 +77,10 @@ def load_config(file):
     config = {k: c[k] for k in KEYS if k in c}
     config.update(name=name, engine=engine)
     # The theme is checked here, before any source is read; kept out of the dict the schema check sees.
-    return config, load_theme(theme, os.path.dirname(os.path.abspath(file)))
+    loaded = load_theme(theme, os.path.dirname(os.path.abspath(file)))
+    # A theme's `charts.zoom` is the default of every tile that does not set `zoom` itself (spec 0003 r5).
+    if loaded and "zoom" in loaded["charts"]:
+        for tile in [*(c.get("tiles") or []), *(t for s in c.get("sections") or [] if isinstance(s, dict) for t in s.get("tiles") or [])]:
+            if isinstance(tile, dict) and tile.get("type") in ("echarts", "vega") and "zoom" not in tile:
+                tile["zoom"] = loaded["charts"]["zoom"]
+    return config, loaded

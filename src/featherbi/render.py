@@ -105,6 +105,8 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     data["filters"] = model
     if theme and theme.get("palette") is not None:
         data["palette"] = theme["palette"]
+    if theme and theme["charts"].get("legend"):
+        data["legend"] = theme["charts"]["legend"]
     if "locale" in config:
         data["locale"] = config["locale"]
     if remote:

@@ -46,12 +46,17 @@ font:
   family: "Acme Sans, system-ui, sans-serif"
   file: ./AcmeSans.woff2        # optional, embedded: woff2, woff, ttf or otf, up to 500 KB
 logo: ./logo.svg                # SVG or PNG, embedded, up to 200 KB, shown left of the title
+shadow: false                   # optional: flat header, cards and KPI tiles (default: a soft shadow)
+charts:                         # optional defaults for every chart tile
+  legend: { position: right, icon: circle }   # left | center | right; circle, rect, roundRect, triangle, diamond, pin, arrow, none
+  zoom: false                   # the default of each chart tile's `zoom`
 ```
 
 - **Colours** are hex or `oklch()`, in quotes. Tokens: `base-100`, `base-200`, `base-300`, `base-content`, and `primary`, `secondary`, `accent`, `neutral`, `info`, `success`, `warning`, `error`, each with a `-content` colour for text on it.
 - A token you leave out takes the `default` theme's value for that scheme.
 - With both `light` and `dark` the page has the toggle and starts in the viewer's system setting. With one, the toggle is hidden and the page always shows that scheme.
 - Without `palette` the chart colours are derived from the theme's colours. A `palette` list is used unchanged in light and dark, so pick colours that show on both surfaces. When a brand has separate data colours for each scheme, give `palette: {light: [...], dark: [...]}`: each scheme uses its own list and the charts switch with the toggle. A scheme left out of the mapping keeps the derived colours.
+- `shadow` and `charts` are defaults for the page: a tile's own `option.legend` and `zoom` (`zoom: true`, `zoom: {sync: …}`) still win. `shadow: false` keeps the shadow of menus, which float over the page.
 - File paths are relative to the theme file.
 - A mistake stops the build: `theme <file>: <key>: <problem>`. Fix that key.
 - **Contrast warning:** when `base-content` on `base-100` or `primary-content` on `primary` is below 4.5:1, the build warns with the ratio. Darken or lighten one of the two until the warning is gone, and pass any remaining warning on to the user.

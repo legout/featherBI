@@ -262,6 +262,9 @@ test("panels: collapse and expand by keyboard, charts widen, the active count sh
   await page.keyboard.press("ArrowDown");
   await expect(tab("Detail")).toHaveAttribute("aria-selected", "true");
   await expect(kpi(page, "Orders")).toHaveText("12"); // README: EU and US are all 12 rows
+  // With a tab focused the rail shows again; a pointer click on Expand sections still lands (the button does not move).
+  await page.getByRole("button", { name: "Expand sections" }).click();
+  await expect(page.getByRole("button", { name: "Collapse sections" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

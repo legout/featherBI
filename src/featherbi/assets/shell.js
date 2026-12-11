@@ -375,7 +375,7 @@ export function mount(root, page, actions) {
           conceal(value);
         },
         head: button => head.append(button),
-        strip: node => column.appendChild(node),
+        strip: node => column.insertBefore(node, rail), // above the rail: showing it on focus does not move the button
         width: () => {},
       });
       rail.addEventListener("focusin", () => shut && conceal(false));

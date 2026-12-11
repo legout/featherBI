@@ -1,4 +1,4 @@
-# A shell, contract v4
+# A shell, contract v5
 
 The smallest complete shell: `shell.js`, 151 lines without any styling. It shows every part of the shell contract
 (`references/shell.md` in the skill) in one file: header, filters with their chips, sections and tabs, the tile cards
@@ -7,9 +7,13 @@ with their busy, empty and error states, the KPI value and sparkline, remote pro
     duckdb < make.sql
     uv run --locked --project ../.. featherbi build dashboard.yaml --shell shell.js
 
-A shell is one self-contained browser module. Its first line must be exactly `export const manifest = { shell: 4 };`;
+A shell is one self-contained browser module. Its first line must be exactly `export const manifest = { shell: 5 };`;
 the build checks that line and nothing else. `build --shell <file>` uses it instead of the installed default, so one
 config can be built with any shell. The built page carries the shell's bytes; the file is not needed when it is opened.
+
+## Migrating from v4
+
+A v4 shell is rejected before anything is written. v5 only adds `page` members (spec 0016): `page.status` (the header line as `[{label, value}]` pairs) and `page.header` (`{title, status}`, the author's header choices). A v4 shell that ignores them works unchanged: change the first line.
 
 ## Migrating from v3
 

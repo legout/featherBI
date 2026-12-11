@@ -1,6 +1,6 @@
-# Shell contract v4
+# Shell contract v5
 
-The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress and alerts. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 4 (spec 0005 §6 r3 as changed by specs 0007–0009, ADR 0003). Versions 1 and 2 are no longer supported: see the migration tables below.
+The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress and alerts. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 5 (spec 0005 §6 r3 as changed by specs 0007–0009, 0012 and 0016, ADR 0003). Versions 1 to 4 are no longer supported: see the migration tables below.
 
 Most dashboards never need this. Change colours, fonts and the logo with `theme:` (`references/themes.md`); write a shell only when the page needs another component library.
 
@@ -16,7 +16,7 @@ Most dashboards never need this. Change colours, fonts and the logo with `theme:
 - One UTF-8, self-contained browser ES module. Its **first line**, after an optional BOM and without its LF or CRLF, is exactly:
 
   ```js
-  export const manifest = { shell: 4 };
+  export const manifest = { shell: 5 };
   ```
 
   Its other required named export is `export function mount(root, page, actions) { … }`. No default export, global registry, Node entry point or sidecar file.
@@ -47,6 +47,8 @@ Read-only plain values. Strings are **text**, never HTML. `null` means absent. E
 | `logo` | string \| null | The theme's logo as an embedded image URL (`data:`). |
 | `subtitle` | string \| null | The config's `subtitle`. |
 | `headerLine` | string \| null | The final, locale-formatted status/period/source line, e.g. `Data as of 03/25/2025 · Period 01/05/2025 – 03/25/2025 · Source Sales export`. |
+| `status` | `[{label, value}]` | The same parts as label–value pairs, in that order, e.g. `{label: "Data as of", value: "03/25/2025"}`; empty when there is no header line. Both strings are text. (v5) |
+| `header` | `{title, status}` | The author's header choices (`header:` in the config): `title` is `medium`, `large` or `x-large`, `status` is `row`, `line` or `none`; defaults `large` and `row`. A shell may use or ignore them. (v5) |
 | `canToggleTheme` | boolean | False when the theme has only one scheme: hide the theme control. |
 | `hasDate` | boolean | The config has a date filter: show From and To. |
 | `query` | boolean | The query panel is on (`query: false` turns it off). |
@@ -120,7 +122,7 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 For a dashboard with `query: false` only: it returns `queryHost: null`, which the page rejects when the panel is on. It shows no filter bar, tabs or remote progress; the complete plain-DOM shell named below has them.
 
 ```js
-export const manifest = { shell: 4 };
+export const manifest = { shell: 5 };
 
 export function mount(root, page, actions) {
   const add = (tag, parent, text) => parent.appendChild(Object.assign(document.createElement(tag), text == null ? {} : { textContent: text }));
@@ -145,6 +147,10 @@ export function mount(root, page, actions) {
 ```
 
 A complete plain-DOM shell with multi-value selectors, range inputs, dates, chips, tabs and remote progress is `tests/fixtures/plain-shell.js` in the featherBI repository.
+
+## Changes from v4
+
+Version 5 is **additive** (spec 0016, ADR 0003 decision 6): `page.status` and `page.header` are new. A v4 shell builds and runs once its first line declares v5; it then ignores both members. The builder rejects v4 and names v5.
 
 ## Changes from v3
 

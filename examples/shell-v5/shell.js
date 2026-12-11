@@ -1,4 +1,4 @@
-export const manifest = { shell: 4 };
+export const manifest = { shell: 5 };
 
 export function mount(root, page, actions) {
   const el = (tag, parent, text) => {
@@ -72,7 +72,7 @@ export function mount(root, page, actions) {
     group.tiles.forEach(tile => {
       const card = el('div', panel); card.setAttribute('role', 'group'); card.setAttribute('aria-label', tile.title); card.dataset.size = tile.size;
       const title = el('h2', card, tile.title);
-      const toolbar = tile.type === 'kpi' ? null : el('div', card); // shell contract v4: the renderer's buttons
+      const toolbar = tile.type === 'kpi' ? null : el('div', card); // shell contract v4 and later: the renderer's buttons
       const value = tile.type === 'kpi' ? el('div', card) : null;
       const delta = value ? el('div', card) : null;
       const spark = value && tile.hasSpark ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : null;

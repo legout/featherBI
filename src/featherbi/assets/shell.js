@@ -1,5 +1,5 @@
-export const manifest = { shell: 4 };
-// featherBI default shell (contract v3, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
+export const manifest = { shell: 5 };
+// featherBI default shell (contract v5, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
 // only through mount(); everything it paints arrives as plain values, every user gesture leaves as an action.
 // Layout: one of the four designs of spec 0006 (`page.design`, DESIGNS below). classic-bi: header, section rail on the
 // left when the config has sections, the tile canvas, and the filter panel docked on the right. Below `lg` every design
@@ -47,8 +47,8 @@ const RAIL_ITEM = "btn btn-sm btn-ghost h-auto min-h-8 py-1 text-left lg:justify
 // designs are tokens in tools/app.css, which a `theme` overrides (spec 0006 §2).
 const CLASSIC = {
   root: "flex min-h-screen flex-col", // the docked panel reaches the bottom of a short page
-  header: "navbar flex-wrap bg-base-100 px-4 shadow-sm sm:px-6",
-  title: "flex-1 text-lg font-semibold tracking-tight",
+  header: "flex flex-col gap-2 bg-base-100 px-4 py-4 shadow-sm sm:px-6 lg:py-5",
+  title: "min-w-0 font-semibold tracking-tight wrap-break-word",
   frame: "flex flex-1 flex-col lg:flex-row",
   main: `${TILES} ${STACK} p-4 sm:p-6`,
   side: "border-base-300 bg-base-100 max-lg:order-first max-lg:border-b lg:w-64 lg:shrink-0 lg:border-l",
@@ -83,14 +83,16 @@ const STRIP = "flex flex-wrap gap-x-5 gap-y-1 border-b border-base-300 px-4 sm:p
 const STRIP_ITEM = "-mb-px cursor-pointer border-b-2 py-2 text-sm";
 const RULED = "rounded-box border-x-0 border-b-0 border-t-2 border-base-content aria-busy:border-dashed"; // also drops the stat's own divider
 const CELL = "bg-base-100 ring-1 ring-base-300";
+// The title's size per `header.title` (spec 0016 §1); `medium` is the size before 0016.
+const TITLE_SIZE = { medium: "text-lg", large: "text-2xl", "x-large": "text-3xl" };
 const DESIGNS = {
   "classic-bi": CLASSIC,
   // A market page: filters left, context right, ink-ruled blocks on paper. A rule says the state as well as the colour
   // does: solid for a settled tile, dashed while it loads, doubled around a filter that is set.
   "market-desk": {
     ...CLASSIC,
-    header: "flex flex-wrap items-center gap-x-2 border-b-2 border-base-content px-4 py-3 sm:px-6",
-    title: "flex-1 text-2xl font-bold tracking-tight",
+    header: "flex flex-col gap-2 border-b-2 border-base-content px-4 py-4 sm:px-6 lg:py-5",
+    title: "min-w-0 font-bold tracking-tight wrap-break-word",
     // From `lg` to `xl` two rails would leave the tiles one column: the context lies under the header there, across the
     // filter rail and the tiles (a grid: context in row 1, rail and tiles in row 2), so the tiles keep two columns.
     frame: "flex flex-1 flex-col lg:max-xl:grid lg:max-xl:grid-cols-[14rem_minmax(0,1fr)] lg:max-xl:grid-rows-[auto_1fr] xl:flex-row",
@@ -125,8 +127,8 @@ const DESIGNS = {
   // figure right. The accent marks the title and nothing else.
   "timetable-board": {
     ...CLASSIC,
-    header: "navbar flex-wrap border-b-4 border-base-content bg-base-100 px-4 sm:px-6",
-    title: "flex-1 text-xl font-bold tracking-tight before:mr-3 before:inline-block before:size-3 before:bg-accent before:content-['']",
+    header: "flex flex-col gap-2 border-b-4 border-base-content bg-base-100 px-4 py-4 sm:px-6 lg:py-5",
+    title: "min-w-0 font-bold tracking-tight wrap-break-word before:mr-3 before:inline-block before:size-3 before:bg-accent before:align-middle before:content-['']",
     filtersTop: true,
     side: "border-b border-base-300 bg-base-100",
     sideBody: "flex flex-col gap-3 px-4 py-2 sm:px-6 lg:py-3",
@@ -149,9 +151,10 @@ const DESIGNS = {
   "visible-grid": {
     ...CLASSIC,
     root: "flex min-h-screen flex-col gap-px",
-    header: `flex flex-wrap items-center gap-x-2 pr-4 [&>.fb-logo]:ml-4 max-lg:[&>.fb-logo]:my-2 ${CELL}`, // a theme logo keeps off the cell's edges
-    title: "flex items-end self-stretch bg-primary px-4 py-5 text-2xl font-bold tracking-tight text-primary-content max-lg:-mr-4 max-lg:w-[calc(100%+1rem)] sm:px-6 lg:w-64 lg:shrink-0", // narrow: over the header's right padding, edge to edge
-    meta: "min-w-0 flex-1 px-4 py-2 max-lg:px-0 max-lg:pl-4 sm:max-lg:pl-6",
+    header: `flex flex-wrap items-stretch gap-x-2 pr-4 ${CELL}`,
+    identity: "flex min-w-0 items-center gap-x-3 pl-4 max-lg:w-full max-lg:py-2 lg:contents", // a theme logo keeps off the cell's edges
+    title: "flex items-end self-stretch bg-primary px-4 py-5 font-bold tracking-tight text-primary-content max-lg:-ml-4 max-lg:-mr-4 max-lg:w-[calc(100%+2rem)] sm:px-6 lg:w-64 lg:shrink-0", // narrow: edge to edge over the header's padding
+    meta: "flex min-w-0 flex-1 flex-col justify-center gap-2 px-4 py-3 max-lg:px-0 max-lg:pl-4 sm:max-lg:pl-6",
     frame: "flex flex-1 flex-col gap-px lg:flex-row",
     main: `${TILES} flex flex-col gap-px`,
     side: `max-lg:order-first lg:order-first lg:w-64 lg:shrink-0 ${CELL}`,
@@ -180,25 +183,39 @@ export function mount(root, page, actions) {
   root.className = D.root;
   const status = root.appendChild(el("div", "sr-only"));
   status.setAttribute("role", "status");
-  // Header: logo, title, "Data available until", theme toggle, subtitle and header line.
+  // Header (spec 0016 §1): three tiers. Identity: logo, title and the controls on one line; then the subtitle; then the data
+  // status as label-value pairs. `visible-grid` puts the title on its plane and the two lower tiers beside it (`meta`).
   const header = root.appendChild(el("header", D.header));
-  if (page.logo) header.append(Object.assign(el("img", "fb-logo"), { src: page.logo, alt: "" }));
-  const h1 = header.appendChild(el("h1", D.title, page.title));
+  const identity = header.appendChild(el("div", D.identity ?? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"));
+  if (page.logo) identity.append(Object.assign(el("img", "fb-logo"), { src: page.logo, alt: "" }));
+  const h1 = identity.appendChild(el("h1", `${D.title} ${TITLE_SIZE[page.header?.title] ?? TITLE_SIZE.large}`, page.title));
   const meta = D.meta ? header.appendChild(el("div", D.meta)) : null;
+  const headerControls = (D.meta ? header : identity).appendChild(el("div", "ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 self-center"));
   // Query: the launcher in the header (hidden until the renderer says the panel is ready), a pane with the renderer's panel host.
-  const launcher = page.query ? header.appendChild(el("button", "btn btn-sm btn-ghost", "Query")) : null;
+  const launcher = page.query ? headerControls.appendChild(el("button", "btn btn-sm btn-ghost", "Query")) : null;
   if (launcher) {
     launcher.hidden = true;
     launcher.onclick = () => actions.openQuery();
   }
-  const toggle = header.appendChild(el("label", "flex items-center gap-2"));
+  const toggle = headerControls.appendChild(el("label", "flex items-center gap-2"));
   const checkbox = Object.assign(el("input", "toggle toggle-sm theme-controller"), { type: "checkbox", id: "theme", value: "night" });
   checkbox.setAttribute("aria-label", "Dark theme");
   toggle.append(sun(), checkbox, moon());
   toggle.hidden = !page.canToggleTheme;
   checkbox.onchange = () => actions.theme(checkbox.checked);
-  if (page.subtitle != null) (meta ?? header).append(el("p", `${meta ? "" : "w-full "}text-base-content/80 text-sm`, page.subtitle));
-  if (page.headerLine != null && !D.context) (meta ?? header).append(el("p", `${meta ? "" : "w-full "}text-base-content/80 text-xs`, page.headerLine));
+  const lower = meta ?? header;
+  if (page.subtitle != null) lower.append(el("p", "text-sm text-base-content/80", page.subtitle));
+  const statusMode = page.header?.status ?? "row";
+  if (page.headerLine != null && !D.context && statusMode === "line") lower.append(el("p", "text-xs text-base-content/80", page.headerLine));
+  if (page.status?.length && !D.context && statusMode === "row") {
+    // One pair per item: the label small and muted, the value at text colour; a pair never breaks inside.
+    const list = lower.appendChild(el("dl", "flex flex-wrap gap-x-6 gap-y-1"));
+    list.setAttribute("aria-label", "Data status");
+    for (const { label, value } of page.status) {
+      const pair = list.appendChild(el("div", "flex min-w-0 items-baseline gap-1.5"));
+      pair.append(el("dt", "shrink-0 text-xs whitespace-nowrap text-base-content/70", label), el("dd", "min-w-0 text-sm tabular-nums wrap-anywhere", value));
+    }
+  }
 
   // In the DOM as on a wide screen: rail, canvas, panel. Below `lg` the panel moves above them as a disclosure.
   const frame = root.appendChild(el("div", D.frame));
@@ -798,7 +815,7 @@ export function mount(root, page, actions) {
       else {
         until ??= el("p", "px-3 text-right text-xs text-base-content/80");
         until.textContent = text;
-        if (!until.isConnected) (launcher ?? h1).after(until);
+        if (!until.isConnected) headerControls.prepend(until);
       }
       if (loading == null) progress = (progress?.box.remove(), null);
       else {

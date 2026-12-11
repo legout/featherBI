@@ -127,7 +127,10 @@ test("without a locale a `format` object still applies: currency other than doll
 
 // Spec 0005 §3, §4 and acceptance 5, 6. The dates are the first and last order date of the hand fixture (README).
 const hand = { sales: { read: `read_parquet('${root}fixtures/hand/sales.parquet')` } }; // the source SQL names the fixture's path
-const headerLine = page => page.locator("header h1 ~ p").last();
+// Spec 0016 §1: the data status as label-value pairs; `header: {status: line}` keeps the single line of spec 0005 §4.
+const pairs = page => page.locator("header dl > div");
+const statusOf = page => pairs(page).evaluateAll(nodes => nodes.map(n => `${n.querySelector("dt").textContent} ${n.querySelector("dd").textContent}`).join(" · "));
+const headerLine = page => ({ textContent: () => statusOf(page) });
 
 test("header line without a locale: data status, period and source label in en-US; a KPI note under the value; no source path in the page", async ({ page }) => {
   const tiles = [
@@ -136,7 +139,8 @@ test("header line without a locale: data status, period and source label in en-U
   ];
   await generated(page, { sources: hand, source_label: "Sales export", tiles }, async html => {
     await exactly(headerLine(page), "Data as of 03/25/2025 · Period 01/05/2025 – 03/25/2025 · Source Sales export");
-    await expect(page.locator("header p")).toHaveCount(1); // no subtitle, no other line
+    await expect(page.locator("header p")).toHaveCount(0); // no subtitle, no line: the status is a list of pairs
+    await expect(pairs(page)).toHaveCount(3);
     expect(html).not.toContain("fixtures/hand");
     expect(html).not.toContain("sales.parquet");
     await kpi(page, "Revenue", "$2,260.50");
@@ -154,7 +158,34 @@ test("header line with locale de-DE: the dates in the locale; the subtitle befor
   const tiles = [{ type: "kpi", title: "Revenue", sql: revenue }];
   await generated(page, { locale: "de-DE", subtitle: "Weekly sales review", source_label: "Sales export", tiles }, async () => {
     await exactly(headerLine(page), "Data as of 25.03.2025 · Period 05.01.2025 – 25.03.2025 · Source Sales export");
-    await expect(page.locator("header h1 ~ p")).toHaveText(["Weekly sales review", /^Data as of/]);
+    await expect(page.locator("header p")).toHaveText(["Weekly sales review"]);
+    expect((await page.locator("header p").boundingBox()).y).toBeLessThan((await pairs(page).first().boundingBox()).y); // the subtitle before the status
+  });
+});
+
+// Spec 0016 §1 and acceptance 1: three header tiers. The title is 24px (text-2xl) by default, the subtitle its own line,
+// the status three pairs without a middle dot, the header at least 96px high; at 320px and at doubled text no pair splits
+// a label from its value and the page does not scroll sideways. `header: {title: medium, status: line}` is the old header.
+test("header tiers: a larger title, the subtitle, the data status as pairs; the old header on request", async ({ page }) => {
+  const tiles = [{ type: "kpi", title: "Revenue", sql: revenue }];
+  await generated(page, { subtitle: "Weekly sales review", source_label: "Sales export", tiles }, async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(pairs(page)).toHaveCount(3);
+    expect(await page.locator("header h1").evaluate(n => parseFloat(getComputedStyle(n).fontSize))).toBeGreaterThanOrEqual(24);
+    expect((await page.locator("header").boundingBox()).height).toBeGreaterThanOrEqual(96);
+    expect(await page.locator("header").textContent()).not.toContain("·");
+    const together = () => pairs(page).evaluateAll(nodes => nodes.every(n => Math.abs(n.querySelector("dt").getBoundingClientRect().top - n.querySelector("dd").getBoundingClientRect().top) < n.querySelector("dd").getBoundingClientRect().height));
+    for (const [width, size] of [[320, null], [1280, "32px"]]) {
+      await page.setViewportSize({ width, height: 800 });
+      if (size) await page.evaluate(s => { document.documentElement.style.fontSize = s; }, size);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await together(), `${width}px`).toBe(true);
+    }
+  });
+  await generated(page, { subtitle: "Weekly sales review", source_label: "Sales export", header: { title: "medium", status: "line" }, tiles }, async () => {
+    await exactly(page.locator("header p").last(), "Data as of 03/25/2025 · Period 01/05/2025 – 03/25/2025 · Source Sales export");
+    await expect(pairs(page)).toHaveCount(0);
+    expect(await page.locator("header h1").evaluate(n => getComputedStyle(n).fontSize)).toBe("18px");
   });
 });
 

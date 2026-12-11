@@ -47,7 +47,8 @@ test("without `theme` the hand fixture has the corrected colour in its CSS and s
     await page.getByText("$2,260.50", { exact: true }).waitFor();
     // Spec 0005 §4 (owner decision 2026-11-27 on #123): a config with `date` shows the header line, here the first and
     // last order date of the hand fixture (README).
-    assert.equal(await page.locator("header p").textContent(), "Data as of 03/25/2025 · Period 01/05/2025 – 03/25/2025");
+    // Spec 0016 §1: the same parts as label-value pairs.
+    assert.deepEqual(await page.locator("header dl > div").allTextContents(), ["Data as of03/25/2025", "Period01/05/2025 – 03/25/2025"]);
   } finally {
     await browser.close();
     fs.rmSync(dir, { recursive: true, force: true });

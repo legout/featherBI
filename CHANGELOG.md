@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-11
+
+### Themes
+
 - **Flat cards and chart defaults in a theme.** A theme file can set `shadow: false` (no soft shadow on header, cards and KPIs) and `charts: {legend: {position, icon}, zoom}` as defaults for every chart; a tile's own `option.legend` and `zoom` still win. See `skill/featherbi/references/themes.md`.
 - **Palette per scheme.** A theme file's `palette` may be `{light: [...], dark: [...]}`: each scheme gets its own chart series colours and charts switch with the toggle. A single list works as before. See `skill/featherbi/references/themes.md`.
 

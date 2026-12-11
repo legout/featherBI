@@ -28,6 +28,15 @@ const sun = () => {
 };
 const moon = () => svg("svg", { ...ICON, "stroke-linejoin": "round", "aria-hidden": "true" }, svg("path", { d: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" }));
 const chevron = () => svg("svg", { ...ICON, "stroke-linejoin": "round", "aria-hidden": "true" }, svg("path", { d: "M6 9l6 6 6-6" }));
+// A small icon button with an accessible name; `d` points the arrow (spec 0016 §2).
+const iconButton = (name, d) => {
+  const button = el("button", "btn btn-ghost btn-sm btn-square");
+  button.type = "button";
+  button.setAttribute("aria-label", name);
+  button.append(svg("svg", { ...ICON, "stroke-linejoin": "round", "aria-hidden": "true" }, svg("path", { d })));
+  return button;
+};
+const [LEFT, RIGHT] = ["M15 6l-6 6 6 6", "M9 6l6 6-6 6"];
 // Tile size → columns of the canvas's 12-column grid, by the canvas's own width (it is narrower than the window by the
 // rail and the panel; at least 34rem while they are docked). `large` is `wide` with a taller chart or grid.
 // From `lg` (WIDE) a group's KPIs have their own row above its other tiles, one grid each. Below it the tiles lie in
@@ -228,7 +237,8 @@ export function mount(root, page, actions) {
   const disclosure = sideBody.appendChild(el("button", "btn btn-sm btn-ghost w-full justify-between lg:hidden"));
   const disclosureLabel = disclosure.appendChild(el("span", "", "Filters"));
   const arrow = disclosure.appendChild(chevron());
-  sideBody.append(el("h2", D.sideTitle, "Filters"));
+  const sideHead = sideBody.appendChild(el("div", "flex items-center justify-between gap-2"));
+  sideHead.append(el("h2", D.sideTitle, "Filters"));
   const bar = sideBody.appendChild(el("div", D.bar));
   bar.id = "filters";
   disclosure.type = "button";
@@ -261,6 +271,63 @@ export function mount(root, page, actions) {
     if (page.headerLine != null && mode === "line") block("Data", el("p", "text-base-content/80", page.headerLine));
     if (page.status?.length && mode === "row") block("Data", ...page.status.map(({ label, value }) => el("p", "text-base-content/80", `${label} ${value}`)));
   }
+  // Spec 0016 §2: on a desktop width a side column collapses to a strip with the button that expands it again. A view
+  // state like the open Query pane: not in the hash, not saved. Below `lg` nothing changes.
+  const desktop = matchMedia(WIDE);
+  const panelState = {};
+  const collapsible = (name, { left, open: openParts, hide, head, strip: stripParent, width }) => {
+    const mode = page.panels?.[name] ?? "open";
+    if (mode === "fixed") return null;
+    const collapse = iconButton(`Collapse ${name}`, left ? LEFT : RIGHT);
+    collapse.classList.add("max-lg:hidden");
+    head(collapse);
+    const strip = stripParent(el("div", "flex flex-col items-center gap-2 px-1 py-4 lg:sticky lg:top-0 lg:self-start"));
+    const expand = strip.appendChild(iconButton(`Expand ${name}`, left ? RIGHT : LEFT));
+    const badge = strip.appendChild(el("span", "badge badge-sm badge-primary tabular-nums"));
+    badge.setAttribute("aria-hidden", "true"); // the button's name says it
+    const state = { collapsed: mode === "closed", count: 0 };
+    const apply = () => {
+      const shut = state.collapsed && desktop.matches;
+      for (const part of openParts) part.hidden = shut;
+      hide(shut);
+      strip.hidden = !shut;
+      width(shut);
+      collapse.setAttribute("aria-expanded", "true");
+      expand.setAttribute("aria-expanded", "false");
+      expand.setAttribute("aria-label", state.count ? `Expand ${name}, ${state.count} active` : `Expand ${name}`);
+      badge.textContent = state.count;
+      badge.hidden = !state.count;
+    };
+    state.set = (collapsed, focus = false) => {
+      state.collapsed = collapsed;
+      apply();
+      if (focus) (collapsed ? expand : collapse).focus();
+    };
+    state.count_ = count => {
+      state.count = count;
+      apply();
+    };
+    collapse.onclick = () => state.set(true, true);
+    expand.onclick = () => state.set(false, true);
+    desktop.addEventListener("change", apply);
+    apply();
+    return state;
+  };
+  if (!D.filtersTop) {
+    const left = /(^|\s)lg:order-first/.test(D.side);
+    panelState.filters = collapsible("filters", {
+      left,
+      open: [sideBody],
+      hide: shut => context && (context.hidden = shut),
+      head: button => sideHead.append(button),
+      strip: node => side.appendChild(node),
+      width: shut => {
+        side.style.width = shut ? "3rem" : "";
+        if (D.context) frame.style.gridTemplateColumns = shut ? "3rem minmax(0,1fr)" : ""; // market-desk from lg to xl
+      },
+    });
+  }
+
   const notice = (kind, message) => {
     // An alert changes the layout; do not leave a top-layer filter list covering its recovery controls.
     for (const panel of root.querySelectorAll("[popover]:popover-open")) panel.hidePopover();
@@ -288,7 +355,32 @@ export function mount(root, page, actions) {
     // The section rail: the tab list (tabs), or buttons that jump to a section (stack).
     const rail = el(tabbed ? "div" : "nav", D.rail);
     rail.setAttribute("aria-label", "Sections");
-    (D.railTop ? frame : main).before(rail);
+    if (D.railTop) frame.before(rail);
+    else {
+      // A column for the rail and its collapse controls; on a narrow screen it is no box of its own.
+      const column = el("div", "max-lg:contents lg:sticky lg:top-0 lg:flex lg:shrink-0 lg:flex-col lg:self-start");
+      main.before(column);
+      const head = column.appendChild(el("div", "flex justify-end px-1 pt-3 max-lg:hidden"));
+      column.append(rail);
+      // Collapsed, the rail is visually hidden but keeps its keyboard: focus on a tab shows it again until focus leaves.
+      // Inline, because the design's `lg:` width and position classes would win over a hiding utility.
+      const HIDDEN = "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
+      const conceal = on => (rail.style.cssText = on ? HIDDEN : "");
+      let shut = false;
+      panelState.sections = collapsible("sections", {
+        left: true,
+        open: [head],
+        hide: value => {
+          shut = value;
+          conceal(value);
+        },
+        head: button => head.append(button),
+        strip: node => column.appendChild(node),
+        width: () => {},
+      });
+      rail.addEventListener("focusin", () => shut && conceal(false));
+      rail.addEventListener("focusout", event => shut && !rail.contains(event.relatedTarget) && conceal(true));
+    }
     if (tabbed) {
       rail.setAttribute("role", "tablist");
       // Arrow keys move to the neighbouring tab (around the ends; the rail is a column or a row), Home and End to the first and last.
@@ -755,6 +847,8 @@ export function mount(root, page, actions) {
       const dated = page.defaultDates != null && (from !== page.defaultDates.from || to !== page.defaultDates.to);
       const active = sets.filter(values => values.length).length + bands.filter(({ min, max }) => min != null || max != null).length + dated;
       disclosureLabel.textContent = active ? `Filters (${active})` : "Filters"; // the closed panel still says that filters apply
+      // Spec 0016 §2: the collapsed panel counts what its chips would show, one per selected value, range and date range.
+      panelState.filters?.count_(sets.reduce((n, values) => n + values.length, 0) + bands.filter(({ min, max }) => min != null || max != null).length + dated);
       for (const [i, control] of controls.entries()) control.paint(sets[i]);
       for (const [i, span] of spans.entries()) span.paint(bands[i]);
       for (const { key, input } of dates) input.value = (key === "from" ? from : to) ?? "";

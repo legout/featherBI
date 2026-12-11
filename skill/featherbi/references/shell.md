@@ -48,6 +48,7 @@ Read-only plain values. Strings are **text**, never HTML. `null` means absent. E
 | `subtitle` | string \| null | The config's `subtitle`. |
 | `headerLine` | string \| null | The final, locale-formatted status/period/source line, e.g. `Data as of 03/25/2025 · Period 01/05/2025 – 03/25/2025 · Source Sales export`. |
 | `status` | `[{label, value}]` | The same parts as label–value pairs, in that order, e.g. `{label: "Data as of", value: "03/25/2025"}`; empty when there is no header line. Both strings are text. (v5) |
+| `panels` | `{sections, filters}` | The author's side-panel choices (`panels:` in the config), each `open`, `closed` or `fixed`; defaults `open`. A shell may use or ignore them. (v5) |
 | `header` | `{title, status}` | The author's header choices (`header:` in the config): `title` is `medium`, `large` or `x-large`, `status` is `row`, `line` or `none`; defaults `large` and `row`. A shell may use or ignore them. (v5) |
 | `canToggleTheme` | boolean | False when the theme has only one scheme: hide the theme control. |
 | `hasDate` | boolean | The config has a date filter: show From and To. |
@@ -150,7 +151,7 @@ A complete plain-DOM shell with multi-value selectors, range inputs, dates, chip
 
 ## Changes from v4
 
-Version 5 is **additive** (spec 0016, ADR 0003 decision 6): `page.status` and `page.header` are new. A v4 shell builds and runs once its first line declares v5; it then ignores both members. The builder rejects v4 and names v5.
+Version 5 is **additive** (spec 0016, ADR 0003 decision 6): `page.status`, `page.header` and `page.panels` are new. A v4 shell builds and runs once its first line declares v5; it then ignores both members. The builder rejects v4 and names v5.
 
 ## Changes from v3
 

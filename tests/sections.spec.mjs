@@ -234,6 +234,50 @@ test("tabs: a tab number outside the tabs is ignored, the rest of the hash still
   expect(errors).toEqual([]);
 });
 
+// Spec 0016 §2 and acceptance 2: the section rail and the filter panel collapse to a strip and back by keyboard; the
+// chart takes the room; the collapsed filter panel says how many filters apply (README: EU and US are two values);
+// the tabs keep working from the keyboard while the rail is collapsed; `panels` sets the start state or removes the button.
+test("panels: collapse and expand by keyboard, charts widen, the active count shows, tabs still switch", async ({ page }) => {
+  const errors = watch(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${built(tmp, "tabs")}#region=EU&region=US`);
+  await expect(kpi(page, "Revenue")).toHaveText("$2,260.50");
+  const chartWidth = () => tile(page, "Revenue by region").locator("canvas").evaluate(n => n.getBoundingClientRect().width);
+  const before = await chartWidth();
+  await page.getByRole("button", { name: "Collapse filters" }).focus();
+  await page.keyboard.press("Enter");
+  const expandFilters = page.getByRole("button", { name: "Expand filters, 2 active" });
+  await expect(expandFilters).toBeFocused();
+  await expect(expandFilters).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Reset", exact: true })).toBeHidden();
+  await expect.poll(chartWidth).toBeGreaterThan(before + 150); // the panel is 16rem, the strip 3rem
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Collapse filters" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Reset", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Collapse sections" }).click();
+  await expect(page.getByRole("button", { name: "Expand sections" })).toBeFocused();
+  const tab = name => page.getByRole("tab", { name, exact: true });
+  await tab("Overview").focus(); // the tab list stays in the page's Tab order while the rail is collapsed
+  await page.keyboard.press("ArrowDown");
+  await expect(tab("Detail")).toHaveAttribute("aria-selected", "true");
+  await expect(kpi(page, "Orders")).toHaveText("12"); // README: EU and US are all 12 rows
+  expect(errors).toEqual([]);
+});
+
+test("panels: `closed` starts collapsed and `fixed` has no button", async ({ page }) => {
+  const dir = path.join(tmp, "panels");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(root + "fixtures/hand/sales.parquet", path.join(dir, "sales.parquet"));
+  fs.writeFileSync(path.join(dir, "dashboard.yaml"), fs.readFileSync(root + "fixtures/hand/sections.yaml", "utf8") + "panels: {sections: closed, filters: fixed}\n");
+  execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml"]), { cwd: dir, stdio: "pipe" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(pathToFileURL(path.join(dir, "dist/hand-sections.html")).href);
+  await expect(kpi(page, "Revenue")).toHaveText("$2,260.50");
+  await expect(page.getByRole("button", { name: "Expand sections" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Collapse|Expand) filters/ })).toHaveCount(0);
+});
+
 test("stack: both section titles and all tiles are shown; the values equal the tabs'", async ({ page }) => {
   const url = built(tmp, "stack");
   const errors = watch(page);

@@ -13,7 +13,7 @@ config can be built with any shell. The built page carries the shell's bytes; th
 
 ## Migrating from v4
 
-A v4 shell is rejected before anything is written. v5 only adds `page` members (spec 0016): `page.status` (the header line as `[{label, value}]` pairs) and `page.header` (`{title, status}`, the author's header choices). A v4 shell that ignores them works unchanged: change the first line.
+A v4 shell is rejected before anything is written. v5 only adds `page` members (spec 0016): `page.status` (the header line as `[{label, value}]` pairs) and `page.header` (`{title, status}`, the author's header choices) and `page.panels` (`{sections, filters}`). A v4 shell that ignores them works unchanged: change the first line.
 
 ## Migrating from v3
 

@@ -2,12 +2,13 @@
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-12
+
 ### Dashboards
 
 - **Open data (build).** A source marked `open: {sample, start, label, combine}` in `dashboard.yaml` becomes openable: the build reads the `sample` files (a path, a glob or a list, relative to the config) through the source's `read` once per file (`{{file}}`), stacks them with `UNION ALL BY NAME`, applies `combine` over `{{rows}}` and snapshots the result as before. The page carries that source's `read` and `combine` plus its **contract** (the prepared table's column names and types); an ordinary source's SQL still never reaches the page. `start: empty` embeds no rows for the source. Every rejection names the source and the key: a `read` without `{{file}}`, `open` with `attach`, a remote or mixed-type `sample`, an unknown key, a `start` other than `sample`/`empty`. (#320)
 - **Open data (page).** A dashboard with an openable source shows **Open data** in the header (a menu by label when there are several). The viewer picks one or several files; the page reads them in the browser with the source's `read` and `combine` (nothing is uploaded), checks them against the source's contract and replaces the source's data: tiles, filter options and bounds, the default date range and the header line follow, selected filter values that no longer exist drop out, and the header says `Opened <file>`. A file that does not fit (a missing column, a text value in a DATE column, an unreadable file) leaves the page as it was and shows one alert naming the file and the column. With `start: empty` the tiles of that source say *Open data to see this tile.* until data is opened. Excel files work in `--offline` pages too. (#321)
-
-- **Open data (docs).** `references/config.md` documents the `open` keys, `{{file}}`, `{{rows}}`, the contract and the limits; the skill asks once whether viewers should open new files for a recurring export; `examples/open-data` shows a weekly CSV and an Excel variant with hand-computed figures.
+- **Open data (docs).** `references/config.md` documents the `open` keys, `{{file}}`, `{{rows}}`, the contract and the limits; the skill asks once whether viewers should open new files for a recurring export; `examples/open-data` shows a weekly CSV and an Excel variant with hand-computed figures. (#322)
 
 ### Shell contract
 

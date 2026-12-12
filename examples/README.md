@@ -33,6 +33,10 @@ Two of them carry a second config: `weather/dashboard-timetable.yaml` (another d
 - **`vega-lite`**: `type: vega` tiles over the query's rows, with a click that filters.
 - **`selection`**: spec 0013 end to end, over orders, weather readings, sixteen states and 201 points, with a KPI each: `dashboard.yaml` (bar, legend, spans, rectangle, lasso, a free chart, the Germany map, synchronized zoom) and `vega.yaml` (Vega-Lite both ways). Its [README](selection/README.md) lists each gesture with the hand-derived figure, and [vega.md](selection/vega.md) the Vega-Lite brush, reverse update and `pick` figures; `weather` and `fixtures/hand/brush.yaml` keep the legacy `click:` and `brush:` forms.
 
+## Open data
+
+- **`open-data`**: a recurring export the viewer re-opens in the built page: weekly CSV reports (`dashboard.yaml`) and a monthly Excel export (`dashboard-excel.yaml`). The README names the files to open after **Open data** and the figures to expect, added up by hand.
+
 ## Custom tiles
 
 A custom tile is trusted code of your own inside the page (`references/config.md`). Use the built-in tiles unless you need something they cannot show.

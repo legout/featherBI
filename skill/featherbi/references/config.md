@@ -69,17 +69,26 @@ sources:
 
 `read` names the file as `{{file}}` and must not use `attach`. The build and the page run `read` **once
 per file** (`{{file}}` is the file, quoted) and stack the results with `UNION ALL BY NAME`, then apply
-`combine`. The build snapshots that result exactly as for any source and checks every tile against it.
+`combine`, where `{{rows}}` is that stack. The build snapshots the result exactly as for any source and
+checks every tile against it. Two files that repeat a row count it twice unless `combine` dedups.
 
-The prepared table's column names and DuckDB types (without `__row`) are the source's **contract**; the
-page carries them with the source's `read` and `combine` and checks every opened file against them.
-An ordinary source's SQL still never reaches the page — only a source you mark `open` shares its SQL,
-so do not mark it `open` if the SQL must stay private.
+**Contract.** The prepared table's column names and DuckDB types (without `__row`) are the source's
+contract; the page carries them with the source's `read` and `combine`. An opened file must produce the
+contract's columns (extra columns are dropped), types equal or losslessly castable (a `BIGINT` where
+`DOUBLE` is expected is accepted; text in a `DATE` column is not) and at least one row. On a mismatch the
+page keeps the old data and shows one alert naming the file and the column. An ordinary source's SQL still
+never reaches the page: only a source you mark `open` shares its SQL, so do not mark it `open` if the SQL
+must stay private.
 
-**Limits.** Local files only; `.xlsx`, not `.xls`; files are limited by the viewer's browser memory; an
-opened file must produce the contract's columns (extra columns are dropped) and at least one row. A
-source that reads `.xlsx` needs the `excel` extension, which `--offline` inlines. Worked fixture:
-`fixtures/open` in the repository.
+**What follows the opened data.** The source's tiles, the dimension options and range bounds, the default
+date range, the `Data as of` / `Period` header line and the status (`Opened <file>`) are recomputed;
+selected filter values that no longer exist drop out. The opened files replace the source's data (they do
+not add to the sample), and a reload returns to the start state.
+
+**Limits.** Local files only; `.xlsx`, not `.xls`; files are limited by the viewer's browser memory;
+nothing is uploaded. A source that reads `.xlsx` needs the `excel` extension, which `--offline` inlines.
+Examples: `examples/open-data` (weekly CSV and Excel variants, with hand-computed figures) and
+`fixtures/open`.
 
 ## Filters in tile SQL
 

@@ -413,7 +413,21 @@ const resolve = (color, fallback = "#888") => {
   pixel.fillRect(0, 0, 1, 1);
   return `rgb(${pixel.getImageData(0, 0, 1, 1).data.slice(0, 3).join(",")})`;
 };
+// A theme's `charts.option` (spec 0003 r6) over the derived theme: mappings merge key by key, any other value replaces.
+const mergeTheme = (base, over) => {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(over)) {
+    const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
+    out[key] = plain(value) && plain(base[key]) ? mergeTheme(base[key], value) : value;
+  }
+  return out;
+};
 function chartTheme() {
+  const derived = derivedChartTheme();
+  const over = config.chartOption?.[getComputedStyle(document.documentElement).colorScheme === "dark" ? "dark" : "light"];
+  return over ? mergeTheme(derived, over) : derived;
+}
+function derivedChartTheme() {
   const css = getComputedStyle(document.documentElement);
   const token = name => css.getPropertyValue(`--color-${name}`);
   const blend = (a, percent, b) => resolve(`color-mix(in oklab, ${token(a)} ${percent}%, ${token(b)})`, token(a));
@@ -447,6 +461,9 @@ function chartTheme() {
     funnel: { itemStyle: gap, label: onFill },
     treemap: { itemStyle: { borderColor: surface, gapWidth: 2 }, label: onFill },
     sunburst: { itemStyle: gap, label: onFill },
+    // Look-only series styles of the line, area and scatter presets (spec 0003 r6), here so that a theme can change them.
+    line: { symbolSize: 7 },
+    scatter: { symbolSize: 10 },
   };
 }
 

@@ -191,6 +191,43 @@ test("theme shadow and chart defaults apply to every tile, and a tile's own lege
   }
 });
 
+// Spec 0003 r6, acceptance 7 and 8: `charts.option` per scheme lies over the derived chart theme and under the tile's
+// option, and switches with the toggle. Line tiles: the first takes the theme, the second sets its own tooltip.
+test("theme chart option per scheme styles line charts, follows the toggle, and a tile's option wins", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-chart-option-"));
+  try {
+    const lines = [
+      '  - { type: echarts, preset: line, title: Trend, sql: "SELECT region AS x, SUM(revenue) AS y FROM sales GROUP BY 1 ORDER BY 1" }\n',
+      '  - { type: echarts, preset: line, title: Own, option: { tooltip: { backgroundColor: "#ff0000" } }, sql: "SELECT region AS x, SUM(revenue) AS y FROM sales GROUP BY 1 ORDER BY 1" }\n',
+      '  - { type: echarts, preset: scatter, title: Points, sql: "SELECT SUM(revenue) AS x, COUNT(*) AS y FROM sales GROUP BY region" }\n',
+    ].join("");
+    const option = 'charts: { option: { light: { tooltip: { backgroundColor: "#ffffff" } }, dark: { tooltip: { backgroundColor: "#2d2d45" }, line: { symbol: emptyCircle, symbolSize: 4, lineStyle: { width: 2 } } } } }\n';
+    const url = build(dir, `${THEME}${option}`);
+    fs.appendFileSync(path.join(dir, "dashboard.yaml"), lines);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", path.join(dir, "page.html")]), { cwd: dir, stdio: "pipe" });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto(url);
+    // The style a series is drawn with: its own option, else the chart's theme for its type (echarts' resolved model).
+    const chart = name =>
+      page.getByRole("group", { name, exact: true }).getByRole("img").evaluate(async node => {
+        const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+        const instance = (await import(charts.url)).getInstanceByDom(node);
+        const model = instance.getModel();
+        const series = model.getSeriesByIndex(0);
+        return { tooltip: model.getComponent("tooltip").get("backgroundColor"), symbol: series.get("symbol"), size: series.get("symbolSize"), width: series.get(["lineStyle", "width"]) ?? null };
+      });
+    await expect.poll(() => chart("Trend")).toEqual({ tooltip: "#2d2d45", symbol: "emptyCircle", size: 4, width: 2 });
+    await expect.poll(() => chart("Own")).toMatchObject({ tooltip: "#ff0000" });
+    await page.getByRole("checkbox", { name: "Dark theme" }).uncheck();
+    await expect.poll(() => chart("Trend")).toMatchObject({ tooltip: "#ffffff", size: 7 });
+    await expect.poll(() => chart("Own")).toMatchObject({ tooltip: "#ff0000" });
+    // Acceptance 8: the derived sizes stand without charts.option for line (7) and scatter (10).
+    await expect.poll(() => chart("Points")).toMatchObject({ size: 10 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a light-only theme hides the toggle and stays light when the viewer prefers dark", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "theme-light-"));
   try {

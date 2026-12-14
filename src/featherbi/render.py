@@ -93,6 +93,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "presets": {preset_key(t): json.loads(read(f"assets/presets/{preset_key(t)}.json")) for t in tiles if t.get("type") == "echarts" and preset_key(t)},
         "tiles": tiles,
         # Only the map geometries a tile names (spec 0012 §3).
+        # pi-lens-ignore: unchecked-throwing-call-python
         "maps": {name: json.loads(read(f"assets/maps/{name}.json")) for name in map_names(tiles)},
     }
     if "vega" in [t.get("type") for t in tiles]:

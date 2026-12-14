@@ -16,6 +16,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import cast
 
 from ruamel.yaml import YAML
 
@@ -214,12 +215,13 @@ class Preview:
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    preview: Preview  # set by Preview.run() before the server starts
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     @property
-    def preview(self):
-        return self.server.preview
+    def preview(self) -> Preview:
+        return cast(Server, self.server).preview
 
     def log_message(self, format, *args):
         pass

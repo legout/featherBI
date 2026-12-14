@@ -1,14 +1,17 @@
 """Regenerates the Iceberg and Delta fixtures (the rest: make.sql). Needs deltalake, pyiceberg, pyarrow.
 Run inside fixtures/formats: python make.py"""
 import pathlib, shutil
-import pyarrow as pa
-from deltalake import write_deltalake
-from pyiceberg.catalog.sql import SqlCatalog
+# Not project dependencies: installed by hand for the one run that regenerates the fixtures.
+import pyarrow as pa  # pyright: ignore[reportMissingImports]
+from deltalake import write_deltalake  # pyright: ignore[reportMissingImports]
+from pyiceberg.catalog.sql import SqlCatalog  # pyright: ignore[reportMissingImports]
 
 t = pa.table({"id": [1, 2, 3, 4, 5], "name": ["a", "b", "c", "d", "e"], "amount": [10.5, 20.0, 30.25, 40.0, 50.0]})
 here = pathlib.Path(".").resolve()
+# pi-lens-ignore: unchecked-throwing-call-python
 shutil.rmtree("delta", ignore_errors=True)
 write_deltalake("delta", t)
+# pi-lens-ignore: unchecked-throwing-call-python
 shutil.rmtree("iceberg", ignore_errors=True)
 pathlib.Path("iceberg").mkdir()
 cat = SqlCatalog("c", uri="sqlite:////tmp/ice-cat.db", warehouse=f"file://{here}/iceberg")

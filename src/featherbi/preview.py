@@ -59,8 +59,11 @@ class Preview:
     """Builds `config` into `dist/<name>.html` next to it and serves that page on 127.0.0.1. `main` is the CLI's main():
     it takes argv, prints the result or the error and returns 0 or 1."""
 
-    def __init__(self, main, config, port, debounce):
+    def __init__(self, main, config, port, debounce, shell=None):
         self.main, self.config, self.debounce = main, config.resolve(), debounce
+        # A custom shell (`serve --shell`), resolved against the cwd as `build --shell` does; it may live outside the folder.
+        self.shell = None if shell is None else Path(os.path.abspath(shell))
+        self.with_shell = [] if self.shell is None else ["--shell", str(self.shell)]
         self.out = None  # dist/<name>.html of the last good build; the name comes from the config
         self.number, self.html = 0, None  # the page of the last good build; None until the first one
         self.port = port or free_port(8790)
@@ -110,7 +113,7 @@ class Preview:
         watching after one bad file would look alive and do nothing."""
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
-                return self.main(["build", str(self.config)])
+                return self.main(["build", str(self.config), *self.with_shell])
             except Exception as e:  # the CLI reports the errors it knows; anything else ends up here
                 print(f"featherbi: {self.config.name}: {e.__class__.__name__}: {e}", file=sys.stderr)
                 return 1
@@ -167,7 +170,7 @@ class Preview:
                 yaml.dump(data, f)
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-                status = self.main(["build", str(candidate), "--out", str(candidate.with_suffix(".html"))])
+                status = self.main(["build", str(candidate), "--out", str(candidate.with_suffix(".html")), *self.with_shell])
             if status:
                 return out.getvalue().strip().splitlines()[-1] if out.getvalue().strip() else "the build failed"
             os.replace(candidate, self.config)  # the watcher sees the change and rebuilds the page
@@ -186,7 +189,7 @@ class Preview:
             self.html = newest.read_text(encoding="utf-8").replace("</body>", RELOAD % (json.dumps({"config": str(self.config)}).replace("<", "\\u003c"), self.number) + "</body>")
 
     def stamp(self):
-        """What a build reads: path, size and modification time of every file under the config's folder. `dist`, hidden
+        """What a build reads: path, size and modification time of every file under the config's folder, plus a `--shell` file. `dist`, hidden
         folders and the server's own log (when its output is redirected into the folder) are left out."""
         found = []
         for dirpath, dirnames, filenames in os.walk(self.config.parent):
@@ -199,7 +202,14 @@ class Preview:
                     found.append((str(Path(dirpath, name).relative_to(self.config.parent)), stat.st_size, stat.st_mtime_ns // 1_000_000))
                 except OSError:
                     pass
-        return sorted(found)
+        if self.shell is None:
+            return sorted(found)
+        try:  # the shell file is an input too, wherever it lies; a missing one is a state of its own
+            stat = os.stat(self.shell)
+            shell = (str(self.shell), stat.st_size, stat.st_mtime_ns // 1_000_000)
+        except OSError:
+            shell = (str(self.shell), -1, -1)
+        return [*sorted(found), shell]
 
 
 class Server(http.server.ThreadingHTTPServer):

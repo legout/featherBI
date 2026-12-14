@@ -75,6 +75,50 @@ test("serve rebuilds on a change, keeps the last good page after a failed build,
   }
 });
 
+// Issue #330: serve --shell previews with a custom shell kept outside the project folder; a change to it rebuilds, a
+// shell that fails the v6 check keeps the last good page.
+test("serve --shell builds with that shell and rebuilds when the shell file changes", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "featherbi-serve-shell-"));
+  const project = path.join(dir, "project");
+  fs.mkdirSync(project);
+  const config = path.join(project, "dashboard.yaml");
+  fs.writeFileSync(config, 'title: Shelled\nsources:\n  s: {read: "(SELECT 1 AS v)"}\ntiles:\n  - {type: kpi, title: V, sql: "SELECT SUM(v) AS value FROM s"}\n');
+  const shell = path.join(dir, "shell.js"); // outside the watched project folder
+  const plain = fs.readFileSync(path.join(root, "tests/fixtures/plain-shell.js"), "utf8");
+  // The page embeds the shell as base64; a marker in it shows which shell a build used.
+  const marked = marker => `${plain}\n// ${marker}\n`;
+  const embeds = (html, marker) => [...html.matchAll(/data:text\/javascript;base64,([A-Za-z0-9+/=]+)/g)].some(m => Buffer.from(m[1], "base64").toString().includes(marker));
+  fs.writeFileSync(shell, marked("shell-one"));
+  const port = 8760 + Math.floor(Math.random() * 30);
+  const server = spawn("uv", cli("serve", config, "--shell", shell, "--port", port, "--debounce", "0.1"), { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  server.stdout.on("data", d => (said += d));
+  server.stderr.on("data", d => (said += d));
+  try {
+    await waitFor(async () => embeds(await get(port), "shell-one"), "the first build with the shell", 20000, () => said);
+
+    await sleep(400);
+    fs.writeFileSync(shell, marked("shell-two"));
+    await waitFor(async () => embeds(await get(port), "shell-two"), "the rebuild after the shell changed", 20000, () => said);
+    const good = await number(port);
+
+    await sleep(400);
+    fs.writeFileSync(shell, plain.replace("shell: 6", "shell: 5"));
+    await waitFor(() => /the last build failed/.test(said), "the failed build", 20000, () => said);
+    assert.match(said, /declares shell contract v5/);
+    assert.ok(embeds(await get(port), "shell-two"), "the last good page is still served");
+    assert.equal(await number(port), good);
+    assert.ok(!said.includes("Traceback"), said);
+  } finally {
+    // A serve that refused its arguments has already exited; waiting for "exit" again would hang.
+    if (server.exitCode === null && server.signalCode === null) {
+      server.kill("SIGINT");
+      await new Promise(done => server.once("exit", done));
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("build --notify without a preview only builds", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "featherbi-notify-"));
   try {

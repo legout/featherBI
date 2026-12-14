@@ -17,7 +17,7 @@ from .render import PACKAGE, render
 from .sources import profile, snapshot
 from .validate import validate
 
-USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--port <n>] [--debounce <s>] | profile <table expression or file>…"
+USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--shell <file>] [--port <n>] [--debounce <s>] | profile <table expression or file>…"
 
 
 def earlier_build(out):
@@ -137,13 +137,14 @@ def main(argv=None):
     b.add_argument("--port", type=int, default=8790, help="the port of the `serve` to notify (default: 8790)")
     s = commands.add_parser("serve", help="watch the project folder, rebuild on a change and serve the page on 127.0.0.1")
     s.add_argument("config")
+    s.add_argument("--shell", metavar="<file>", help="build every preview with this shell module (contract v6); a change to it rebuilds")
     s.add_argument("--port", type=int, help="to serve on (default: 8790, or the next free one)")
     s.add_argument("--debounce", type=float, default=0.3, help="seconds to wait for further changes before one build (default: 0.3)")
     args = parser.parse_args(argv)
     if args.command == "serve":
         from .preview import Preview
         try:
-            Preview(main, Path(args.config), args.port, args.debounce).run()
+            Preview(main, Path(args.config), args.port, args.debounce, args.shell).run()
         except KeyboardInterrupt:
             pass
         return 0

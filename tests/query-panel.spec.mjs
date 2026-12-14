@@ -56,14 +56,14 @@ test("the panel completes a column, runs a statement under the filters, charts i
 
     // Completion after a dot: orders.ch offers channel.
     await editor.click();
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("SELECT orders.ch");
     const option = page.locator(".cm-tooltip-autocomplete").getByText("channel", { exact: true });
     await expect(option).toBeVisible();
     await option.click();
     await page.keyboard.type(", SUM(revenue) AS total FROM orders GROUP BY 1");
     await expect(editor).toHaveText("SELECT orders.channel, SUM(revenue) AS total FROM orders GROUP BY 1");
-    await page.keyboard.press("Control+Enter");
+    await page.keyboard.press("ControlOrMeta+Enter");
     await expect(panel.locator("tbody tr")).toHaveText(["Online1,020.00", "Retail1,240.50"]);
 
     // The chart view: a canvas, drawn from the same rows.
@@ -85,16 +85,16 @@ test("the panel completes a column, runs a statement under the filters, charts i
     await setFilter(page, "region", "EU");
     await page.getByRole("button", { name: "Query" }).click();
     await editor.click();
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("SELECT region, SUM(revenue) AS total FROM orders WHERE {{filters:orders}} GROUP BY 1;");
-    await page.keyboard.press("Control+Enter");
+    await page.keyboard.press("ControlOrMeta+Enter");
     await expect(panel.locator("tbody tr")).toHaveText(["EU850.00"]);
     await expect(panel.getByText("Runs with the page's filters on orders.")).toBeVisible();
 
     // A failed statement shows the engine's message and keeps the last result.
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("SELEC nothing");
-    await page.keyboard.press("Control+Enter");
+    await page.keyboard.press("ControlOrMeta+Enter");
     await expect(panel.getByRole("alert")).toContainText("syntax error");
     await expect(panel.locator("tbody tr")).toHaveText(["EU850.00"]);
 
@@ -124,9 +124,9 @@ for (const placement of ["default", "dock"]) {
       await expect(panel.locator("tbody tr")).toHaveCount(12);
       const sql = "SELECT channel, SUM(revenue) AS total FROM sales GROUP BY 1 ORDER BY 1";
       await editor.click();
-      await page.keyboard.press("Control+A");
+      await page.keyboard.press("ControlOrMeta+A");
       await page.keyboard.type(sql);
-      await page.keyboard.press("Control+Enter");
+      await page.keyboard.press("ControlOrMeta+Enter");
       await expect(panel.locator("tbody tr")).toHaveText(["Online1,020.00", "Retail1,240.50"]);
       await page.getByRole("button", { name: "Close" }).click();
       await page.getByRole("button", { name: "Query" }).click();
@@ -213,9 +213,9 @@ test("keep as tile saves the dock result in the current filtered Dashboard tab",
     const editor = page.getByRole("textbox", { name: "SQL statement" });
     const panel = editor.locator("xpath=ancestor::*[.//button[normalize-space(.)='Chart']][1]");
     await editor.click();
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("SELECT channel, SUM(revenue) AS total FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1");
-    await page.keyboard.press("Control+Enter");
+    await page.keyboard.press("ControlOrMeta+Enter");
     // Hand fixture: EU Online 100+120+140, Retail 150+180+160.
     await expect(panel.locator("tbody tr")).toHaveText(["Online360.00", "Retail490.00"]);
     await page.getByRole("tab", { name: "Detail", exact: true }).click();
@@ -252,10 +252,10 @@ test("tab Query returns to the filtered second Dashboard section without changin
     const panel = editor.locator("xpath=ancestor::*[.//button[normalize-space(.)='Chart']][1]");
     await expect(panel.locator("tbody tr")).toHaveCount(12);
     await editor.click();
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+A");
     const sql = "SELECT channel, SUM(revenue) AS total FROM sales GROUP BY 1 ORDER BY 1";
     await page.keyboard.type(sql);
-    await page.keyboard.press("Control+Enter");
+    await page.keyboard.press("ControlOrMeta+Enter");
     await expect(panel.locator("tbody tr")).toHaveText(["Online1,020.00", "Retail1,240.50"]);
     await page.getByRole("button", { name: "Dashboard", exact: true }).or(page.getByRole("tab", { name: "Dashboard", exact: true })).click();
     expect(new URL(page.url()).hash).toBe("#region=EU&tab=2");

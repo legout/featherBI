@@ -1,7 +1,7 @@
 export const manifest = { shell: 6 };
 // featherBI default shell (contract v6, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
 // only through mount(); everything it paints arrives as plain values, every user gesture leaves as an action.
-// Layout: one of the four designs of spec 0006 (`page.design`, DESIGNS below). classic-bi: header, section rail on the
+// Layout: one of the designs of specs 0006 and 0017 (`page.design`, DESIGNS below). classic-bi: header, section rail on the
 // left when the config has sections, the tile canvas, and the filter panel docked on the right. Below `lg` every design
 // stacks its tiles in config order and shows the filters as a disclosure above them.
 
@@ -184,6 +184,40 @@ const DESIGNS = {
     card: `card ${CELL}`,
     cardTitle: "card-title text-sm font-bold",
   },
+  // A document (spec 0017 §2): one reading column in config order on the tile surface, the filters one line under the
+  // header. Text is body copy at reading size; figures stand without a card; a group's KPIs are one line of figures.
+  report: {
+    ...CLASSIC,
+    root: "flex min-h-screen flex-col bg-base-100",
+    header: "mx-auto flex w-full max-w-4xl flex-col gap-2 px-4 pt-8 pb-4 sm:px-6",
+    title: "min-w-0 font-bold tracking-tight wrap-break-word",
+    filtersTop: true,
+    side: "fb-noprint-controls mx-auto w-full max-w-4xl border-y border-base-300",
+    sideBody: "flex flex-col gap-3 px-4 py-2 sm:px-6 lg:py-3",
+    sideTitle: "sr-only",
+    bar: "grid grid-cols-2 gap-3 max-lg:hidden max-lg:pb-2 lg:flex lg:flex-wrap lg:items-end",
+    field: "flex min-w-0 flex-col gap-1 text-xs lg:w-44",
+    chips: "col-span-full flex flex-wrap items-center gap-2 empty:hidden lg:order-last lg:w-full",
+    frame: "mx-auto flex w-full max-w-4xl flex-1 flex-col xl:flex-row",
+    main: `${TILES} flex flex-col gap-8 px-4 py-8 sm:px-6`,
+    column: true, // no KPI row and no grid on a desktop: the tiles stay in config order (spec 0017 §2)
+    rail: "flex flex-col gap-1 px-4 pt-8 text-sm max-xl:hidden xl:sticky xl:top-0 xl:-ml-48 xl:w-48 xl:shrink-0 xl:self-start", // in the left margin: header, filters and column keep one left edge
+    railItem: "cursor-pointer rounded-field px-2 py-1 text-left",
+    railOpen: " font-semibold",
+    railClosed: " text-base-content/80 hover:text-base-content",
+    railJump: " text-base-content/80 hover:text-base-content",
+    railTabs: "mx-auto flex w-full max-w-4xl flex-wrap gap-x-5 gap-y-1 border-b border-base-300 px-4 sm:px-6", // `layout: tabs`: a strip above the column
+    heading: "text-2xl font-bold tracking-tight",
+    panel: "flex flex-col gap-8",
+    figures: "flex flex-wrap gap-x-10 gap-y-4 border-y border-base-300 py-4", // a run of KPIs
+    kpi: "fb-keep flex min-w-0 flex-col gap-0.5",
+    kpiValue: "min-w-0 text-3xl leading-tight font-semibold tabular-nums wrap-anywhere",
+    card: "fb-keep",
+    cardBody: "flex flex-col gap-3",
+    cardTitle: "text-base font-semibold",
+    text: "fb-prose max-w-[72ch] space-y-4 text-lg leading-relaxed",
+    span: { small: "", medium: "", large: "", wide: "" },
+  },
 };
 
 export function mount(root, page, actions) {
@@ -192,6 +226,7 @@ export function mount(root, page, actions) {
   const live = { dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine };
   if (D !== CLASSIC) document.documentElement.dataset.design = page.design; // the design's tokens (tools/app.css)
   root.className = D.root;
+  if (D.column) document.documentElement.dataset.print = "document"; // print rules in tools/app.css
   const status = root.appendChild(el("div", "sr-only"));
   status.setAttribute("role", "status");
   // Header (spec 0016 §1): three tiers. Identity: logo, title and the controls on one line; then the subtitle; then the data
@@ -412,7 +447,8 @@ export function mount(root, page, actions) {
   const panels = [];
   let openTab = 1;
   const slots = [];
-  if (page.layout === "flat") {
+  if (page.layout === "flat" && D.column) slots.push({ column: main, boxes: [] });
+  else if (page.layout === "flat") {
     const kpis = main.appendChild(el("section", D.kpis));
     const tiles = main.appendChild(el("section", D.grid));
     [kpis.id, tiles.id] = ["kpis", "tiles"];
@@ -421,9 +457,11 @@ export function mount(root, page, actions) {
     slots.push({ kpis, tiles, boxes: [] });
   } else {
     // The section rail: the tab list (tabs), or buttons that jump to a section (stack).
-    const rail = el(tabbed ? "div" : "nav", D.rail);
+    const strip = tabbed && D.railTabs; // the tabs of a design whose rail is a contents list
+    const rail = el(tabbed ? "div" : "nav", strip || D.rail);
     rail.setAttribute("aria-label", "Sections");
-    if (D.railTop) frame.before(rail);
+    if (D.railTop || strip) frame.before(rail);
+    else if (D.column) main.before(rail); // a contents list beside the column: nothing to collapse
     else {
       // A column for the rail and its collapse controls; on a narrow screen it is no box of its own.
       const column = el("div", "max-lg:contents lg:sticky lg:top-0 lg:flex lg:shrink-0 lg:flex-col lg:self-start");
@@ -488,7 +526,7 @@ export function mount(root, page, actions) {
       }
       // A section's KPIs sit in their own row at its top, as on a page without sections.
       const has = kpi => group.tiles.some(tile => (tile.type === "kpi") === kpi);
-      slots.push({ kpis: has(true) ? panel.appendChild(el("div", D.kpis)) : null, tiles: has(false) ? panel.appendChild(el("div", D.grid)) : null, boxes: [] });
+      slots.push(D.column ? { column: panel, boxes: [] } : { kpis: has(true) ? panel.appendChild(el("div", D.kpis)) : null, tiles: has(false) ? panel.appendChild(el("div", D.grid)) : null, boxes: [] });
       main.append(panel);
       panels.push(panel);
     }
@@ -504,6 +542,7 @@ export function mount(root, page, actions) {
       const kpi = tile.type === "kpi";
       const box = el("div", `min-w-0 ${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
       sizes.set(box, tile.size);
+      if (kpi) box.dataset.kpi = "";
       const height = tile.size === "large" ? D.tall : tile.type === "table" ? D.table : (tile.size === "wide" && D.wideChart) || D.chart;
       const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : D.cardTitle, tile.title);
       title.id = `tile-${i}-title`;
@@ -547,7 +586,7 @@ export function mount(root, page, actions) {
       }
       const inner = el("div", D.cardBody);
       tools.append(title, toolbar);
-      const body = el("div", { echarts: `skeleton relative ${height}`, vega: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full` }[tile.type] ?? "max-w-prose space-y-2 text-sm leading-relaxed");
+      const body = el("div", { echarts: `skeleton relative ${height}`, vega: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full` }[tile.type] ?? D.text ?? "max-w-prose space-y-2 text-sm leading-relaxed");
       // The host is the renderer's: a chart and a Vega tile get their own node, a grid and a text tile the body itself.
       let host = body;
       let empty = null;
@@ -596,11 +635,27 @@ export function mount(root, page, actions) {
   };
   const observer = new ResizeObserver(entries => entries.forEach(({ target }) => closeRow(target)));
   for (const { tiles } of slots) if (tiles) observer.observe(tiles);
+  // A column design: the tiles in config order at every width, each run of KPIs in one line of figures.
+  for (const { column, boxes } of slots) {
+    if (!column) continue;
+    let figures = null;
+    for (const box of boxes) {
+      const kpi = box.dataset.kpi != null;
+      if (kpi && !figures) {
+        figures = column.appendChild(el("div", D.figures));
+        figures.setAttribute("role", "group");
+        figures.setAttribute("aria-label", "Key figures");
+      }
+      if (!kpi) figures = null;
+      (kpi ? figures : column).append(box);
+    }
+  }
   const place = () => {
-    for (const { kpis, tiles, boxes } of slots) {
+    for (const { kpis, tiles, boxes, column } of slots) {
+      if (column) continue;
       const grids = [kpis, tiles].filter(Boolean);
       for (const grid of grids) grid.hidden = !wide.matches;
-      if (wide.matches) for (const box of boxes) (box.classList.contains("stat") ? kpis : tiles).append(box);
+      if (wide.matches) for (const box of boxes) (box.dataset.kpi != null ? kpis : tiles).append(box);
       else grids[0].before(...boxes);
     }
     closeRows();
@@ -1016,7 +1071,7 @@ export function mount(root, page, actions) {
         panels[s].hidden = !open;
         tab.setAttribute("aria-selected", open);
         tab.tabIndex = open ? 0 : -1; // roving focus: the tab list is one stop in the page's Tab order
-        tab.className = D.railItem + (open ? D.railOpen : D.railClosed);
+        tab.className = D.railTabs ? STRIP_ITEM + (open ? " border-base-content font-bold" : " border-transparent text-base-content/80 hover:text-base-content") : D.railItem + (open ? D.railOpen : D.railClosed);
       }
       closeRows();
       if (focus === true) tabs[n - 1].focus();

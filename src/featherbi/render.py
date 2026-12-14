@@ -67,7 +67,8 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "subtitle": config.get("subtitle") or None,
         "period": period if config.get("date") else None,
         "source": config.get("source_label") or None,
-        "header": config.get("header") or {},
+        # Spec 0017 §2: a report shows its data status as one line unless the config says otherwise.
+        "header": {**({"status": "line"} if config.get("design") == "report" else {}), **(config.get("header") or {})},
         "panels": config.get("panels") or {},
         "canToggleTheme": not (theme and len(theme["schemes"]) == 1),
     }

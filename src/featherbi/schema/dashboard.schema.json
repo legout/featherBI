@@ -6,7 +6,7 @@
     "title": { "type": "string", "minLength": 1 },
     "name": { "type": "string" },
     "engine": { "enum": ["duckdb-wasm", "haybarn"] },
-    "design": { "enum": ["classic-bi", "market-desk", "timetable-board", "visible-grid"] },
+    "design": { "enum": ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report"] },
     "theme": { "type": "string", "minLength": 1 },
     "locale": { "type": "string", "minLength": 1 },
     "subtitle": { "type": "string", "maxLength": 200 },

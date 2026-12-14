@@ -135,6 +135,25 @@
   }
 }
 
+/* The `report` design (spec 0017 §2): headings in its text are the page's outline, and it prints as a document. */
+.fb-prose :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.25rem;
+  line-height: 1.3;
+  font-weight: 700;
+}
+/* Query over the whole page takes the dashboard off the screen, not off the paper (shell.js, `column` designs). */
+@media screen {
+  .fb-screen-off { display: none; }
+}
+@media print {
+  /* Without the controls: the filters that apply stay as their chips, as text. */
+  [data-print="document"] .fb-noprint-controls #filters { display: flex !important; }
+  [data-print="document"] .fb-noprint-controls #filters > :not([aria-label="Active filters"]) { display: none !important; }
+  [data-print="document"] .fb-noprint-controls:not(:has([aria-label="Active filters"] > *)) { display: none !important; }
+  [data-print="document"] :is(.fb-noprint-controls button, header button, header label:has(input), nav[aria-label="Sections"], [role="tablist"], main [role="group"] :is(button, select, [popover]), section[aria-label="Query"]) { display: none !important; }
+  [data-print="document"] .fb-keep { break-inside: avoid; }
+}
+
 /* The tables of Tabulator stand on the design's surface with the design's corners; its stylesheet loads after this one, so the selectors are one level more specific. */
 [data-theme] .tabulator {
   background-color: var(--color-base-100);

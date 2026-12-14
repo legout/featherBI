@@ -91,7 +91,7 @@ const cases = [
   ["a SQL error in a section tile without an id", sections({ title: "A", tiles: [kpiTile("a")] }, { title: "Detail", tiles: [kpiTile("b"), { type: "kpi", sql: "SELECT SUM(nope) AS value FROM sales" }] }), [], /section "Detail", tile "tile 2".*nope/is], // numbered within its section
   ["a schema error in a section tile", sections({ title: "Detail", tiles: [kpiTile("t1", { format: { style: "money" } })] }), [], /section "Detail", tile "t1".*format.*style/is],
   // Spec 0006 acceptance 6: an unknown `design` or tile `size`.
-  ["an unknown design", c => (c.design = "magazine"), [], /design.*classic-bi.*market-desk.*timetable-board.*visible-grid/is],
+  ["an unknown design", c => (c.design = "magazine"), [], /design.*classic-bi.*market-desk.*timetable-board.*visible-grid.*report/is],
   ["an unknown tile size", tile({ type: "kpi", sql: "SELECT 1 AS value", size: "huge" }), [], /tile "?t1"?.*size.*small.*medium.*large.*wide/is],
   // Spec 0008 §1 and acceptance 7: every range rejection names the key.
   ["a range named like a dimension", c => (c.ranges = { region: { col: "revenue" } }), [], /ranges.*`region`.*dimension/is],

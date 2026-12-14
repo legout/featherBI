@@ -81,8 +81,8 @@ Rows are drawn in the order the SQL returns them, so add an `ORDER BY`.
 
 | Preset | Required columns | Optional | Click key columns | Notes |
 |---|---|---|---|---|
-| `line` | `x, y` | `series` | `x` | One line per `series` value. A click must hit a point, not the line. |
-| `area` | `x, y` | `series` | `x` | A line with a filled area. A click must hit a point. |
+| `line` | `x, y` | `series` | `x` | One line per `series` value. A click on or near the line picks the nearest point, also where a dense axis draws no symbol for it. |
+| `area` | `x, y` | `series` | `x` | A line with a filled area. A click on or near the line picks the nearest point. |
 | `bar` | `x, y` | `series` | `x` | Bars side by side per `series` value. |
 | `stacked-bar` | `x, y, series` | | `x` | Bars stacked per `series` value. |
 | `hbar` | `x, y` | `series` | `x` | Horizontal bars; `x` is the category, `y` the length. First row on top. |

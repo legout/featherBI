@@ -2744,7 +2744,7 @@ await refresh();
 if (config.query && !expired) {
   let panel; // built on the first open
   let opening;
-  openQuery = async () => {
+  openQuery = async (focus = true) => {
     if (!panel) {
       try {
         panel = await (opening ??= buildQueryPanel());
@@ -2754,10 +2754,12 @@ if (config.query && !expired) {
       }
     }
     view.query("open");
-    panel.focus();
+    if (focus) panel.focus();
   };
   closeQuery = () => view.query("closed");
   view.query("closed");
+  // Spec 0017 §3: `explorer` docks Query open on load from `lg`, without taking the focus from the page.
+  if (boot.design === "explorer" && config.query.placement === "dock" && matchMedia("(min-width: 64rem)").matches) openQuery(false);
 }
 
 // A script (and its stylesheet) with the hash the lock names; an offline page has none left to check.

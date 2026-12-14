@@ -1,0 +1,203 @@
+// Spec 0017 §3 and §4, the `explorer` design: acceptance 5 (main table), 6 (Query open on load), 7 (responsive),
+// 8 (shell precedence), 9 (offline, also Firefox) and 10 (theme). The hand sales fixture, built with the real CLI and
+// opened over file://. Values: fixtures/hand/README.md (revenue 2,260.50 over 12 rows; EU 850.00 over 6).
+// 320 px together with 200 % text is issue #340 (a table tile widens the page in every design); here each is checked alone.
+import { execFileSync } from "node:child_process";
+import { cliArgs, cliCommand } from "./cli.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { expect, test } from "@playwright/test";
+import { filterButton, setFilter } from "./filter-control.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const TITLES = ["Revenue", "Sales rows", "Revenue by region", "Note"]; // config order
+const EXPLORER = `title: Hand explorer
+name: hand-explorer
+design: explorer
+sources:
+  sales:
+    read: "read_parquet('sales.parquet')"
+dims:
+  region: {col: region}
+  channel: {col: channel}
+date: {col: order_date, default: all}
+tiles:
+  - type: kpi
+    title: Revenue
+    format: currency
+    sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"
+  - type: table
+    title: Sales rows
+    source: sales
+    columns: [order_date, region, channel, revenue]
+  - type: echarts
+    preset: bar
+    title: Revenue by region
+    click: region
+    exclude: [region]
+    sql: "SELECT region AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1"
+  - type: text
+    title: Note
+    markdown: "Twelve **rows** of sales."
+`;
+
+let tmp;
+test.beforeAll(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "explorer-"));
+  fs.copyFileSync(`${root}fixtures/hand/sales.parquet`, path.join(tmp, "sales.parquet"));
+  fs.writeFileSync(path.join(tmp, "explorer.yaml"), EXPLORER);
+  fs.writeFileSync(path.join(tmp, "tab.yaml"), `query: tab\n${EXPLORER}`);
+  fs.writeFileSync(path.join(tmp, "off.yaml"), `query: false\n${EXPLORER}`);
+  fs.writeFileSync(path.join(tmp, "corporate.yaml"), `theme: corporate\n${EXPLORER}`);
+});
+test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+function built(config, ...args) {
+  const out = path.join(tmp, `${config}${args.join("").replace(/[^a-z]/gi, "")}.html`);
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", config, "--out", out, ...args]), { cwd: tmp, stdio: "pipe" });
+  return pathToFileURL(out).href;
+}
+function watch(page) {
+  const errors = [];
+  page.on("console", m => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", e => errors.push(String(e)));
+  return errors;
+}
+const tile = (page, title) => page.getByRole("group", { name: new RegExp(`^${title}( ·|$)`) });
+const revenueIs = (page, amount) => expect(tile(page, "Revenue").getByText(amount, { exact: true })).toBeVisible();
+const settled = async page => {
+  await revenueIs(page, "$2,260.50");
+  for (const title of TITLES) await expect(tile(page, title)).not.toHaveAttribute("aria-busy", "true");
+};
+const queryPane = page => page.getByRole("region", { name: "Query" });
+const editor = page => page.getByRole("textbox", { name: "SQL statement" });
+const launcher = page => page.getByRole("button", { name: "Query", exact: true });
+const noOverflow = (page, width) => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+test.describe("desktop 1440×900", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("explorer: the table is the main surface, KPIs above, other tiles below, filters open on the left, Query open beside it", async ({ page }) => {
+    const errors = watch(page);
+    await page.goto(built("explorer.yaml"));
+    await settled(page);
+    // Acceptance 6: the Query pane is open after load beside the table, without taking the focus.
+    await expect(editor(page)).toBeVisible();
+    await expect(page.evaluate(() => document.activeElement === document.body)).resolves.toBe(true);
+    const [table, kpi, chart, note, pane] = await Promise.all([tile(page, "Sales rows"), tile(page, "Revenue"), tile(page, "Revenue by region"), tile(page, "Note"), queryPane(page)].map(l => l.boundingBox()));
+    expect(pane.x).toBeGreaterThanOrEqual(table.x + table.width);
+    // Acceptance 5: full width of the content column, top in the first viewport, at least 28rem, rows scroll inside.
+    const grid = await tile(page, "Sales rows").locator("xpath=..").boundingBox();
+    expect(Math.abs(table.width - grid.width)).toBeLessThanOrEqual(1);
+    expect(table.y).toBeLessThan(900);
+    expect(table.height).toBeGreaterThanOrEqual(28 * 16);
+    expect(await tile(page, "Sales rows").locator(".tabulator-tableholder").evaluate(n => getComputedStyle(n).overflowY)).toBe("auto");
+    expect(kpi.y + kpi.height).toBeLessThanOrEqual(table.y);
+    expect(chart.y).toBeGreaterThanOrEqual(table.y + table.height);
+    expect(note.y).toBeGreaterThanOrEqual(table.y + table.height);
+    // The filter panel is open on the left; the active-filter chips stand above the main table.
+    const region = await filterButton(page, "region").boundingBox();
+    expect(region.x + region.width).toBeLessThanOrEqual(table.x);
+    await setFilter(page, "region", "EU");
+    await revenueIs(page, "$850.00");
+    const chip = await page.getByLabel("Active filters").getByText("region: EU").boundingBox();
+    expect(chip.y + chip.height).toBeLessThanOrEqual(table.y + 1);
+    expect(chip.x).toBeGreaterThanOrEqual(table.x - 1);
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await revenueIs(page, "$2,260.50");
+    // Closing Query gives the table the width and returns the focus to the launcher.
+    await queryPane(page).getByRole("button", { name: "Close", exact: true }).click();
+    await expect(queryPane(page)).toBeHidden();
+    await expect(launcher(page)).toBeFocused();
+    expect((await tile(page, "Sales rows").boundingBox()).width).toBeGreaterThan(table.width);
+    expect(errors).toEqual([]);
+  });
+
+  test("explorer: denser table rows than classic-bi", async ({ page }) => {
+    await page.goto(built("explorer.yaml"));
+    await settled(page);
+    const row = () => tile(page, "Sales rows").locator(".tabulator-row").first().evaluate(n => n.getBoundingClientRect().height);
+    const explorer = await row();
+    fs.writeFileSync(path.join(tmp, "classic.yaml"), EXPLORER.replace("design: explorer", "design: classic-bi"));
+    await page.goto(built("classic.yaml"));
+    await settled(page);
+    expect(explorer).toBeLessThan(await row());
+  });
+
+  test("explorer: `query: tab` shows the dashboard first, `query: false` has no launcher", async ({ page }) => {
+    await page.goto(built("tab.yaml"));
+    await settled(page);
+    await expect(editor(page)).toBeHidden();
+    await expect(tile(page, "Sales rows")).toBeVisible();
+    await launcher(page).click();
+    await expect(editor(page)).toBeVisible();
+    await page.goto(built("off.yaml"));
+    await settled(page);
+    await expect(launcher(page)).toHaveCount(0);
+  });
+
+  test("explorer: --shell wins and gets the design name; a theme keeps the layout", async ({ page }) => {
+    await page.goto(built("explorer.yaml", "--shell", `${root}tests/fixtures/plain-shell.js`));
+    await expect(page.getByText("Design: explorer", { exact: true })).toBeVisible();
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(built("corporate.yaml"));
+    await settled(page);
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--color-primary").trim())).toBe("#1d4f91");
+    const [kpi, table, chart] = await Promise.all([tile(page, "Revenue"), tile(page, "Sales rows"), tile(page, "Revenue by region")].map(l => l.boundingBox()));
+    expect(kpi.y + kpi.height).toBeLessThanOrEqual(table.y);
+    expect(chart.y).toBeGreaterThanOrEqual(table.y + table.height);
+  });
+});
+
+test("explorer: 390 px, then 320 px, then doubled text keep the order, the filters and Query, without horizontal scroll", async ({ page }) => {
+  const errors = watch(page);
+  const controls = [filterButton(page, "region"), filterButton(page, "channel"), page.getByLabel("From"), page.getByLabel("To"), page.getByRole("button", { name: "Reset", exact: true })];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(built("explorer.yaml"));
+  await settled(page);
+  await expect(editor(page)).toBeHidden(); // open on load from `lg` only
+  await noOverflow(page, 390);
+  let bottom = 0;
+  for (const title of TITLES) {
+    const at = await tile(page, title).boundingBox();
+    expect(at.y, `${title} is below the tile before it`).toBeGreaterThanOrEqual(bottom);
+    bottom = at.y + at.height;
+  }
+  await launcher(page).click();
+  await expect(editor(page)).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(tile(page, "Sales rows")).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 700 });
+  await noOverflow(page, 320);
+  const disclosure = page.getByRole("button", { name: /^Filters/ });
+  await disclosure.click();
+  for (const control of controls) await expect(control).toBeVisible();
+  await setFilter(page, "region", "EU");
+  await revenueIs(page, "$850.00");
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await noOverflow(page, 320);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await expect(disclosure).toBeHidden();
+  for (const control of controls) await expect(control).toBeVisible();
+  await setFilter(page, "region", "EU");
+  await revenueIs(page, "$850.00");
+  await noOverflow(page, 1280);
+  expect(errors).toEqual([]);
+});
+
+test("explorer --offline: Query open on load and the EU journey with every non-file: request blocked", { tag: "@firefox" }, async ({ page }) => {
+  const errors = watch(page);
+  await page.route(url => !/^(file|data|blob):/.test(url.toString()), route => route.abort());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(built("explorer.yaml", "--offline"));
+  await settled(page);
+  await expect(editor(page)).toBeVisible();
+  await setFilter(page, "region", "EU");
+  await revenueIs(page, "$850.00");
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await revenueIs(page, "$2,260.50");
+  expect(errors).toEqual([]);
+});

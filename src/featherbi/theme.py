@@ -10,6 +10,8 @@ from importlib.resources import files
 from pathlib import Path
 from typing import NoReturn
 
+from .filters import DATA_KEYS
+
 BUILT_IN = Path(str(files("featherbi").joinpath("themes")))
 NAMES = ["primary", "secondary", "accent", "neutral", "info", "success", "warning", "error"]
 TOKENS = ["base-100", "base-200", "base-300", "base-content", *[t for n in NAMES for t in (n, f"{n}-content")]]
@@ -171,10 +173,10 @@ def read(file, location):
         fail("shadow", "must be true or false")
     charts = t.get("charts", {})
     if not is_map(charts):
-        fail("charts", "must be a mapping with `legend` and/or `zoom`")
+        fail("charts", "must be a mapping with `legend`, `zoom` and/or `option`")
     for key in charts:
-        if key not in ["legend", "zoom"]:
-            fail(f"charts.{key}", "unknown key; the keys are: legend, zoom")
+        if key not in ["legend", "zoom", "option"]:
+            fail(f"charts.{key}", "unknown key; the keys are: legend, zoom, option")
     if "zoom" in charts and not isinstance(charts["zoom"], bool):
         fail("charts.zoom", "must be true or false")
     legend = charts.get("legend", {})
@@ -186,6 +188,28 @@ def read(file, location):
             fail(f"charts.legend.{key}", "unknown key; the keys are: position, icon")
         if allowed not in options:
             fail(f"charts.legend.{key}", f"must be one of: {', '.join(options)}")
+
+    # Spec 0003 r6: ECharts theme parts per scheme. Data and series come from tiles, series colours from `palette`.
+    option = charts.get("option", {})
+    if not is_map(option):
+        fail("charts.option", "must be a mapping with `light` and/or `dark`")
+
+    def look_only(value, at):
+        for key, inner in value.items() if is_map(value) else []:
+            if key in DATA_KEYS or key == "series":
+                fail(f"{at}.{key}", "sets data or series; a theme sets only their look")
+            look_only(inner, f"{at}.{key}")
+        for i, inner in enumerate(value if isinstance(value, list) else []):
+            look_only(inner, f"{at}[{i}]")
+
+    for scheme, part in option.items():
+        if scheme not in ["light", "dark"]:
+            fail(f"charts.option.{scheme}", "unknown scheme; the keys are: light, dark")
+        if not is_map(part):
+            fail(f"charts.option.{scheme}", "must be a mapping of ECharts theme parts, like `tooltip: {backgroundColor: ...}`")
+        if "color" in part:
+            fail(f"charts.option.{scheme}.color", "series colours are the theme's `palette`")
+        look_only(part, f"charts.option.{scheme}")
 
     font = None
     if "font" in t:

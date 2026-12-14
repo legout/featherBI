@@ -35,8 +35,7 @@
           "x": "x",
           "y": "y"
         },
-        "type": "line",
-        "symbolSize": 7
+        "type": "line"
       }
     ]
   }

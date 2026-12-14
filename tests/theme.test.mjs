@@ -80,6 +80,13 @@ const INVALID = [
   ["an unknown legend position", "./t.yaml", { "t.yaml": `${LIGHT}charts: { legend: { position: top } }\n` }, "./t.yaml", "charts.legend.position"],
   ["an unknown legend icon", "./t.yaml", { "t.yaml": `${LIGHT}charts: { legend: { icon: star } }\n` }, "./t.yaml", "charts.legend.icon"],
   ["an unknown legend key", "./t.yaml", { "t.yaml": `${LIGHT}charts: { legend: { top: 0 } }\n` }, "./t.yaml", "charts.legend.top"],
+  // Spec 0003 r6, acceptance 9: chart theme parts per scheme.
+  ["charts option with series", "./t.yaml", { "t.yaml": `${LIGHT}charts: { option: { light: { series: [] } } }\n` }, "./t.yaml", "charts.option.light.series"],
+  ["charts option with a nested data key", "./t.yaml", { "t.yaml": `${LIGHT}charts: { option: { dark: { tooltip: { data: [] } } } }\n` }, "./t.yaml", "charts.option.dark.tooltip.data"],
+  ["charts option with a top-level color", "./t.yaml", { "t.yaml": `${LIGHT}charts: { option: { light: { color: [] } } }\n` }, "./t.yaml", "charts.option.light.color"],
+  ["charts option with an unknown scheme", "./t.yaml", { "t.yaml": `${LIGHT}charts: { option: { other: {} } }\n` }, "./t.yaml", "charts.option.other"],
+  ["charts option scheme that is not a mapping", "./t.yaml", { "t.yaml": `${LIGHT}charts: { option: { light: [] } }\n` }, "./t.yaml", "charts.option.light"],
+  ["charts option that is not a mapping", "./t.yaml", { "t.yaml": `${LIGHT}charts: { option: [] }\n` }, "./t.yaml", "charts.option"],
   ["font file missing", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.woff2 }\n` }, "./t.yaml", "font.file"],
   ["font file of the wrong type", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.txt }\n`, "a.txt": "x" }, "./t.yaml", "font.file"],
   ["font file larger than 500 KB", "./t.yaml", { "t.yaml": `${LIGHT}font: { family: Acme Sans, file: ./a.woff2 }\n`, "a.woff2": Buffer.alloc(501 * KB) }, "./t.yaml", "font.file"],

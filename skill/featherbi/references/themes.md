@@ -50,6 +50,8 @@ shadow: false                   # optional: flat header, cards and KPI tiles (de
 charts:                         # optional defaults for every chart tile
   legend: { position: right, icon: circle }   # left | center | right; circle, rect, roundRect, triangle, diamond, pin, arrow, none
   zoom: false                   # the default of each chart tile's `zoom`
+  option:                       # optional ECharts theme parts per scheme: tooltip, axes, series style
+    dark: { tooltip: { backgroundColor: "#2d2d45" }, line: { symbol: emptyCircle, symbolSize: 4 } }
 ```
 
 - **Colours** are hex or `oklch()`, in quotes. Tokens: `base-100`, `base-200`, `base-300`, `base-content`, and `primary`, `secondary`, `accent`, `neutral`, `info`, `success`, `warning`, `error`, each with a `-content` colour for text on it.
@@ -57,6 +59,7 @@ charts:                         # optional defaults for every chart tile
 - With both `light` and `dark` the page has the toggle and starts in the viewer's system setting. With one, the toggle is hidden and the page always shows that scheme.
 - Without `palette` the chart colours are derived from the theme's colours. A `palette` list is used unchanged in light and dark, so pick colours that show on both surfaces. When a brand has separate data colours for each scheme, give `palette: {light: [...], dark: [...]}`: each scheme uses its own list and the charts switch with the toggle. A scheme left out of the mapping keeps the derived colours.
 - `shadow` and `charts` are defaults for the page: a tile's own `option.legend` and `zoom` (`zoom: true`, `zoom: {sync: …}`) still win. `shadow: false` keeps the shadow of menus, which float over the page.
+- `charts.option` gives parts of an [ECharts theme](https://echarts.apache.org/en/theme-builder.html) for `light` and/or `dark`: component keys (`tooltip`, `legend`, `categoryAxis`, `valueAxis`, `textStyle`, …) and series types (`line`, `bar`, `pie`, `scatter`, …). Each is merged over the page's own chart theme in that scheme (mappings key by key, lists and values replace), so give only what changes. A preset's option and a tile's `option` still win. It styles `echarts` tiles and the Query chart, not `vega` or `custom` tiles. It cannot set `series`, data keys or `color` (use `palette`); the build names such a key. Its colours are not contrast-checked: check tooltip text on its background yourself.
 - File paths are relative to the theme file.
 - A mistake stops the build: `theme <file>: <key>: <problem>`. Fix that key.
 - **Contrast warning:** when `base-content` on `base-100` or `primary-content` on `primary` is below 4.5:1, the build warns with the ratio. Darken or lighten one of the two until the warning is gone, and pass any remaining warning on to the user.

@@ -36,7 +36,6 @@
           "y": "y"
         },
         "type": "line",
-        "symbolSize": 7,
         "areaStyle": {
           "opacity": 0.2
         }

@@ -13,11 +13,12 @@ Read this when the user gives data but not what to show, or asks for ideas. Skip
 ## Question rules
 
 - At most 5 questions in one round, chosen from the playbook's interview questions and adapted to the data: audience, the decision the dashboard supports, time grain, breakdowns, what counts as good or bad (targets, limits).
-- **Design** is one of those questions, asked in the same round. Default `classic-bi`; name the four, one plain line each:
+- **Design** is one of those questions, asked in the same round. Default `classic-bi`; name the dashboard designs, one plain line each:
   - `classic-bi`: header, section rail on the left, tiles in the middle, filters in a right panel;
   - `market-desk`: warm market page, filters on the left, one dominant chart, compact ranked tables;
   - `timetable-board`: top bar, section rail, strong numeric rows, a large main chart;
   - `visible-grid`: visible grid, filters in a column, large KPI cells.
+  Offer `report` too, and recommend it, when the request is a report, a Bericht, a weekly or monthly summary or a narrative: one reading column of text and figures in config order, filters in one line, prints cleanly. Write its text tiles as prose and order the tiles as the story runs.
   Set the answer as `design:` in the config. For a specific request, ask only if the presentation would materially change the result; otherwise use the default.
 - **Query placement** (`dock` recommended, `tab`, off) is one of the five, in the same round, unless the user already chose it; never a second round. A specific request skips this mode but not that question: `SKILL.md` step 3.
 - Give a sensible default for every question, so "go with the defaults" is a valid answer.

@@ -2,7 +2,7 @@
 
 The built dashboard is an **Operate** surface: earned familiarity, standard controls, and a visual world that lends only type, palette, density and one signature move. A **design** ([spec 0006](project/specs/2026-11-28-0006-dashboard-designs.md), [ADR 0004](project/adr/0004-built-in-dashboard-designs.md)) owns the layout, navigation placement, density, tile proportions and that one signature treatment; a **theme** ([spec 0003](project/specs/2026-11-26-0003-themes.md)) replaces a design's colours, corners and font and keeps the layout. This file records the four designs as built (`src/featherbi/assets/shell.js`, `tools/app.css`, `src/featherbi/assets/renderer.js`), the Floor every change holds and the decisions that stand. The tiers are [ADR 0007](project/adr/0007-ui-craft-rules.md); the rules for a worker are in `AGENTS.md`.
 
-## What the four designs share
+## What the designs share
 
 - **Palette.** Chart series take the theme's `primary`, `accent`, `success`, `warning`, `secondary`, `error` and `info` hues at one lightness per scheme (0.52 light, 0.75 dark), so each stands out from the surface; a theme file's `palette` replaces them. Axis lines and muted text are `base-content` at 18 % and 75 % on `base-100`. Buttons and chips are neutral; `primary` is the first series and the colour of selection (the KPI sparkline, the brush band, the zoom window). A text pair below 4.5:1 and a `palette` entry below 3:1 on `base-100` draw a build warning (spec 0003 r3, [spec 0011](project/specs/2026-12-02-0011-ui-craft-from-design-skill-review.md) §5).
 - **Motion character.** Still on arrival: a chart's first painted frame is its final frame. By default, a chart's transitions after a data update (a filter change, Reset, a tab opening) take at most 250 ms from the moment the chart applies its new data. Under `prefers-reduced-motion: reduce` nothing animates. A tile's own `option` may set `animationDuration` or `animationDurationUpdate` (spec 0011 §4). No design adds motion; the page's other transitions are DaisyUI's control states.
@@ -47,6 +47,17 @@ The layout grid drawn: the filters in a column on the left, the title on one fil
 - **Palette discipline.** White, a cool grey-blue `#e8edf5` and `#b4bfd0` for the lines, black ink `#111111`, a blue primary `#1f5eff` that fills the title plane and a green accent `#0a8f6c`; in dark a `#14171c` board with `#8fb0ff` and `#4fd3ad`.
 - **Corners.** Square everywhere.
 - **Signature move.** The drawn grid: every part is a cell with a hairline around it, flush with its neighbours at 1 px gaps; the KPI and tile grids draw their 12 columns in the gaps; the open tab is filled with ink.
+- **Motion character.** The shared one; nothing of its own.
+
+## report
+
+A document, not a board ([spec 0017](project/specs/2026-12-14-0017-report-and-explorer-designs.md) §2): one reading column in config order on the tile surface, the filters in one line under the header.
+
+- **Type voice.** The default theme's sans. Text tiles are body copy at 1.125 rem with a relaxed line height and at most 72 characters a line; headings inside them 1.25 rem bold; section headings 1.5 rem bold; chart and table titles 1 rem semibold; the KPI figure 1.875 rem semibold.
+- **Palette discipline.** The default theme's colours, no palette of its own: the whole page stands on `base-100`, with `base-300` hairlines.
+- **Corners.** The theme's.
+- **Signature move.** No cards: a figure is its title and its content, a run of KPIs is one line of figures between two hairlines, and the contents list of a stacked report hangs in the left margin from `xl`, so header, filters and column share one left edge.
+- **Print.** The controls, toolbars and the contents list are not printed; the active filters stay as their chips; a tile does not split across pages where it fits on one.
 - **Motion character.** The shared one; nothing of its own.
 
 ## Floor (never waived)

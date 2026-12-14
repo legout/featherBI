@@ -712,7 +712,9 @@ export function mount(root, page, actions) {
       const beside = page.queryPlacement !== "tab" && wide.matches;
       const full = beside && maximized;
       pane.hidden = !open;
-      dashboard.hidden = open && (!beside || full);
+      // A document design hides its dashboard on the screen only, so the page still prints under a full-width Query pane.
+      if (D.column) dashboard.classList.toggle("fb-screen-off", open && (!beside || full));
+      else dashboard.hidden = open && (!beside || full);
       pane.className = `flex flex-col border-base-300 bg-base-100 ${beside && !full ? "lg:sticky lg:top-0 lg:h-screen lg:w-[min(28rem,40vw)] lg:shrink-0 lg:self-start lg:border-l" : "h-[85vh] min-h-96 w-full"}`;
       back.textContent = page.queryPlacement === "tab" ? "Dashboard" : beside ? "Close" : "Back";
       maximize.hidden = !beside;

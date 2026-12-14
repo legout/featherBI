@@ -156,6 +156,18 @@ test.describe("desktop 1440×900", () => {
     for (const title of TITLES) await expect(tile(page, title)).toBeVisible();
     await page.emulateMedia({ media: "screen" });
     await expect(filterButton(page, "region")).toBeVisible();
+    // With Query over the whole page (maximized here; the full-width pane of a narrow screen below) the report still prints.
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    await page.getByRole("button", { name: "Maximize" }).click();
+    await expect(tile(page, "Summary")).toBeHidden();
+    await page.emulateMedia({ media: "print" });
+    for (const title of TITLES) await expect(tile(page, title)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Query" })).toBeHidden();
+    await page.emulateMedia({ media: "screen" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(tile(page, "Summary")).toBeHidden(); // the pane is full width here
+    await page.emulateMedia({ media: "print" });
+    for (const title of TITLES) await expect(tile(page, title)).toBeVisible();
   });
 
   test("report chapters: section titles are headings and a contents list at the left jumps to them", async ({ page }) => {

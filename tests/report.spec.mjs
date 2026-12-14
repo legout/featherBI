@@ -234,6 +234,23 @@ test("report: 390 px, then 320 px, then doubled text keep the order and the filt
   expect(errors).toEqual([]);
 });
 
+// Issue #340: 320 px and doubled text together.
+test("report: 320 px with doubled text has no horizontal scroll, also with the filters open", async ({ page }) => {
+  const noOverflow = () => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto(built("report.yaml"));
+  await settled(page);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await noOverflow();
+  // Every table header stays readable after the text grew: it wraps instead of ending in an ellipsis (#340).
+  expect(await page.evaluate(() => [...document.querySelectorAll("main .tabulator-col-title")].filter(n => n.getClientRects().length && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)).map(n => n.textContent))).toEqual([]);
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  await noOverflow();
+  await setFilter(page, "region", "EU");
+  await revenueIs(page, "$850.00");
+  await noOverflow();
+});
+
 test("report --offline: the EU journey with every non-file: request blocked", { tag: "@firefox" }, async ({ page }) => {
   const errors = watch(page);
   await page.route(url => !/^(file|data|blob):/.test(url.toString()), route => route.abort());

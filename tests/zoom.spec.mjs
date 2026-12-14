@@ -37,7 +37,9 @@ test.beforeAll(() => {
     zoom: {sync: days}
     sql: "SELECT day AS x, AVG(precip_mm) AS y FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1"
 `);
-  const click = plain.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    click: day\n    exclude: [day, date]\n");
+  // Every day keeps its symbol: on a dense axis ECharts thins the symbols by label spacing, which depends on the system
+  // font (macOS shows 9 of the 90), and a thinned day has no element to click (issue #341).
+  const click = plain.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    click: day\n    exclude: [day, date]\n    option: {series: [{showAllSymbol: true}]}\n");
   if (!click.includes("click: day")) throw new Error("the hand fixture no longer has the line this test configures");
   fs.writeFileSync(path.join(tmp, "click.yaml"), click);
   const off = brush.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    zoom: false\n");
@@ -230,7 +232,8 @@ test("standalone zoom links its window by tile id; Reset zoom and double-click r
   const title = "Daily revenue";
   await shows(page, "Revenue", "$2,260.50");
   const allLabels = await xLabels(page, title);
-  expect(allLabels.length).toBeGreaterThan(10);
+  // The unzoomed axis spans the fixture's days, January to March 2025 (hand README); how many labels fit depends on the font.
+  expect([allLabels[0].slice(0, 7), allLabels.at(-1).slice(0, 7)]).toEqual(["2025-01", "2025-03"]);
   const url = page.url();
 
   await boxZoom(page, title, ["2025-02-01", 0], ["2025-02-07", 300]);
@@ -350,9 +353,9 @@ test("rapid distinct point clicks keep both selections and double-click resets o
   await expect(tile(page, title).getByText("$120.00", { exact: true })).toBeVisible();
   const started = Date.now();
   await page.mouse.click(first.x, first.y);
-  await page.keyboard.down("Control");
+  await page.keyboard.down("ControlOrMeta");
   await page.mouse.click(second.x, second.y);
-  await page.keyboard.up("Control");
+  await page.keyboard.up("ControlOrMeta");
   expect(Date.now() - started).toBeLessThan(500);
   // Allow the single-click disambiguation timer and resulting refreshes to settle.
   await page.waitForTimeout(800);
@@ -428,9 +431,9 @@ test("x-only wheel zoom keeps the y axis automatic after removing a filter", asy
   await shows(page, "Revenue", "$850.00");
   const point = await chartPoint(page, title, ["2025-02-05", 120]);
   await page.mouse.move(point.x, point.y);
-  await page.keyboard.down("Control");
+  await page.keyboard.down("ControlOrMeta");
   await page.mouse.wheel(0, -240);
-  await page.keyboard.up("Control");
+  await page.keyboard.up("ControlOrMeta");
   await expect.poll(async () => (await zoomWindow(page, title)).end - (await zoomWindow(page, title)).start).toBeLessThan(100);
   expect(await zoomWindow(page, title, 2)).toEqual({ start: 0, end: 100 });
   await page.getByRole("button", { name: "Remove region: EU" }).click();
@@ -560,9 +563,9 @@ test("box zoom selects numeric categories 2 through 4, not their zero-based posi
   // Wheel affects the categorical x axis only, not the eligible primary y window.
   const point = await chartPoint(page, title, [2, 24]);
   await page.mouse.move(point.x, point.y);
-  await page.keyboard.down("Control");
+  await page.keyboard.down("ControlOrMeta");
   await page.mouse.wheel(0, -240);
-  await page.keyboard.up("Control");
+  await page.keyboard.up("ControlOrMeta");
   await expect.poll(async () => (await zoomWindow(page, title)).end - (await zoomWindow(page, title)).start).toBeLessThan(100);
   expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has("zoom")).toBe(false);
   await resetZoom(page, title).click();

@@ -246,7 +246,7 @@ test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click t
   await revenueIs(page, "$2,260.50");
   await clickRevenueBar(page, "EU");
   await revenueIs(page, "$850.00");
-  await clickRevenueBar(page, "US", "Control");
+  await clickRevenueBar(page, "US", "ControlOrMeta"); // Ctrl; on macOS Ctrl+click opens the context menu, so Cmd there
   await revenueIs(page, "$2,260.50");
   await expect(chips(page)).toHaveText(["region: EU×", "region: US×"]);
   expect(hash(page)).toBe("#region=EU&region=US");
@@ -319,7 +319,7 @@ test("bound legend: plain click filters, Ctrl toggles, Alt only hides; Shift on 
   await revenueIs(page, "$850.00");
   expect(hash(page)).toBe("#channel=Online&channel=Retail&region=EU");
   expect(await shown()).toEqual({ EU: true, US: false }); // the local hide survives the refresh
-  await click("legend", "US", "Control"); // toggles US into the set (still hidden here)
+  await click("legend", "US", "ControlOrMeta"); // toggles US into the set (still hidden here)
   expect(hash(page)).toBe("#channel=Online&channel=Retail&region=EU&region=US");
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await revenueIs(page, "$2,260.50");
@@ -474,7 +474,7 @@ test("heatmap: a plain click sets a pair and Ctrl+click on another cell adds its
   await clickCell("EU", "Online");
   await revenueIs(page, "$360.00"); // hand README: EU Online = 100 + 120 + 140
   await expect(chips(page)).toHaveText(["region: EU×", "channel: Online×"]);
-  await clickCell("US", "Retail", "Control");
+  await clickCell("US", "Retail", "ControlOrMeta");
   await revenueIs(page, "$2,260.50"); // both values of each dimension are now selected
   await expect(chips(page)).toHaveText(["region: EU×", "region: US×", "channel: Online×", "channel: Retail×"]);
   expect(hash(page)).toBe("#region=EU&region=US&channel=Online&channel=Retail");
@@ -539,7 +539,7 @@ test("pivot rows: modified clicks and Enter toggle without touching the other va
   const pivotRow = region => pivot.getByRole("button", { name: region, exact: true });
   await pivotRow("EU").press("Enter");
   await revenueIs(page, "$850.00");
-  await pivotRow("US").click({ modifiers: ["Control"] });
+  await pivotRow("US").click({ modifiers: ["ControlOrMeta"] });
   await revenueIs(page, "$2,260.50");
   await pivotRow("EU").press("Meta+Enter");
   await revenueIs(page, "$1,410.50");
@@ -557,7 +557,7 @@ test("SQL-table rows: modified clicks and Enter toggle without touching the othe
   const cell = region => table.locator(".tabulator-row").filter({ has: page.getByRole("gridcell", { name: region, exact: true }) });
   await cell("EU").press("Enter");
   await revenueIs(page, "$850.00");
-  await cell("US").click({ modifiers: ["Control"] });
+  await cell("US").click({ modifiers: ["ControlOrMeta"] });
   await revenueIs(page, "$2,260.50");
   await cell("EU").press("Meta+Enter");
   await revenueIs(page, "$1,410.50");

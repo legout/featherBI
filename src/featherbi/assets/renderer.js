@@ -1489,6 +1489,10 @@ function mountFreeChart(tile, handle) {
   };
 }
 
+// A table column's narrowest width: 100 px at a 16 px root, more with larger text, so a header or a day stays readable
+// at 200 % text (#340); the rows scroll sideways inside the table when the columns are wider than the tile.
+const columnMin = () => Math.round(6.25 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16));
+
 function mountChart(tile, handle) {
   const preset = config.presets[tile.preset];
   const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
@@ -1983,7 +1987,7 @@ function mountTable(tile, handle) {
           field,
           headerTooltip: false,
           formatter: cell => textCell(cell, cellText(latest, field, cell.getValue(), field === dateColumn || undefined)),
-          minWidth: 100,
+          minWidth: columnMin(),
         })),
         ajaxURL: "featherbi:rows",
         ajaxRequestFunc: page,
@@ -2037,7 +2041,7 @@ function mountSqlTable(tile, handle) {
           title: field,
           field,
           formatter: cell => textCell(cell, cellText(shown, field, cell.getValue())),
-          minWidth: 100,
+          minWidth: columnMin(),
         })),
         ...(tile.click && {
           rowFormatter: row => {

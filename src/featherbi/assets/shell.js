@@ -576,8 +576,9 @@ export function mount(root, page, actions) {
       box.setAttribute("role", "group");
       box.setAttribute("aria-labelledby", title.id);
       // The tile's toolbar (shell contract v4): a place beside the title for the renderer's buttons, the download of spec 0012.
-      const tools = kpi ? null : el("div", "flex items-start justify-between gap-2");
-      const toolbar = tools && el("div", "flex items-center gap-1");
+      // The title row wraps: on a narrow tile, or with large text, the toolbar goes under a long title instead of out of the tile (#340).
+      const tools = kpi ? null : el("div", "flex min-w-0 flex-wrap items-start justify-between gap-2");
+      const toolbar = tools && el("div", "flex min-w-0 max-w-full flex-wrap items-center gap-1");
       let error = null; // one alert per tile, at the top of the page
       const common = patch => {
         if ("title" in patch) title.textContent = patch.title;

@@ -387,6 +387,23 @@ test(`${design} design: 320 px and doubled text keep the filters reachable and o
   expect(errors).toEqual([]);
 });
 
+// Issue #340: 320 px and doubled text together (spec 0011 acceptance 7, ADR 0007 Floor). A tile's title row and its
+// toolbar must wrap inside the tile; the table scrolls in its own holder.
+for (const design of ["default", ...OTHER_DESIGNS])
+test(`${design} design: 320 px with doubled text has no horizontal scroll, also with the filters open`, async ({ page }) => {
+  const noOverflow = () => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto(built(design === "default" ? "dashboard.yaml" : `${design}.yaml`));
+  await settled(page);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await noOverflow();
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  await noOverflow();
+  await setFilter(page, "region", "EU");
+  await revenueIs(page, "$850.00");
+  await noOverflow();
+});
+
 test.describe("narrow 390×844", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

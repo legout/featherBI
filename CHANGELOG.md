@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **320 px with doubled text.** A tile's title row wraps, so its toolbar (Download, zoom buttons) goes under a long title instead of widening the page; table columns get a wider minimum when the page loads with large text, so headers stay readable, and the rows scroll sideways inside the table. (#340)
 - **`design: explorer`.** For looking up rows: the first table of each group is the main surface, full width and as tall as the window allows, with compact rows; KPIs above it, the other tiles below; filters on the left with their chips above the tiles; the Query pane opens on load beside the table on a desktop-width window unless `query` says otherwise. (#336, spec 0017)
 - **`design: report`.** A page that reads like a document: every tile in one column in config order, text at reading size, charts and tables without cards, a run of KPIs as one line of figures, filters in one line under the header, stacked sections as chapters with a contents list. It prints without its controls and keeps the active filters as text. (#335, spec 0017)
 - **Chart style in the theme.** `charts.option: {light, dark}` in a theme file sets ECharts theme parts per scheme (tooltip, axes, legend, series style such as line symbols), merged over the page's chart theme and under each preset and tile `option`. The `line`, `area` and `scatter` presets' marker sizes now come from the page's chart theme with the same values. (#333)

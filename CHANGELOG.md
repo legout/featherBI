@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Authoring.** The skill and the config reference say that `format: percent` takes a ratio and must not be combined with a value the SQL already multiplied by 100 (an agent test showed 8,730 % for 87.3).
 ## 0.8.0 - 2026-12-12
 
 ### Dashboards

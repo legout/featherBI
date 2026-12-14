@@ -19,6 +19,7 @@ Read this when the user gives data but not what to show, or asks for ideas. Skip
   - `timetable-board`: top bar, section rail, strong numeric rows, a large main chart;
   - `visible-grid`: visible grid, filters in a column, large KPI cells.
   Offer `report` too, and recommend it, when the request is a report, a Bericht, a weekly or monthly summary or a narrative: one reading column of text and figures in config order, filters in one line, prints cleanly. Write its text tiles as prose and order the tiles as the story runs.
+  Offer `explorer`, and recommend it, when the user wants to look things up, browse or search rows, find records or audit: put the table to search first among the non-KPI tiles of each section; the Query pane opens beside it.
   Set the answer as `design:` in the config. For a specific request, ask only if the presentation would materially change the result; otherwise use the default.
 - **Query placement** (`dock` recommended, `tab`, off) is one of the five, in the same round, unless the user already chose it; never a second round. A specific request skips this mode but not that question: `SKILL.md` step 3.
 - Give a sensible default for every question, so "go with the defaults" is a valid answer.

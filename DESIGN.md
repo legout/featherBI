@@ -60,6 +60,16 @@ A document, not a board ([spec 0017](project/specs/2026-12-14-0017-report-and-ex
 - **Print.** The controls, toolbars and the contents list are not printed; the active filters stay as their chips; a tile does not split across pages where it fits on one.
 - **Motion character.** The shared one; nothing of its own.
 
+## explorer
+
+For looking things up ([spec 0017](project/specs/2026-12-14-0017-report-and-explorer-designs.md) §3): the table is the page.
+
+- **Type voice.** The default theme's sans; table rows at 0.8125 rem with tight padding, KPI figures at 1.5 rem.
+- **Palette discipline.** The default theme's colours.
+- **Corners.** The theme's.
+- **Signature move.** The first table of each group fills the width and the height of the window (at least 28rem) between a compact KPI row and the other tiles; the Query pane is docked open beside it on load, and the filter panel stays open beside the dock.
+- **Motion character.** The shared one; nothing of its own.
+
 ## Floor (never waived)
 
 WCAG 2.2 A and AA, including a single-pointer path for every drag; one self-contained file; no horizontal scroll at 320 px or at doubled text; visible focus; reduced motion; no state by colour alone; tile order as configured within each group and in full on narrow screens.

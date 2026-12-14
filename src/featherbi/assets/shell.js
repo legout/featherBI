@@ -218,10 +218,27 @@ const DESIGNS = {
     text: "fb-prose max-w-[72ch] space-y-4 text-lg leading-relaxed",
     span: { small: "", medium: "", large: "", wide: "" },
   },
+  // Looking things up (spec 0017 §3): the first table of a group is the main surface, full width and as tall as the
+  // window allows; KPIs a compact row above it, other tiles below; filters on the left; Query docked beside it.
+  explorer: {
+    ...CLASSIC,
+    side: "border-base-300 bg-base-100 max-lg:order-first max-lg:border-b lg:order-first lg:w-56 lg:shrink-0 lg:border-r",
+    main: `${TILES} flex flex-col gap-3 p-4 sm:p-6`,
+    lead: "flex flex-col empty:hidden", // the main table's slot, between the KPI row and the other tiles
+    chipsTop: true, // the active filters stand above the tiles, not in the panel
+    keepFilters: true, // the filter panel stays open beside an open Query dock
+    kpis: "grid grid-cols-12 gap-3",
+    grid: "grid grid-cols-12 gap-3",
+    kpi: "stat rounded-box bg-base-100 px-4 py-2 shadow-sm",
+    kpiValue: "stat-value min-w-0 whitespace-normal text-2xl leading-tight tabular-nums wrap-anywhere",
+    cardBody: "card-body gap-2 p-3",
+    leadTable: "h-[max(28rem,calc(100vh-17rem))] w-full",
+  },
 };
 
 export function mount(root, page, actions) {
   const D = DESIGNS[page.design] ?? CLASSIC;
+  const leads = new Set(D.lead ? page.groups.map(group => group.tiles.find(tile => tile.type === "table")).filter(Boolean) : []);
   // The data-derived parts of `page`: view.data() replaces them when the viewer opens data (contract v6).
   const live = { dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine };
   if (D !== CLASSIC) document.documentElement.dataset.design = page.design; // the design's tokens (tools/app.css)
@@ -234,7 +251,7 @@ export function mount(root, page, actions) {
   const header = root.appendChild(el("header", D.header));
   const identity = header.appendChild(el("div", D.identity ?? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"));
   if (page.logo) identity.append(Object.assign(el("img", "fb-logo"), { src: page.logo, alt: "" }));
-  const h1 = identity.appendChild(el("h1", `${D.title} ${TITLE_SIZE[page.header?.title] ?? TITLE_SIZE.large}`, page.title));
+  identity.appendChild(el("h1", `${D.title} ${TITLE_SIZE[page.header?.title] ?? TITLE_SIZE.large}`, page.title));
   const meta = D.meta ? header.appendChild(el("div", D.meta)) : null;
   const headerControls = (D.meta ? header : identity).appendChild(el("div", "ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 self-center"));
   // Open data (spec 0015 §3): one source opens its file chooser directly, several give a small menu named by label. The
@@ -450,11 +467,13 @@ export function mount(root, page, actions) {
   if (page.layout === "flat" && D.column) slots.push({ column: main, boxes: [] });
   else if (page.layout === "flat") {
     const kpis = main.appendChild(el("section", D.kpis));
+    const lead = D.lead ? main.appendChild(el("section", D.lead)) : null;
     const tiles = main.appendChild(el("section", D.grid));
     [kpis.id, tiles.id] = ["kpis", "tiles"];
     kpis.setAttribute("aria-label", "Key figures");
     tiles.setAttribute("aria-label", "Charts and notes");
-    slots.push({ kpis, tiles, boxes: [] });
+    lead?.setAttribute("aria-label", "Main table");
+    slots.push({ kpis, lead, tiles, boxes: [] });
   } else {
     // The section rail: the tab list (tabs), or buttons that jump to a section (stack).
     const strip = tabbed && D.railTabs; // the tabs of a design whose rail is a contents list
@@ -526,7 +545,13 @@ export function mount(root, page, actions) {
       }
       // A section's KPIs sit in their own row at its top, as on a page without sections.
       const has = kpi => group.tiles.some(tile => (tile.type === "kpi") === kpi);
-      slots.push(D.column ? { column: panel, boxes: [] } : { kpis: has(true) ? panel.appendChild(el("div", D.kpis)) : null, tiles: has(false) ? panel.appendChild(el("div", D.grid)) : null, boxes: [] });
+      if (D.column) slots.push({ column: panel, boxes: [] });
+      else {
+        const kpis = has(true) ? panel.appendChild(el("div", D.kpis)) : null;
+        const lead = group.tiles.some(tile => leads.has(tile)) ? panel.appendChild(el("div", D.lead)) : null;
+        const tiles = group.tiles.some(tile => tile.type !== "kpi" && !leads.has(tile)) ? panel.appendChild(el("div", D.grid)) : null;
+        slots.push({ kpis, lead, tiles, boxes: [] });
+      }
       main.append(panel);
       panels.push(panel);
     }
@@ -543,7 +568,9 @@ export function mount(root, page, actions) {
       const box = el("div", `min-w-0 ${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
       sizes.set(box, tile.size);
       if (kpi) box.dataset.kpi = "";
-      const height = tile.size === "large" ? D.tall : tile.type === "table" ? D.table : (tile.size === "wide" && D.wideChart) || D.chart;
+      const lead = leads.has(tile);
+      if (lead) box.dataset.lead = "";
+      const height = lead ? D.leadTable : tile.size === "large" ? D.tall : tile.type === "table" ? D.table : (tile.size === "wide" && D.wideChart) || D.chart;
       const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : D.cardTitle, tile.title);
       title.id = `tile-${i}-title`;
       box.setAttribute("role", "group");
@@ -651,11 +678,11 @@ export function mount(root, page, actions) {
     }
   }
   const place = () => {
-    for (const { kpis, tiles, boxes, column } of slots) {
+    for (const { kpis, lead, tiles, boxes, column } of slots) {
       if (column) continue;
-      const grids = [kpis, tiles].filter(Boolean);
+      const grids = [kpis, lead, tiles].filter(Boolean);
       for (const grid of grids) grid.hidden = !wide.matches;
-      if (wide.matches) for (const box of boxes) (box.dataset.kpi != null ? kpis : tiles).append(box);
+      if (wide.matches) for (const box of boxes) (box.dataset.kpi != null ? kpis : box.dataset.lead != null ? lead : tiles).append(box);
       else grids[0].before(...boxes);
     }
     closeRows();
@@ -697,7 +724,7 @@ export function mount(root, page, actions) {
     let stepped = false;
     const filtersAside = on => {
       const filters = panelState.filters;
-      if (!filters || filters.byHand) return;
+      if (!filters || filters.byHand || D.keepFilters) return;
       if (on && !filters.collapsed) {
         stepped = true;
         filters.set(true);
@@ -998,7 +1025,8 @@ export function mount(root, page, actions) {
         });
         chips.setAttribute("aria-label", "Active filters");
         reset.onclick = () => actions.reset();
-        bar.append(...controls.map(control => control.wrap), ...spans.map(span => span.wrap), ...dates.map(date => date.wrap), ...(activeFilters ? [] : [chips, note]), reset);
+        bar.append(...controls.map(control => control.wrap), ...spans.map(span => span.wrap), ...dates.map(date => date.wrap), ...(activeFilters || D.chipsTop ? [] : [chips, note]), reset);
+        if (D.chipsTop) main.prepend(chips, note);
       }
       const sets = live.dimensions.map(({ name }) => (Object.hasOwn(dims, name) ? dims[name] : [])); // a missing name and an empty set are All; own entries only (a dimension may be named `constructor`)
       // A missing name is open at both ends; own entries only, as for a dimension.

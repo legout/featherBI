@@ -177,3 +177,9 @@
 [data-theme] .tabulator .tabulator-row .tabulator-cell { border-color: var(--color-base-300); }
 [data-theme] .tabulator .tabulator-row:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 [data-theme] .tabulator .tabulator-row.tabulator-selectable:hover { background-color: var(--color-base-200); }
+
+/* `explorer` (spec 0017 §3): compact table rows, so a screen shows more of them. After the rules above and one level more
+   specific, as Tabulator's own sizes are. */
+[data-design="explorer"][data-theme] .tabulator { font-size: 0.8125rem; line-height: 1.25; }
+[data-design="explorer"][data-theme] .tabulator .tabulator-row .tabulator-cell,
+[data-design="explorer"][data-theme] .tabulator .tabulator-header .tabulator-col .tabulator-col-content { padding: 0.25rem 0.5rem; }

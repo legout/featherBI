@@ -63,6 +63,8 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "shell": "data:text/javascript;base64," + base64.b64encode(shell).decode(),
         "title": config["title"],
         "design": config.get("design") or "classic-bi",
+        # Behaviour of the installed shell only, such as explorer's Query open on load (spec 0017 §3); `--shell` wins (§1).
+        "defaultShell": shell == PACKAGE.joinpath("assets/shell.js").read_bytes(),
         "logo": theme["logo"] if theme else None,
         "subtitle": config.get("subtitle") or None,
         "period": period if config.get("date") else None,

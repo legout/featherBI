@@ -141,6 +141,11 @@ test.describe("desktop 1440×900", () => {
   test("explorer: --shell wins and gets the design name; a theme keeps the layout", async ({ page }) => {
     await page.goto(built("explorer.yaml", "--shell", `${root}tests/fixtures/plain-shell.js`));
     await expect(page.getByText("Design: explorer", { exact: true })).toBeVisible();
+    // Opening Query on load is the default shell's: another shell's Query (here a modal dialog) stays closed and the focus
+    // stays on the page. The launcher shows once the panel is ready; the default shell opens it right after that.
+    await expect(page.getByRole("button", { name: "Query", exact: true })).toBeVisible();
+    await page.waitForTimeout(3000);
+    expect(await page.evaluate(() => ({ open: document.querySelector("dialog").open, focus: document.activeElement.tagName }))).toEqual({ open: false, focus: "BODY" });
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(built("corporate.yaml"));
     await settled(page);

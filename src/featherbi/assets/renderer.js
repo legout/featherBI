@@ -2758,8 +2758,9 @@ if (config.query && !expired) {
   };
   closeQuery = () => view.query("closed");
   view.query("closed");
-  // Spec 0017 §3: `explorer` docks Query open on load from `lg`, without taking the focus from the page.
-  if (boot.design === "explorer" && config.query.placement === "dock" && matchMedia("(min-width: 64rem)").matches) openQuery(false);
+  // Spec 0017 §3: `explorer` docks Query open on load from `lg`, without taking the focus from the page. Only in the
+  // installed shell: another shell decides about its own Query (§1), and its actions are for gestures only.
+  if (boot.defaultShell && boot.design === "explorer" && config.query.placement === "dock" && matchMedia("(min-width: 64rem)").matches) openQuery(false);
 }
 
 // A script (and its stylesheet) with the hash the lock names; an offline page has none left to check.

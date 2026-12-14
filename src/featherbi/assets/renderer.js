@@ -175,6 +175,7 @@ function exportTile(engine, tile, name) {
       options = ", HEADER true";
       if (!Object.keys(types).length) {
         // The column types are read once, with no rows, so a date or a big integer is written as text and not as Excel's number.
+        // pi-lens-ignore: no-sql-in-code-js
         const empty = await engine.query(`SELECT * FROM (${statement}) LIMIT 0`, params);
         Object.assign(types, empty.types);
       }
@@ -1387,7 +1388,10 @@ function legendBinding(tile) {
       }, true);
       chart.on("legendselectchanged", ({ name, selected: shown }) => {
         if (keys.alt) {
-          for (const [n, on] of Object.entries(shown)) on ? hidden.delete(n) : hidden.add(n);
+          for (const [n, on] of Object.entries(shown)) {
+            if (on) hidden.delete(n);
+            else hidden.add(n);
+          }
           return;
         }
         // ECharts has toggled the entry: put the local hide state back, then filter.
@@ -1725,7 +1729,7 @@ function vegaSpec(tile, links, data) {
     }
     // An author's set selection with no opacity encoding of its own still has to show its marks.
     if (found && brushKind(link.target) === "dim") {
-      const at = units.findIndex((u, i) => (spec.layer ? unitName(i) : "") === found.unit);
+      const at = units.findIndex((_unit, i) => (spec.layer ? unitName(i) : "") === found.unit);
       const unit = units[Math.max(at, 0)];
       if (!unit.encoding?.opacity && !spec.encoding?.opacity) (unit.encoding ??= {}).opacity = { condition: { param: found.name, value: 1 }, value: 0.35 };
     }
@@ -2411,8 +2415,10 @@ const fromItems = sql => {
     for (const token of sql.slice(start.index + 4).split(/(\(|\)|,|\b(?:where|group|order|having|limit|qualify|union|intersect|except|window)\b)/i)) {
       if (token === "(") depth++;
       else if (token === ")" && --depth < 0) break;
-      else if (depth === 0 && token === ",") (items.push(item), (item = ""));
-      else if (depth === 0 && /^(where|group|order|having|limit|qualify|union|intersect|except|window)$/i.test(token)) break;
+      else if (depth === 0 && token === ",") {
+        items.push(item);
+        item = "";
+      } else if (depth === 0 && /^(where|group|order|having|limit|qualify|union|intersect|except|window)$/i.test(token)) break;
       else if (depth === 0) item += token;
     }
     items.push(item);
@@ -2440,8 +2446,9 @@ const firstLine = error => String(error?.message ?? error).split("\n")[0];
 
 // The opened rows as the contract's table, or an Error that names the file and the reason. Stages live in temporary tables.
 async function stageOpened(name, spec, files) {
-  const registered = files.map((file, i) => `featherbi-open-${name}-${i}${spec.accept}`);
+  const registered = files.map((_file, i) => `featherbi-open-${name}-${i}${spec.accept}`);
   const [raw, stack] = [files.map((_, i) => `__fb_open_${i}`), "__fb_open_stage"];
+  // pi-lens-ignore: no-sql-in-code-js
   const dropRaw = () => Promise.all(raw.map(table => engine.query(`DROP TABLE IF EXISTS ${ident(table)}`)));
   try {
     // The bad extension first, then the engine's reader for each file in turn: its error is that file's.
@@ -2450,6 +2457,7 @@ async function stageOpened(name, spec, files) {
     for (const [i, file] of files.entries()) {
       await engine.register(registered[i], file);
       try {
+        // pi-lens-ignore: no-sql-in-code-js
         await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(raw[i])} AS SELECT * FROM ${spec.read.replaceAll("{{file}}", quoted(registered[i]))}`);
       } catch (error) {
         throw named([file], firstLine(error).replaceAll(registered[i], file.name));
@@ -2457,6 +2465,7 @@ async function stageOpened(name, spec, files) {
     }
     const rows = `(${raw.map(table => `SELECT * FROM ${ident(table)}`).join(" UNION ALL BY NAME ")})`;
     try {
+      // pi-lens-ignore: no-sql-in-code-js
       await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(stack)} AS ${spec.combine ? spec.combine.replaceAll("{{rows}}", rows) : `SELECT * FROM ${rows}`}`);
     } catch (error) {
       throw named(files, firstLine(error));
@@ -2471,6 +2480,7 @@ async function stageOpened(name, spec, files) {
 // Every contract column present with its type (or a numeric type that casts both ways without a change), at least one row.
 // Returns the SELECT list that makes the table; extra columns are left out.
 async function checkContract(spec, files, raw, stack) {
+  // pi-lens-ignore: no-sql-in-code-js
   const typesOf = async table => new Map((await engine.query(`SELECT column_name, column_type FROM (DESCRIBE ${ident(table)})`)).map(r => [r.column_name, r.column_type]));
   const [have, perFile] = [await typesOf(stack), await Promise.all(raw.map(typesOf))];
   const select = [];
@@ -2482,6 +2492,7 @@ async function checkContract(spec, files, raw, stack) {
     const actual = have.get(name);
     if (actual !== type) {
       // Lossless: every value casts to the contract type and back to the same value (DATE → TIMESTAMP, INTEGER → BIGINT).
+      // pi-lens-ignore: no-sql-in-code-js
       const lossless = await engine.query(`SELECT count(*) AS n FROM ${ident(stack)} WHERE ${ident(name)} IS NOT NULL AND (TRY_CAST(${ident(name)} AS ${type}) IS NULL OR TRY_CAST(TRY_CAST(${ident(name)} AS ${type}) AS ${actual}) IS DISTINCT FROM ${ident(name)})`).then(rows => rows[0].n === 0, () => false);
       if (!lossless) {
         const at = perFile.findIndex(types => types.get(name) !== type);
@@ -2490,6 +2501,7 @@ async function checkContract(spec, files, raw, stack) {
       select.push(`CAST(${ident(name)} AS ${type}) AS ${ident(name)}`);
     } else select.push(ident(name));
   }
+  // pi-lens-ignore: no-sql-in-code-js
   if (!(await engine.query(`SELECT count(*) AS n FROM ${ident(stack)}`))[0].n) throw named(files, "no rows");
   return select.join(", ");
 }
@@ -2503,11 +2515,13 @@ async function derive(table = t => t) {
     const parts = tablesOf(spec).map(t => `SELECT ${ident(colOf(spec, t))} AS v FROM ${ident(table(t))}`);
     // An integer beyond a double stays its exact digits, a DECIMAL is a number, anything else but a boolean its text.
     const value = r => (/^(U?(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|FLOAT|DOUBLE|BOOLEAN)$/.test(r.t) ? (typeof r.v === "bigint" ? r.s : r.v) : r.t.startsWith("DECIMAL") ? Number(r.s) : r.s);
+    // pi-lens-ignore: no-sql-in-code-js
     options[name] = parts.length ? (await engine.query(`SELECT v, v::VARCHAR AS s, typeof(v) AS t FROM (SELECT DISTINCT v FROM (${parts.join(" UNION ALL ")}) WHERE v IS NOT NULL) ORDER BY v`, [], true)).map(value) : [];
   }
   const bounds = [];
   for (const t of filters.date ? tablesOf(filters.date) : []) {
     const d = `CAST(${ident(colOf(filters.date, t))} AS DATE)`;
+    // pi-lens-ignore: no-sql-in-code-js
     const [row] = await engine.query(`SELECT min(${d})::VARCHAR AS min, max(${d})::VARCHAR AS max, (min(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS first, (max(${d}) FILTER (WHERE isfinite(${d})))::VARCHAR AS last FROM ${ident(table(t))}`);
     if (row.min) bounds.push(row);
   }
@@ -2518,6 +2532,7 @@ async function derive(table = t => t) {
       const c = ident(colOf(spec, t));
       const float = /^(FLOAT|DOUBLE)$/.test(spec.types?.[t] ?? "");
       const x = float ? `CAST(${c} AS DOUBLE)` : c;
+      // pi-lens-ignore: no-sql-in-code-js
       const [row] = await engine.query(`SELECT min(${x})::VARCHAR AS min, max(${x})::VARCHAR AS max FROM ${ident(table(t))} WHERE isfinite(CAST(${x} AS DOUBLE))`);
       const bound = text => (float ? (Math.abs(Number(text)) < 2 ** 53 ? Number(text) : BigInt(Number(text)).toString()) : numeral(text));
       if (row.min != null) found.push({ min: bound(row.min), max: bound(row.max) });
@@ -2536,14 +2551,17 @@ async function openData(name, files) {
   view.opening(name, true);
   try {
     const select = await stageOpened(name, spec, files);
+    // pi-lens-ignore: no-sql-in-code-js
     const rows = Number((await engine.query(`SELECT count(*) AS n FROM ${ident("__fb_open_stage")}`))[0].n);
     // The same __row as the build's snapshot: the row number after ORDER BY ALL. Built beside the live table, which is
     // replaced only once the model derived from it too: a failure anywhere keeps the old table.
     const staged = "__fb_open_next";
     let next;
     try {
+      // pi-lens-ignore: no-sql-in-code-js
       await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(staged)} AS SELECT *, row_number() OVER () AS __row FROM (SELECT ${select} FROM ${ident("__fb_open_stage")} ORDER BY ALL) ORDER BY __row`);
       next = await derive(t => (t === name ? staged : t));
+      // pi-lens-ignore: no-sql-in-code-js
       await engine.query(`CREATE OR REPLACE TABLE ${ident(name)} AS SELECT * FROM ${ident(staged)} ORDER BY __row`);
     } catch (error) {
       throw named(files, firstLine(error));
@@ -2566,6 +2584,7 @@ async function openData(name, files) {
     console.error(error);
     view.alert("error", firstLine(error));
   } finally {
+    // pi-lens-ignore: no-sql-in-code-js
     for (const table of ["__fb_open_stage", "__fb_open_next"]) await engine.query(`DROP TABLE IF EXISTS ${ident(table)}`).catch(() => {});
     openBusy = false;
     view.opening(name, false);
@@ -2766,6 +2785,7 @@ async function buildQueryPanel() {
   const names = Object.keys(tables);
   // The snapshot's tables and their columns, for completion and for the first statement.
   const schema = {};
+  // pi-lens-ignore: no-sql-in-code-js
   for (const table of names) schema[table] = (await engine.query(`SELECT * EXCLUDE (__row) FROM ${ident(table)} LIMIT 0`)).columns;
 
   const root = view.queryHost.appendChild(el("div", "flex h-full min-h-0 flex-col gap-2 p-3"));
@@ -2832,6 +2852,7 @@ async function buildQueryPanel() {
     try {
       // pi-lens-ignore: no-sql-in-code-js
       await engine.arrow(`EXPLAIN ${x.sql}`, x.params); // the statement alone, so a syntax error names the author's text
+      // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       last = rows;
       lastSql = text;

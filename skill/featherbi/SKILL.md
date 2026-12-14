@@ -41,6 +41,7 @@ When the user names data but not what to show, or asks for ideas, read `referenc
 
 - Every tile SQL reads only snapshot tables (the source names) and core DuckDB functions, and puts `{{filters:<table>}}` in each `WHERE`.
 - Write repeatable source SQL: no clock functions, no `random()`. The same config, data and DuckDB give a byte-identical file.
+- `format: percent` takes a ratio (0.25 → 25 %). A SQL value already multiplied by 100 takes `{ unit: "%" }` instead; both together show 100 times the value.
 - Credentials never go in the config.
 - Do not claim a remote source works unless `references/sources.md` marks it verified. `--remote` is unqualified until `references/remote.md` says otherwise.
 - Both engines work with `--offline`: upstream `duckdb-wasm` (the default) and `engine: haybarn`. `--offline` cannot be combined with `--split`.

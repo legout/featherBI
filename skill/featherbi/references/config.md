@@ -262,7 +262,7 @@ Every tile may set `size`: `small`, `medium`, `large` or `wide`. Without it a KP
   bind: {x: channel, y: revenue}
 ```
 
-`format` (on `kpi`, `echarts`, `pivot`) is `number` (default, at most 2 fraction digits), `currency` (US dollars), `percent` (the value is a ratio: 0.25 → 25 %), or a mapping with any of these keys:
+`format` (on `kpi`, `echarts`, `pivot`) is `number` (default, at most 2 fraction digits), `currency` (US dollars), `percent` (the value is a ratio: 0.25 → 25 %; the page multiplies by 100, so do not also multiply in SQL — for a value already on 0–100 use `{ decimals: 1, unit: "%" }`), or a mapping with any of these keys:
 
 | Key | Meaning |
 |---|---|

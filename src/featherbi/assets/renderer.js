@@ -1988,6 +1988,7 @@ function mountTable(tile, handle) {
           headerTooltip: false,
           formatter: cell => textCell(cell, cellText(latest, field, cell.getValue(), field === dateColumn || undefined)),
           minWidth: columnMin(),
+          headerWordWrap: true, // a header wraps instead of an ellipsis, readable at any text size (#340)
         })),
         ajaxURL: "featherbi:rows",
         ajaxRequestFunc: page,
@@ -2042,6 +2043,7 @@ function mountSqlTable(tile, handle) {
           field,
           formatter: cell => textCell(cell, cellText(shown, field, cell.getValue())),
           minWidth: columnMin(),
+          headerWordWrap: true, // a header wraps instead of an ellipsis, readable at any text size (#340)
         })),
         ...(tile.click && {
           rowFormatter: row => {

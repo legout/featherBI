@@ -578,7 +578,8 @@ export function mount(root, page, actions) {
       // The tile's toolbar (shell contract v4): a place beside the title for the renderer's buttons, the download of spec 0012.
       // The title row wraps: on a narrow tile, or with large text, the toolbar goes under a long title instead of out of the tile (#340).
       const tools = kpi ? null : el("div", "flex min-w-0 flex-wrap items-start justify-between gap-2");
-      const toolbar = tools && el("div", "flex min-w-0 max-w-full flex-wrap items-center gap-1");
+      // One row beside the title as before; only on a narrow canvas (or with large text) it may wrap inside the tile.
+      const toolbar = tools && el("div", "flex items-center gap-1 @max-md:min-w-0 @max-md:max-w-full @max-md:flex-wrap");
       let error = null; // one alert per tile, at the top of the page
       const common = patch => {
         if ("title" in patch) title.textContent = patch.title;

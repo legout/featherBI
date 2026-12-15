@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultRange, expand, isParamValue, latestWins, namesParam, parseHash, scopedPass, serializeHash } from "../src/featherbi/assets/filters.mjs";
+import { defaultRange, expand, isParamValue, latestWins, namesParam, parseHash, readable, scopedPass, serializeHash } from "../src/featherbi/assets/filters.mjs";
 
 // Expected SQL and params are hand-written from spec 0001 §Filters and spec 0007 §2 (a dimension holds a set of values).
 const dims = { region: { col: "region", cols: { targets: "region_code" } }, channel: { col: "channel" } };
@@ -473,4 +473,20 @@ test("sequence: a failing run does not stop later changes", async () => {
   await runner.change().catch(() => {});
   await runner.change();
   assert.equal(runs, 2);
+});
+
+// Spec 0018 §4 and acceptance 6: a statement for reading, each bound value written in as a SQL literal.
+test("readable writes each bound value in as a literal, a quote doubled", () => {
+  assert.equal(readable('SELECT SUM(revenue) AS value FROM sales WHERE "region" = $1', ["EU"]), `SELECT SUM(revenue) AS value FROM sales WHERE "region" = 'EU'`);
+  assert.equal(readable("SELECT $1, $2, $3, $4", ["O'Brien", 12.5, true, null]), "SELECT 'O''Brien', 12.5, TRUE, NULL");
+  // $10 is the tenth value, not $1 followed by 0; a $ inside a quoted string or identifier is the author's text.
+  const ten = Array.from({ length: 10 }, (_, i) => i + 1);
+  assert.equal(readable("SELECT $10 + $1", ten), "SELECT 10 + 1");
+  assert.equal(readable(`SELECT '$1' AS "$2", $1`, ["x"]), `SELECT '$1' AS "$2", 'x'`);
+  // A value that is itself a $n is written once, not replaced again.
+  assert.equal(readable("SELECT $1, $2", ["$2", "b"]), "SELECT '$2', 'b'");
+  assert.equal(readable("SELECT $1", [12345678901234567890n]), "SELECT 12345678901234567890");
+  // The statement round-trips through expand: the region filter as an expanded predicate with its value written in.
+  const x = expand("SELECT 1 FROM sales WHERE {{filters:sales}}", { dims: { region: ["EU", "U'S"] } }, { region: { col: "region" } }, null, { sales: ["region"] });
+  assert.equal(readable(x.sql, x.params), `SELECT 1 FROM sales WHERE "region" IN ('EU', 'U''S')`);
 });

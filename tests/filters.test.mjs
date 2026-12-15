@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultRange, expand, latestWins, parseHash, serializeHash } from "../src/featherbi/assets/filters.mjs";
+import { defaultRange, expand, isParamValue, latestWins, parseHash, serializeHash } from "../src/featherbi/assets/filters.mjs";
 
 // Expected SQL and params are hand-written from spec 0001 §Filters and spec 0007 §2 (a dimension holds a set of values).
 const dims = { region: { col: "region", cols: { targets: "region_code" } }, channel: { col: "channel" } };
@@ -140,6 +140,36 @@ test("a parameter value that looks like SQL stays a value", () => {
 test("an unknown parameter is an error naming it; without params the placeholder is unknown", () => {
   assert.throws(() => withParams("SELECT {{param:nope}}", none, {}), /\{\{param:nope\}\}/);
   assert.throws(() => run("SELECT {{param:growth}}", none), /param:growth/);
+});
+
+// Spec 0018 §1: a parameter's valid values, and its place in the link as `p.<name>` when it differs from its default.
+test("a number parameter takes finite numbers within min and max and on the step grid; a choice takes its options", () => {
+  const growth = { type: "number", default: 10, min: 0, max: 50, step: 5 };
+  for (const v of [0, 10, 50, 25]) assert.equal(isParamValue(growth, v), true, String(v));
+  for (const v of [7, 60, -5, NaN, Infinity, "10", null]) assert.equal(isParamValue(growth, v), false, String(v));
+  assert.equal(isParamValue({ type: "number", default: 0.3, step: 0.1 }, 0.3), true); // 0.1 + 0.2 is on a 0.1 grid
+  assert.equal(isParamValue({ type: "number", default: 1 }, -1e9), true); // no bounds, no step
+  const scenario = { type: "choice", options: ["base", "best"], default: "base" };
+  assert.equal(isParamValue(scenario, "best"), true);
+  assert.equal(isParamValue(scenario, "worst"), false);
+  assert.equal(isParamValue({ type: "choice", options: [1, 2], default: 1 }, "1"), false); // the option, not its text
+});
+
+test("hash: a parameter that differs from its default is `p.<name>=<value>` after the date, and parses back", () => {
+  const model = { dims: { region: {} }, options: { region: ["EU", "US"] }, date: null, range: {}, params: { growth: { type: "number", default: 10, min: 0, max: 50, step: 5 }, scenario: { type: "choice", options: ["base", "best case"], default: "base" } } };
+  const state = { dims: { region: ["EU"] }, params: { growth: 20, scenario: "best case" } };
+  const hash = serializeHash(state, model);
+  assert.equal(hash, "#region=EU&p.growth=20&p.scenario=best%20case");
+  assert.deepEqual(parseHash(hash, model).params, { growth: 20, scenario: "best case" });
+  assert.equal(serializeHash({ dims: {}, params: { growth: 10 } }, model), ""); // the default is not in the link
+});
+
+test("hash: an invalid parameter part is ignored and the default stays", () => {
+  const model = { dims: {}, options: {}, date: null, range: {}, params: { growth: { type: "number", default: 10, min: 0, max: 50, step: 5 }, scenario: { type: "choice", options: ["base", "best"], default: "base" } } };
+  for (const part of ["p.growth=7", "p.growth=60", "p.growth=abc", "p.growth=", "p.scenario=worst", "p.nope=1", "p.growth=1e400"]) {
+    assert.deepEqual(parseHash(`#${part}`, model).params, {}, part);
+  }
+  assert.deepEqual(parseHash("#p.growth=5&p.scenario=best", model).params, { growth: 5, scenario: "best" });
 });
 
 test("the date anchor is the latest date across all dated tables", () => {

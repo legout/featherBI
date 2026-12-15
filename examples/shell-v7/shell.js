@@ -1,4 +1,4 @@
-export const manifest = { shell: 6 };
+export const manifest = { shell: 7 };
 
 export function mount(root, page, actions) {
   const el = (tag, parent, text) => {
@@ -61,6 +61,14 @@ export function mount(root, page, actions) {
     input.onchange = () => actions.date(name, input.value || null);
     dates[name] = input;
   }
+  // Contract v7: one plain input per parameter; actions.param ignores a value the parameter does not take.
+  const knobs = new Map();
+  for (const param of page.params) {
+    const label = el('label', bar, param.label);
+    const input = el('input', label); input.setAttribute('aria-label', param.label);
+    input.onchange = () => actions.param(param.name, param.type === 'number' ? Number(input.value) : param.options.find(o => String(o) === input.value));
+    knobs.set(param.name, input);
+  }
   const chips = el('div', bar); chips.setAttribute('aria-label', 'Active filters');
   const reset = el('button', bar, 'Reset'); reset.onclick = () => actions.reset();
   const tablist = el('div', main); tablist.setAttribute('role', 'tablist'); tablist.hidden = page.layout !== 'tabs';
@@ -119,7 +127,8 @@ export function mount(root, page, actions) {
   }
   return {
     tiles, queryHost,
-    filters({ dims, from, to, ranges = {} }) {
+    filters({ dims, from, to, ranges = {}, params = {} }) {
+      for (const [name, input] of knobs) input.value = String(params[name]);
       chips.replaceChildren();
       for (const [name, inputs] of bands) {
         const { min, max } = Object.hasOwn(ranges, name) ? ranges[name] : { min: null, max: null };
@@ -169,6 +178,6 @@ export function mount(root, page, actions) {
       if (until) el('div', remote, until);
       if (progress) { el('div', remote, `Loading data ${(progress.loaded / 1048576).toFixed(1)} / ${(progress.total / 1048576).toFixed(1)} MB`); const bar = el('progress', remote); bar.max = progress.total; bar.value = progress.loaded; }
     },
-    alert(kind, message) { const notice = el('div', alerts, message); notice.setAttribute('role', 'alert'); },
+    alert(_kind, message) { const notice = el('div', alerts, message); notice.setAttribute('role', 'alert'); },
   };
 }

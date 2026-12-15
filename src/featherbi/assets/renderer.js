@@ -2276,7 +2276,7 @@ const filters = config.filters;
 // `ranges` holds an entry per range filter that has an endpoint: {min, max}, each a number, the digits of an integer beyond
 // a double (a string), or null (spec 0008 §1, revision 3).
 // `zoom` holds the linked zoom windows, {key: {start, end}}, apart from every filter (spec 0013 §6).
-const state = { dims: {}, ranges: {}, zoom: {}, ...filters.range, tab: 1 };
+const state = { dims: {}, ranges: {}, zoom: {}, params: {}, ...filters.range, tab: 1 };
 // A change of the state goes to the URL at once (no history entry per change); until the engine is up that is all `refresh` does.
 const sync = () => history.replaceState(null, "", serializeHash(state, filters) || location.pathname + location.search);
 let refresh = sync;
@@ -2285,7 +2285,9 @@ const drawFilters = () => {
   for (const fit of brushTools) fit();
   if (barReady) drawBar();
 };
-const filterSnapshot = () => ({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])) });
+const filterSnapshot = () => ({ dims: Object.fromEntries(Object.entries(state.dims).map(([name, values]) => [name, [...values]])), from: state.from ?? null, to: state.to ?? null, ranges: Object.fromEntries(Object.entries(state.ranges).map(([name, { min, max }]) => [name, { min, max }])), params: paramValues() });
+// Every parameter's current value (spec 0018 §1): its own entry, else its default.
+const paramValues = () => Object.fromEntries(Object.entries(filters.params ?? {}).map(([name, spec]) => [name, Object.hasOwn(state.params, name) ? state.params[name] : spec.default]));
 const drawBar = () => view.filters(filterSnapshot());
 // After a change of the filter state: repaint the filters, then query.
 const changed = () => {
@@ -2343,6 +2345,8 @@ const page = {
   defaultDates: filters.date ? { ...filters.range } : null,
   dimensions: Object.keys(filters.dims).map(name => ({ name, options: [...filters.options[name]] })),
   ranges: Object.keys(filters.ranges ?? {}).map(name => ({ name, ...filters.limits[name] })),
+  // Spec 0018 §1, shell v7: each parameter as declared, with its label (the name without one).
+  params: Object.entries(filters.params ?? {}).map(([name, spec]) => ({ name, type: spec.type, label: spec.label ?? name, default: spec.default, min: spec.min ?? null, max: spec.max ?? null, step: spec.step ?? null, options: spec.options ? [...spec.options] : null })),
   layout: config.layout ?? "flat",
   design: boot.design,
   groups: [],
@@ -2401,10 +2405,20 @@ const actions = Object.freeze({
     else put(state.ranges, name, { min, max });
     changed();
   },
+  // Sets a parameter (spec 0018 §1). An invalid value changes nothing; the shell says why at its input. Only the tiles whose
+  // SQL names the parameter run again.
+  param(name, value) {
+    if (!Object.hasOwn(filters.params ?? {}, name) || !isParamValue(filters.params[name], value)) return;
+    if (Object.is(value, filters.params[name].default)) delete state.params[name];
+    else put(state.params, name, value);
+    drawFilters();
+    return refresh(tile => naming(tile, name));
+  },
   // The global defaults; the open tab stays.
   reset() {
     state.dims = {};
     state.ranges = {};
+    state.params = {};
     Object.assign(state, filters.range);
     zoomResets.forEach(reset => reset());
     state.zoom = {};
@@ -2438,6 +2452,8 @@ const sourceName = name => new RegExp(`(?:\\b(?:from|join)\\s+"?${name}"?(?![\\w
 // Sources that start empty and have not been opened: the tiles that read one show NOT_OPENED, not an empty chart.
 const unopened = new Set(Object.entries(config.open ?? {}).filter(([, o]) => o.start === "empty").map(([name]) => name));
 const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {})].filter(sql => typeof sql === "string");
+// Spec 0018 §1: a tile runs again for a parameter only when one of its queries names it.
+const naming = (tile, name) => reads(tile).some(sql => new RegExp(`\\{\\{\\s*param:\\s*${name}\\s*\\}\\}`).test(sql));
 // The table references of every FROM clause, split at its top-level commas (`FROM a, b` reads both), ending at the clause's
 // own keyword or closing parenthesis.
 const fromItems = sql => {
@@ -2628,7 +2644,7 @@ const frame = document.getElementById("featherbi");
 let view;
 try {
   const shell = await import(boot.shell);
-  if (shell.manifest?.shell !== 6) throw new Error("it does not export manifest = { shell: 6 }");
+  if (shell.manifest?.shell !== 7) throw new Error("it does not export manifest = { shell: 7 }");
   if (typeof shell.mount !== "function") throw new Error("it does not export a mount function");
   // The hash as it is now, after the import: a navigation while the shell loaded counts.
   Object.assign(state, parseHash(location.hash, filters)); // untrusted: only the valid parts apply
@@ -2644,7 +2660,7 @@ try {
   }
   if (page.query ? !(view.queryHost instanceof HTMLElement) : view.queryHost !== null) throw new Error(`mount() must return queryHost as ${page.query ? "an element" : "null (the query panel is off)"}`);
 } catch (error) {
-  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v6 (${error.message}).`);
+  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v7 (${error.message}).`);
   throw error;
 }
 view.theme(dark);
@@ -2666,14 +2682,15 @@ addEventListener("pagehide", () => {
 });
 // From here on, so a fragment navigation while the engine starts applies too.
 addEventListener("hashchange", () => {
-  const before = canon([state.dims, state.ranges, state.from, state.to, state.tab]);
+  const before = canon([state.dims, state.ranges, state.params, state.from, state.to, state.tab]);
   state.dims = {};
   state.ranges = {};
+  state.params = {};
   state.zoom = {};
   Object.assign(state, filters.range, { tab: 1 }, parseHash(location.hash, filters));
   for (const [key, members] of zoomViews) for (const member of members) member.apply(Object.hasOwn(state.zoom, key) ? state.zoom[key] : null);
   // A link that moves only a viewport changes no filter: the views follow it and no tile queries.
-  if (canon([state.dims, state.ranges, state.from, state.to, state.tab]) === before) return sync();
+  if (canon([state.dims, state.ranges, state.params, state.from, state.to, state.tab]) === before) return sync();
   drawFilters();
   if (tabbed) {
     hideOtherTabs(state.tab);
@@ -2736,9 +2753,13 @@ try {
 const isOpen = s => !tabbed || s === state.tab - 1;
 // A pass stays current only while its tab is open: closing the tab ends it without starting anything there, and reopening
 // starts a new pass, so a late result or error of the closed tab never paints.
+// The tiles a pass runs: every tile, or for a parameter change only the tiles whose SQL names it (spec 0018 §1). A filter
+// change after a parameter change, before its pass ran, runs every tile again.
+let only = null;
 const passes = groups.map((tiles, s) => latestWins(async newest => {
   const current = () => newest() && isOpen(s);
-  return isOpen(s) && Promise.all(tiles.map(([tile, handle, fill]) =>
+  const which = only;
+  return isOpen(s) && Promise.all(tiles.filter(([tile]) => !which || which(tile)).map(([tile, handle, fill]) =>
       // Only the current state's outcome sets or clears a tile's error.
       (waiting(tile) ? Promise.resolve(showNotOpened(tile, handle)) : (clearNotOpened(handle), fill(engine, current))).then(
         () => current() && tile.type !== "custom" && handle.update({ error: null }),
@@ -2751,20 +2772,28 @@ const passes = groups.map((tiles, s) => latestWins(async newest => {
     ),
   );
 }));
-refresh = () => {
+refresh = which => {
   sync();
-  for (const [s, tiles] of groups.entries()) if (isOpen(s)) for (const [, , fill] of tiles) fill.invalidate?.();
-  return Promise.all(passes.filter((_, s) => isOpen(s)).map(pass => pass.change()));
+  // A narrower request never narrows a pending full one; two narrow ones add up (the earlier one captured, not the variable).
+  const before = only;
+  only = which && before !== null ? tile => which(tile) || before(tile) : which && !refreshing ? which : null;
+  refreshing = true;
+  for (const [s, tiles] of groups.entries()) if (isOpen(s)) for (const [tile, , fill] of tiles) if (!only || only(tile)) fill.invalidate?.();
+  return Promise.all(passes.filter((_, s) => isOpen(s)).map(pass => pass.change())).finally(() => {
+    refreshing = false;
+    only = null;
+  });
 };
+let refreshing = false;
 barReady = true;
 drawFilters();
 // Install before the first query so a change during it is seen. Only the latest settled generation signals; the first
 // invocation itself stays silent, and an alternate shell may omit the optional method (spec 0011 §3).
 const settled = refresh;
 let generation = 0;
-refresh = () => {
+refresh = which => {
   const mine = ++generation;
-  return settled().then(() => {
+  return settled(which).then(() => {
     if (mine === generation && mine > 1) view.round?.();
   });
 };

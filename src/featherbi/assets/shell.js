@@ -1,5 +1,5 @@
-export const manifest = { shell: 6 };
-// featherBI default shell (contract v6, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
+export const manifest = { shell: 7 };
+// featherBI default shell (contract v7, references/shell.md): the page chrome in DaisyUI markup. The renderer reaches it
 // only through mount(); everything it paints arrives as plain values, every user gesture leaves as an action.
 // Layout: one of the designs of specs 0006 and 0017 (`page.design`, DESIGNS below). classic-bi: header, section rail on the
 // left when the config has sections, the tile canvas, and the filter panel docked on the right. Below `lg` every design
@@ -979,10 +979,74 @@ export function mount(root, page, actions) {
       },
     };
   };
+  // A parameter's control (spec 0018 §1, shell v7): a number input with its bounds (and a slider beside it when both bounds
+  // are set), or a select of its options. A value the parameter does not take is refused at the input, with the reason.
+  const paramControl = ({ name, type, label, min, max, step, options }, i) => {
+    const wrap = el("div", D.field);
+    const caption = wrap.appendChild(el("label", "text-base-content/80", label));
+    caption.htmlFor = `param-${i}`;
+    const row = wrap.appendChild(el("div", "flex items-center gap-2"));
+    let paint;
+    if (type === "choice") {
+      const select = row.appendChild(el("select", "select select-sm w-full min-w-0"));
+      select.id = `param-${i}`;
+      options.forEach((option, k) => select.append(Object.assign(el("option", "", String(option)), { value: String(k) })));
+      select.onchange = () => actions.param(name, options[Number(select.value)]);
+      paint = value => (select.value = String(options.findIndex(o => Object.is(o, value))));
+      return { wrap, paint };
+    }
+    const input = row.appendChild(el("input", "input input-sm w-24 min-w-0 shrink-0 tabular-nums"));
+    input.id = `param-${i}`;
+    input.type = "number";
+    input.step = step ?? "any";
+    if (min != null) input.min = min;
+    if (max != null) input.max = max;
+    const slider = min != null && max != null ? row.insertBefore(el("input", "range range-xs min-w-0 flex-1"), input) : null;
+    if (slider) {
+      Object.assign(slider, { type: "range", min, max, step: step ?? "any" });
+      slider.setAttribute("aria-label", label);
+      slider.onchange = () => actions.param(name, Number(slider.value));
+    }
+    const problem = wrap.appendChild(el("p", "text-base-content"));
+    problem.id = `param-${i}-problem`;
+    problem.setAttribute("role", "alert");
+    const settle = message => {
+      input.classList.toggle("input-error", message != null);
+      if (message == null) for (const attribute of ["aria-invalid", "aria-describedby"]) input.removeAttribute(attribute);
+      else {
+        input.setAttribute("aria-invalid", "true");
+        input.setAttribute("aria-describedby", problem.id);
+      }
+      problem.textContent = message ?? "";
+      problem.hidden = message == null;
+    };
+    settle(null);
+    const grid = step == null ? "" : ` in steps of ${step}${min != null && min !== 0 ? ` from ${min}` : ""}`;
+    input.onchange = () => {
+      const value = input.value.trim() === "" || input.validity.badInput ? NaN : Number(input.value);
+      const n = step == null ? 0 : (value - (min ?? 0)) / step;
+      const message = !Number.isFinite(value)
+        ? "Enter a number."
+        : (min != null && value < min) || (max != null && value > max)
+          ? `Enter a value from ${min ?? "any"} to ${max ?? "any"}${grid}.`
+          : step != null && Math.abs(n - Math.round(n)) > 1e-9 * Math.max(1, Math.abs(n))
+            ? `Enter a value${grid}.`
+            : null;
+      settle(message);
+      if (message == null) actions.param(name, value);
+    };
+    paint = value => {
+      input.value = String(value);
+      if (slider) slider.value = String(value);
+      settle(null);
+    };
+    return { wrap, paint };
+  };
   // An active range as the viewer reads it: `10 – 20`, `≥ 10`, `≤ 20`.
   const rangeText = ({ min, max }) => (min != null && max != null ? `${min} – ${max}` : min != null ? `≥ ${min}` : `≤ ${max}`);
   let controls = null;
   let spans = [];
+  let knobs = []; // the parameters' controls (spec 0018 §1)
   let dates = [];
   const chips = el("div", D.chips);
   const reset = el("button", D.reset, "Reset");
@@ -1012,7 +1076,7 @@ export function mount(root, page, actions) {
   return {
     tiles: handles,
     queryHost,
-    filters({ dims, from, to, ranges = {} }) {
+    filters({ dims, from, to, ranges = {}, params = {} }) {
       // The controls are built once and repainted, so an open list and the focus in it outlive a change.
       if (!controls) {
         controls = live.dimensions.map((dimension, i) => dimensionControl(i, dimension));
@@ -1027,7 +1091,16 @@ export function mount(root, page, actions) {
         });
         chips.setAttribute("aria-label", "Active filters");
         reset.onclick = () => actions.reset();
-        bar.append(...controls.map(control => control.wrap), ...spans.map(span => span.wrap), ...dates.map(date => date.wrap), ...(activeFilters || D.chipsTop ? [] : [chips, note]), reset);
+        knobs = (page.params ?? []).map(paramControl);
+        // The parameters under their own heading, after the filters (spec 0018 §1): inputs, not filters, so no chips.
+        const heading = knobs.length ? el("h3", "col-span-full mt-1 text-xs font-semibold text-base-content/80 lg:w-full", "Parameters") : null;
+        const group = knobs.length ? el("div", "contents") : null;
+        if (group) {
+          group.setAttribute("role", "group");
+          group.setAttribute("aria-label", "Parameters");
+          group.append(heading, ...knobs.map(knob => knob.wrap));
+        }
+        bar.append(...controls.map(control => control.wrap), ...spans.map(span => span.wrap), ...dates.map(date => date.wrap), ...(group ? [group] : []), ...(activeFilters || D.chipsTop ? [] : [chips, note]), reset);
         if (D.chipsTop) main.prepend(chips, note);
       }
       const sets = live.dimensions.map(({ name }) => (Object.hasOwn(dims, name) ? dims[name] : [])); // a missing name and an empty set are All; own entries only (a dimension may be named `constructor`)
@@ -1041,6 +1114,7 @@ export function mount(root, page, actions) {
       panelState.filters?.count_(sets.reduce((n, values) => n + values.length, 0) + bands.filter(({ min, max }) => min != null || max != null).length + dated);
       for (const [i, control] of controls.entries()) control.paint(sets[i]);
       for (const [i, span] of spans.entries()) span.paint(bands[i]);
+      for (const [i, knob] of knobs.entries()) knob.paint(Object.hasOwn(params, page.params[i].name) ? params[page.params[i].name] : page.params[i].default);
       for (const { key, input } of dates) input.value = (key === "from" ? from : to) ?? "";
       // One chip per selected value; its × removes that value only. The keyboard's place among the chips survives a removal.
       const focused = [...chips.querySelectorAll("button")].indexOf(document.activeElement);

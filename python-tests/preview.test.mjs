@@ -103,9 +103,9 @@ test("serve --shell builds with that shell and rebuilds when the shell file chan
     const good = await number(port);
 
     await sleep(400);
-    fs.writeFileSync(shell, plain.replace("shell: 6", "shell: 5"));
+    fs.writeFileSync(shell, plain.replace("shell: 7", "shell: 6"));
     await waitFor(() => /the last build failed/.test(said), "the failed build", 20000, () => said);
-    assert.match(said, /declares shell contract v5/);
+    assert.match(said, /declares shell contract v6/);
     assert.ok(embeds(await get(port), "shell-two"), "the last good page is still served");
     assert.equal(await number(port), good);
     assert.ok(!said.includes("Traceback"), said);

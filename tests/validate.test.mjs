@@ -103,6 +103,12 @@ const cases = [
   ["a number parameter with a step of 0", c => (c.params = { growth: { type: "number", default: 5, step: 0 } }), [], /params\.growth\.step.*greater than 0/is],
   ["a number parameter whose default is off the step grid", c => (c.params = { growth: { type: "number", default: 7, min: 0, step: 5 } }), [], /params\.growth\.default.*step/is],
   ["a number parameter whose large default is off the step grid", c => (c.params = { growth: { type: "number", default: 1000000000.5, step: 1 } }), [], /params\.growth\.default.*step/is],
+  // Spec 0018 §2 and acceptance 4: a control tile's list names declared inputs, each once.
+  ["a control tile naming nothing declared", tile({ type: "control", controls: ["nope"] }), [], /tile "?t1"?.*controls.*nope/is],
+  ["a control tile naming one input twice", tile({ type: "control", controls: ["region", "region"] }), [], /tile "?t1"?.*controls.*region.*twice/is],
+  ["a control tile with an empty list", tile({ type: "control", controls: [] }), [], /tile "?t1"?.*controls/is],
+  ["a control tile without a list", tile({ type: "control" }), [], /tile "?t1"?.*controls/is],
+  ["a control tile naming date without a date", c => (delete c.date, tile({ type: "control", controls: ["date"] })(c)), [], /tile "?t1"?.*controls.*date/is],
   ["a choice parameter without options", c => (c.params = { scenario: { type: "choice", options: [], default: "base" } }), [], /params\.scenario\.options/is],
   ["a choice parameter with repeated options", c => (c.params = { scenario: { type: "choice", options: ["base", "base"], default: "base" } }), [], /params\.scenario\.options.*more than once/is],
   ["a choice parameter with options of two types", c => (c.params = { scenario: { type: "choice", options: ["base", 2], default: "base" } }), [], /params\.scenario\.options.*one type/is],

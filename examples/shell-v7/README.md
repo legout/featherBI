@@ -1,6 +1,6 @@
 # A shell, contract v7
 
-The smallest complete shell: `shell.js`, 183 lines without any styling. It shows every part of the shell contract
+The smallest complete shell: `shell.js`, 184 lines without any styling. It shows every part of the shell contract
 (`references/shell.md` in the skill) in one file: header, filters with their chips, sections and tabs, the tile cards
 with their busy, empty and error states, the KPI value and sparkline, remote progress and alerts.
 

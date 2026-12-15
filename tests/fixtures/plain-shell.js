@@ -100,6 +100,7 @@ export function mount(root, page, actions) {
       const line = spark ? document.createElementNS('http://www.w3.org/2000/svg', 'polyline') : null;
       if (spark) { spark.setAttribute('viewBox', '0 0 100 24'); spark.append(line); card.append(spark); }
       if (tile.note) el('div', card, tile.note);
+      if (tile.type === 'control') el('div', card, tile.controls.map(c => c.name).join(', ')); // contract v7: the inputs it lists
       const error = el('div', card), empty = el('div', card);
       const host = value ? null : el('div', card);
       if (host) { host.style.width = '100%'; host.style.height = '320px'; }

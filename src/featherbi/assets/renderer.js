@@ -2351,11 +2351,13 @@ const page = {
   design: boot.design,
   groups: [],
 };
+// Spec 0018 §2, shell v7: what a control tile's entry names (the build checked that it names one of them).
+const controlKind = name => (Object.hasOwn(filters.params ?? {}, name) ? "param" : Object.hasOwn(filters.dims, name) ? "dim" : Object.hasOwn(filters.ranges ?? {}, name) ? "range" : "date");
 {
   let from = 0;
   for (const section of config.sections ?? [{ title: null, tiles: config.tiles.length }]) {
     const tiles = config.tiles.slice(from, from + section.tiles);
-    page.groups.push({ title: section.title, tiles: tiles.map(t => ({ type: t.type, title: t.title ?? "", note: t.note || null, hasSpark: Boolean(t.spark), size: t.size ?? (t.type === "kpi" ? "small" : "medium") })) });
+    page.groups.push({ title: section.title, tiles: tiles.map(t => ({ type: t.type, title: t.title ?? "", note: t.note || null, hasSpark: Boolean(t.spark), size: t.size ?? (t.type === "kpi" ? "small" : "medium"), ...(t.type === "control" ? { controls: t.controls.map(name => ({ kind: controlKind(name), name })) } : {}) })) });
     from += section.tiles;
   }
 }
@@ -2666,14 +2668,14 @@ try {
 view.theme(dark);
 view.query("hidden");
 if (tabbed) view.tab(state.tab, false);
-// Tiles first, so the layout stands while the engine loads; a text tile is never busy.
+// Tiles first, so the layout stands while the engine loads; a text or control tile is never busy.
 const MOUNT = { kpi: mountKpi, vega: mountVega, echarts: (tile, handle) => (tile.preset === undefined ? mountFreeChart : mountChart)(tile, handle), pivot: mountPivot, table: mountTable, text: mountText, custom: mountCustom };
 let at = 0;
 const groups = page.groups.map(group =>
   group.tiles.map(() => {
     const tile = config.tiles[at];
     const handle = view.tiles[at++];
-    if (tile.type !== "text") handle.update({ busy: true });
+    if (tile.type !== "text" && tile.type !== "control") handle.update({ busy: true }); // neither runs a query
     return [tile, handle, MOUNT[tile.type]?.(tile, handle) ?? (async () => {})];
   }),
 );

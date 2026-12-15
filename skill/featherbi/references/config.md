@@ -174,7 +174,20 @@ Worked examples: `examples/selection` (`dashboard.yaml`, `vega.yaml`, its README
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
 | `vega` | `spec`, `sql`, `select`, `zoom`, `click`, `exclude`, `size` | any: the rows become the spec's `data.values` |
 | `text` | `markdown` | none |
+| `control` | `controls`, `title`, `size` | none: no query; see below |
 | `custom` | `entry`, `queries`, optional `styles`, `assets`, `exclude` | one named `{columns, rows}` result per query; see below |
+
+### The control tile
+
+A `control` tile puts some of the page's inputs among the tiles, next to the figures they change (spec 0018 §2):
+
+```yaml
+- type: control
+  title: Assumptions
+  controls: [growth, scenario, region, date]
+```
+
+`controls` lists, in order, parameter names, dimension names, range names and `date`. Each appears as the filter panel shows it (a dimension's list, a range's two inputs, From and To, a parameter's input or select). The filter panel keeps every input too, and both show the same state: a change in either place changes both, the chips and the link. The tile runs no query, is never busy and has no Download; it takes `size` and its place in the tile order like any tile, and on a narrow screen its inputs work without opening the filter disclosure. An unknown name, a name listed twice and an empty `controls` stop the build naming the tile.
 
 ### The Vega-Lite tile
 

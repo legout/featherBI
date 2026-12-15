@@ -13,11 +13,11 @@ const tile = (page, name) => page.getByRole("group", { name, exact: true });
 const total = (page, name) => tile(page, name).locator(".stat-value");
 const fixed = { read: "(SELECT 42 AS revenue)" };
 
-async function build({ dir }, sources, ...args) {
+async function build({ dir }, sources, dims = { region: { col: "region" } }, ...args) {
   const tiles = Object.keys(sources).map(name => ({
     type: "kpi", title: name, format: "currency", sql: `SELECT sum(revenue) AS value FROM "${name}" WHERE {{filters:${name}}}`,
   }));
-  const config = { title: "Sales", sources, dims: { region: { col: "region" } }, show_sql: true, tiles };
+  const config = { title: "Sales", sources, dims, show_sql: true, tiles };
   fs.writeFileSync(path.join(dir, "page.yaml"), JSON.stringify(config));
   await promisify(execFile)(cliCommand, cliArgs(["build", "page.yaml", "--out", "page.html", ...args]), { cwd: dir });
   return pathToFileURL(path.join(dir, "page.html")).href;
@@ -61,6 +61,18 @@ test("reload reads the new file and reports a changed contract without losing th
   await expect(total(page, "fixed")).toHaveText("$42.00");
   await expect(page.getByRole("alert")).toHaveText(/sales.*order_date/i);
   await expect(tile(page, "sales")).toContainText("Not read");
+});
+
+test("a readable DuckLake catalog with denied data fails once even without filter scans", async ({ page }) => {
+  const { dir, url, failures } = server;
+  const href = await build(server, { orders: { live: { ducklake: `${url}/web.ducklake`, table: "sales" } }, fixed }, {});
+  const file = fs.readdirSync(path.join(dir, "data"), { recursive: true }).find(f => f.endsWith(".parquet"));
+  failures.set(`/data/${file}`, 403);
+  await page.goto(href);
+  await expect(total(page, "fixed")).toHaveText("$42.00");
+  await expect(page.getByRole("alert")).toHaveText(/orders.*403/i);
+  await expect(tile(page, "orders")).toContainText("Not read");
+  await expect(page.getByText("Not read", { exact: true })).toHaveCount(2); // status and KPI
 });
 
 test("one alert per failed source; a snapshot remains usable", async ({ page }) => {

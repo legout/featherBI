@@ -2657,6 +2657,10 @@ function updateData(next, opened, message) {
   for (const dim of Object.keys(state.dims)) setDim(dim, selected(state.dims, dim).filter(v => filters.options[dim].some(o => Object.is(o, v))));
   Object.assign(page, { status: statusOf(next.period, opened), defaultDates: filters.date ? { ...filters.range } : null, dimensions: Object.keys(filters.dims).map(dim => ({ name: dim, options: [...filters.options[dim]] })), ranges: Object.keys(filters.ranges ?? {}).map(range => ({ name: range, ...filters.limits[range] })) });
   page.headerLine = lineOf(page.status);
+  publishData(message);
+}
+
+function publishData(message) {
   view.data({ dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine, message });
 }
 
@@ -2697,6 +2701,29 @@ async function liveError(name, error) {
   return say("liveNetwork", { name });
 }
 
+function livePair(name, value) {
+  return { label: say("live"), value: Object.keys(config.live).length === 1 ? value : `${name}: ${value}` };
+}
+
+// A lazy view can first touch a protected data file during a tile scan, after the catalog succeeded.
+async function failedScan(tile, error) {
+  const cause = error?.cause ?? error;
+  if (!config.live || !/\b(?:HTTP|IO) Error:/i.test(firstLine(cause))) return false;
+  const names = Object.keys(config.live).filter(name => dependsOn(tile, [name]));
+  const name = names.length === 1 ? names[0] : names.find(key => firstLine(cause).includes(config.live[key].url));
+  if (!name) return false;
+  if (!failedLive.has(name)) {
+    failedLive.add(name);
+    Object.assign(liveStatus[Object.keys(config.live).indexOf(name)], livePair(name, say("notRead")));
+    page.headerLine = lineOf(page.status);
+    publishData();
+    drawFilters();
+    for (const [other, handle] of groups.flat()) if (dependsOn(other, [name])) showNotOpened(other, handle);
+    view.alert("error", await liveError(name, cause));
+  }
+  return true;
+}
+
 async function openLive() {
   const entries = Object.entries(config.live);
   const failed = (name, message) => {
@@ -2730,7 +2757,7 @@ async function openLive() {
   }
   for (const [name] of entries) {
     const value = failedLive.has(name) ? say("notRead") : new Date().toLocaleTimeString(config.locale);
-    liveStatus.push({ label: say("live"), value: entries.length === 1 ? value : `${name}: ${value}` });
+    liveStatus.push(livePair(name, value));
   }
   updateData(next, null);
   // A dimension in a shared link can only be resolved once the live options exist.
@@ -2901,10 +2928,13 @@ const passes = groups.map((tiles, s) => scopedPass(async (newest, which) => {
       (dependsOn(tile, failedLive) || dependsOn(tile, unopened) ? Promise.resolve(showNotOpened(tile, handle)) : (clearNotOpened(handle), fill(engine, current))).then(
         () => {
           if (!current()) return;
+          if (dependsOn(tile, failedLive)) return showNotOpened(tile, handle);
           if (tile.type !== "custom") handle.update({ error: null });
           paintSql(tile, handle);
         },
-        error => {
+        async error => {
+          if (!current()) return;
+          if (await failedScan(tile, error)) return showNotOpened(tile, handle);
           if (!current()) return;
           handle.update({ busy: false });
           paintSql(tile, handle);

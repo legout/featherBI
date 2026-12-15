@@ -2453,7 +2453,7 @@ const sourceName = name => new RegExp(`(?:\\b(?:from|join)\\s+"?${name}"?(?![\\w
 const unopened = new Set(Object.entries(config.open ?? {}).filter(([, o]) => o.start === "empty").map(([name]) => name));
 const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {})].filter(sql => typeof sql === "string");
 // Spec 0018 §1: a tile runs again for a parameter only when one of its queries names it.
-const naming = (tile, name) => reads(tile).some(sql => new RegExp(`\\{\\{\\s*param:\\s*${name}\\s*\\}\\}`).test(sql));
+const naming = (tile, name) => reads(tile).some(sql => namesParam(sql, name));
 // The table references of every FROM clause, split at its top-level commas (`FROM a, b` reads both), ending at the clause's
 // own keyword or closing parenthesis.
 const fromItems = sql => {
@@ -2753,12 +2753,11 @@ try {
 const isOpen = s => !tabbed || s === state.tab - 1;
 // A pass stays current only while its tab is open: closing the tab ends it without starting anything there, and reopening
 // starts a new pass, so a late result or error of the closed tab never paints.
-// The tiles a pass runs: every tile, or for a parameter change only the tiles whose SQL names it (spec 0018 §1). A filter
-// change after a parameter change, before its pass ran, runs every tile again.
-let only = null;
-const passes = groups.map((tiles, s) => latestWins(async newest => {
+// The tiles a pass runs: every tile, or for a parameter change only the tiles whose SQL names it (spec 0018 §1). The scope
+// lives per group (`scopedPass`): a group's pending full refresh stays full whatever another group's pass or a later
+// parameter change does (review of #353).
+const passes = groups.map((tiles, s) => scopedPass(async (newest, which) => {
   const current = () => newest() && isOpen(s);
-  const which = only;
   return isOpen(s) && Promise.all(tiles.filter(([tile]) => !which || which(tile)).map(([tile, handle, fill]) =>
       // Only the current state's outcome sets or clears a tile's error.
       (waiting(tile) ? Promise.resolve(showNotOpened(tile, handle)) : (clearNotOpened(handle), fill(engine, current))).then(
@@ -2774,17 +2773,13 @@ const passes = groups.map((tiles, s) => latestWins(async newest => {
 }));
 refresh = which => {
   sync();
-  // A narrower request never narrows a pending full one; two narrow ones add up (the earlier one captured, not the variable).
-  const before = only;
-  only = which && before !== null ? tile => which(tile) || before(tile) : which && !refreshing ? which : null;
-  refreshing = true;
-  for (const [s, tiles] of groups.entries()) if (isOpen(s)) for (const [tile, , fill] of tiles) if (!only || only(tile)) fill.invalidate?.();
-  return Promise.all(passes.filter((_, s) => isOpen(s)).map(pass => pass.change())).finally(() => {
-    refreshing = false;
-    only = null;
-  });
+  for (const [s, tiles] of groups.entries()) {
+    if (!isOpen(s)) continue;
+    passes[s].widen(which ?? null);
+    for (const [tile, , fill] of tiles) if (!which || which(tile)) fill.invalidate?.();
+  }
+  return Promise.all(passes.filter((_, s) => isOpen(s)).map(pass => pass.change()));
 };
-let refreshing = false;
 barReady = true;
 drawFilters();
 // Install before the first query so a change during it is seen. Only the latest settled generation signals; the first

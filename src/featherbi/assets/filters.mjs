@@ -86,9 +86,11 @@ const toDouble = (v, lower) => {
 // endpoint is bound as its digits and cast, so the engine compares integers, not doubles.
 // Spec 0018 §1: a parameter value is valid for its declaration. A number: finite, within `min` and `max`, and on the grid
 // `min` (or 0) + n × `step`, up to the rounding of doubles. A choice: one of its options, by type and value.
-const onStep = (v, base, step) => {
-  const n = (v - base) / step;
-  return Math.abs(n - Math.round(n)) <= 1e-9 * Math.max(1, Math.abs(n));
+// The tolerance is the rounding of doubles at the values' own scale (a few ulps of the larger of v, base and step), so
+// 0.1 + 0.2 is on a 0.1 grid while 1000000000.5 is not on a grid of 1 (review of #353).
+export const onStep = (v, base, step) => {
+  const n = Math.round((v - base) / step);
+  return Math.abs(v - (base + n * step)) <= 4 * Number.EPSILON * Math.max(Math.abs(v), Math.abs(base), Math.abs(step), 1);
 };
 export const isParamValue = (spec, v) =>
   spec?.type === "number"
@@ -96,6 +98,27 @@ export const isParamValue = (spec, v) =>
     : spec?.type === "choice" && spec.options.some(o => Object.is(o, v));
 // A parameter value from its text in the link: a plain decimal number, or the option that prints as the text.
 const paramFromText = (spec, text) => (spec.type === "number" ? (/^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(text) ? Number(text) : undefined) : spec.options.find(o => String(o) === text));
+
+// Spec 0018 §1: whether SQL names a parameter, matched as `expand` matches it (the keyword in any case, the name exactly).
+export const namesParam = (sql, name) => [...String(sql).matchAll(new RegExp(PARAM.source, "gi"))].some(m => m[1] === name);
+
+// A group's passes with a scope (spec 0018 §1): `widen(which)` asks for the tiles `which` selects, `widen(null)` for all,
+// before `change()`. Requests add up until a pass that saw them ends as the newest; only then is the scope cleared. So a
+// full refresh stays full however other groups' passes end and whatever narrow request follows it.
+export function scopedPass(run) {
+  let scope = undefined; // undefined: nothing asked; null: every tile; a function: those tiles
+  const passes = latestWins(async newest => {
+    const which = scope;
+    await run(newest, which ?? null);
+    if (newest()) scope = undefined;
+  });
+  return {
+    widen(which) {
+      scope = scope === null || which === null ? null : scope === undefined ? which : (prev => tile => which(tile) || prev(tile))(scope);
+    },
+    change: () => passes.change(),
+  };
+}
 
 // `parameters` (spec 0018 §1) = {params: the config's `params`, values: {name: value}}: `{{param:<name>}}` binds the value, or the
 // parameter's default when `values` has none; filters and parameters share one numbering, in text order.

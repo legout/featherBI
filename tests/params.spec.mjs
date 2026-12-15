@@ -156,6 +156,23 @@ test("a choice parameter switches its tiles; a value that looks like SQL is boun
   expect(errors).toEqual([]);
 });
 
+// Review of #353: at 320 px with doubled text the slider keeps a usable width and no parameter control overlaps another.
+test("320 px with doubled text: the parameter controls keep their width and do not overlap", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => { document.documentElement.style.fontSize = "32px"; }));
+  await page.goto(built("params"));
+  await shows(page, "Grown", "$2,486.55");
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  const boxes = await page.getByRole("group", { name: "Parameters" }).evaluate(g => [...g.querySelectorAll("input, select")].map(n => { const r = n.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; }));
+  expect(boxes).toHaveLength(3);
+  for (const b of boxes) {
+    expect(b.width).toBeGreaterThanOrEqual(48);
+    expect(b.right).toBeLessThanOrEqual(320);
+  }
+  for (const [i, a] of boxes.entries()) for (const c of boxes.slice(i + 1)) expect(a.left < c.right - 1 && c.left < a.right - 1 && a.top < c.bottom - 1 && c.top < a.bottom - 1).toBe(false);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
 test("shell v7: the plain shell gets page.params, and actions.param ignores a value the parameter does not take", async ({ page }) => {
   const errors = watch(page);
   await page.goto(built("params", "--shell", `${root}tests/fixtures/plain-shell.js`));

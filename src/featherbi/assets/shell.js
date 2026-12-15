@@ -982,10 +982,12 @@ export function mount(root, page, actions) {
   // A parameter's control (spec 0018 §1, shell v7): a number input with its bounds (and a slider beside it when both bounds
   // are set), or a select of its options. A value the parameter does not take is refused at the input, with the reason.
   const paramControl = ({ name, type, label, min, max, step, options }, i) => {
-    const wrap = el("div", D.field);
+    // The whole row of a narrow filter grid, and its slider and input wrap, so neither shrinks to nothing at 320 px with
+    // doubled text (review of #353).
+    const wrap = el("div", `${D.field} col-span-full`);
     const caption = wrap.appendChild(el("label", "text-base-content/80", label));
     caption.htmlFor = `param-${i}`;
-    const row = wrap.appendChild(el("div", "flex items-center gap-2"));
+    const row = wrap.appendChild(el("div", "flex flex-wrap items-center gap-2"));
     let paint;
     if (type === "choice") {
       const select = row.appendChild(el("select", "select select-sm w-full min-w-0"));
@@ -995,13 +997,13 @@ export function mount(root, page, actions) {
       paint = value => (select.value = String(options.findIndex(o => Object.is(o, value))));
       return { wrap, paint };
     }
-    const input = row.appendChild(el("input", "input input-sm w-24 min-w-0 shrink-0 tabular-nums"));
+    const input = row.appendChild(el("input", "input input-sm w-24 max-w-full min-w-0 shrink-0 tabular-nums"));
     input.id = `param-${i}`;
     input.type = "number";
     input.step = step ?? "any";
     if (min != null) input.min = min;
     if (max != null) input.max = max;
-    const slider = min != null && max != null ? row.insertBefore(el("input", "range range-xs min-w-0 flex-1"), input) : null;
+    const slider = min != null && max != null ? row.insertBefore(el("input", "range range-xs min-w-24 flex-1"), input) : null;
     if (slider) {
       Object.assign(slider, { type: "range", min, max, step: step ?? "any" });
       slider.setAttribute("aria-label", label);
@@ -1024,12 +1026,14 @@ export function mount(root, page, actions) {
     const grid = step == null ? "" : ` in steps of ${step}${min != null && min !== 0 ? ` from ${min}` : ""}`;
     input.onchange = () => {
       const value = input.value.trim() === "" || input.validity.badInput ? NaN : Number(input.value);
-      const n = step == null ? 0 : (value - (min ?? 0)) / step;
+      // As filters.mjs onStep (the renderer's check): off the grid by more than the rounding of doubles at the values' scale.
+      const base = min ?? 0;
+      const off = step == null ? 0 : Math.abs(value - (base + Math.round((value - base) / step) * step));
       const message = !Number.isFinite(value)
         ? "Enter a number."
         : (min != null && value < min) || (max != null && value > max)
           ? `Enter a value from ${min ?? "any"} to ${max ?? "any"}${grid}.`
-          : step != null && Math.abs(n - Math.round(n)) > 1e-9 * Math.max(1, Math.abs(n))
+          : off > 4 * Number.EPSILON * Math.max(Math.abs(value), Math.abs(base), Math.abs(step ?? 0), 1)
             ? `Enter a value${grid}.`
             : null;
       settle(message);

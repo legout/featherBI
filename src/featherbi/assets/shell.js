@@ -557,6 +557,67 @@ export function mount(root, page, actions) {
     }
   }
 
+  // Spec 0018 §4: a tile's SQL entry and its panel. The entry toggles the panel under the title; the panel lists the statements
+  // the renderer gave (`handle.sql`), each with Copy; Escape in it closes it and returns the focus to the entry.
+  const sqlEntry = i => {
+    const button = el("button", "btn btn-ghost btn-xs", "SQL");
+    const panel = el("div", "flex flex-col gap-2 rounded-field border border-base-300 bg-base-200 p-2 text-xs print:hidden");
+    button.type = "button";
+    panel.id = `tile-${i}-sql`;
+    panel.hidden = true;
+    panel.setAttribute("role", "region");
+    panel.setAttribute("aria-label", "SQL");
+    button.setAttribute("aria-controls", panel.id);
+    button.setAttribute("aria-expanded", "false");
+    const show = open => {
+      panel.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+    };
+    button.onclick = () => show(panel.hidden);
+    panel.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      show(false);
+      button.focus();
+    });
+    let statements = [];
+    const paint = () => {
+      panel.replaceChildren(
+        ...(statements.length ? statements : [{ label: "", sql: "Not run yet." }]).map(({ label, sql }) => {
+          const part = el("div", "flex flex-col gap-1");
+          const head = part.appendChild(el("div", "flex items-center justify-between gap-2"));
+          head.append(el("span", "font-semibold text-base-content/80", label));
+          if (statements.length) {
+            const copy = head.appendChild(el("button", "btn btn-ghost btn-xs", "Copy"));
+            copy.type = "button";
+            copy.setAttribute("aria-label", label ? `Copy ${label}` : "Copy SQL");
+            copy.onclick = async () => {
+              try {
+                await navigator.clipboard.writeText(sql);
+                copy.textContent = "Copied";
+              } catch {
+                copy.textContent = "Copy failed: select the text";
+              }
+              setTimeout(() => (copy.textContent = "Copy"), 1500);
+            };
+          }
+          const code = part.appendChild(el("pre", "overflow-x-auto whitespace-pre-wrap break-words font-mono", sql));
+          code.tabIndex = 0; // reachable for keyboard scrolling and selection
+          return part;
+        }),
+      );
+    };
+    paint();
+    return {
+      button,
+      panel,
+      sql(list) {
+        statements = list;
+        paint();
+      },
+    };
+  };
+
   // Tiles: a KPI card or a card around the renderer's host, each with one handle in config order.
   const handles = [];
   const controlTiles = []; // spec 0018 §2: each control tile's body and the inputs it lists; filled at the first filters()
@@ -593,16 +654,24 @@ export function mount(root, page, actions) {
         }
         if (patch.busy === true) box.setAttribute("aria-busy", "true");
       };
+      const shown = tile.showSql ? sqlEntry(i) : null;
       if (kpi) {
         const value = el("div", `${D.kpiValue} skeleton w-40 text-transparent`, "0");
         const delta = el("div", "stat-desc text-sm text-base-content/80 tabular-nums");
-        box.append(title, value, delta);
+        if (shown) {
+          // A KPI has no toolbar: its SQL entry stands beside its title.
+          const head = el("div", "flex min-w-0 flex-wrap items-start justify-between gap-2");
+          head.append(title, shown.button);
+          box.append(head, shown.panel);
+        } else box.append(title);
+        box.append(value, delta);
         if (tile.note != null) box.append(el("div", "text-xs text-base-content/80", tile.note));
         const line = svg("polyline", { fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" });
         if (tile.hasSpark) box.append(svg("svg", { class: "mt-1 h-8 w-full text-primary", viewBox: "0 0 100 24", preserveAspectRatio: "none", "aria-hidden": "true" }, line));
         slots[s].boxes.push(box);
         handles.push({
           host: null,
+          ...(shown ? { sql: shown.sql } : {}),
           update(patch) {
             common(patch);
             if (patch.kpi) {
@@ -632,12 +701,14 @@ export function mount(root, page, actions) {
       }
       if (empty) empty.hidden = true;
       if (tile.type === "control") controlTiles.push({ at: i, body, list: tile.controls });
-      inner.append(tools, body);
+      if (shown) toolbar.prepend(shown.button); // before the renderer's Download
+      inner.append(tools, ...(shown ? [shown.panel] : []), body);
       box.append(inner);
       slots[s].boxes.push(box);
       handles.push({
         host,
         toolbar,
+        ...(shown ? { sql: shown.sql } : {}),
         update(patch) {
           common(patch);
           if (empty && "empty" in patch) {

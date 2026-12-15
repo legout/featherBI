@@ -73,6 +73,8 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "header": {**({"status": "line"} if config.get("design") == "report" else {}), **(config.get("header") or {})},
         "panels": config.get("panels") or {},
         "canToggleTheme": not (theme and len(theme["schemes"]) == 1),
+        # Spec 0018 §4: a tile shows its SQL when its `show_sql` says so, else the page's (off by default).
+        "showSql": config.get("show_sql") is True,
     }
     importmap = {"imports": {"apache-arrow": (off["imports"].get(lock["apache-arrow"]["url"]) if off else None) or lock["apache-arrow"]["url"], **(off["imports"] if off else {}), **modules}}
     if not off:

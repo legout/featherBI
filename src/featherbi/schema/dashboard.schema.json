@@ -14,6 +14,7 @@
     "panels": { "type": "object", "additionalProperties": false, "properties": { "sections": { "enum": ["open", "closed", "fixed"] }, "filters": { "enum": ["open", "closed", "fixed"] } } },
     "header": { "type": "object", "additionalProperties": false, "properties": { "title": { "enum": ["medium", "large", "x-large"] }, "status": { "enum": ["row", "line", "none"] } } },
     "query": { "enum": ["dock", "tab", false] },
+    "show_sql": { "type": "boolean" },
     "sources": {
       "type": "object",
       "minProperties": 1,
@@ -89,6 +90,7 @@
           "assets": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } },
           "queries": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" } },
           "controls": { "type": "array", "items": { "type": "string" } },
+          "show_sql": { "type": "boolean" },
           "values": { "type": "object", "additionalProperties": { "type": "object", "required": ["sql"], "additionalProperties": false, "properties": { "sql": { "type": "string" }, "format": { "type": ["string", "object"] } } } },
           "spec": { "type": "object" },
           "size": { "enum": ["small", "medium", "large", "wide"] },

@@ -104,7 +104,8 @@ export function mount(root, page, actions) {
       const error = el('div', card), empty = el('div', card);
       const host = value ? null : el('div', card);
       if (host) { host.style.width = '100%'; host.style.height = '320px'; }
-      tiles.push({ host, toolbar, update(patch) {
+      const sql = tile.showSql ? el('pre', card) : null; // contract v7: the statements the tile last ran
+      tiles.push({ host, toolbar, ...(sql ? { sql: list => { sql.textContent = list.map(s => s.sql).join('\n'); } } : {}), update(patch) {
         if ('title' in patch) title.textContent = patch.title;
         if ('busy' in patch) card.setAttribute('aria-busy', String(patch.busy));
         if ('error' in patch) {

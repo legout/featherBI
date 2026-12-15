@@ -357,8 +357,16 @@ const asOption = (dim, value, exactIdentity = false) => {
 // Parameters (spec 0018 §1) bind their values; until the page has controls for them (plan 0018 T1b), each is at its default.
 const filtered = (sql, exclude) => expand(sql, state, filters.dims, filters.date, filters.tableColumns, exclude, filters.ranges, { params: filters.params ?? {}, values: state.params ?? {} });
 // One tile query: the tile's SQL with the active filters expanded and bound.
-function run(engine, tile, sql) {
+// Spec 0018 §4: the statements each tile last ran, for its SQL entry, as {label: readable SQL}; only for a tile that shows SQL.
+const shownSql = new WeakMap();
+const showsSql = tile => (typeof tile.show_sql === "boolean" ? tile.show_sql : boot.showSql === true) && tile.type !== "control";
+function noteSql(tile, label, x) {
+  if (label == null || !showsSql(tile)) return;
+  (shownSql.get(tile) ?? shownSql.set(tile, {}).get(tile))[label] = readable(x.sql, x.params);
+}
+function run(engine, tile, sql, label = "") {
   const x = filtered(sql, excluded(tile));
+  noteSql(tile, label, x);
   // A brushing chart keeps an integer beyond a double exact, so a brushed counter is the one the SQL returned (spec 0008 r3).
   return engine.query(x.sql, x.params, spanAxes(tile).length > 0 || Boolean(tile.lasso));
 }
@@ -392,7 +400,7 @@ function mountKpi(tile, handle) {
     let points = "";
     try {
       // no engine: its own alert is already shown
-      const [[row], [base], spark] = await Promise.all([tile.sql, tile.compare, tile.spark].map(sql => (engine && sql ? run(engine, tile, sql) : [])));
+      const [[row], [base], spark] = await Promise.all([[tile.sql, ""], [tile.compare, "compare"], [tile.spark, "spark"]].map(([sql, label]) => (engine && sql ? run(engine, tile, sql, label) : [])));
       if (row?.value != null) text = format.format(row.value);
       // Δ %: the change of `value` against `compare`; no figure when either is missing or the base is 0.
       if (row?.value != null && base?.value) change = CHANGE.format((row.value - base.value) / Math.abs(base.value));
@@ -1997,7 +2005,9 @@ function mountTable(tile, handle) {
     try {
       if (!engine || !Tab) return;
       const countSql = `SELECT COUNT(*) AS n FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
-      const [row] = await run(engine, tile, countSql);
+      // The statement shown is the one the grid pages through, not its row count (spec 0018 §4).
+      noteSql(tile, "", filtered(`SELECT ${["__row", ...tile.columns].map(ident).join(", ")} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`, excluded(tile)));
+      const [row] = await run(engine, tile, countSql, null);
       if (!current()) return;
       live = { engine, current, count: Number(row.n) };
       handle.update({ title: `${tile.title} · ${live.count} rows (filtered)` });
@@ -2042,6 +2052,7 @@ function mountSqlTable(tile, handle) {
     try {
       if (!engine || !Tab) return;
       const x = filtered(tile.sql, excluded(tile));
+      noteSql(tile, "", x);
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
@@ -2138,7 +2149,7 @@ function mountText(tile, handle) {
     if (!engine) return;
     for (const [name] of values) paint(name, "…");
     handle.update({ busy: true });
-    const results = await Promise.allSettled(values.map(([, spec]) => run(engine, tile, spec.sql)));
+    const results = await Promise.allSettled(values.map(([name, spec]) => run(engine, tile, spec.sql, name)));
     if (!current()) return; // an older state's result is never painted
     for (const [k, [name]] of values.entries()) {
       const value = results[k].status === "fulfilled" ? results[k].value[0]?.value : null;
@@ -2225,6 +2236,7 @@ function mountCustom(tile, handle) {
     const pairs = await Promise.all(Object.entries(tile.queries).map(async ([name, sql]) => {
       try {
         const x = filtered(sql, excluded(tile));
+        noteSql(tile, name, x);
         return [name, await engine.custom(x.sql, x.params, tile.queryTypes[name])];
       } catch (error) {
         throw Object.assign(new Error("named custom query failed", { cause: error }), { queryName: name });
@@ -2390,7 +2402,7 @@ const controlKind = name => (Object.hasOwn(filters.params ?? {}, name) ? "param"
   let from = 0;
   for (const section of config.sections ?? [{ title: null, tiles: config.tiles.length }]) {
     const tiles = config.tiles.slice(from, from + section.tiles);
-    page.groups.push({ title: section.title, tiles: tiles.map(t => ({ type: t.type, title: t.title ?? "", note: t.note || null, hasSpark: Boolean(t.spark), size: t.size ?? (t.type === "kpi" ? "small" : "medium"), ...(t.type === "control" ? { controls: t.controls.map(name => ({ kind: controlKind(name), name })) } : {}) })) });
+    page.groups.push({ title: section.title, tiles: tiles.map(t => ({ type: t.type, title: t.title ?? "", note: t.note || null, hasSpark: Boolean(t.spark), size: t.size ?? (t.type === "kpi" ? "small" : "medium"), ...(t.type === "control" ? { controls: t.controls.map(name => ({ kind: controlKind(name), name })) } : {}), showSql: showsSql(t) })) });
     from += section.tiles;
   }
 }
@@ -2791,15 +2803,22 @@ const isOpen = s => !tabbed || s === state.tab - 1;
 // The tiles a pass runs: every tile, or for a parameter change only the tiles whose SQL names it (spec 0018 §1). The scope
 // lives per group (`scopedPass`): a group's pending full refresh stays full whatever another group's pass or a later
 // parameter change does (review of #353).
+// Spec 0018 §4, shell v7: the handle's `sql` slot, filled after each pass with the statements as they ran.
+const paintSql = (tile, handle) => showsSql(tile) && handle.sql?.(Object.entries(shownSql.get(tile) ?? {}).map(([label, sql]) => ({ label, sql })));
 const passes = groups.map((tiles, s) => scopedPass(async (newest, which) => {
   const current = () => newest() && isOpen(s);
   return isOpen(s) && Promise.all(tiles.filter(([tile]) => !which || which(tile)).map(([tile, handle, fill]) =>
       // Only the current state's outcome sets or clears a tile's error.
       (waiting(tile) ? Promise.resolve(showNotOpened(tile, handle)) : (clearNotOpened(handle), fill(engine, current))).then(
-        () => current() && tile.type !== "custom" && handle.update({ error: null }),
+        () => {
+          if (!current()) return;
+          if (tile.type !== "custom") handle.update({ error: null });
+          paintSql(tile, handle);
+        },
         error => {
           if (!current()) return;
           handle.update({ busy: false });
+          paintSql(tile, handle);
           tileFailed(tile, handle, error);
         },
       ),

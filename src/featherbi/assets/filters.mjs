@@ -120,6 +120,11 @@ export function scopedPass(run) {
   };
 }
 
+// Spec 0018 §4: an expanded statement for reading, each `$n` written in as its bound value's SQL literal. Quoted strings and
+// identifiers are the author's text and stay as they are. The statement that runs keeps its values bound.
+const literal = v => (v == null ? "NULL" : typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : typeof v === "number" || typeof v === "bigint" ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
+export const readable = (sql, params) => sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|\$(\d+)/g, (whole, n) => (n === undefined || Number(n) > params.length || Number(n) < 1 ? whole : literal(params[Number(n) - 1])));
+
 // `parameters` (spec 0018 §1) = {params: the config's `params`, values: {name: value}}: `{{param:<name>}}` binds the value, or the
 // parameter's default when `values` has none; filters and parameters share one numbering, in text order.
 export function expand(sql, state, dims, date, tableColumns, exclude = [], ranges = {}, parameters = { params: {}, values: {} }) {

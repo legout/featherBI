@@ -1,17 +1,17 @@
 # ADR 0001: Dashboard stack (snapshot + Haybarn + ECharts/DaisyUI/AG Grid, Perspective on demand)
 
-Status: accepted. The owner adopted it on 2026-11-24 ("So übernehmen") after the round-3 probe. Amended 2026-12-03: decision 2 now names upstream duckdb-wasm as the default browser engine (the owner chose the switch over a spike, #219).
+Status: accepted. The owner adopted it on 2026-11-24 ("So übernehmen") after the round-3 probe. Amended 2026-12-03: decision 2 now names upstream duckdb-wasm as the default browser engine (the owner chose the switch over a spike, #219). Amended 2026-12-15: the per-source live mode postponed below is [spec 0019](../specs/2026-12-15-0019-live-lakehouse-sources.md): DuckLake, Iceberg, Delta (through its log, in SQL) and Parquet read in the page from public or presigned `https://` URLs (owner approval of spec 0019 revision 2).
 Evidence: [archive/research/2026-11-24-dashboard-stack.md](../archive/research/2026-11-24-dashboard-stack.md)
 
 ## Context
 
 featherBI is a skill that produces BI dashboards as one HTML file. The owner listed these sources: CSV, JSON, Parquet, Excel, Delta, Iceberg, DuckLake, SQLite, Postgres, S3 and SharePoint/OneDrive.
 
-No browser DuckDB can read Postgres or Delta, and SharePoint needs OAuth and CORS. In the probe, Perspective was the slow part whenever a filter changed. The previous featherBI collapsed under accidental complexity, so the parts below are deliberately few and fixed.
+At the original decision, neither Postgres nor Delta had a DuckDB browser extension, and SharePoint needed OAuth and CORS. In the probe, Perspective was the slow part whenever a filter changed. The previous featherBI collapsed under accidental complexity, so the parts below are deliberately few and fixed.
 
 ## Decision
 
-1. **Snapshot at build time.** Native DuckDB 2.0.x on the author's machine reads every source. Data goes into the HTML as Parquet. The browser never needs credentials or reachable sources.
+1. **Snapshot at build time.** Native DuckDB 2.0.x on the author's machine reads every source. Data goes into the HTML as Parquet. The browser needs no credentials or reachable sources for a snapshot. **Live exception (spec 0019):** the build checks the table but embeds no rows; the browser needs the source URL to remain reachable. Both use DuckDB SQL for the Delta log because the browser has no Delta extension.
 2. **Browser engine: upstream `@duckdb/duckdb-wasm` 2.x** (pinned).
    - Amended 2026-12-03: Haybarn-Wasm 2.0.1-rc3 was the default from 2026-11-24 and stays selectable with `engine: haybarn`. Upstream's `next` build 1.33.1-dev127.0 runs DuckDB v2.0.1, the version the build validates with, ships the same `base` bundle layout and is smaller to download (7.5 MB + 0.7 MB compressed, against 9.2 MB).
    - Both engines autoload a Parquet extension at the first query. The page hands each its pinned copy, so `--offline` works with either and no build downloads the extension without a hash.
@@ -39,11 +39,11 @@ No browser DuckDB can read Postgres or Delta, and SharePoint needs OAuth and COR
 - **TanStack Table or Tabulator instead of AG Grid:** viable, but would mean more of our own code to reach the same sort, filter and infinite-scroll features.
 - **Mosaic/vgplot:** strong cross-filtering on DuckDB-Wasm, but it is a second chart model. Revisit only if our own filter path cannot stay under 1 s.
 - **Upstream duckdb-wasm as default:** not on DuckDB 2.x on npm until 2026-12-01. It became the default on 2026-12-03, once its `next` build carried DuckDB 2.0.1.
-- **Live loading in v1:** postponed. Postgres and Delta are impossible in the browser. Iceberg, DuckLake (pg_lake, pg_ducklake via S3) and Grainlift are candidates for a later per-source live mode.
+- **Live loading in v1:** originally postponed; superseded for the formats in spec 0019. There is no native Postgres or Delta browser extension.
 
 ## Consequences
 
-- Delta, Postgres and SharePoint work in v1, but only as snapshots.
+- Delta, Postgres and SharePoint work in v1, but only as snapshots. (Amended 2026-12-15: Delta can also be a live source through its log, spec 0019; Postgres and SharePoint stay snapshots.)
 - The file size is dominated by the data. Large datasets need build-time aggregation or sampling, which the spec decides.
 - Libraries come from a CDN, so opening a dashboard needs network access unless the offline option is used. The offline option makes the file larger by tens of MB.
 - Both engines are pre-release builds on a moving channel: upstream publishes 2.0.1 under `next`, Haybarn as a release candidate with its own signed extension CDN. The lock pins every file by hash; the engine adapter is the way out.

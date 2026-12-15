@@ -84,6 +84,42 @@ const toDouble = (v, lower) => {
 // state.ranges = {name: {min, max}} (spec 0008 §1): both endpoints are `col BETWEEN $n AND $m`, a minimum alone is
 // `col >= $n`, a maximum alone `col <= $n`; `exclude` drops a range by its name, as it drops a dimension. An exact integer
 // endpoint is bound as its digits and cast, so the engine compares integers, not doubles.
+// Spec 0018 §1: a parameter value is valid for its declaration. A number: finite, within `min` and `max`, and on the grid
+// `min` (or 0) + n × `step`, up to the rounding of doubles. A choice: one of its options, by type and value.
+// The tolerance is the rounding of doubles at the values' own scale (a few ulps of the larger of v, base and step), so
+// 0.1 + 0.2 is on a 0.1 grid while 1000000000.5 is not on a grid of 1 (review of #353).
+export const onStep = (v, base, step) => {
+  const n = Math.round((v - base) / step);
+  return Math.abs(v - (base + n * step)) <= 4 * Number.EPSILON * Math.max(Math.abs(v), Math.abs(base), Math.abs(step), 1);
+};
+export const isParamValue = (spec, v) =>
+  spec?.type === "number"
+    ? typeof v === "number" && Number.isFinite(v) && !(spec.min != null && v < spec.min) && !(spec.max != null && v > spec.max) && (spec.step == null || onStep(v, spec.min ?? 0, spec.step))
+    : spec?.type === "choice" && spec.options.some(o => Object.is(o, v));
+// A parameter value from its text in the link: a plain decimal number, or the option that prints as the text.
+const paramFromText = (spec, text) => (spec.type === "number" ? (/^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(text) ? Number(text) : undefined) : spec.options.find(o => String(o) === text));
+
+// Spec 0018 §1: whether SQL names a parameter, matched as `expand` matches it (the keyword in any case, the name exactly).
+export const namesParam = (sql, name) => [...String(sql).matchAll(new RegExp(PARAM.source, "gi"))].some(m => m[1] === name);
+
+// A group's passes with a scope (spec 0018 §1): `widen(which)` asks for the tiles `which` selects, `widen(null)` for all,
+// before `change()`. Requests add up until a pass that saw them ends as the newest; only then is the scope cleared. So a
+// full refresh stays full however other groups' passes end and whatever narrow request follows it.
+export function scopedPass(run) {
+  let scope = undefined; // undefined: nothing asked; null: every tile; a function: those tiles
+  const passes = latestWins(async newest => {
+    const which = scope;
+    await run(newest, which ?? null);
+    if (newest()) scope = undefined;
+  });
+  return {
+    widen(which) {
+      scope = scope === null || which === null ? null : scope === undefined ? which : (prev => tile => which(tile) || prev(tile))(scope);
+    },
+    change: () => passes.change(),
+  };
+}
+
 // `parameters` (spec 0018 §1) = {params: the config's `params`, values: {name: value}}: `{{param:<name>}}` binds the value, or the
 // parameter's default when `values` has none; filters and parameters share one numbering, in text order.
 export function expand(sql, state, dims, date, tableColumns, exclude = [], ranges = {}, parameters = { params: {}, values: {} }) {
@@ -162,6 +198,11 @@ export function serializeHash(state, model) {
     if (min != null || max != null) parts.push(`${encodeURIComponent(name)}=${min ?? ""}..${max ?? ""}`);
   }
   if (model.date && (state.from !== model.range.from || state.to !== model.range.to)) parts.push(`date=${state.from}..${state.to}`);
+  // Spec 0018 §1: a parameter that differs from its default, `p.<name>=<value>`, in config order.
+  for (const [name, spec] of Object.entries(model.params ?? {})) {
+    const v = state.params && Object.hasOwn(state.params, name) ? state.params[name] : spec.default;
+    if (!Object.is(v, spec.default)) parts.push(`p.${name}=${encodeURIComponent(String(v))}`);
+  }
   if (model.tabs && state.tab > 1) parts.push(`tab=${state.tab}`);
   // Zoom windows (spec 0013 §6) are view metadata, never a filter: one part per declared key and kind with a window, `zoom=<key>:<start>..<end>`.
   for (const key of Object.keys(model.zooms ?? {})) {
@@ -196,7 +237,7 @@ const zoomEnd = (kind, text) => (kind === "date" ? (isoDate(text) ? text : undef
 // Every part is checked on its own and ignored when it fails; a dimension's parts add up to its set, a repeated value counts once.
 // Returns the full state (defaults where the hash says nothing).
 export function parseHash(hash, model) {
-  const out = { dims: {}, ...model.range, ...(model.ranges && { ranges: {} }) };
+  const out = { dims: {}, ...model.range, ...(model.ranges && { ranges: {} }), ...(model.params && { params: {} }) };
   // Per dimension named in the hash: its options by their text (the first of two that print alike) and the ones chosen.
   // One lookup per part and one pass over the options at the end, so a link with every option selected stays linear.
   const seen = new Map();
@@ -229,6 +270,10 @@ export function parseHash(hash, model) {
         if (model.date && !rest.length && isoDate(from) && isoDate(to) && from <= to) Object.assign(out, { from, to });
       } else if (name === "tab") {
         if (/^[1-9]\d*$/.test(value) && Number(value) <= model.tabs) out.tab = Number(value); // no tabs: never true
+      } else if (name.startsWith("p.") && model.params && Object.hasOwn(model.params, name.slice(2))) {
+        const spec = model.params[name.slice(2)];
+        const v = paramFromText(spec, value);
+        if (isParamValue(spec, v) && !Object.is(v, spec.default)) put(out.params, name.slice(2), v);
       } else if (Object.hasOwn(model.dims, name)) {
         if (!seen.has(name)) {
           const byText = new Map();

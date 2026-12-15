@@ -1,4 +1,4 @@
-# Shell contract v6
+# Shell contract v7
 
 The **shell** is the browser module that renders a dashboard's page chrome: header, filters, sections or tabs, tile cards, KPI cards, remote progress and alerts. The renderer keeps everything else. `build --shell <file>` replaces the default shell (`featherbi/assets/shell.js` in the CLI package, DaisyUI markup, the built-in designs of `design:`) for one build. This file is the public interface of contract version 6 (spec 0005 §6 r3 as changed by specs 0007–0009, 0012, 0015 and 0016, ADR 0003). Versions 1 to 5 are no longer supported: see the migration tables below.
 
@@ -16,7 +16,7 @@ Most dashboards never need this. Change colours, fonts and the logo with `theme:
 - One UTF-8, self-contained browser ES module. Its **first line**, after an optional BOM and without its LF or CRLF, is exactly:
 
   ```js
-  export const manifest = { shell: 6 };
+  export const manifest = { shell: 7 };
   ```
 
   Its other required named export is `export function mount(root, page, actions) { … }`. No default export, global registry, Node entry point or sidecar file.
@@ -59,6 +59,7 @@ Read-only plain values. Strings are **text**, never HTML. `null` means absent. E
 | `dimensions` | `[{name, options}]` | In config order. `options` are the original non-null option values (strings, numbers or booleans), not their DOM string forms. |
 | `ranges` | `[{name, min, max}]` | The config's range filters (`ranges`), in config order; empty without any. `min` and `max` are the snapshot's smallest and largest value of the range's column (a **range value**, see below, or null when it has no value): bounds for the inputs, not a selection. |
 | `open` | `[{name, label, accept, multiple}]` | The config's openable sources (`open:` on a source), in config order; empty without any. `name` is the source, `label` its button text (the source name when the config has none), `accept` the one file extension it takes (`.xlsx`, `.csv`, …), `multiple` is true. Show an **Open data** control only when the list is not empty. (v6) |
+| `params` | `[{name, type, label, default, min, max, step, options}]` | The config's parameters (`params:`, spec 0018 §1), in config order; empty without any. `type` is `number` or `choice`; `label` is the config's label or the name; `min`, `max`, `step` are numbers or null (a number parameter), `options` the choice's values (strings or numbers) or null. Show one control per parameter; a parameter is not a filter and has no chip. (v7) |
 | `layout` | `'flat'` \| `'stack'` \| `'tabs'` | `flat` without sections. |
 | `design` | string | The config's `design`, `classic-bi` without one: `classic-bi`, `market-desk`, `timetable-board`, `visible-grid`, `report` or `explorer`. A shell may use or ignore it. |
 | `groups` | `[{title, tiles}]` | In config order. `flat` has one group with `title: null`. Each tile is `{type, title, note, hasSpark, size}`: `type` is `kpi`, `echarts`, `pivot`, `table`, `text` or `custom`; `title` a string; `note` a string or null (KPI note); `hasSpark` true when a KPI has a sparkline; `size` is `small`, `medium`, `large` or `wide` (the config's `size`; without one `small` for a KPI, `medium` otherwise), the tile's priority, which a shell may use or ignore. |
@@ -79,6 +80,7 @@ The shell calls these for **user gestures only**, never in response to a setter.
 | `date('from' \| 'to', value)` | Change one date input (`YYYY-MM-DD`); an empty input is `null`. The date chip's × may also pass the corresponding `page.defaultDates` value unchanged, even if the input cannot represent it. |
 | `reset()` | Restore the global filter defaults. The open tab stays. |
 | `tab(n)` | Open tab `n`, **1-based**; also for keyboard navigation. |
+| `param(name, value)` | Set a parameter: a number for a `number` parameter (within its `min` and `max` and on its `step` grid), one of its `options` for a `choice`. Any other value or name changes nothing, so a shell should say at its input why a value was not taken. Only the tiles whose SQL names the parameter run again. (v7) |
 | `theme(dark)` | Ask for the dark (`true`) or light (`false`) scheme. |
 | `openQuery()` | The Query launcher was used (only when `page.query`). |
 | `closeQuery()` | Close the Query pane (the return control). |
@@ -91,7 +93,7 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 | Member | Shell responsibility |
 |---|---|
 | `tiles: TileHandle[]` | One per tile in flattened config order (all groups, text tiles and closed tabs included). Built once, kept for the page's lifetime. |
-| `filters({dims, from, to, ranges})` | Paint each dimension's control (All when nothing is selected), each range filter's two inputs, From/To when `hasDate`, a chip with a remove button per **selected value**, per active range and for dates other than `page.defaultDates`, and Reset. `ranges` maps a range name to `{min, max}`, each a range value or null (open); a missing name is open at both ends, and it is read as an own property like `dims`. `dims` maps a dimension name to the **array** of its selected values, in option order; a missing name or an empty array is All. Read a name as an own property (`Object.hasOwn(dims, name)`): a dimension may be named `constructor`. The values are the original option values: compare them by identity (`Object.is`), not by their text. `from`/`to` are `YYYY-MM-DD`, null, or the corresponding snapshot-derived default; show a value the input cannot represent as blank without reporting a change. Keep no authoritative copy of the filters. First called when the filter bar is ready (after the engine started), then after every change. |
+| `filters({dims, from, to, ranges, params})` | Paint each dimension's control (All when nothing is selected), each range filter's two inputs, From/To when `hasDate`, a chip with a remove button per **selected value**, per active range and for dates other than `page.defaultDates`, and Reset. `ranges` maps a range name to `{min, max}`, each a range value or null (open); a missing name is open at both ends, and it is read as an own property like `dims`. `dims` maps a dimension name to the **array** of its selected values, in option order; a missing name or an empty array is All. Read a name as an own property (`Object.hasOwn(dims, name)`): a dimension may be named `constructor`. The values are the original option values: compare them by identity (`Object.is`), not by their text. `from`/`to` are `YYYY-MM-DD`, null, or the corresponding snapshot-derived default; show a value the input cannot represent as blank without reporting a change. Keep no authoritative copy of the filters. First called when the filter bar is ready (after the engine started), then after every change. |
 | `tab(n, focus)` | `tabs` only. Show panel `n` (1-based), mark its tab selected, roving `tabindex`. Move focus to the tab only when `focus === true` (a user gesture, not a hash restore). The shell owns `tablist`/`tab`/`tabpanel`, wrap-around arrow keys, Home and End. `stack` shows titled sections; `flat` the page's usual regions. |
 | `theme(dark)` | Reflect the scheme on the theme control; hide the control when `!canToggleTheme`. The renderer sets the document scheme itself (`data-theme` `winter`/`night` on the root element, before first paint: the system preference, or a one-scheme theme's scheme) and re-themes charts, grids and the viewer. Nothing is saved. |
 | `queryHost: HTMLElement \| null` | Null when `page.query` is false; otherwise a stable, sized element **inside** the shell's Query pane (non-modal in the standard shell; a custom shell may use a dialog; it keeps its contents while closed). The renderer builds the panel (editor, run button, result) in it on the first open. |
@@ -128,7 +130,7 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
 For a dashboard with `query: false` and no openable source (`data` and `opening` are empty here; with `page.open` they must repaint and show progress): it returns `queryHost: null`, which the page rejects when the panel is on. It shows no filter bar, tabs or remote progress; the complete plain-DOM shell named below has them.
 
 ```js
-export const manifest = { shell: 6 };
+export const manifest = { shell: 7 };
 
 export function mount(root, page, actions) {
   const add = (tag, parent, text) => parent.appendChild(Object.assign(document.createElement(tag), text == null ? {} : { textContent: text }));
@@ -153,6 +155,10 @@ export function mount(root, page, actions) {
 ```
 
 A complete plain-DOM shell with multi-value selectors, range inputs, dates, chips, tabs and remote progress is `tests/fixtures/plain-shell.js` in the featherBI repository.
+
+## Changes from v6
+
+Version 7 (spec 0018, plan 0018) adds `page.params`, `actions.param(name, value)` and `params` in `view.filters({…, params})` (each parameter's current value, by name). The builder and the page reject a `shell: 6` file and name v7. To migrate: change the first line to `shell: 7` and show a control per `page.params` entry that calls `actions.param` and is painted from `view.filters`' `params`; a v6 shell that only changes its first line builds and runs, its parameters stay at their defaults. Later tasks of plan 0018 add further members to v7 before it is released; they are listed here as they land.
 
 ## Changes from v5
 

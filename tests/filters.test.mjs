@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultRange, expand, latestWins, parseHash, serializeHash } from "../src/featherbi/assets/filters.mjs";
+import { defaultRange, expand, isParamValue, latestWins, namesParam, parseHash, scopedPass, serializeHash } from "../src/featherbi/assets/filters.mjs";
 
 // Expected SQL and params are hand-written from spec 0001 §Filters and spec 0007 §2 (a dimension holds a set of values).
 const dims = { region: { col: "region", cols: { targets: "region_code" } }, channel: { col: "channel" } };
@@ -140,6 +140,103 @@ test("a parameter value that looks like SQL stays a value", () => {
 test("an unknown parameter is an error naming it; without params the placeholder is unknown", () => {
   assert.throws(() => withParams("SELECT {{param:nope}}", none, {}), /\{\{param:nope\}\}/);
   assert.throws(() => run("SELECT {{param:growth}}", none), /param:growth/);
+});
+
+// Spec 0018 §1: a parameter's valid values, and its place in the link as `p.<name>` when it differs from its default.
+test("a number parameter takes finite numbers within min and max and on the step grid; a choice takes its options", () => {
+  const growth = { type: "number", default: 10, min: 0, max: 50, step: 5 };
+  for (const v of [0, 10, 50, 25]) assert.equal(isParamValue(growth, v), true, String(v));
+  for (const v of [7, 60, -5, NaN, Infinity, "10", null]) assert.equal(isParamValue(growth, v), false, String(v));
+  assert.equal(isParamValue({ type: "number", default: 0.3, step: 0.1 }, 0.3), true); // 0.1 + 0.2 is on a 0.1 grid
+  assert.equal(isParamValue({ type: "number", default: 1 }, -1e9), true); // no bounds, no step
+  const scenario = { type: "choice", options: ["base", "best"], default: "base" };
+  assert.equal(isParamValue(scenario, "best"), true);
+  assert.equal(isParamValue(scenario, "worst"), false);
+  assert.equal(isParamValue({ type: "choice", options: [1, 2], default: 1 }, "1"), false); // the option, not its text
+});
+
+// Review of #353: a large value off the grid is refused; the tolerance is the rounding of doubles, not a share of n.
+test("a number parameter refuses a large value off the step grid and keeps decimal steps", () => {
+  const step1 = { type: "number", default: 0, step: 1 };
+  assert.equal(isParamValue(step1, 1000000000.5), false);
+  assert.equal(isParamValue(step1, 1000000000), true);
+  assert.equal(isParamValue({ type: "number", default: 0, step: 0.1 }, 12.3), true);
+  assert.equal(isParamValue({ type: "number", default: 0, min: 0.5, step: 0.25 }, 1.25), true);
+  assert.equal(isParamValue({ type: "number", default: 0, min: 0.5, step: 0.25 }, 1.3), false);
+});
+
+// Review of #353: the keyword is matched as `expand` matches it (any case), the name exactly.
+test("namesParam finds a parameter by its exact name, the keyword in any case", () => {
+  assert.equal(namesParam("SELECT {{param:growth}}", "growth"), true);
+  assert.equal(namesParam("SELECT {{ PARAM: growth }}", "growth"), true);
+  assert.equal(namesParam("SELECT {{param:Growth}}", "growth"), false);
+  assert.equal(namesParam("SELECT {{param:growth2}}", "growth"), false);
+  assert.equal(namesParam("SELECT 1", "growth"), false);
+});
+
+// Review of #353: a pass's scope lives per group, and it is consumed only by a pass that finished current. A group's full
+// refresh stays full until it ran, whatever another group or a later narrow request does.
+const held = () => {
+  const started = [];
+  const fill = title => () => new Promise(resolve => started.push({ title, resolve }));
+  const release = title => started.filter(s => s.title === title && !s.done).forEach(s => ((s.done = true), s.resolve()));
+  return { started, fill, release };
+};
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+const groupPass = (tiles, log, { fill }) =>
+  scopedPass(async (newest, which) => {
+    await Promise.all(tiles.filter(tile => !which || which(tile)).map(async tile => {
+      await fill(tile.title)();
+      if (newest()) log.push(tile.title);
+    }));
+  });
+
+test("scopedPass: a full refresh pending in one group is not narrowed when another group's refresh ends", async () => {
+  const h = held();
+  const painted = [];
+  const a = groupPass([{ title: "A Revenue" }], painted, h);
+  const b = groupPass([{ title: "B Grown", growth: true }, { title: "B Revenue" }], painted, h);
+  const growth = tile => Boolean(tile.growth);
+  a.widen(null); a.change(); await flush();            // tab A, full
+  b.widen(null); b.change(); await flush();            // tab B, full; both held
+  h.release("A Revenue"); await flush(); await flush(); // A ends while B is pending
+  b.widen(growth); b.change(); await flush();          // a parameter changes on B
+  h.release("B Grown"); h.release("B Revenue"); await flush(); await flush(); // B's old fills end, superseded
+  h.release("B Grown"); h.release("B Revenue"); await flush(); await flush(); // the queued pass
+  assert.deepEqual(h.started.filter(s => s.title === "B Revenue").length, 2, "B Revenue runs again in the queued pass");
+  assert.deepEqual(painted.sort(), ["A Revenue", "B Grown", "B Revenue"]);
+});
+
+test("scopedPass: a narrow request during a full pass keeps the next pass full; after it ends, narrow again", async () => {
+  const h = held();
+  const painted = [];
+  const pass = groupPass([{ title: "Grown", growth: true }, { title: "Revenue" }], painted, h);
+  const growth = tile => Boolean(tile.growth);
+  pass.widen(null); pass.change(); await flush();
+  pass.widen(growth); pass.change(); await flush();     // while the full pass runs
+  h.release("Grown"); h.release("Revenue"); await flush(); await flush();
+  assert.deepEqual(h.started.map(s => s.title), ["Grown", "Revenue", "Grown", "Revenue"]);
+  h.release("Grown"); h.release("Revenue"); await flush(); await flush();
+  assert.deepEqual(painted.sort(), ["Grown", "Revenue"]);
+  pass.widen(growth); pass.change(); await flush();     // nothing pending now: only the parameter's tile
+  assert.deepEqual(h.started.slice(4).map(s => s.title), ["Grown"]);
+});
+
+test("hash: a parameter that differs from its default is `p.<name>=<value>` after the date, and parses back", () => {
+  const model = { dims: { region: {} }, options: { region: ["EU", "US"] }, date: null, range: {}, params: { growth: { type: "number", default: 10, min: 0, max: 50, step: 5 }, scenario: { type: "choice", options: ["base", "best case"], default: "base" } } };
+  const state = { dims: { region: ["EU"] }, params: { growth: 20, scenario: "best case" } };
+  const hash = serializeHash(state, model);
+  assert.equal(hash, "#region=EU&p.growth=20&p.scenario=best%20case");
+  assert.deepEqual(parseHash(hash, model).params, { growth: 20, scenario: "best case" });
+  assert.equal(serializeHash({ dims: {}, params: { growth: 10 } }, model), ""); // the default is not in the link
+});
+
+test("hash: an invalid parameter part is ignored and the default stays", () => {
+  const model = { dims: {}, options: {}, date: null, range: {}, params: { growth: { type: "number", default: 10, min: 0, max: 50, step: 5 }, scenario: { type: "choice", options: ["base", "best"], default: "base" } } };
+  for (const part of ["p.growth=7", "p.growth=60", "p.growth=abc", "p.growth=", "p.scenario=worst", "p.nope=1", "p.growth=1e400"]) {
+    assert.deepEqual(parseHash(`#${part}`, model).params, {}, part);
+  }
+  assert.deepEqual(parseHash("#p.growth=5&p.scenario=best", model).params, { growth: 5, scenario: "best" });
 });
 
 test("the date anchor is the latest date across all dated tables", () => {

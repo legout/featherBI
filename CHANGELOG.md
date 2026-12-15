@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Parameters.** `params:` declares page inputs that are not filters: a `number` (default, min, max, step) or a `choice` (options). Tile SQL reads one with `{{param:<name>}}`, always as a bound value. The filter panel shows them under **Parameters** (a number input, with a slider when bounded; a select), refuses a value off its bounds or step grid with the reason, and a change re-runs only the tiles that name the parameter. A parameter that differs from its default is in the link as `p.<name>=…`; Reset restores the defaults. (#347, spec 0018 §1)
 - **Clicks on dense line charts.** A `line` or `area` tile with `click:` picks the day nearest to a click on the line, also where ECharts drew no symbol for it on a dense axis; before, which days could be clicked depended on the font and the window width. A click away from the line still picks nothing. (#344)
 - **320 px with doubled text.** A tile's title row wraps, so its toolbar (Download, zoom buttons) goes under a long title instead of widening the page; table columns get a wider minimum when the page loads with large text, so headers stay readable, and the rows scroll sideways inside the table. (#340)
 - **`design: explorer`.** For looking up rows: the first table of each group is the main surface, full width and as tall as the window allows, with compact rows; KPIs above it, the other tiles below; filters on the left with their chips above the tiles; the Query pane opens on load beside the table on a desktop-width window unless `query` says otherwise. (#336, spec 0017)
@@ -9,6 +10,11 @@
 - **Chart style in the theme.** `charts.option: {light, dark}` in a theme file sets ECharts theme parts per scheme (tooltip, axes, legend, series style such as line symbols), merged over the page's chart theme and under each preset and tile `option`. The `line`, `area` and `scatter` presets' marker sizes now come from the page's chart theme with the same values. (#333)
 - **`serve --shell`.** The preview builds with a custom shell and rebuilds when the shell file changes, also outside the project folder; a shell that fails the contract check keeps the last good page. (#330)
 - **Authoring.** The skill and the config reference say that `format: percent` takes a ratio and must not be combined with a value the SQL already multiplied by 100 (an agent test showed 8,730 % for 87.3).
+
+### Shell contract
+
+- **`shell: 7`.** Adds `page.params`, `actions.param(name, value)` and `params` in `view.filters`. A `shell: 6` file is rejected by the builder and the page, naming v7; to migrate, change the first line and show one control per `page.params` entry (`references/shell.md`, "Changes from v6"). `examples/shell-v6` is now `examples/shell-v7`. Further v7 members follow with plan 0018 before it is released. (#347)
+
 ## 0.8.0 - 2026-12-12
 
 ### Dashboards

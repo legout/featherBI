@@ -40,9 +40,9 @@ def earlier_build(out):
     return [out / f for f in present]
 
 
-# The selected shell, `--shell <file>` or the installed default: its bytes, once its first line declares contract v6.
+# The selected shell, `--shell <file>` or the installed default: its bytes, once its first line declares contract v7.
 # The file is read, never imported or run; anything else stops the build before any output is written or uploaded.
-DECLARATION = "export const manifest = { shell: 6 };"
+DECLARATION = "export const manifest = { shell: 7 };"
 
 
 def read_shell(file):
@@ -55,7 +55,7 @@ def read_shell(file):
     other = re.fullmatch(r"export const manifest = \{ shell: (\d+) \};", first)
     if first != DECLARATION:
         said = f"it declares shell contract v{other[1]}, which this featherBI does not support; " if other else ""
-        raise ValueError(f"shell {at}: {said}the first line must be exactly `{DECLARATION}` (shell contract v6, references/shell.md)")
+        raise ValueError(f"shell {at}: {said}the first line must be exactly `{DECLARATION}` (shell contract v7, references/shell.md)")
     return data
 
 
@@ -132,12 +132,12 @@ def main(argv=None):
     b.add_argument("--split", action="store_true", help="write a folder: index.html plus one Parquet file per source")
     b.add_argument("--remote", metavar="s3://<bucket>/<prefix>", help="upload the snapshots and embed presigned links")
     b.add_argument("--expires", metavar="<n>h|<n>d", help="lifetime of the --remote links, 1h to 7d (default 7d)")
-    b.add_argument("--shell", metavar="<file>", help="a shell module (contract v6) in place of the installed default")
+    b.add_argument("--shell", metavar="<file>", help="a shell module (contract v7) in place of the installed default")
     b.add_argument("--notify", action="store_true", help="also tell a running `featherbi serve` for this config to reload its page")
     b.add_argument("--port", type=int, default=8790, help="the port of the `serve` to notify (default: 8790)")
     s = commands.add_parser("serve", help="watch the project folder, rebuild on a change and serve the page on 127.0.0.1")
     s.add_argument("config")
-    s.add_argument("--shell", metavar="<file>", help="build every preview with this shell module (contract v6); a change to it rebuilds")
+    s.add_argument("--shell", metavar="<file>", help="build every preview with this shell module (contract v7); a change to it rebuilds")
     s.add_argument("--port", type=int, help="to serve on (default: 8790, or the next free one)")
     s.add_argument("--debounce", type=float, default=0.3, help="seconds to wait for further changes before one build (default: 0.3)")
     args = parser.parse_args(argv)

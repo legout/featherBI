@@ -88,10 +88,10 @@ for (const offline of [false, true]) {
       await revenue('$2,260.50');
       await clickBar(page, 'EU');
       await revenue('$850.00');
-      await clickBar(page, 'US', 'Control');
+      await clickBar(page, 'US', 'ControlOrMeta'); // on macOS Ctrl+click is the context menu (#341)
       await revenue('$2,260.50');
       await expect(chips).toHaveText(['region: EU ×', 'region: US ×']);
-      await clickBar(page, 'EU', 'Control');
+      await clickBar(page, 'EU', 'ControlOrMeta');
       await revenue('$1,410.50');
       await expect(chips).toHaveText(['region: US ×']);
       await clickBar(page, 'US');
@@ -103,17 +103,17 @@ for (const offline of [false, true]) {
   });
 }
 
-test('build help advertises shell contract v6', () => {
+test('build help advertises shell contract v7', () => {
   const result = spawnSync(command, cliArgs(['build', '--help']), {cwd: root, encoding: 'utf8'});
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain('contract v6');
+  expect(result.stdout).toContain('contract v7');
   expect(result.stdout).not.toContain('contract v4');
 });
 
 test('rejects a missing, undeclared or wrong-version shell without creating or replacing output', async () => {
 for (const [name, contents] of [
   ['missing', null],
-  ['no declaration', '// not a manifest\nexport const manifest = { shell: 6 };\nexport function mount() {}\n'],
+  ['no declaration', '// not a manifest\nexport const manifest = { shell: 7 };\nexport function mount() {}\n'],
   ['version 5', 'export const manifest = { shell: 5 };\nexport function mount() {}\n'],
   ['version 4', 'export const manifest = { shell: 4 };\nexport function mount() {}\n'],
   ['version 3', 'export const manifest = { shell: 3 };\nexport function mount() {}\n'],
@@ -135,7 +135,7 @@ for (const [name, contents] of [
         const result = spawnSync(command, buildArgs([dashboardConfig, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
         expect(result.status, name).not.toBe(0);
         expect(result.stderr + result.stdout, name).toContain(shell);
-        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 6 };');
+        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 7 };');
         if (existing) expect(fs.readFileSync(out, 'utf8')).toBe('keep this file');
         else expect(fs.existsSync(out)).toBe(false);
       }
@@ -197,7 +197,7 @@ test('a navigation while the shell module loads wins over the hash read before i
 test('a sparse tile handle array stops the page with the contract diagnostic on the root', async ({ page }) => scratch(async dir => {
   const url = variant(dir, source => source.replace('    tiles, queryHost,', '    tiles: Object.assign(new Array(tiles.length), { 0: tiles[0] }), queryHost,'));
   await page.goto(url);
-  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v6 \(tile 2 \(echarts\)/);
+  await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v7 \(tile 2 \(echarts\)/);
 }));
 
 test('a nonexistent day from a date control changes nothing', async ({ page }) => scratch(async dir => {

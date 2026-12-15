@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 import tempfile
 from importlib.resources import files
 from pathlib import Path
@@ -253,9 +254,9 @@ def number(v):
 
 
 def on_step(value, base, step):
-    """`value` is base + n × step for a whole n, up to the rounding of doubles."""
-    n = (value - base) / step
-    return abs(n - round(n)) <= 1e-9 * max(1, abs(n))
+    """`value` is base + n × step for a whole n, up to the rounding of doubles at the values' scale (filters.mjs onStep)."""
+    n = round((value - base) / step)
+    return abs(value - (base + n * step)) <= 4 * sys.float_info.epsilon * max(abs(value), abs(base), abs(step), 1)
 
 
 def check_config(config):

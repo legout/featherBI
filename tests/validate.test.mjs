@@ -102,6 +102,7 @@ const cases = [
   ["a number parameter whose default is outside min and max", c => (c.params = { growth: { type: "number", default: 50, min: 0, max: 20 } }), [], /params\.growth\.default.*between/is],
   ["a number parameter with a step of 0", c => (c.params = { growth: { type: "number", default: 5, step: 0 } }), [], /params\.growth\.step.*greater than 0/is],
   ["a number parameter whose default is off the step grid", c => (c.params = { growth: { type: "number", default: 7, min: 0, step: 5 } }), [], /params\.growth\.default.*step/is],
+  ["a number parameter whose large default is off the step grid", c => (c.params = { growth: { type: "number", default: 1000000000.5, step: 1 } }), [], /params\.growth\.default.*step/is],
   ["a choice parameter without options", c => (c.params = { scenario: { type: "choice", options: [], default: "base" } }), [], /params\.scenario\.options/is],
   ["a choice parameter with repeated options", c => (c.params = { scenario: { type: "choice", options: ["base", "base"], default: "base" } }), [], /params\.scenario\.options.*more than once/is],
   ["a choice parameter with options of two types", c => (c.params = { scenario: { type: "choice", options: ["base", 2], default: "base" } }), [], /params\.scenario\.options.*one type/is],

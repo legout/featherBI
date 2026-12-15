@@ -36,6 +36,20 @@ const configs = {
   "de-AT": `title: Umsatz\nname: umsatz\nlocale: de-AT\n${body}`,
   "fr-FR": `title: Ventes\nname: ventes\nlocale: fr-FR\n${body}`,
   labels: `title: Umsatz\nname: umsatz\nlocale: de-DE\nlabels: {reset: "Alles zurücksetzen"}\n${body}`,
+  // 201 ids: more than the link carries (spec 0013 §4), so the panel names the dimension and its count.
+  many: `title: Punkte
+name: punkte
+locale: de-DE
+sources:
+  points:
+    read: "(SELECT 'p' || lpad(i::VARCHAR, 3, '0') AS id FROM range(201) t(i))"
+dims:
+  id: {col: id}
+tiles:
+  - type: kpi
+    title: Points
+    sql: "SELECT COUNT(*) AS value FROM points WHERE {{filters:points}}"
+`,
 };
 
 let tmp;
@@ -96,6 +110,17 @@ test("de-AT uses the German texts; fr-FR keeps English texts with French formats
   await expect(page.getByRole("button", { name: "Reset", exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(tile(page, "Revenue").getByText(/^2\s?260,50\s\$US$/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("de-DE: past 200 values the note names the dimension and its count in German (review of #357)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors = await open(page, "many");
+  await expect(tile(page, "Points").getByText("201", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^id / }).click();
+  await page.getByRole("button", { name: "Alle auswählen", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Nicht im Link: id (201 Werte).", { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

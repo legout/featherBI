@@ -1250,7 +1250,7 @@ export function mount(root, page, actions) {
         for (const value of sets[i]) chip(name, optionText(value), () => actions.toggle(name, value));
       }
       // Past 200 values the link does not carry a dimension's set (spec 0013 §4); the chips stay, and this says so.
-      const unlinked = live.dimensions.flatMap(({ name }, i) => (sets[i].length > 200 ? [`${name} (${sets[i].length} values)`] : []));
+      const unlinked = live.dimensions.flatMap(({ name }, i) => (sets[i].length > 200 ? [say("unlinkedDim", { name, n: sets[i].length })] : []));
       note.textContent = unlinked.length ? say("notInLink", { list: unlinked.join(", ") }) : "";
       note.hidden = !unlinked.length;
       // One chip per active range; its × opens both ends.

@@ -115,6 +115,7 @@ tiles:
 | `remove` | Remove {text} | {text} entfernen |
 | `parameters` | Parameters | Parameter |
 | `notInLink` | Not in the link: {list}. | Nicht im Link: {list}. |
+| `unlinkedDim` | {name} ({n} values) | {name} ({n} Werte) |
 | `filtersApplied` | Filters applied: {list}. | Filter angewendet: {list}. |
 | `filtersReset` | Filters reset. | Filter zurückgesetzt. |
 | `loadingData` | Loading data | Daten werden geladen |

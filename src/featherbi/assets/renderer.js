@@ -2372,7 +2372,9 @@ const day = iso => DAY.format(new Date(iso));
 // Header line (spec 0005 §4): the snapshot's first and last date, which the build carried, and the source label.
 // Spec 0016 §1: the same parts as label-value pairs, for a shell that sets them apart.
 // `opened` is what the viewer opened (a file name or "<n> files"): the pair after the build's own (spec 0015 §3).
-const statusOf = (period, opened) => [...(period ? [{ label: say("dataAsOf"), value: day(period.max) }, { label: say("period"), value: `${day(period.min)} – ${day(period.max)}` }] : []), ...(boot.source != null ? [{ label: say("source"), value: boot.source }] : []), ...(opened != null ? [{ label: say("opened"), value: opened }] : [])];
+const liveStatus = [];
+const failedLive = new Set();
+const statusOf = (period, opened) => [...liveStatus, ...(period ? [{ label: say("dataAsOf"), value: day(period.max) }, { label: say("period"), value: `${day(period.min)} – ${day(period.max)}` }] : []), ...(boot.source != null ? [{ label: say("source"), value: boot.source }] : []), ...(opened != null ? [{ label: say("opened"), value: opened }] : [])];
 const lineOf = pairs => pairs.map(({ label, value }) => `${label} ${value}`).join(" · ") || null;
 const status = statusOf(boot.period, null);
 const headerLine = lineOf(status);
@@ -2525,13 +2527,14 @@ const fromItems = sql => {
   }
   return items.map(item => item.trim());
 };
-const waiting = tile => [...unopened].some(name => tile.source === name || reads(tile).some(sql => sourceName(name).test(sql) || fromItems(sql).some(item => new RegExp(`^"?${name}"?(?![\\w"])`, "i").test(item))));
+const dependsOn = (tile, sources) => [...sources].some(name => tile.source === name || reads(tile).some(sql => sourceName(name).test(sql) || fromItems(sql).some(item => new RegExp(`^"?${name}"?(?![\\w"])`, "i").test(item))));
 const notes = new WeakMap();
 function showNotOpened(tile, handle) {
-  if (tile.type === "kpi") return handle.update({ kpi: { value: "–", delta: NOT_OPENED, points: "" }, busy: false });
-  handle.update({ busy: false, empty: NOT_OPENED });
+  const message = dependsOn(tile, failedLive) ? say("notRead") : NOT_OPENED;
+  if (tile.type === "kpi") return handle.update({ kpi: { value: "–", delta: message, points: "" }, busy: false });
+  handle.update({ busy: false, empty: message });
   if (!notes.has(handle) && handle.host && !["echarts", "vega", "pivot"].includes(tile.type)) {
-    notes.set(handle, handle.host.appendChild(el("p", "p-2 text-sm text-base-content/80", NOT_OPENED)));
+    notes.set(handle, handle.host.appendChild(el("p", "p-2 text-sm text-base-content/80", message)));
   }
 }
 function clearNotOpened(handle) {
@@ -2607,9 +2610,8 @@ async function checkContract(spec, files, raw, stack) {
 }
 
 // The model's data-derived parts over the tables now in the engine, as the build computes them (filters.py build_model).
-async function derive(table = t => t) {
-  const columns = filters.tableColumns;
-  const tablesOf = spec => Object.keys(columns).filter(t => columns[t].includes(colOf(spec, t)));
+async function derive(table = t => t, columns = filters.tableColumns) {
+  const tablesOf = spec => Object.keys(columns).filter(t => !failedLive.has(t) && columns[t].includes(colOf(spec, t)));
   const options = {};
   for (const [name, spec] of Object.entries(filters.dims)) {
     const parts = tablesOf(spec).map(t => `SELECT ${ident(colOf(spec, t))} AS v FROM ${ident(table(t))}`);
@@ -2644,6 +2646,124 @@ async function derive(table = t => t) {
   return { options, limits, range: defaultRange(filters.date, bounds), period: real.length ? { min: real.map(b => b.first).sort()[0], max: real.map(b => b.last).sort().at(-1) } : null };
 }
 
+function updateData(next, opened, message) {
+  const before = { ...filters.range };
+  Object.assign(filters.options, next.options);
+  Object.assign(filters.limits ?? {}, next.limits);
+  Object.assign(filters.range, next.range);
+  // A date range the viewer did not change follows the new default; a chosen one stays.
+  if (filters.date && state.from === before.from && state.to === before.to) Object.assign(state, next.range);
+  // A selected value the new data does not hold leaves the selection.
+  for (const dim of Object.keys(state.dims)) setDim(dim, selected(state.dims, dim).filter(v => filters.options[dim].some(o => Object.is(o, v))));
+  Object.assign(page, { status: statusOf(next.period, opened), defaultDates: filters.date ? { ...filters.range } : null, dimensions: Object.keys(filters.dims).map(dim => ({ name: dim, options: [...filters.options[dim]] })), ranges: Object.keys(filters.ranges ?? {}).map(range => ({ name: range, ...filters.limits[range] })) });
+  page.headerLine = lineOf(page.status);
+  publishData(message);
+}
+
+function publishData(message) {
+  view.data({ dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine, message });
+}
+
+async function liveView(name, spec) {
+  const { format, url } = spec;
+  let source;
+  if (format === "ducklake") {
+    const catalog = ident(`__fb_lake_${name}`);
+    await engine.query(`ATTACH ${quoted(`ducklake:${url}`)} AS ${catalog} (READ_ONLY)`);
+    source = `${catalog}.main.${ident(spec.table)}`;
+  } else if (format === "iceberg") {
+    source = `iceberg_scan(${quoted(url)}, allow_moved_paths = true)`;
+  } else {
+    source = `read_parquet(${quoted(url)}, hive_partitioning = ${spec.hive ?? false})`;
+  }
+  // Check before publishing the name to tiles or Query. A view keeps predicates on the scan.
+  // pi-lens-ignore: no-sql-in-code-js
+  const columns = await engine.query(`DESCRIBE SELECT * FROM ${source}`);
+  const have = new Map(columns.map(c => [c.column_name, c.column_type]));
+  for (const { name: col, type } of spec.contract) {
+    if (!have.has(col)) return say("columnMissing", { name: col });
+    const actual = have.get(col);
+    if (actual !== type) return say("columnType", { name: col, actual, type });
+  }
+  // pi-lens-ignore: no-sql-in-code-js
+  await engine.query(`CREATE VIEW ${ident(name)} AS SELECT * FROM ${source}`);
+}
+
+async function liveError(name, error) {
+  // DuckDB can report only "No files found" for a 403. Ask for headers only on failure.
+  const detail = firstLine(error);
+  const { url, format } = config.live[name];
+  const target = format === "iceberg" ? `${url.replace(/\/$/, "")}/metadata/version-hint.text` : url;
+  const status = Number(detail.match(/(?:HTTP|status|code)\D{0,12}(403|404)\b/i)?.[1]) ||
+    await fetch(target, { method: "HEAD", credentials: "omit" }).then(r => r.status, () => 0);
+  if (status === 403) return say("liveDenied", { name });
+  if (status === 404 || /does not exist|not found/i.test(detail)) return say("liveMissing", { name });
+  return say("liveNetwork", { name });
+}
+
+function livePair(name, value) {
+  return { label: say("live"), value: Object.keys(config.live).length === 1 ? value : `${name}: ${value}` };
+}
+
+// A lazy view can first touch a protected data file during a tile scan, after the catalog succeeded.
+async function failedScan(tile, error) {
+  const cause = error?.cause ?? error;
+  if (!config.live || !/\b(?:HTTP|IO) Error:/i.test(firstLine(cause))) return false;
+  const names = Object.keys(config.live).filter(name => dependsOn(tile, [name]));
+  const name = names.length === 1 ? names[0] : names.find(key => firstLine(cause).includes(config.live[key].url));
+  if (!name) return false;
+  if (!failedLive.has(name)) {
+    failedLive.add(name);
+    Object.assign(liveStatus[Object.keys(config.live).indexOf(name)], livePair(name, say("notRead")));
+    page.headerLine = lineOf(page.status);
+    publishData();
+    drawFilters();
+    for (const [other, handle] of groups.flat()) if (dependsOn(other, [name])) showNotOpened(other, handle);
+    view.alert("error", await liveError(name, cause));
+  }
+  return true;
+}
+
+async function openLive() {
+  const entries = Object.entries(config.live);
+  const failed = (name, message) => {
+    failedLive.add(name);
+    view.alert("error", message);
+  };
+  for (const [name, spec] of entries) {
+    try {
+      const reason = await liveView(name, spec);
+      if (reason) failed(name, say("liveContract", { name, reason }));
+    } catch (error) {
+      failed(name, await liveError(name, error));
+    }
+  }
+  let next;
+  try {
+    next = await derive();
+  } catch (error) {
+    // Metadata may be readable even though a referenced data file is not. Isolate that scan.
+    const before = failedLive.size;
+    for (const [name] of entries) {
+      if (failedLive.has(name)) continue;
+      try {
+        await derive(undefined, { [name]: filters.tableColumns[name] });
+      } catch (cause) {
+        failed(name, await liveError(name, cause));
+      }
+    }
+    if (failedLive.size === before) throw error;
+    next = await derive();
+  }
+  for (const [name] of entries) {
+    const value = failedLive.has(name) ? say("notRead") : new Date().toLocaleTimeString(config.locale);
+    liveStatus.push(livePair(name, value));
+  }
+  updateData(next, null);
+  // A dimension in a shared link can only be resolved once the live options exist.
+  Object.assign(state, parseHash(location.hash, filters));
+}
+
 async function openData(name, files) {
   const spec = config.open[name];
   const label = spec.label ?? name;
@@ -2666,19 +2786,9 @@ async function openData(name, files) {
     } catch (error) {
       throw named(files, firstLine(error));
     }
-    const before = { ...filters.range };
-    Object.assign(filters.options, next.options);
-    Object.assign(filters.limits ?? {}, next.limits);
-    Object.assign(filters.range, next.range);
-    // A date range the viewer did not change follows the new default; a chosen one stays.
-    if (filters.date && state.from === before.from && state.to === before.to) Object.assign(state, next.range);
-    // A selected value the new data does not hold leaves the selection.
-    for (const dim of Object.keys(state.dims)) setDim(dim, selected(state.dims, dim).filter(v => filters.options[dim].some(o => Object.is(o, v))));
     unopened.delete(name);
     const opened = files.length === 1 ? files[0].name : say("nFiles", { n: files.length });
-    Object.assign(page, { status: statusOf(next.period, opened), defaultDates: filters.date ? { ...filters.range } : null, dimensions: Object.keys(filters.dims).map(dim => ({ name: dim, options: [...filters.options[dim]] })), ranges: Object.keys(filters.ranges ?? {}).map(range => ({ name: range, ...filters.limits[range] })) });
-    page.headerLine = lineOf(page.status);
-    view.data({ dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine, message: files.length === 1 ? say("openedOne", { label, rows }) : say("openedMany", { n: files.length, label, rows }) });
+    updateData(next, opened, files.length === 1 ? say("openedOne", { label, rows }) : say("openedMany", { n: files.length, label, rows }));
     await changed();
   } catch (error) {
     console.error(error);
@@ -2784,6 +2894,7 @@ try {
 } catch (error) {
   fail(say("snapshotFailed"), error);
 }
+if (engine && config.live) await openLive();
 try {
   echarts = await library;
 } catch (error) {
@@ -2814,13 +2925,16 @@ const passes = groups.map((tiles, s) => scopedPass(async (newest, which) => {
   const current = () => newest() && isOpen(s);
   return isOpen(s) && Promise.all(tiles.filter(([tile]) => !which || which(tile)).map(([tile, handle, fill]) =>
       // Only the current state's outcome sets or clears a tile's error.
-      (waiting(tile) ? Promise.resolve(showNotOpened(tile, handle)) : (clearNotOpened(handle), fill(engine, current))).then(
+      (dependsOn(tile, failedLive) || dependsOn(tile, unopened) ? Promise.resolve(showNotOpened(tile, handle)) : (clearNotOpened(handle), fill(engine, current))).then(
         () => {
           if (!current()) return;
+          if (dependsOn(tile, failedLive)) return showNotOpened(tile, handle);
           if (tile.type !== "custom") handle.update({ error: null });
           paintSql(tile, handle);
         },
-        error => {
+        async error => {
+          if (!current()) return;
+          if (await failedScan(tile, error)) return showNotOpened(tile, handle);
           if (!current()) return;
           handle.update({ busy: false });
           paintSql(tile, handle);
@@ -2900,11 +3014,12 @@ async function buildQueryPanel() {
     echarts ?? import(config.charts.url),
   ]);
   echarts ??= charts;
-  const names = Object.keys(tables);
-  // The snapshot's tables and their columns, for completion and for the first statement.
+  const names = [...Object.keys(tables), ...Object.keys(config.live ?? {}).filter(name => !failedLive.has(name))];
+  const projection = name => Object.hasOwn(tables, name) ? "* EXCLUDE (__row)" : "*";
+  const firstTable = config.live ? ident(names[0]) : names[0];
   const schema = {};
   // pi-lens-ignore: no-sql-in-code-js
-  for (const table of names) schema[table] = (await engine.query(`SELECT * EXCLUDE (__row) FROM ${ident(table)} LIMIT 0`)).columns;
+  for (const table of names) schema[table] = (await engine.query(`SELECT ${projection(table)} FROM ${ident(table)} LIMIT 0`)).columns;
 
   const root = view.queryHost.appendChild(el("div", "flex h-full min-h-0 flex-col gap-2 p-3"));
   const editorNode = root.appendChild(el("div", "rounded-box border border-base-300"));
@@ -2947,7 +3062,7 @@ async function buildQueryPanel() {
   const editor = new cm.EditorView({
     parent: editorNode,
     state: cm.EditorState.create({
-      doc: `SELECT * EXCLUDE (__row) FROM ${names[0]} LIMIT 100`,
+      doc: names.length ? `SELECT ${projection(names[0])} FROM ${firstTable} LIMIT 100` : "SELECT 1",
       extensions: [
         cm.history(),
         cm.closeBrackets(),

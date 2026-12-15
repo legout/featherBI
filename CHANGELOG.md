@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Live views.** Open DuckLake, Iceberg and Parquet URLs in the dashboard. Filters, Query and downloads use the live views; the header reports when data was read. Reload to read it again. (#363)
+
 - **Live source checks.** The builder validates SQL against DuckLake, Iceberg and single-file Parquet URLs and ships their column contracts instead of embedding rows. (#362)
 
 - **Lakehouse tables documented.** `references/sources.md` shows Delta (`delta_scan`), Iceberg (`iceberg_scan`) and DuckLake (`attach: "ducklake:…"`) as sources, read at their current version into the page's snapshot; a test checks that a Delta table after a commit that removes a file gives the current rows, not every file in its folder. (#359)

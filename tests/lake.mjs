@@ -9,8 +9,11 @@ import { fileURLToPath } from "node:url";
 
 export async function lake() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fb-lake-"));
+  const failures = new Map();
   const server = http.createServer((req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const failure = failures.get(req.url);
+    if (failure !== "cors") res.setHeader("Access-Control-Allow-Origin", "*");
+    if (typeof failure === "number") return res.writeHead(failure).end();
     res.setHeader("Access-Control-Allow-Headers", "Range");
     res.setHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
     res.setHeader("Accept-Ranges", "bytes");
@@ -42,7 +45,7 @@ export async function lake() {
     fs.copyFileSync(path.join(dir, "local.ducklake"), path.join(dir, "web.ducklake"));
     sql(`ATTACH 'web.ducklake' AS catalog;
       UPDATE catalog.ducklake_metadata SET value = '${url}/data/' WHERE key = 'data_path';`);
-    return { dir, url, close, sql };
+    return { dir, url, close, sql, failures };
   } catch (e) {
     close();
     throw e;

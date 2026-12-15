@@ -89,6 +89,10 @@ def load_config(file):
         spec = spec if isinstance(spec, dict) else {}
         for key in spec:
             need(not CREDENTIAL_KEY.search(str(key)), f'source "{source}": `{key}` looks like a credential; use the environment or DuckDB secrets')
+        if "live" in spec:
+            extra = spec.keys() - {"live"}
+            need(not extra, f'source "{source}": `live` cannot be combined with {", ".join(map(str, extra))}')
+            continue
         attach = isinstance(spec.get("attach"), str)
         need(isinstance(spec.get("read"), str) != attach, f'source "{source}": give either `read` (a DuckDB table expression) or `attach`')
         need(not attach or isinstance(spec.get("table"), str) != isinstance(spec.get("sql"), str), f'source "{source}": `attach` needs `table` or `sql`')

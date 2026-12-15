@@ -4,7 +4,7 @@ Reference for the sources that need a network, a server or a login. Local files 
 
 ## Lakehouse tables
 
-Delta Lake, Apache Iceberg and DuckLake tables are sources like any other: the build reads the table **at its current version** and the page gets a snapshot (live reading in the page is not supported yet). The local cases are covered by tests (`fixtures/formats`, `python-tests/lakehouse.test.mjs`); remote storage follows the S3 rules below.
+Delta Lake, Apache Iceberg and DuckLake tables are sources like any other: the build reads the table **at its current version** and the page gets a snapshot by default. The local cases are covered by tests (`fixtures/formats`, `python-tests/lakehouse.test.mjs`); remote storage follows the S3 rules below.
 
 | Format | Source | Notes |
 |---|---|---|
@@ -25,7 +25,22 @@ sources:
 
 The build installs the `delta`, `iceberg` or `ducklake` extension when the source names it (`delta_scan`, `iceberg_scan`, the `ducklake:` prefix). On S3, the paths become `s3://…` and the credentials come from a DuckDB secret or the environment (*S3 and SeaweedFS* below); never put them in the config. Read only what the dashboard needs: a `read` expression may filter and project (`(SELECT … FROM delta_scan('…') WHERE …)`), so the snapshot stays small.
 
-## Rules for every remote source
+## Live sources
+
+Use a snapshot for a fixed report. For a table the browser should read when the page opens, use `live` instead of `read`, `attach` or `open`:
+
+```yaml
+sources:
+  sales: {live: {parquet: "https://lake.example/year=2026/sales.parquet", hive: true}}
+  events: {live: {iceberg: "https://lake.example/events"}}
+  orders: {live: {ducklake: "https://lake.example/sales.ducklake", table: orders}}
+```
+
+Name one Parquet file (no HTTP globs; optional `hive: true` reads partition keys), an Iceberg table directory or a DuckLake file catalog with an HTTPS data path. Use HTTPS rather than `s3://`; loopback HTTP is for tests. The builder checks the real table in a temporary database and embeds its URL, column names and types, not its rows. Use a table tile with `sql`, not `source` paging. Do not combine with `--remote`.
+
+Anyone with the HTML can read its URLs, including presigned links. Never supply credentials. Every object must be reachable, not just the catalog. Allow GET and HEAD, the Range request header and origin `null` for `file://`; expose Content-Length, Content-Range and Accept-Ranges. Offline builds still need network access for live data.
+
+## Rules for remote snapshots
 
 - The DuckDB engine in the featherBI CLI (DuckDB 2.0.1) reads the source in the **source phase** and writes a snapshot table. Nothing else touches the source, and the HTML never contains source SQL, connection strings or credentials.
 - **Credentials never go in `dashboard.yaml`.** Use the environment, `~/.pgpass`, or a DuckDB secret (created once, outside the config). The build refuses any source key whose name contains `password`, `passwd`, `secret`, `key_id` or `token`.

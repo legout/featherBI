@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Live Delta.** Point `live: {delta: …}` at a table directory. The builder and page replay the log from the last classic checkpoint and skip removed files. Unsupported reader features are reported by name. (#364)
+
 - **Live views.** Open DuckLake, Iceberg and Parquet URLs in the dashboard. Filters, Query and downloads use the live views; the header reports when data was read. Reload to read it again. (#363)
 
 - **Live source checks.** The builder validates SQL against DuckLake, Iceberg and single-file Parquet URLs and ships their column contracts instead of embedding rows. (#362)

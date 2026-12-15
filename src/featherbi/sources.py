@@ -4,9 +4,12 @@ import contextlib
 import datetime
 import decimal
 import glob
+import importlib.resources  # pi-lens-ignore: python.lang.compatibility.python37.python37-compatibility-importlib2 -- Python >= 3.13
 import json
 import re
 import tempfile
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any
@@ -145,19 +148,74 @@ def live_url(value, where):
 
 def live_source(name, spec):
     where = f'source "{name}": live'
-    formats = {"ducklake", "iceberg", "parquet"}.intersection(spec) if isinstance(spec, dict) else set()
+    formats = {"ducklake", "iceberg", "delta", "parquet"}.intersection(spec) if isinstance(spec, dict) else set()
     if len(formats) != 1:
-        raise ValueError(f"{where}: give exactly one format: ducklake, iceberg or parquet")
+        raise ValueError(f"{where}: give exactly one format: ducklake, iceberg, delta or parquet")
     fmt = formats.pop()
     url = live_url(spec[fmt], f"{where}.{fmt}")
     if fmt == "parquet" and (not url.path.endswith(".parquet") or "*" in url.path or "[" in url.path):
         raise ValueError(f"{where}.parquet: name one .parquet file, not a glob")
     if fmt == "ducklake" and (not isinstance(spec.get("table"), str) or not spec["table"].strip()):
         raise ValueError(f"{where}.ducklake needs a table")
-    allowed = {"ducklake": {"table"}, "parquet": {"hive"}, "iceberg": set()}[fmt]
+    allowed = {"ducklake": {"table"}, "parquet": {"hive"}, "iceberg": set(), "delta": set()}[fmt]
     for key in spec.keys() - {fmt} - allowed:
         raise ValueError(f"{where}.{key} is not allowed with {fmt}")
     return {"format": fmt, "url": spec[fmt], **{k: spec[k] for k in allowed if k in spec}}
+
+
+def delta_source(con, url):
+    """GET discovers the end of the log by HTTP status. DuckDB interprets every action."""
+    root, sep, query = url.partition("?")
+
+    def location(path):
+        return root.rstrip("/") + "/" + path + sep + query
+
+    def optional(file):
+        try:
+            # pi-lens-ignore: S310 -- live_url checked the scheme and host; file is a fixed name or numeric version.
+            with urllib.request.urlopen(location("_delta_log/" + file), timeout=60) as response:
+                body = response.read().decode()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise ValueError(f"{file}: HTTP {e.code}") from None
+        except OSError:
+            raise ValueError(f"{file}: network error") from None
+        if not body.strip():
+            raise ValueError(f"{file}: empty Delta log")
+        return body
+
+    sql = importlib.resources.files("featherbi").joinpath("assets/delta.sql").read_text(encoding="utf-8")
+    params = []
+    marker = optional("_last_checkpoint")
+    version = -1
+    if marker is not None:
+        version, parts, v2 = con.execute("SELECT (j->>'version')::BIGINT AS version, (j->>'parts')::INT AS parts, (j->>'v2Checkpoint') IS NOT NULL AS v2 FROM (SELECT ?::JSON AS j)", [marker]).fetchall()[0]
+        if v2:
+            raise ValueError("unsupported Delta feature: v2Checkpoint")
+        if version is None or version < 0 or (parts is not None and parts < 1):
+            raise ValueError("invalid _last_checkpoint")
+        prefix = f"_delta_log/{version:020}.checkpoint"
+        names = [f"{prefix}.{i:010}.{parts:010}.parquet" for i in range(1, parts + 1)] if parts else [prefix + ".parquet"]
+        params.append(json.dumps([location(path) for path in names]))
+        sql = sql.replace("/*checkpoint*/", "SELECT 0 AS version, to_json(t) AS action FROM read_parquet(?::JSON::VARCHAR[]) t UNION ALL")
+
+    commits = []
+    while (body := optional(f"{version + 1:020}.json")) is not None:
+        commits.append(body)
+        version += 1
+    if version < 0:
+        raise ValueError("HTTP 404: missing Delta log")
+    params.append(json.dumps(commits))
+    # pi-lens-ignore: python-sql-injection -- only the fixed checkpoint clause varies; all inputs are bound
+    rows = con.execute(sql, params).fetchall()
+    features = [feature for feature, _ in rows if feature]
+    if features:
+        raise ValueError("unsupported Delta feature: " + ", ".join(features))
+    if not rows:
+        raise ValueError("no active Delta files")
+    paths = ", ".join(quote(location(path)) for _, path in rows)
+    return f"read_parquet([{paths}], union_by_name = true)"
 
 
 def stage_live(con, name, live):
@@ -170,6 +228,8 @@ def stage_live(con, name, live):
             path = con.execute("SELECT data_path FROM ducklake_settings('__fb_lake')").fetchall()[0][0]
             live_url(path, f'source "{name}": live.ducklake data_path')
             source = f"__fb_lake.main.{ident(live['table'])}"
+        elif fmt == "delta":
+            source = delta_source(con, url)
         elif fmt == "iceberg":
             source = f"iceberg_scan({quote(url)}, allow_moved_paths = true)"
         else:
@@ -178,7 +238,7 @@ def stage_live(con, name, live):
         con.execute(f"CREATE TABLE {ident(name)} AS FROM {source}")
         if fmt == "ducklake":
             con.execute("DETACH __fb_lake")
-    except duckdb.Error as e:
+    except (duckdb.Error, ValueError) as e:
         message = str(e).splitlines()[0].replace(url, url.split("?")[0])
         raise ValueError(f'source "{name}": live.{fmt}: {message}') from None
 

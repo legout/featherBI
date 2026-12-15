@@ -51,3 +51,28 @@ export async function lake() {
     throw e;
   }
 }
+
+// The first two EU rows add $250. Deleting US rewrites the original file but leaves it on disk.
+export function delta({ dir, sql }) {
+  sql(`INSTALL delta; LOAD delta;
+    COPY (FROM 'sales.parquet') TO 'logs' (FORMAT delta);
+    COPY (FROM 'sales.parquet' WHERE region='EU' ORDER BY order_date LIMIT 2) TO 'logs/extra.parquet';
+    COPY (FROM 'sales.parquet' WHERE region='EU') TO 'logs/eu.parquet';`);
+  const log = path.join(dir, "logs", "_delta_log");
+  const file = n => path.join(log, String(n).padStart(20, "0") + ".json");
+  const first = fs.readdirSync(path.join(dir, "logs")).find(f => f.startsWith("duckdb-"));
+  const commit = (n, ...actions) => fs.writeFileSync(file(n), actions.map(a => JSON.stringify(a) + "\n").join(""));
+  const add = name => ({ add: { path: name, partitionValues: {}, size: fs.statSync(path.join(dir, "logs", name)).size, modificationTime: Date.now(), dataChange: true } });
+  commit(1, add("extra.parquet"));
+  commit(2, { remove: { path: first, deletionTimestamp: Date.now(), dataChange: true } }, add("eu.parquet"));
+  const checkpoint = () => {
+    sql(`COPY (SELECT
+        protocol::STRUCT(minReaderVersion INT, minWriterVersion INT, readerFeatures VARCHAR[], writerFeatures VARCHAR[]) AS protocol,
+        metaData::STRUCT(id VARCHAR, format STRUCT(provider VARCHAR, options MAP(VARCHAR,VARCHAR)), schemaString VARCHAR,
+                         partitionColumns VARCHAR[], createdTime BIGINT, configuration MAP(VARCHAR,VARCHAR)) AS metaData,
+        "add"::STRUCT(path VARCHAR, partitionValues MAP(VARCHAR,VARCHAR), size BIGINT, modificationTime BIGINT, dataChange BOOLEAN, stats VARCHAR) AS "add"
+      FROM read_ndjson(['${file(0)}','${file(1)}'], union_by_name=true) WHERE commitInfo IS NULL) TO 'logs/_delta_log/00000000000000000001.checkpoint.parquet' (FORMAT parquet)`);
+    fs.writeFileSync(path.join(log, "_last_checkpoint"), JSON.stringify({ version: 1, size: 4 }));
+  };
+  return { commit, checkpoint, first };
+}

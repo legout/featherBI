@@ -86,6 +86,12 @@ test("show_sql: the Revenue entry shows the statement as it ran, Copy copies it,
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await expect(entry(page, "Revenue")).toBeFocused();
+  // Escape right after opening, with the focus still on the entry, closes it too.
+  await entry(page, "Revenue").press("Enter");
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(entry(page, "Revenue")).toBeFocused();
   // The entry again closes an open panel too.
   await entry(page, "Revenue").click();
   await expect(panel).toBeVisible();

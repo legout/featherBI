@@ -574,12 +574,15 @@ export function mount(root, page, actions) {
       button.setAttribute("aria-expanded", String(open));
     };
     button.onclick = () => show(panel.hidden);
-    panel.addEventListener("keydown", event => {
-      if (event.key !== "Escape") return;
+    // Escape in the panel or on the entry itself (just after opening it) closes the panel; the focus stays on the entry.
+    const escape = event => {
+      if (event.key !== "Escape" || panel.hidden) return;
       event.preventDefault();
       show(false);
       button.focus();
-    });
+    };
+    panel.addEventListener("keydown", escape);
+    button.addEventListener("keydown", escape);
     let statements = [];
     const paint = () => {
       panel.replaceChildren(

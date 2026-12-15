@@ -190,7 +190,7 @@
   "filtersReset": "Filter zurückgesetzt.",
   "loadingData": "Daten werden geladen",
   "loadingProgress": "Daten werden geladen {loaded} / {total} MB",
-  "download": "Herunterladen",
+  "download": "Download",
   "downloadTile": "{title} herunterladen",
   "downloadFailed": "Herunterladen von {title} fehlgeschlagen: {error}",
   "noData": "Keine Daten für die aktuellen Filter.",

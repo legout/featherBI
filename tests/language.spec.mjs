@@ -76,7 +76,7 @@ test("de-DE: the filter panel, header status, chart toolbar, Download and a filt
   // The chart toolbar and Download.
   await expect(tile(page, "By region").getByRole("button", { name: "Auswahl aufheben" })).toBeVisible();
   await expect(tile(page, "By region").getByRole("combobox", { name: "By region herunterladen" })).toHaveValue("");
-  await expect(tile(page, "By region").getByRole("combobox", { name: "By region herunterladen" }).locator("option").first()).toHaveText("Herunterladen");
+  await expect(tile(page, "By region").getByRole("combobox", { name: "By region herunterladen" }).locator("option").first()).toHaveText("Download"); // the German word too; "Herunterladen" does not fit the select (spec 0005 acceptance 1 keeps its width)
   await expect(tile(page, "Rows")).toHaveAccessibleName(/^Rows · 12 Zeilen \(gefiltert\)$/);
   // A filter round's status sentence, and the chip's remove name.
   await page.getByRole("button", { name: /^region / }).click();

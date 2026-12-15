@@ -119,7 +119,7 @@ tiles:
 | `filtersReset` | Filters reset. | Filter zurückgesetzt. |
 | `loadingData` | Loading data | Daten werden geladen |
 | `loadingProgress` | Loading data {loaded} / {total} MB | Daten werden geladen {loaded} / {total} MB |
-| `download` | Download | Herunterladen |
+| `download` | Download | Download |
 | `downloadTile` | Download {title} | {title} herunterladen |
 | `downloadFailed` | Download of {title} failed: {error} | Herunterladen von {title} fehlgeschlagen: {error} |
 | `noData` | No data for the current filters. | Keine Daten für die aktuellen Filter. |

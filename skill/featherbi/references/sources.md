@@ -33,10 +33,13 @@ Use a snapshot for a fixed report. For a table the browser should read when the 
 sources:
   sales: {live: {parquet: "https://lake.example/year=2026/sales.parquet", hive: true}}
   events: {live: {iceberg: "https://lake.example/events"}}
+  logs: {live: {delta: "https://lake.example/logs"}}
   orders: {live: {ducklake: "https://lake.example/sales.ducklake", table: orders}}
 ```
 
-Name one Parquet file (no HTTP globs; optional `hive: true` reads partition keys), an Iceberg table directory or a DuckLake file catalog with an HTTPS data path. Use HTTPS rather than `s3://`; loopback HTTP is for tests. The builder checks the real table in a temporary database and embeds its URL, column names and types, not its rows. Use a table tile with `sql`, not `source` paging. Do not combine with `--remote`.
+Name one Parquet file (no HTTP globs; optional `hive: true` reads partition keys), an Iceberg or Delta table directory, or a DuckLake file catalog with an HTTPS data path. Use HTTPS rather than `s3://`; loopback HTTP is for tests. The builder checks the real table in a temporary database and embeds its URL, column names and types, not its rows. Use a table tile with `sql`, not `source` paging. Do not combine with `--remote`.
+
+For Delta, name the root containing `_delta_log/`. The builder and page read classic Parquet checkpoints and subsequent numbered commits in DuckDB SQL, then scan only active files. The host must return **404** for an absent `_last_checkpoint` or the next missing commit, including CORS headers on those responses. A denial or a missing referenced file fails the read. For deletion vectors, column mapping, v2 checkpoints or other unsupported reader features, use a snapshot with `delta_scan` instead.
 
 On open, the page reads the tables as DuckDB views and recomputes filter choices, bounds and dates. **Live** shows the local read time. Reload to read again. A failed source says **Not read**; check access or rebuild if the columns changed. Other sources remain available.
 

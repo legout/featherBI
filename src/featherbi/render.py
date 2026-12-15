@@ -60,6 +60,8 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         needed.add("httpfs")
         if spec["format"] == "ducklake":
             needed.add("ducklake")
+        if spec["format"] == "delta":
+            needed.add("json")
         if spec["format"] == "iceberg":
             needed.update(("iceberg", "avro"))
     engine["extensions"] = {key: entry for key, entry in engine["extensions"].items() if key in needed}
@@ -137,6 +139,8 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     data["filters"] = model
     if live:
         data["live"] = live
+        if "json" in needed:
+            data["delta"] = read("assets/delta.sql")
     if opens:
         # Openable sources (spec 0015 §2, ADR 0010 decision 2): their read and combine travel so the page can run them over
         # the viewer's files; an ordinary source's SQL never does. `accept` is the sample's one file type.

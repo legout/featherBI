@@ -28,6 +28,7 @@
             "properties": {
               "parquet": { "type": "string" },
               "iceberg": { "type": "string" },
+              "delta": { "type": "string" },
               "ducklake": { "type": "string" },
               "hive": { "type": "boolean" },
               "table": { "type": "string", "minLength": 1 }

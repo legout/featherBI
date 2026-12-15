@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { cliArgs, cliCommand } from "./cli.mjs";
 import { setFilter } from "./filter-control.mjs";
-import { lake } from "./lake.mjs";
+import { delta, lake } from "./lake.mjs";
 
 const tile = (page, name) => page.getByRole("group", { name, exact: true });
 const total = (page, name) => tile(page, name).locator(".stat-value");
@@ -17,7 +17,10 @@ async function build({ dir }, sources, dims = { region: { col: "region" } }, ...
   const tiles = Object.keys(sources).map(name => ({
     type: "kpi", title: name, format: "currency", sql: `SELECT sum(revenue) AS value FROM "${name}" WHERE {{filters:${name}}}`,
   }));
-  const config = { title: "Sales", sources, dims, show_sql: true, tiles };
+  return buildPage(dir, { title: "Sales", sources, dims, show_sql: true, tiles }, ...args);
+}
+
+async function buildPage(dir, config, ...args) {
   fs.writeFileSync(path.join(dir, "page.yaml"), JSON.stringify(config));
   await promisify(execFile)(cliCommand, cliArgs(["build", "page.yaml", "--out", "page.html", ...args]), { cwd: dir });
   return pathToFileURL(path.join(dir, "page.html")).href;
@@ -47,6 +50,74 @@ test("live views from file:// filter on the lake and supply Query @firefox", asy
   await page.getByRole("button", { name: "Query", exact: true }).click();
   await expect(page.locator(".gridjs-tbody tr")).toHaveCount(12);
   expect(errors).toEqual([]);
+});
+
+test("Delta applies the delete after the checkpoint, then isolates protocol and log failures", async ({ page }) => {
+  const { url, sql, failures } = server;
+  const { checkpoint, commit, first } = delta(server);
+  const sources = { sales: { live: { delta: `${url}/logs` } }, fixed };
+  const errors = [];
+  page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+  for (const withCheckpoint of [false, true]) {
+    if (withCheckpoint) {
+      checkpoint();
+      failures.set("/logs/_delta_log/00000000000000000000.json", 403); // no need for pre-checkpoint history
+    }
+    const [truth] = JSON.parse(sql("SELECT count(*) AS n, sum(revenue) AS total FROM delta_scan('logs')"));
+    expect(truth).toEqual({ n: 8, total: "1100.00" });
+    failures.set(`/logs/${first}`, 403); // not active
+    await page.goto(await build(server, sources));
+    await expect(total(page, "sales")).toHaveText("$1,100.00");
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    await page.getByRole("textbox", { name: "SQL statement" }).click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.insertText("SELECT * FROM sales");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(page.locator(".gridjs-tbody tr")).toHaveCount(8);
+  }
+  expect(errors).toEqual([]);
+  const failed = async reason => {
+    await page.reload();
+    await expect(total(page, "fixed")).toHaveText("$42.00");
+    await expect(page.getByRole("alert")).toHaveText(reason);
+    await expect(tile(page, "sales")).toContainText("Not read");
+    await expect(build(server, sources)).rejects.toThrow(reason);
+  };
+  for (const [file, status] of [["_last_checkpoint", 403], ["00000000000000000001.checkpoint.parquet", 404], ["00000000000000000002.json", 403]]) {
+    failures.set(`/logs/_delta_log/${file}`, status);
+    await failed(new RegExp(`sales.*${status}`));
+    failures.clear();
+  }
+  failures.set("/logs/eu.parquet", 403);
+  await failed(/sales.*403/);
+  failures.clear();
+  for (const feature of ["deletionVectors", "columnMapping", "futureReader"]) {
+    commit(3, { protocol: { minReaderVersion: 3, minWriterVersion: 7, readerFeatures: [feature] } });
+    await failed(new RegExp(`sales.*${feature}`));
+  }
+});
+
+test("Delta metadata adds a typed column without writing files and survives the final removal", async ({ page }) => {
+  const { dir, url, sql } = server;
+  const { checkpoint, commit } = delta(server);
+  checkpoint();
+  const version0 = path.join(dir, "logs/_delta_log/00000000000000000000.json");
+  const { metaData } = fs.readFileSync(version0, "utf8").trim().split("\n").map(JSON.parse).find(a => a.metaData);
+  const schema = JSON.parse(metaData.schemaString);
+  schema.fields.push({ name: "note", type: "string", nullable: true, metadata: {} });
+  commit(3, { metaData: { ...metaData, schemaString: JSON.stringify(schema) } });
+  const statement = "SELECT count(*) FILTER (WHERE note IS NULL AND typeof(note) = 'VARCHAR') AS value";
+  const config = {
+    title: "Sales", sources: { sales: { live: { delta: `${url}/logs` } } },
+    tiles: [{ type: "kpi", title: "Missing notes", sql: statement + " FROM sales" }],
+  };
+  for (const count of [8, 0]) {
+    if (!count) commit(4, ...["eu.parquet", "extra.parquet"].map(path => ({ remove: { path, deletionTimestamp: Date.now(), dataChange: true } })));
+    expect(JSON.parse(sql(statement + " FROM delta_scan('logs')"))).toEqual([{ value: count }]);
+    await page.goto(await buildPage(dir, config));
+    await expect(total(page, "Missing notes")).toHaveText(String(count));
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  }
 });
 
 test("reload reads the new file and reports a changed contract without losing the snapshot", async ({ page }) => {

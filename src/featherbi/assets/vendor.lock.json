@@ -49,6 +49,10 @@
             "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/iceberg.duckdb_extension.wasm",
             "integrity": "sha384-xV+g/pDAi+ILRMrFS8AhP5PEbJ7o7wUZgpY0pHJ6AsI5za1ySpchQ8+zaTDxhZQu"
           },
+          "json": {
+            "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/json.duckdb_extension.wasm",
+            "integrity": "sha384-aF0ezpvRTXK6hun1wE6yXM/aV3gHM8XeDnsNnLFi0zF5Fzdyn0InUxQQqLb+0XIi"
+          },
           "avro": {
             "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/avro.duckdb_extension.wasm",
             "integrity": "sha384-64RfnlQ4oLAdT55wMQ5mGL0jn8IahjngQ6avyX7avAnxG6IvHzK/fLTEhmsjbauS"
@@ -92,6 +96,10 @@
           "iceberg": {
             "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/iceberg.duckdb_extension.wasm",
             "integrity": "sha384-3Ux1orSq6SJgpl5fkGRwEks+njwSd6XlpYN3pviOKd60G/owdqo8yHOVYUARyH+M"
+          },
+          "json": {
+            "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/json.duckdb_extension.wasm",
+            "integrity": "sha384-mprh+q05XaUGsav3nv8WxlW2v9p7XuoiJjHttghdjpfgbavsPRpEAEbShPDlpZbs"
           },
           "avro": {
             "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/avro.duckdb_extension.wasm",

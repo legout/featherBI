@@ -2664,6 +2664,77 @@ function publishData(message) {
   view.data({ dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine, message });
 }
 
+// WASM file probes can mask an HTTP 403 as a missing file. Fetch raw log documents in a
+// worker (the 404 at the end is normal); only DuckDB parses the checkpoint and actions.
+async function deltaScan(root) {
+  const script = `onmessage = async ({ data: { url, method } }) => {
+    try {
+      const r = await fetch(url, { method, credentials: "omit" });
+      postMessage({ status: r.status, body: r.ok ? await r.text() : "" });
+    } catch { postMessage({ status: 0 }); }
+  };`;
+  const workerUrl = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
+  const worker = new Worker(workerUrl);
+  const location = path => {
+    const url = new URL(root);
+    url.pathname = url.pathname.replace(/\/+$/, "") + "/" + path;
+    return url.href;
+  };
+  const get = async (url, method = "GET") => {
+    const { status, body } = await new Promise((resolve, reject) => {
+      worker.onmessage = e => resolve(e.data);
+      worker.onerror = reject;
+      worker.postMessage({ url, method });
+    });
+    if (method === "GET" && status === 404) return null;
+    if (status !== 200 || (method === "GET" && !body.trim())) throw new Error(`HTTP ${status}`);
+    return body;
+  };
+  let sql = config.delta;
+  const params = [];
+  const commits = [];
+  const pad = (number, width = 20) => String(number).padStart(width, "0");
+  try {
+    let version = -1;
+    const marker = await get(location("_delta_log/_last_checkpoint"));
+    if (marker !== null) {
+      const [info] = await engine.query("SELECT (j->>'version')::BIGINT AS version, (j->>'parts')::INT AS parts, (j->>'v2Checkpoint') IS NOT NULL AS v2 FROM (SELECT ?::JSON AS j)", [marker]);
+      if (info.v2) return { feature: "v2Checkpoint" };
+      version = info.version;
+      if (!Number.isSafeInteger(version) || version < 0 || (info.parts != null && info.parts < 1)) throw new Error("invalid _last_checkpoint");
+      const prefix = `_delta_log/${pad(version)}.checkpoint`;
+      const paths = [];
+      for (let i = 1; i <= (info.parts ?? 1); i++) {
+        const part = info.parts ? `.${pad(i, 10)}.${pad(info.parts, 10)}` : "";
+        const path = location(prefix + part + ".parquet");
+        await get(path, "HEAD");
+        paths.push(path);
+      }
+      params.push(JSON.stringify(paths));
+      sql = sql.replace("/*checkpoint*/", "SELECT 0 AS version, to_json(t) AS action FROM read_parquet(?::JSON::VARCHAR[]) t UNION ALL");
+    }
+    for (;;) {
+      const body = await get(location(`_delta_log/${pad(++version)}.json`));
+      if (body === null) break;
+      commits.push(body);
+    }
+    if (!commits.length && !params.length) throw new Error("HTTP 404");
+  } finally {
+    worker.terminate();
+    URL.revokeObjectURL(workerUrl);
+  }
+  const rows = await engine.query(sql, [...params, JSON.stringify(commits)]);
+  const features = rows.map(r => r.feature).filter(Boolean);
+  if (features.length) return { feature: features.join(", ") };
+  const columns = rows.filter(r => r.col != null);
+  if (!columns.length) throw new Error("missing Delta schema");
+  const paths = rows.filter(r => r.path != null).map(r => quoted(location(r.path)));
+  const empty = columns.map(r => `NULL AS ${ident(r.col)}`);
+  const projection = columns.map(r => `CAST(${ident(r.col)} AS ${r.sql_type}) AS ${ident(r.col)}`);
+  const scan = paths.length ? ` UNION ALL BY NAME FROM read_parquet([${paths.join(", ")}], union_by_name = true)` : "";
+  return { source: `(SELECT ${projection.join(", ")} FROM (SELECT ${empty.join(", ")} WHERE false${scan}))` };
+}
+
 async function liveView(name, spec) {
   const { format, url } = spec;
   let source;
@@ -2671,6 +2742,10 @@ async function liveView(name, spec) {
     const catalog = ident(`__fb_lake_${name}`);
     await engine.query(`ATTACH ${quoted(`ducklake:${url}`)} AS ${catalog} (READ_ONLY)`);
     source = `${catalog}.main.${ident(spec.table)}`;
+  } else if (format === "delta") {
+    const scan = await deltaScan(url);
+    if (scan.feature) return say("liveDelta", { name, feature: scan.feature });
+    source = scan.source;
   } else if (format === "iceberg") {
     source = `iceberg_scan(${quoted(url)}, allow_moved_paths = true)`;
   } else {
@@ -2681,9 +2756,11 @@ async function liveView(name, spec) {
   const columns = await engine.query(`DESCRIBE SELECT * FROM ${source}`);
   const have = new Map(columns.map(c => [c.column_name, c.column_type]));
   for (const { name: col, type } of spec.contract) {
-    if (!have.has(col)) return say("columnMissing", { name: col });
     const actual = have.get(col);
-    if (actual !== type) return say("columnType", { name: col, actual, type });
+    if (actual !== type) {
+      const reason = say(have.has(col) ? "columnType" : "columnMissing", { name: col, actual, type });
+      return say("liveContract", { name, reason });
+    }
   }
   // pi-lens-ignore: no-sql-in-code-js
   await engine.query(`CREATE VIEW ${ident(name)} AS SELECT * FROM ${source}`);
@@ -2693,9 +2770,13 @@ async function liveError(name, error) {
   // DuckDB can report only "No files found" for a 403. Ask for headers only on failure.
   const detail = firstLine(error);
   const { url, format } = config.live[name];
-  const target = format === "iceberg" ? `${url.replace(/\/$/, "")}/metadata/version-hint.text` : url;
+  let target = format === "iceberg" ? `${url.replace(/\/$/, "")}/metadata/version-hint.text` : url;
+  if (format === "delta") {
+    const file = detail.match(/No files found that match the pattern "([^"]+)"/)?.[1];
+    target = file?.startsWith(new URL(url).origin + "/") ? file : null;
+  }
   const status = Number(detail.match(/(?:HTTP|status|code)\D{0,12}(403|404)\b/i)?.[1]) ||
-    await fetch(target, { method: "HEAD", credentials: "omit" }).then(r => r.status, () => 0);
+    (target && await fetch(target, { method: "HEAD", credentials: "omit" }).then(r => r.status, () => 0));
   if (status === 403) return say("liveDenied", { name });
   if (status === 404 || /does not exist|not found/i.test(detail)) return say("liveMissing", { name });
   return say("liveNetwork", { name });
@@ -2733,7 +2814,7 @@ async function openLive() {
   for (const [name, spec] of entries) {
     try {
       const reason = await liveView(name, spec);
-      if (reason) failed(name, say("liveContract", { name, reason }));
+      if (reason) failed(name, reason);
     } catch (error) {
       failed(name, await liveError(name, error));
     }

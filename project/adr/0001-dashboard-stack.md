@@ -1,6 +1,6 @@
 # ADR 0001: Dashboard stack (snapshot + Haybarn + ECharts/DaisyUI/AG Grid, Perspective on demand)
 
-Status: accepted. The owner adopted it on 2026-11-24 ("So übernehmen") after the round-3 probe. Amended 2026-12-03: decision 2 now names upstream duckdb-wasm as the default browser engine (the owner chose the switch over a spike, #219).
+Status: accepted. The owner adopted it on 2026-11-24 ("So übernehmen") after the round-3 probe. Amended 2026-12-03: decision 2 now names upstream duckdb-wasm as the default browser engine (the owner chose the switch over a spike, #219). Amended 2026-12-15: the per-source live mode postponed below is [spec 0019](../specs/2026-12-15-0019-live-lakehouse-sources.md): DuckLake, Iceberg, Delta (through its log, in SQL) and Parquet read in the page from public or presigned `https://` URLs (owner approval of spec 0019 revision 1).
 Evidence: [archive/research/2026-11-24-dashboard-stack.md](../archive/research/2026-11-24-dashboard-stack.md)
 
 ## Context
@@ -43,7 +43,7 @@ No browser DuckDB can read Postgres or Delta, and SharePoint needs OAuth and COR
 
 ## Consequences
 
-- Delta, Postgres and SharePoint work in v1, but only as snapshots.
+- Delta, Postgres and SharePoint work in v1, but only as snapshots. (Amended 2026-12-15: Delta can also be a live source through its log, spec 0019; Postgres and SharePoint stay snapshots.)
 - The file size is dominated by the data. Large datasets need build-time aggregation or sampling, which the spec decides.
 - Libraries come from a CDN, so opening a dashboard needs network access unless the offline option is used. The offline option makes the file larger by tens of MB.
 - Both engines are pre-release builds on a moving channel: upstream publishes 2.0.1 under `next`, Haybarn as a release candidate with its own signed extension CDN. The lock pins every file by hash; the engine adapter is the way out.

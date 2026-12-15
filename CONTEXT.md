@@ -6,7 +6,8 @@
 | **Skill** | The optional instructions and playbooks that teach an agent to author a dashboard config and use the builder. |
 | **Dashboard config** | The author’s `dashboard.yaml`, which declares the sources, filters and tiles. It can be written by a person or by an agent. |
 | **Source** | A named DuckDB table expression that is read at build time (a file, table format, database or object store). |
-| **Snapshot** | The Parquet data `build` writes from the sources and embeds in or ships with the HTML. The browser reads the snapshot, or the opened data that replaces an openable source's table (ADR 0010). |
+| **Snapshot** | The Parquet data `build` writes from the sources and embeds in or ships with the HTML. The browser reads the snapshot, the opened data that replaces an openable source's table (ADR 0010), or a live source's lakehouse table (spec 0019). |
+| **Live source** | A source marked `live` in `dashboard.yaml`: the page reads its DuckLake, Iceberg, Delta or Parquet table from an `https://` URL at view time; the build checks the tiles against it and embeds no rows (spec 0019). |
 | **Snapshot table** | One table of the snapshot, named after its source. Tile SQL may reference only snapshot tables. |
 | **Source SQL** | The DuckDB expression or query that reads a source. It runs at build time and is not shipped, except for an openable source, whose `read` and `combine` the page runs over opened files (ADR 0010). |
 | **Openable source** | A local file source marked `open`, whose prepared rows a viewer can replace in the page with their own files (spec 0015). |

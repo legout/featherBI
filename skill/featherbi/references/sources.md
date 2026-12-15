@@ -1,6 +1,29 @@
 # Remote source handoffs
 
-Reference for the sources that need a network, a server or a login. Local files (CSV, JSON, Parquet, XLSX, SQLite, Delta, Iceberg metadata file, DuckLake local catalog) are covered by the CI fixtures and are not listed here. A local file source can also be `open`, so a viewer opens their own file in the built page (`open` in `config.md`).
+Reference for the sources that need a network, a server or a login. Local files (CSV, JSON, Parquet, XLSX, SQLite, Delta, Iceberg, DuckLake with a local catalog) are covered by the CI fixtures; the lakehouse formats are shown under *Lakehouse tables*. A local file source can also be `open`, so a viewer opens their own file in the built page (`open` in `config.md`).
+
+## Lakehouse tables
+
+Delta Lake, Apache Iceberg and DuckLake tables are sources like any other: the build reads the table **at its current version** and the page gets a snapshot (live reading in the page is not supported yet). The local cases are covered by tests (`fixtures/formats`, `python-tests/lakehouse.test.mjs`); remote storage follows the S3 rules below.
+
+| Format | Source | Notes |
+|---|---|---|
+| Delta Lake | `read: "delta_scan('path/to/table')"` | The table directory (with `_delta_log/`). DuckDB applies the log, so removed files are not read. |
+| Apache Iceberg | `read: "iceberg_scan('path/to/table', allow_moved_paths = true)"` | The table directory or a `…metadata.json` file. `allow_moved_paths` when the metadata holds absolute paths from another machine. A REST catalog: see *Iceberg REST catalog*. |
+| DuckLake | `attach: "ducklake:path/to/catalog.ducklake"` + `table: <name>` | A catalog file (DuckDB or SQLite). A catalog in Postgres is not covered yet; ask the owner. |
+
+```yaml
+sources:
+  orders:
+    read: "delta_scan('lake/orders')"
+  events:
+    read: "iceberg_scan('lake/events', allow_moved_paths = true)"
+  sales:
+    attach: "ducklake:lake/sales.ducklake"
+    table: sales
+```
+
+The build installs the `delta`, `iceberg` or `ducklake` extension when the source names it (`delta_scan`, `iceberg_scan`, the `ducklake:` prefix). On S3, the paths become `s3://…` and the credentials come from a DuckDB secret or the environment (*S3 and SeaweedFS* below); never put them in the config. Read only what the dashboard needs: a `read` expression may filter and project (`(SELECT … FROM delta_scan('…') WHERE …)`), so the snapshot stays small.
 
 ## Rules for every remote source
 

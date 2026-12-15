@@ -180,6 +180,8 @@ def locale_supported(tag):
     return True
 
 
+# Spec 0018 §3: a text tile's place for a value, `{{value:<name>}}`; the name as written, compared exactly.
+VALUE = re.compile(r"\{\{\s*value:\s*([^{}\s]+)\s*\}\}")
 PARAM_KEYS = {"number": ["type", "label", "default", "min", "max", "step"], "choice": ["type", "label", "options", "default"]}
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
@@ -445,12 +447,14 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     fail(f'map "{series.get("map")}" is not one of the three the page embeds: {", ".join(MAPS)}')
         elif typ == "echarts" and "bind" in tile:
             fail("`bind` is for a tile without `preset`")
-        fmt = tile.get("format")
-        if isinstance(fmt, str) and fmt not in ["number", "currency", "percent"]:
-            fail(f'unknown format "{fmt}"; use number, currency, percent or {{ style, decimals, currency, unit }}')
-        decimals = fmt.get("decimals") if isinstance(fmt, dict) else None
-        if decimals is not None and not (isinstance(decimals, (int, float)) and not isinstance(decimals, bool) and 0 <= decimals <= 6 and decimals == int(decimals)):
-            fail("format `decimals` must be a whole number from 0 to 6")
+        def check_format(fmt, where=""):
+            if isinstance(fmt, str) and fmt not in ["number", "currency", "percent"]:
+                fail(f'{where}unknown format "{fmt}"; use number, currency, percent or {{ style, decimals, currency, unit }}')
+            decimals = fmt.get("decimals") if isinstance(fmt, dict) else None
+            if decimals is not None and not (isinstance(decimals, (int, float)) and not isinstance(decimals, bool) and 0 <= decimals <= 6 and decimals == int(decimals)):
+                fail(f"{where}format `decimals` must be a whole number from 0 to 6")
+
+        check_format(tile.get("format"))
         for k in tile.get("option") or {}:
             if k in DATA_KEYS:
                 fail(f'option key "{k}" binds data; data comes from the preset')
@@ -673,6 +677,25 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                         fail(f'column "{c}" is not in source "{tile["source"]}"')
                 continue
         if typ == "text":
+            # Spec 0018 §3: each `{{value:<name>}}` has a `values` entry and each entry is used; a query returns one `value` column.
+            values = tile.get("values") or {}
+            used = list(dict.fromkeys(VALUE.findall(str(tile.get("markdown") or ""))))
+            for value in values:
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", value):
+                    fail(f'value "{value}": the name must match ^[A-Za-z_][A-Za-z0-9_]{{0,63}}$')
+            for value in used:
+                if value not in values:
+                    fail(f'`{{{{value:{value}}}}}` in `markdown` has no entry in `values`')
+            for value, spec in values.items():
+                if value not in used:
+                    fail(f'value "{value}" is not used in `markdown`; use it as {{{{value:{value}}}}} or remove it')
+                if not isinstance(spec, dict) or not isinstance(spec.get("sql"), str):
+                    fail(f'value "{value}": `sql` is required')
+                check_format(spec.get("format"), f'value "{value}": ')
+                for _, description in described(spec["sql"], excluded(tile), f'{name}: value "{value}"'):
+                    have = [d[0] for d in description]
+                    if have != ["value"]:
+                        fail(f'value "{value}": the query must return one column named "value" (got {", ".join(have) or "none"})')
             continue
         if typ == "custom":
             if not isinstance(tile.get("entry"), str) or not tile["entry"]:

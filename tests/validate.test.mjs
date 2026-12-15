@@ -103,6 +103,14 @@ const cases = [
   ["a number parameter with a step of 0", c => (c.params = { growth: { type: "number", default: 5, step: 0 } }), [], /params\.growth\.step.*greater than 0/is],
   ["a number parameter whose default is off the step grid", c => (c.params = { growth: { type: "number", default: 7, min: 0, step: 5 } }), [], /params\.growth\.default.*step/is],
   ["a number parameter whose large default is off the step grid", c => (c.params = { growth: { type: "number", default: 1000000000.5, step: 1 } }), [], /params\.growth\.default.*step/is],
+  // Spec 0018 §3 and acceptance 5: a text tile's values each fit `{{value:…}}`, one row with one `value` column.
+  ["a text value the markdown uses but values lacks", tile({ type: "text", markdown: "Total {{value:missing}}.", values: { rev: { sql: "SELECT 1 AS value" } } }), [], /tile "?t1"?.*missing/is],
+  ["a text value nobody uses", tile({ type: "text", markdown: "Total {{value:rev}}.", values: { rev: { sql: "SELECT 1 AS value" }, spare: { sql: "SELECT 2 AS value" } } }), [], /tile "?t1"?.*spare.*not used/is],
+  ["a text value with two columns", tile({ type: "text", markdown: "Total {{value:rev}}.", values: { rev: { sql: "SELECT 1 AS value, 2 AS other" } } }), [], /tile "?t1"?.*rev.*one column/is],
+  ["a text value without a value column", tile({ type: "text", markdown: "Total {{value:rev}}.", values: { rev: { sql: "SELECT 1 AS total" } } }), [], /tile "?t1"?.*rev.*value/is],
+  ["a text value whose name is no identifier", tile({ type: "text", markdown: "Total {{value:rev}}.", values: { "the rev": { sql: "SELECT 1 AS value" } } }), [], /tile "?t1"?.*the rev/is],
+  ["a text value with an unknown format", tile({ type: "text", markdown: "Total {{value:rev}}.", values: { rev: { sql: "SELECT 1 AS value", format: "money" } } }), [], /tile "?t1"?.*rev.*format/is],
+  ["a {{value:…}} in a text tile without values", tile({ type: "text", markdown: "Total {{value:rev}}." }), [], /tile "?t1"?.*rev/is],
   // Spec 0018 §2 and acceptance 4: a control tile's list names declared inputs, each once.
   ["a control tile naming nothing declared", tile({ type: "control", controls: ["nope"] }), [], /tile "?t1"?.*controls.*nope/is],
   ["a control tile naming one input twice", tile({ type: "control", controls: ["region", "region"] }), [], /tile "?t1"?.*controls.*region.*twice/is],

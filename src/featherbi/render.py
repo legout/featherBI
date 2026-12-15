@@ -54,6 +54,15 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     # pi-lens-ignore: unchecked-throwing-call-python
     lock = json.loads(read("assets/vendor.lock.json"))
     engine = lock["engines"][config["engine"]]
+    # This lock is local to this build. Filter before both online and inline asset selection.
+    needed = {"parquet", "excel"}
+    for spec in (live or {}).values():
+        needed.add("httpfs")
+        if spec["format"] == "ducklake":
+            needed.add("ducklake")
+        if spec["format"] == "iceberg":
+            needed.update(("iceberg", "avro"))
+    engine["extensions"] = {key: entry for key, entry in engine["extensions"].items() if key in needed}
     off = offline_assets(config, lock) if mode == "offline" else None
 
     # An inlined copy was verified at build time; an empty hash tells the page there is nothing left to check.

@@ -37,6 +37,22 @@
         "integrity": "sha384-Gef4RBP5AMajsFulzK2tM4VWmtGKXVUMuxbfGcdnW/+Ppqvtp3FywK8ncbn8PSnu"
       },
       "extensions": {
+        "httpfs": {
+            "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/httpfs.duckdb_extension.wasm",
+            "integrity": "sha384-8/dMXOV0nbe84396/c4LVQQI2EU2jAFEhR5AD17RNa/Ne+HFbRKBDbf3IZUiuOjG"
+          },
+          "ducklake": {
+            "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/ducklake.duckdb_extension.wasm",
+            "integrity": "sha384-OoCAwP1LTePQhONEH3ynbfIsbvau26pkTI5pv5hEwFJpS2FmKOknHBZdh3wagR1j"
+          },
+          "iceberg": {
+            "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/iceberg.duckdb_extension.wasm",
+            "integrity": "sha384-xV+g/pDAi+ILRMrFS8AhP5PEbJ7o7wUZgpY0pHJ6AsI5za1ySpchQ8+zaTDxhZQu"
+          },
+          "avro": {
+            "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/avro.duckdb_extension.wasm",
+            "integrity": "sha384-64RfnlQ4oLAdT55wMQ5mGL0jn8IahjngQ6avyX7avAnxG6IvHzK/fLTEhmsjbauS"
+          },
         "parquet": {
           "url": "https://haybarn-extensions.query.farm/core/v2.0.1/wasm_eh/parquet.duckdb_extension.wasm",
           "integrity": "sha384-ZTl7Jhng5Mz9kh81v0Uas98Bpb0QFtGfQPxQnQge1ykwxgyScbwIZeKvUmXUI+xa",
@@ -65,6 +81,22 @@
         "integrity": "sha384-TvwY41AyqDiNsLEk+3tPSFfTlMJ6hjGAgpTpEX3WY9UcjW1VhKwcveB3Ev21SneM"
       },
       "extensions": {
+        "httpfs": {
+            "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/httpfs.duckdb_extension.wasm",
+            "integrity": "sha384-0K/juCtZbmJoYsKOAL7zM/W2ZgeFcmoAcQyZ+SRxiTC4pkmxKjw1gPV3FhkifxOw"
+          },
+          "ducklake": {
+            "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/ducklake.duckdb_extension.wasm",
+            "integrity": "sha384-sv+tb5LpzTTw0Ztxm0JKBCUARjoD3/HYbTfhmOdxrArBlMh57FAQI0/GQDagsnWx"
+          },
+          "iceberg": {
+            "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/iceberg.duckdb_extension.wasm",
+            "integrity": "sha384-3Ux1orSq6SJgpl5fkGRwEks+njwSd6XlpYN3pviOKd60G/owdqo8yHOVYUARyH+M"
+          },
+          "avro": {
+            "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/avro.duckdb_extension.wasm",
+            "integrity": "sha384-0OiSNR7gap2ysNjZdjQFV4J6+hd0Sv0RM74DPS1KM1gxa8L98QVOs5MTUCL6RPEH"
+          },
         "parquet": {
           "url": "https://extensions.duckdb.org/v2.0.1/wasm_eh/parquet.duckdb_extension.wasm",
           "integrity": "sha384-RrVAWLN4XXR3Hj2L6VN0DF+jyiMkd48fjtghRPIPtSl+M+tDdK9BXChTeozc35zy",

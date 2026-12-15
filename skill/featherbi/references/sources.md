@@ -38,6 +38,8 @@ sources:
 
 Name one Parquet file (no HTTP globs; optional `hive: true` reads partition keys), an Iceberg table directory or a DuckLake file catalog with an HTTPS data path. Use HTTPS rather than `s3://`; loopback HTTP is for tests. The builder checks the real table in a temporary database and embeds its URL, column names and types, not its rows. Use a table tile with `sql`, not `source` paging. Do not combine with `--remote`.
 
+On open, the page reads the tables as DuckDB views and recomputes filter choices, bounds and dates. **Live** shows the local read time. Reload to read again. A failed source says **Not read**; check access or rebuild if the columns changed. Other sources remain available.
+
 Anyone with the HTML can read its URLs, including presigned links. Never supply credentials. Every object must be reachable, not just the catalog. Allow GET and HEAD, the Range request header and origin `null` for `file://`; expose Content-Length, Content-Range and Accept-Ranges. Offline builds still need network access for live data.
 
 ## Rules for remote snapshots

@@ -405,8 +405,20 @@ def _check_tiles(config, tiles, presets, columns, types, con):
 
         typ = tile.get("type")
         preset = presets.get(preset_key(tile)) if typ == "echarts" else None
-        if typ not in ["kpi", "echarts", "pivot", "table", "text", "custom", "vega"]:
+        if typ not in ["kpi", "echarts", "pivot", "table", "text", "custom", "vega", "control"]:
             fail(f'unknown type "{typ}"')
+        # Spec 0018 §2: a control tile shows declared inputs, each once, and runs no query.
+        if typ == "control":
+            listed = tile.get("controls")
+            if not isinstance(listed, list) or not listed:
+                fail("`controls` needs at least one parameter, dimension, range or `date`")
+            declared = {*dims, *ranges, *(config.get("params") or {}), *(["date"] if config.get("date") else [])}
+            for k, item in enumerate(listed):
+                if not isinstance(item, str) or item not in declared:
+                    fail(f'`controls`: "{item}" is no parameter, dimension, range or date of this dashboard')
+                if item in listed[:k]:
+                    fail(f'`controls`: "{item}" is listed twice')
+            continue
         # A Vega-Lite tile (spec 0012 §4): the page puts the query's rows in as `data.values`, and the build checks nothing else
         # in the spec — Vega-Lite's own message names a wrong field in the tile.
         if typ == "vega":

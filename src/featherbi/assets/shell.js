@@ -559,6 +559,7 @@ export function mount(root, page, actions) {
 
   // Tiles: a KPI card or a card around the renderer's host, each with one handle in config order.
   const handles = [];
+  const controlTiles = []; // spec 0018 §2: each control tile's body and the inputs it lists; filled at the first filters()
   const sizes = new WeakMap();
   let index = 0;
   for (const [s, group] of page.groups.entries()) {
@@ -579,7 +580,8 @@ export function mount(root, page, actions) {
       // The title row wraps: on a narrow tile, or with large text, the toolbar goes under a long title instead of out of the tile (#340).
       const tools = kpi ? null : el("div", "flex min-w-0 flex-wrap items-start justify-between gap-2");
       // One row beside the title as before; only on a narrow canvas (or with large text) it may wrap inside the tile.
-      const toolbar = tools && el("div", "flex items-center gap-1 @max-md:min-w-0 @max-md:max-w-full @max-md:flex-wrap");
+      // A control tile (spec 0018 §2) has no toolbar: it runs no query, so it has nothing to download.
+      const toolbar = tools && tile.type !== "control" ? el("div", "flex items-center gap-1 @max-md:min-w-0 @max-md:max-w-full @max-md:flex-wrap") : null;
       let error = null; // one alert per tile, at the top of the page
       const common = patch => {
         if ("title" in patch) title.textContent = patch.title;
@@ -614,8 +616,8 @@ export function mount(root, page, actions) {
         continue;
       }
       const inner = el("div", D.cardBody);
-      tools.append(title, toolbar);
-      const body = el("div", { echarts: `skeleton relative ${height}`, vega: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full` }[tile.type] ?? D.text ?? "max-w-prose space-y-2 text-sm leading-relaxed");
+      tools.append(...[title, toolbar].filter(Boolean));
+      const body = el("div", { echarts: `skeleton relative ${height}`, vega: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full`, control: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] items-start gap-3" }[tile.type] ?? D.text ?? "max-w-prose space-y-2 text-sm leading-relaxed");
       // The host is the renderer's: a chart and a Vega tile get their own node, a grid and a text tile the body itself.
       let host = body;
       let empty = null;
@@ -628,6 +630,7 @@ export function mount(root, page, actions) {
         empty = body.appendChild(el("p", NO_DATA_CLASS));
       }
       if (empty) empty.hidden = true;
+      if (tile.type === "control") controlTiles.push({ at: i, body, list: tile.controls });
       inner.append(tools, body);
       box.append(inner);
       slots[s].boxes.push(box);
@@ -1046,11 +1049,48 @@ export function mount(root, page, actions) {
     };
     return { wrap, paint };
   };
+  // The date range's From and To inputs.
+  const dateInputs = () =>
+    [["from", "From"], ["to", "To"]].map(([key, label]) => {
+      const input = el("input", "input input-sm w-full");
+      input.type = "date";
+      input.onchange = () => actions.date(key, input.value || null);
+      const wrap = el("label", D.field);
+      wrap.append(el("span", "text-base-content/80", label), input);
+      return { key, input, wrap };
+    });
+  // A control tile's inputs (spec 0018 §2): the filter panel's controls again, each its own instance with its own ids,
+  // painted from the same state, so either place changes the input and both show it.
+  const tileControls = () =>
+    controlTiles.flatMap(({ at, body, list }) => {
+      const parts = list.flatMap(({ kind, name }, k) => {
+        const id = `t${at}-${k}`;
+        if (kind === "param") {
+          const spec = page.params.find(param => param.name === name);
+          return [{ kind, name, part: paramControl(spec, id), fallback: spec.default }];
+        }
+        const source = kind === "dim" ? live.dimensions : kind === "range" ? live.ranges : null;
+        const found = source?.find(item => item.name === name);
+        if (kind === "dim" && found) return [{ kind, name, part: dimensionControl(id, found) }];
+        if (kind === "range" && found) return [{ kind, name, part: rangeControl(found, id) }];
+        if (kind !== "date") return [];
+        const inputs = dateInputs();
+        const wrap = el("div", "col-span-full grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-3");
+        wrap.setAttribute("role", "group");
+        wrap.setAttribute("aria-label", "date");
+        wrap.append(...inputs.map(input => input.wrap));
+        return [{ kind, name, part: { wrap, inputs } }];
+      });
+      body.replaceChildren(...parts.map(({ part }) => part.wrap));
+      return parts;
+    });
   // An active range as the viewer reads it: `10 – 20`, `≥ 10`, `≤ 20`.
   const rangeText = ({ min, max }) => (min != null && max != null ? `${min} – ${max}` : min != null ? `≥ ${min}` : `≤ ${max}`);
   let controls = null;
   let spans = [];
   let knobs = []; // the parameters' controls (spec 0018 §1)
+  let paramGroup = null; // built once: the parameters do not depend on the data
+  let tileParts = []; // the control tiles' inputs (spec 0018 §2)
   let dates = [];
   const chips = el("div", D.chips);
   const reset = el("button", D.reset, "Reset");
@@ -1085,25 +1125,20 @@ export function mount(root, page, actions) {
       if (!controls) {
         controls = live.dimensions.map((dimension, i) => dimensionControl(i, dimension));
         spans = live.ranges.map(rangeControl);
-        dates = (page.hasDate ? [["from", "From"], ["to", "To"]] : []).map(([key, label]) => {
-          const input = el("input", "input input-sm w-full");
-          input.type = "date";
-          input.onchange = () => actions.date(key, input.value || null);
-          const wrap = el("label", D.field);
-          wrap.append(el("span", "text-base-content/80", label), input);
-          return { key, input, wrap };
-        });
+        dates = page.hasDate ? dateInputs() : [];
         chips.setAttribute("aria-label", "Active filters");
         reset.onclick = () => actions.reset();
-        knobs = (page.params ?? []).map(paramControl);
-        // The parameters under their own heading, after the filters (spec 0018 §1): inputs, not filters, so no chips.
-        const heading = knobs.length ? el("h3", "col-span-full mt-1 text-xs font-semibold text-base-content/80 lg:w-full", "Parameters") : null;
-        const group = knobs.length ? el("div", "contents") : null;
-        if (group) {
-          group.setAttribute("role", "group");
-          group.setAttribute("aria-label", "Parameters");
-          group.append(heading, ...knobs.map(knob => knob.wrap));
+        // The parameters under their own heading, after the filters (spec 0018 §1): inputs, not filters, so no chips. Built
+        // once; after opened data the rebuilt filters go before it again.
+        if (!paramGroup && page.params?.length) {
+          knobs = page.params.map(paramControl);
+          paramGroup = el("div", "contents");
+          paramGroup.setAttribute("role", "group");
+          paramGroup.setAttribute("aria-label", "Parameters");
+          paramGroup.append(el("h3", "col-span-full mt-1 text-xs font-semibold text-base-content/80 lg:w-full", "Parameters"), ...knobs.map(knob => knob.wrap));
         }
+        const group = paramGroup;
+        tileParts = tileControls();
         bar.append(...controls.map(control => control.wrap), ...spans.map(span => span.wrap), ...dates.map(date => date.wrap), ...(group ? [group] : []), ...(activeFilters || D.chipsTop ? [] : [chips, note]), reset);
         if (D.chipsTop) main.prepend(chips, note);
       }
@@ -1120,6 +1155,12 @@ export function mount(root, page, actions) {
       for (const [i, span] of spans.entries()) span.paint(bands[i]);
       for (const [i, knob] of knobs.entries()) knob.paint(Object.hasOwn(params, page.params[i].name) ? params[page.params[i].name] : page.params[i].default);
       for (const { key, input } of dates) input.value = (key === "from" ? from : to) ?? "";
+      for (const { kind, name, part, fallback } of tileParts) {
+        if (kind === "dim") part.paint(sets[live.dimensions.findIndex(dimension => dimension.name === name)]);
+        else if (kind === "range") part.paint(bands[live.ranges.findIndex(range => range.name === name)]);
+        else if (kind === "param") part.paint(Object.hasOwn(params, name) ? params[name] : fallback);
+        else for (const { key, input } of part.inputs) input.value = (key === "from" ? from : to) ?? "";
+      }
       // One chip per selected value; its × removes that value only. The keyboard's place among the chips survives a removal.
       const focused = [...chips.querySelectorAll("button")].indexOf(document.activeElement);
       chips.replaceChildren();

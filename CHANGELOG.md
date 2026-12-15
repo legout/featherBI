@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Control tiles.** `type: control` with `controls: [growth, region, date, …]` puts parameters, dimensions, ranges and the date range among the tiles, in the order given, next to the figures they change. The filter panel keeps them too; both places show the same state and either changes it. The tile runs no query and has no Download; on a narrow screen its inputs work without opening the filter disclosure. An unknown or repeated name and an empty list stop the build naming the tile. (#348, spec 0018 §2)
 - **Parameters.** `params:` declares page inputs that are not filters: a `number` (default, min, max, step) or a `choice` (options). Tile SQL reads one with `{{param:<name>}}`, always as a bound value. The filter panel shows them under **Parameters** (a number input, with a slider when bounded; a select), refuses a value off its bounds or step grid with the reason, and a change re-runs only the tiles that name the parameter. A parameter that differs from its default is in the link as `p.<name>=…`; Reset restores the defaults. (#347, spec 0018 §1)
 - **Clicks on dense line charts.** A `line` or `area` tile with `click:` picks the day nearest to a click on the line, also where ECharts drew no symbol for it on a dense axis; before, which days could be clicked depended on the font and the window width. A click away from the line still picks nothing. (#344)
 - **320 px with doubled text.** A tile's title row wraps, so its toolbar (Download, zoom buttons) goes under a long title instead of widening the page; table columns get a wider minimum when the page loads with large text, so headers stay readable, and the rows scroll sideways inside the table. (#340)
@@ -13,7 +14,7 @@
 
 ### Shell contract
 
-- **`shell: 7`.** Adds `page.params`, `actions.param(name, value)` and `params` in `view.filters`. A `shell: 6` file is rejected by the builder and the page, naming v7; to migrate, change the first line and show one control per `page.params` entry (`references/shell.md`, "Changes from v6"). `examples/shell-v6` is now `examples/shell-v7`. Further v7 members follow with plan 0018 before it is released. (#347)
+- **`shell: 7`.** Adds `page.params`, `actions.param(name, value)` and `params` in `view.filters`. A `shell: 6` file is rejected by the builder and the page, naming v7; to migrate, change the first line and show one control per `page.params` entry (`references/shell.md`, "Changes from v6"). `examples/shell-v6` is now `examples/shell-v7`. The `control` tile type and its `controls` entry are part of v7 (#348). Further v7 members follow with plan 0018 before it is released. (#347)
 
 ## 0.8.0 - 2026-12-12
 

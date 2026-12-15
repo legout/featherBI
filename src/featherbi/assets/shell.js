@@ -566,7 +566,8 @@ export function mount(root, page, actions) {
     for (const tile of group.tiles) {
       const i = index++;
       const kpi = tile.type === "kpi";
-      const box = el("div", `min-w-0 ${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}`);
+      // A control tile keeps the height of its inputs instead of stretching to a chart beside it.
+      const box = el("div", `min-w-0 ${kpi ? D.kpi : D.card} ${D.span[tile.size] ?? D.span.medium}${tile.type === "control" ? " self-start" : ""}`);
       sizes.set(box, tile.size);
       if (kpi) box.dataset.kpi = "";
       const lead = leads.has(tile);

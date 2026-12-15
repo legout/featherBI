@@ -658,16 +658,17 @@ export function mount(root, page, actions) {
       if (kpi) {
         const value = el("div", `${D.kpiValue} skeleton w-40 text-transparent`, "0");
         const delta = el("div", "stat-desc text-sm text-base-content/80 tabular-nums");
-        if (shown) {
-          // A KPI has no toolbar: its SQL entry stands beside its title.
-          const head = el("div", "flex min-w-0 flex-wrap items-start justify-between gap-2");
-          head.append(title, shown.button);
-          box.append(head, shown.panel);
-        } else box.append(title);
-        box.append(value, delta);
+        box.append(title, value, delta);
         if (tile.note != null) box.append(el("div", "text-xs text-base-content/80", tile.note));
         const line = svg("polyline", { fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" });
         if (tile.hasSpark) box.append(svg("svg", { class: "mt-1 h-8 w-full text-primary", viewBox: "0 0 100 24", preserveAspectRatio: "none", "aria-hidden": "true" }, line));
+        // A KPI has no toolbar: its SQL entry and panel stand under the figures, across the card (a KPI's columns are narrow).
+        if (shown) {
+          shown.panel.classList.add("col-span-full");
+          const entry = el("div", "col-span-full");
+          entry.append(shown.button);
+          box.append(entry, shown.panel);
+        }
         slots[s].boxes.push(box);
         handles.push({
           host: null,

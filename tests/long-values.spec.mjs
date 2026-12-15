@@ -49,7 +49,8 @@ function watch(page) {
   return errors;
 }
 const tile = (page, title) => page.getByRole("group", { name: new RegExp(`^${title}( ·|$)`) });
-const chips = page => page.getByLabel("Active filters").locator(":scope > *");
+// "Active filters" on an English page, "Aktive Filter" on the de-DE one (spec 0018 §5).
+const chips = page => page.getByLabel(/^(Active filters|Aktive Filter)$/).locator(":scope > *");
 
 // Visibility includes the whole box and its content, not merely a non-empty intersection with the viewport.
 async function fullyVisible(locator, canvas) {
@@ -83,7 +84,8 @@ for (const design of DESIGNS) {
           expect(await shown.textContent()).toBe(value);
           await fullyVisible(shown, page.locator("main"));
         }
-        const disclosure = page.getByRole("button", { name: /^Filters/ });
+        const de = locale === "de"; // spec 0018 §5: the de-DE page says its own words in German
+        const disclosure = page.getByRole("button", { name: de ? /^Filter( \(\d+\))?$/ : /^Filters/ }); // not "Filter einklappen"
         if (await disclosure.isVisible()) {
           await expect(disclosure).toHaveAttribute("aria-expanded", "false");
           await disclosure.click();
@@ -91,11 +93,11 @@ for (const design of DESIGNS) {
         await expect(chips(page)).toHaveCount(5);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
         const optionOrder = await filterOptions(page, "audience").allTextContents();
-        const settled = values => `Filters applied: audience ${optionOrder.filter(option => values.includes(option)).join(", ")}.`;
+        const settled = values => `${de ? "Filter angewendet" : "Filters applied"}: audience ${optionOrder.filter(option => values.includes(option)).join(", ")}.`;
 
         // Every remove button is really operated. Restore its value through the public filter before trying the next.
         for (const [index, value] of VALUES.entries()) {
-          const remove = page.getByRole("button", { name: `Remove audience: ${value}`, exact: true });
+          const remove = page.getByRole("button", { name: de ? `audience: ${value} entfernen` : `Remove audience: ${value}`, exact: true });
           await fullyVisible(remove.locator("xpath=.."));
           await fullyVisible(remove);
           await remove.click();

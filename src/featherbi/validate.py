@@ -186,6 +186,29 @@ PARAM_KEYS = {"number": ["type", "label", "default", "min", "max", "step"], "cho
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
 
+LABEL_SLOT = re.compile(r"\{(\w+)\}")
+
+
+def check_labels(config):
+    """Spec 0018 §5: `labels` overrides page texts by key; each override keeps exactly its key's slots. -> [message]."""
+    labels = config.get("labels")
+    if not isinstance(labels, dict):
+        return []
+    # pi-lens-ignore: unchecked-throwing-call-python
+    known = json.loads(PACKAGE.joinpath("assets/labels.json").read_text(encoding="utf-8"))["en"]
+    errors = []
+    for key, text in labels.items():
+        if key not in known:
+            errors.append(f"labels: `{key}` is not a page text; see the label keys in references/config.md")
+        elif not isinstance(text, str):
+            errors.append(f"labels.{key}: must be text")
+        elif sorted(LABEL_SLOT.findall(text)) != sorted(LABEL_SLOT.findall(known[key])):
+            def slots(s):
+                return ", ".join(f"{{{n}}}" for n in LABEL_SLOT.findall(s)) or "no slot"
+            errors.append(f"labels.{key}: has {slots(text)} but must have {slots(known[key])}, as in “{known[key]}”")
+    return errors
+
+
 def check_params(config, dims, reserved):
     """Spec 0018 §1: each rejection names the key. -> [message]."""
     params = config.get("params")
@@ -276,6 +299,7 @@ def check_config(config):
         if name in reserved:
             errors.append(f"ranges: `{name}` is reserved for the {reserved[name]} in the URL hash; name the range filter differently")
     errors += check_params(config, dims, reserved)
+    errors += check_labels(config)
     if ("tiles" in config) == ("sections" in config):
         errors.append("give either `tiles` or `sections`, not both" if "tiles" in config else "give `tiles` or `sections`")
     if "layout" in config and "sections" not in config:

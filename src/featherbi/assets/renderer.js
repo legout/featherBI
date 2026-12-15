@@ -3,6 +3,8 @@
 const config = JSON.parse(document.getElementById("dashboard").textContent);
 // The build's inputs for the shell: the shell module, title, logo, subtitle, period and source label, theme toggle.
 const boot = JSON.parse(document.getElementById("featherbi-page").textContent);
+// Spec 0018 §5: the page's own words, by key, in the page's language with the author's `labels`; `{slot}` filled from `slots`.
+const say = (key, slots = {}) => (boot.labels?.[key] ?? key).replace(/\{(\w+)\}/g, (whole, name) => (Object.hasOwn(slots, name) ? String(slots[name]) : whole));
 // Custom tile styles: global, after the app and theme CSS, in tile and declared order (spec 0009, Dependencies).
 for (const css of config.tiles.flatMap(t => t.type === "custom" ? t.styles : [])) document.head.append(Object.assign(document.createElement("style"), { textContent: css }));
 
@@ -145,12 +147,12 @@ function downloadButton(handle, tile) {
   if (!handle.toolbar) return;
   const run = async format => exportTile(engine, tile, `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-"))(format); // the engine exists once the page has started
   const select = el("select", "select select-ghost select-xs max-w-[7rem]");
-  select.setAttribute("aria-label", `Download ${tile.title}`);
-  select.append(new Option("Download", ""), new Option("CSV", "csv"), new Option("Parquet", "parquet"), new Option("Excel", "xlsx"));
+  select.setAttribute("aria-label", say("downloadTile", { title: tile.title }));
+  select.append(new Option(say("download"), ""), new Option("CSV", "csv"), new Option("Parquet", "parquet"), new Option("Excel", "xlsx"));
   select.onchange = async () => {
     if (!select.value) return;
     select.disabled = true;
-    try { await run(select.value); } catch (e) { fail(`Download of ${tile.title} failed: ${e.message ?? e}`, e); }
+    try { await run(select.value); } catch (e) { fail(say("downloadFailed", { title: tile.title, error: e.message ?? e }), e); }
     select.disabled = false;
     select.value = "";
   };
@@ -389,7 +391,7 @@ function withKeys(tile, rows) {
   return rows;
 }
 
-const NO_DATA = "No data for the current filters.";
+const NO_DATA = say("noData");
 
 // Fills a KPI tile; the shell paints its card from the patch.
 function mountKpi(tile, handle) {
@@ -1052,8 +1054,8 @@ function mountClear(handle, owned) {
   if (!handle.toolbar || !owned.length) return;
   const bar = handle.toolbar.appendChild(el("div", "flex flex-wrap justify-end gap-1"));
   bar.setAttribute("role", "group");
-  bar.setAttribute("aria-label", "Chart actions");
-  const clear = bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6")));
+  bar.setAttribute("aria-label", say("chartActions"));
+  const clear = bar.appendChild(toolButton(say("clearSelection"), toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6")));
   clear.onclick = () => {
     owned.forEach(clearBrush);
     changed();
@@ -1081,16 +1083,16 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   // In the shell's toolbar beside the heading, outside the plot; a handle without one keeps an overlay (above the no-data text, so the tile keeps its design height).
   const bar = handle.toolbar ? handle.toolbar.appendChild(el("div", "flex flex-wrap justify-end gap-1")) : frame.appendChild(el("div", "absolute right-0 top-0 z-10 flex justify-end gap-1"));
   bar.setAttribute("role", "group");
-  bar.setAttribute("aria-label", "Chart actions");
+  bar.setAttribute("aria-label", say("chartActions"));
   const plot = frame.appendChild(el("div", "relative min-h-0 flex-1"));
   // A selection frame with corner ticks, a zoom frame with a plus, and the selection frame struck through.
   // Two targets make the drag a Rectangle over both axes.
-  const select = targets.length ? bar.appendChild(toolButton(targets.length > 1 ? "Rectangle" : "Select range", targets.length > 1 ? toolIcon("M5 6h14v12H5z") : toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"))) : null;
-  const rectButton = regions ? bar.appendChild(toolButton("Rectangle", toolIcon("M5 6h14v12H5z"))) : null;
-  const lassoButton = lasso ? bar.appendChild(toolButton("Lasso", toolIcon("M12 5c5 0 8 2 8 5s-3 5-8 5c-1 0-2 0-3-.3", "M9 14.7c-1.5 1-1 3 .5 4.3 1 .9 2.500.5 2.500-1"))) : null;
-  const box = zoom ? bar.appendChild(toolButton("Zoom box", toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
-  const reset = zoom ? bar.appendChild(toolButton("Reset zoom", toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"))) : null;
-  const clear = marked.length ? bar.appendChild(toolButton("Clear selection", toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
+  const select = targets.length ? bar.appendChild(toolButton(targets.length > 1 ? say("rectangle") : say("selectRange"), targets.length > 1 ? toolIcon("M5 6h14v12H5z") : toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"))) : null;
+  const rectButton = regions ? bar.appendChild(toolButton(say("rectangle"), toolIcon("M5 6h14v12H5z"))) : null;
+  const lassoButton = lasso ? bar.appendChild(toolButton(say("lasso"), toolIcon("M12 5c5 0 8 2 8 5s-3 5-8 5c-1 0-2 0-3-.3", "M9 14.7c-1.5 1-1 3 .5 4.3 1 .9 2.500.5 2.500-1"))) : null;
+  const box = zoom ? bar.appendChild(toolButton(say("zoomBox"), toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
+  const reset = zoom ? bar.appendChild(toolButton(say("resetZoom"), toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"))) : null;
+  const clear = marked.length ? bar.appendChild(toolButton(say("clearSelection"), toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
   let active = targets.length ? "select" : regions ? "none" : lasso ? "lasso" : "box"; // a map clicks and roams until a tool is chosen // Select range wins by default; without brush, Lasso, then Zoom box.
   const sync = () => {
     for (const [button, tool] of [[select, "select"], [rectButton, "rect"], [lassoButton, "lasso"], [box, "box"]]) {
@@ -2010,7 +2012,7 @@ function mountTable(tile, handle) {
       const [row] = await run(engine, tile, countSql, null);
       if (!current()) return;
       live = { engine, current, count: Number(row.n) };
-      handle.update({ title: `${tile.title} · ${live.count} rows (filtered)` });
+      handle.update({ title: `${tile.title} · ${say("rowsFiltered", { n: live.count })}` });
       const dateColumn = filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
       // The same grid asks the new filter's first page. A request it replaces ends in a rejection without a reason; the new one draws.
       if (table) return void (await table.setData().catch(() => {}));
@@ -2056,7 +2058,7 @@ function mountSqlTable(tile, handle) {
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (!current()) return;
-      handle.update({ title: `${tile.title} · ${rows.length > 1000 ? "first 1 000" : rows.length} rows` });
+      handle.update({ title: `${tile.title} · ${rows.length > 1000 ? say("rowsFirst") : say("rows", { n: rows.length })}` });
       const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, _rowIndex_fb: i })); // a row key of its own: a result column may be named __row
       shown = rows;
       if (table) return void (await table.setData(rowData).catch(() => {}));
@@ -2276,10 +2278,10 @@ function fail(message, error) {
 }
 // The engine's own message can quote the tile's SQL, so it goes to the console only.
 function tileFailed(tile, handle, error) {
-  const query = error?.queryName == null ? "" : `, query “${error.queryName}”`;
-  const name = [tile.title, tile.id].find(value => typeof value === "string" && value.trim()) ?? `tile ${config.tiles.indexOf(tile) + 1}`;
-  console.error(query ? error.cause : error);
-  handle.update({ error: `Tile “${name}”${query} could not be computed. Details are in the browser console.` });
+  const query = error?.queryName;
+  const name = [tile.title, tile.id].find(value => typeof value === "string" && value.trim()) ?? say("tileNumber", { n: config.tiles.indexOf(tile) + 1 });
+  console.error(query == null ? error : error.cause);
+  handle.update({ error: query == null ? say("tileFailed", { name }) : say("tileQueryFailed", { name, query }) });
 }
 
 // Remote snapshot (spec 0002): every table is downloaded whole, in parallel, under one progress bar.
@@ -2307,7 +2309,7 @@ async function download(remote, until) {
       }
       tables[table] = new Uint8Array(await new Blob(chunks).arrayBuffer());
     } catch (error) {
-      if (!expired) fail(`Table “${table}” could not be loaded (${status}). Tiles that use it show an error.`, error);
+      if (!expired) fail(say("tableFailed", { table, status }), error);
     }
   }));
   view.remote(until, null);
@@ -2370,11 +2372,14 @@ const day = iso => DAY.format(new Date(iso));
 // Header line (spec 0005 §4): the snapshot's first and last date, which the build carried, and the source label.
 // Spec 0016 §1: the same parts as label-value pairs, for a shell that sets them apart.
 // `opened` is what the viewer opened (a file name or "<n> files"): the pair after the build's own (spec 0015 §3).
-const statusOf = (period, opened) => [...(period ? [{ label: "Data as of", value: day(period.max) }, { label: "Period", value: `${day(period.min)} – ${day(period.max)}` }] : []), ...(boot.source != null ? [{ label: "Source", value: boot.source }] : []), ...(opened != null ? [{ label: "Opened", value: opened }] : [])];
+const statusOf = (period, opened) => [...(period ? [{ label: say("dataAsOf"), value: day(period.max) }, { label: say("period"), value: `${day(period.min)} – ${day(period.max)}` }] : []), ...(boot.source != null ? [{ label: say("source"), value: boot.source }] : []), ...(opened != null ? [{ label: say("opened"), value: opened }] : [])];
 const lineOf = pairs => pairs.map(({ label, value }) => `${label} ${value}`).join(" · ") || null;
 const status = statusOf(boot.period, null);
 const headerLine = lineOf(status);
 const page = {
+  // Spec 0018 §5, shell v7: the page's language tag and its words by key (the shell's own chrome reads them).
+  lang: boot.lang ?? "en",
+  labels: { ...(boot.labels ?? {}) },
   title: boot.title,
   logo: boot.logo,
   subtitle: boot.subtitle,
@@ -2494,7 +2499,7 @@ const actions = Object.freeze({
 
 // Open data (spec 0015 §3, ADR 0010): the viewer's files are read by the page's own engine with the source's `read`, stacked,
 // combined, checked against the source's contract and swapped in for its snapshot table. Nothing leaves the browser.
-const NOT_OPENED = "Open data to see this tile.";
+const NOT_OPENED = say("notOpened");
 const sourceName = name => new RegExp(`(?:\\b(?:from|join)\\s+"?${name}"?(?![\\w"])|\\{\\{\\s*filters:\\s*${name}\\b)`, "i");
 // Sources that start empty and have not been opened: the tiles that read one show NOT_OPENED, not an empty chart.
 const unopened = new Set(Object.entries(config.open ?? {}).filter(([, o]) => o.start === "empty").map(([name]) => name));
@@ -2536,7 +2541,7 @@ function clearNotOpened(handle) {
 let openBusy = false;
 let excel = null;
 const quoted = text => `'${text.replaceAll("'", "''")}'`;
-const named = (files, reason) => new Error(`${files.length > 2 ? `${files.length} files` : files.map(f => f.name).join(", ")}: ${reason}`);
+const named = (files, reason) => new Error(`${files.length > 2 ? say("nFiles", { n: files.length }) : files.map(f => f.name).join(", ")}: ${reason}`);
 const firstLine = error => String(error?.message ?? error).split("\n")[0];
 
 // The opened rows as the contract's table, or an Error that names the file and the reason. Stages live in temporary tables.
@@ -2547,7 +2552,7 @@ async function stageOpened(name, spec, files) {
   const dropRaw = () => Promise.all(raw.map(table => engine.query(`DROP TABLE IF EXISTS ${ident(table)}`)));
   try {
     // The bad extension first, then the engine's reader for each file in turn: its error is that file's.
-    for (const file of files) if (!file.name.toLowerCase().endsWith(spec.accept.toLowerCase())) throw named([file], `is not a ${spec.accept} file`);
+    for (const file of files) if (!file.name.toLowerCase().endsWith(spec.accept.toLowerCase())) throw named([file], say("notAFile", { accept: spec.accept }));
     if (spec.accept === ".xlsx") await (excel ??= engine.extension("excel").catch(error => ((excel = null), Promise.reject(error))));
     for (const [i, file] of files.entries()) {
       await engine.register(registered[i], file);
@@ -2582,8 +2587,8 @@ async function checkContract(spec, files, raw, stack) {
   for (const { name, type } of spec.contract) {
     // One file without a column the others have is that file's mistake, which the stacked table would hide as NULLs.
     const lacking = perFile.findIndex(types => !types.has(name));
-    if (lacking >= 0 && perFile.some(types => types.has(name))) throw named([files[lacking]], `column ${name} is missing`);
-    if (!have.has(name)) throw named(files, `column ${name} is missing`);
+    if (lacking >= 0 && perFile.some(types => types.has(name))) throw named([files[lacking]], say("columnMissing", { name }));
+    if (!have.has(name)) throw named(files, say("columnMissing", { name }));
     const actual = have.get(name);
     if (actual !== type) {
       // Lossless: every value casts to the contract type and back to the same value (DATE → TIMESTAMP, INTEGER → BIGINT).
@@ -2591,13 +2596,13 @@ async function checkContract(spec, files, raw, stack) {
       const lossless = await engine.query(`SELECT count(*) AS n FROM ${ident(stack)} WHERE ${ident(name)} IS NOT NULL AND (TRY_CAST(${ident(name)} AS ${type}) IS NULL OR TRY_CAST(TRY_CAST(${ident(name)} AS ${type}) AS ${actual}) IS DISTINCT FROM ${ident(name)})`).then(rows => rows[0].n === 0, () => false);
       if (!lossless) {
         const at = perFile.findIndex(types => types.get(name) !== type);
-        throw named(at >= 0 && perFile.length > 1 ? [files[at]] : files, `column ${name} is ${actual}, expected ${type}`);
+        throw named(at >= 0 && perFile.length > 1 ? [files[at]] : files, say("columnType", { name, actual, type }));
       }
       select.push(`CAST(${ident(name)} AS ${type}) AS ${ident(name)}`);
     } else select.push(ident(name));
   }
   // pi-lens-ignore: no-sql-in-code-js
-  if (!(await engine.query(`SELECT count(*) AS n FROM ${ident(stack)}`))[0].n) throw named(files, "no rows");
+  if (!(await engine.query(`SELECT count(*) AS n FROM ${ident(stack)}`))[0].n) throw named(files, say("noRows"));
   return select.join(", ");
 }
 
@@ -2670,10 +2675,10 @@ async function openData(name, files) {
     // A selected value the new data does not hold leaves the selection.
     for (const dim of Object.keys(state.dims)) setDim(dim, selected(state.dims, dim).filter(v => filters.options[dim].some(o => Object.is(o, v))));
     unopened.delete(name);
-    const opened = files.length === 1 ? files[0].name : `${files.length} files`;
+    const opened = files.length === 1 ? files[0].name : say("nFiles", { n: files.length });
     Object.assign(page, { status: statusOf(next.period, opened), defaultDates: filters.date ? { ...filters.range } : null, dimensions: Object.keys(filters.dims).map(dim => ({ name: dim, options: [...filters.options[dim]] })), ranges: Object.keys(filters.ranges ?? {}).map(range => ({ name: range, ...filters.limits[range] })) });
     page.headerLine = lineOf(page.status);
-    view.data({ dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine, message: `Opened ${files.length} file${files.length === 1 ? "" : "s"} for ${label}: ${rows} rows.` });
+    view.data({ dimensions: page.dimensions, ranges: page.ranges, defaultDates: page.defaultDates, status: page.status, headerLine: page.headerLine, message: files.length === 1 ? say("openedOne", { label, rows }) : say("openedMany", { n: files.length, label, rows }) });
     await changed();
   } catch (error) {
     console.error(error);
@@ -2707,7 +2712,7 @@ try {
   }
   if (page.query ? !(view.queryHost instanceof HTMLElement) : view.queryHost !== null) throw new Error(`mount() must return queryHost as ${page.query ? "an element" : "null (the query panel is off)"}`);
 } catch (error) {
-  frame.replaceChildren(`featherBI: this page's shell does not meet shell contract v7 (${error.message}).`);
+  frame.replaceChildren(say("shellContract", { reason: error.message }));
   throw error;
 }
 view.theme(dark);
@@ -2752,16 +2757,16 @@ library?.catch(() => {}); // reported below, once the engine has had its turn
 gridLibrary?.catch(() => {});
 vegaLibrary?.catch(() => {});
 // A remote page past its expiry (the viewer's clock) loads nothing; otherwise its download runs while the engine starts.
-const EXPIRED = "This dashboard's data link has expired. Ask the author to rebuild it.";
+const EXPIRED = say("expired");
 const remote = config.remote;
 let expired = remote && Date.now() >= Date.parse(remote.expiresAt);
-const until = remote && !expired ? `Data available until ${new Date(remote.expiresAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : null;
+const until = remote && !expired ? say("availableUntil", { date: new Date(remote.expiresAt).toLocaleString(config.locale, { dateStyle: "medium", timeStyle: "short" }) }) : null;
 const downloaded = until && download(remote, until);
 let engine;
 try {
   if (!expired) engine = await startEngine(config.engine);
 } catch (error) {
-  fail("The query engine could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
+  fail(say("engineFailed"), error);
 }
 const remoteTables = await downloaded;
 if (remote && !remoteTables) {
@@ -2777,22 +2782,22 @@ try {
   for (const [table, url] of Object.entries(config.snapshots ?? {})) tables[table] = new Uint8Array(await (await fetch(url)).arrayBuffer());
   await engine?.open(tables);
 } catch (error) {
-  fail("The snapshot could not be loaded. Check your network connection, then reload this page. (A --split dashboard is served by a web server such as python3 -m http.server; it does not open from file://.)", error);
+  fail(say("snapshotFailed"), error);
 }
 try {
   echarts = await library;
 } catch (error) {
-  fail("The chart library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
+  fail(say("chartsFailed"), error);
 }
 try {
   Tab = await gridLibrary;
 } catch (error) {
-  fail("The table library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
+  fail(say("tablesFailed"), error);
 }
 try {
   vegaEmbed = await vegaLibrary;
 } catch (error) {
-  fail("The Vega library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page.", error);
+  fail(say("vegaFailed"), error);
 }
 // Latest state wins: every change is a new pass; passes paint only while they are the newest, and changes during a pass coalesce.
 // Each group has its own passes, so with tabs the rule holds per tab; only the open tab's tiles run. That is checked when
@@ -2860,7 +2865,7 @@ if (config.query && !expired) {
         panel = await (opening ??= buildQueryPanel());
       } catch (error) {
         opening = undefined;
-        return fail("The query panel could not be loaded from cdn.jsdelivr.net. Check your network connection, then try again.", error);
+        return fail(say("queryPanelFailed"), error);
       }
     }
     view.query("open");
@@ -2904,14 +2909,14 @@ async function buildQueryPanel() {
   const root = view.queryHost.appendChild(el("div", "flex h-full min-h-0 flex-col gap-2 p-3"));
   const editorNode = root.appendChild(el("div", "rounded-box border border-base-300"));
   const bar = root.appendChild(el("div", "flex flex-wrap items-center gap-2"));
-  const runButton = bar.appendChild(el("button", "btn btn-sm btn-primary", "Run"));
+  const runButton = bar.appendChild(el("button", "btn btn-sm btn-primary", say("run")));
   runButton.title = "Ctrl+Enter";
   const modes = bar.appendChild(el("div", "join"));
-  const tableMode = modes.appendChild(el("button", "btn btn-sm join-item btn-active", "Table"));
-  const chartMode = modes.appendChild(el("button", "btn btn-sm join-item", "Chart"));
+  const tableMode = modes.appendChild(el("button", "btn btn-sm join-item btn-active", say("table")));
+  const chartMode = modes.appendChild(el("button", "btn btn-sm join-item", say("chart")));
   const controls = bar.appendChild(el("div", "flex flex-wrap items-center gap-2"));
   const toolbar = bar.appendChild(el("div", "ml-auto flex items-center gap-2"));
-  const keepButton = toolbar.appendChild(el("button", "btn btn-sm", "Keep as tile"));
+  const keepButton = toolbar.appendChild(el("button", "btn btn-sm", say("keepAsTile")));
   const info = root.appendChild(el("p", "text-xs text-base-content/80"));
   const problem = root.appendChild(el("p", "text-sm text-error"));
   problem.setAttribute("role", "alert");
@@ -2933,10 +2938,10 @@ async function buildQueryPanel() {
     node.onchange = draw;
     return { wrap, node };
   };
-  const kind = field("Chart", ["bar", "line", "area", "scatter", "pie"]);
-  const category = field("Category", []);
-  const value = field("Value", []);
-  const series = field("Series", []);
+  const kind = field(say("chart"), ["bar", "line", "area", "scatter", "pie"]);
+  const category = field(say("category"), []);
+  const value = field(say("value"), []);
+  const series = field(say("series"), []);
   const fields = [kind, category, value, series];
 
   const editor = new cm.EditorView({
@@ -2956,7 +2961,7 @@ async function buildQueryPanel() {
       ],
     }),
   });
-  editor.contentDOM.setAttribute("aria-label", "SQL statement");
+  editor.contentDOM.setAttribute("aria-label", say("sqlStatement"));
 
   async function run() {
     const text = editor.state.doc.toString().trim().replace(/;+\s*$/, "");
@@ -2971,9 +2976,9 @@ async function buildQueryPanel() {
       lastSql = text;
       problem.hidden = true;
       const table = (text.match(/\{\{filters:([^}]+)\}\}/) ?? [])[1];
-      info.textContent = table ? `Runs with the page's filters on ${table}.` : "Runs unfiltered; add {{filters:<table>}} to use the page's filters.";
+      info.textContent = table ? say("runsFiltered", { table }) : say("runsUnfiltered");
       const numeric = rows.columns.filter(c => Object.hasOwn(rows.numbers, c));
-      const fill = (f, options) => f.node.replaceChildren(...options.map(o => new Option(o || "none", o)));
+      const fill = (f, options) => f.node.replaceChildren(...options.map(o => new Option(o || say("noneOption"), o)));
       fill(category, rows.columns);
       fill(value, numeric);
       fill(series, ["", ...rows.columns]);
@@ -3036,7 +3041,7 @@ async function buildQueryPanel() {
   }
 
   // The download takes the last successful statement, with the page's filters as the run had them.
-  const download = { title: "Query", get sql() { return lastSql; } };
+  const download = { title: say("query"), get sql() { return lastSql; } };
   downloadButton({ toolbar }, download);
   // Keep as tile (spec 0012 §2): the preview server writes the last successful run into the config and the page reloads.
   // From a file there is no server to write: the button says so and does nothing.
@@ -3045,12 +3050,12 @@ async function buildQueryPanel() {
     if (!last) return;
     if (!window.__fbPreview) {
       problem.hidden = false;
-      problem.textContent = "Keep as tile needs `featherbi serve`: the page writes into your dashboard file through it.";
+      problem.textContent = say("keepNeedsServe");
       return;
     }
     let n = 1;
-    while (kept.has(`Query ${n}`)) n++;
-    const title = `Query ${n}`;
+    while (kept.has(say("queryNumber", { n }))) n++;
+    const title = say("queryNumber", { n });
     // The chart as a free ECharts tile (never a preset): the shown chart's kind, bound to its columns.
     const asChart = shown === "chart";
     const [cat, val, ser, type] = [category.node.value, value.node.value, series.node.value, kind.node.value];
@@ -3061,10 +3066,10 @@ async function buildQueryPanel() {
       const res = await fetch("/__featherbi/tile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ config: window.__fbPreview.config, tile, ...(tabbed ? { tab: state.tab } : {}) }) });
       if (!res.ok) throw new Error((await res.json()).error);
       problem.hidden = true;
-      info.textContent = `Kept as "${title}"; the page reloads.`;
+      info.textContent = say("keptAs", { title });
     } catch (error) {
       problem.hidden = false;
-      problem.textContent = `Keep as tile failed: ${error.message ?? error}`;
+      problem.textContent = say("keepFailed", { error: error.message ?? error });
     }
   };
   runButton.onclick = run;

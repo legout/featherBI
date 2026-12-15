@@ -157,7 +157,7 @@ test("header line without a locale: data status, period and source label in en-U
 test("header line with locale de-DE: the dates in the locale; the subtitle before the line", async ({ page }) => {
   const tiles = [{ type: "kpi", title: "Revenue", sql: revenue }];
   await generated(page, { locale: "de-DE", subtitle: "Weekly sales review", source_label: "Sales export", tiles }, async () => {
-    await exactly(headerLine(page), "Data as of 25.03.2025 · Period 05.01.2025 – 25.03.2025 · Source Sales export");
+    await exactly(headerLine(page), "Stand 25.03.2025 · Zeitraum 05.01.2025 – 25.03.2025 · Quelle Sales export"); // spec 0018 §5: German words too
     await expect(page.locator("header p")).toHaveText(["Weekly sales review"]);
     expect((await page.locator("header p").boundingBox()).y).toBeLessThan((await pairs(page).first().boundingBox()).y); // the subtitle before the status
   });

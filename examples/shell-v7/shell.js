@@ -69,8 +69,8 @@ export function mount(root, page, actions) {
     input.onchange = () => actions.param(param.name, param.type === 'number' ? Number(input.value) : param.options.find(o => String(o) === input.value));
     knobs.set(param.name, input);
   }
-  const chips = el('div', bar); chips.setAttribute('aria-label', 'Active filters');
-  const reset = el('button', bar, 'Reset'); reset.onclick = () => actions.reset();
+  const chips = el('div', bar); chips.setAttribute('aria-label', page.labels.activeFilters);
+  const reset = el('button', bar, page.labels.reset); reset.onclick = () => actions.reset(); // contract v7: the page's words
   const tablist = el('div', main); tablist.setAttribute('role', 'tablist'); tablist.hidden = page.layout !== 'tabs';
   const tabs = [], panels = [], tiles = [];
   page.groups.forEach((group, index) => {

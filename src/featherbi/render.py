@@ -36,6 +36,17 @@ def map_names(tiles):
     return sorted(names)
 
 
+def page_language(config):
+    """Spec 0018 §5: {lang, labels}: the BCP 47 tag of the page's words and the resolved key -> text table."""
+    # pi-lens-ignore: unchecked-throwing-call-python
+    tables = json.loads(read("assets/labels.json"))
+    tag = config.get("locale") or "en"
+    lang = tag.split("-")[0].lower()
+    if lang not in tables:  # a language without a table: English words, so the page says en (formats keep the locale)
+        tag, lang = "en", "en"
+    return {"lang": tag, "labels": {**tables[lang], **(config.get("labels") or {})}}
+
+
 def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, *, opens=None, custom):
     """`shell`: the checked shell bytes. Modes (spec 0001 §Outputs): default embeds the snapshot and loads the libraries from
     the CDN with SRI; offline inlines every library too; split ships the snapshot as Parquet files next to the page.
@@ -75,6 +86,8 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "canToggleTheme": not (theme and len(theme["schemes"]) == 1),
         # Spec 0018 §4: a tile shows its SQL when its `show_sql` says so, else the page's (off by default).
         "showSql": config.get("show_sql") is True,
+        # Spec 0018 §5: the page's own words in the locale's language (en, de; any other language falls back to en), then `labels`.
+        **page_language(config),
     }
     importmap = {"imports": {"apache-arrow": (off["imports"].get(lock["apache-arrow"]["url"]) if off else None) or lock["apache-arrow"]["url"], **(off["imports"] if off else {}), **modules}}
     if not off:
@@ -143,6 +156,7 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         data["snapshots"] = {name: f"{name}.parquet" if mode == "split" else "data:application/octet-stream;base64," + base64.b64encode(b).decode() for name, b in snapshots.items()}
     parts = {
         "title": escape_html(config["title"]),
+        "lang": escape_html(page["lang"]),
         "page": to_json(page),
         "css": read("assets/app.css"),
         # After the app CSS, so the theme's tokens override the prebuilt ones.

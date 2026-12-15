@@ -1,6 +1,8 @@
 // Filter model of the page (render inlines this file, minus `export`); the build's half is filters.py. Spec 0001 §Filters.
 const ident = s => `"${String(s).replaceAll('"', '""')}"`;
 const PLACEHOLDER = /\{\{\s*filters:\s*([A-Za-z_]\w*)(?:\s+AS\s+([A-Za-z_]\w*))?\s*\}\}/gi;
+// Spec 0018 §1: a parameter's place in SQL, always a bound value.
+const PARAM = /\{\{\s*param:\s*([A-Za-z_]\w*)\s*\}\}/g;
 const colOf = (spec, table) => spec.cols?.[table] ?? spec.col;
 // Tile `option` keys that bind chart data; rejected at build time and ignored at render time. filters.py keeps the build's copy.
 export const DATA_KEYS = ["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"];
@@ -82,10 +84,17 @@ const toDouble = (v, lower) => {
 // state.ranges = {name: {min, max}} (spec 0008 §1): both endpoints are `col BETWEEN $n AND $m`, a minimum alone is
 // `col >= $n`, a maximum alone `col <= $n`; `exclude` drops a range by its name, as it drops a dimension. An exact integer
 // endpoint is bound as its digits and cast, so the engine compares integers, not doubles.
-export function expand(sql, state, dims, date, tableColumns, exclude = [], ranges = {}) {
+// `parameters` (spec 0018 §1) = {params: the config's `params`, values: {name: value}}: `{{param:<name>}}` binds the value, or the
+// parameter's default when `values` has none; filters and parameters share one numbering, in text order.
+export function expand(sql, state, dims, date, tableColumns, exclude = [], ranges = {}, parameters = { params: {}, values: {} }) {
   const params = [];
   const bind = v => `$${params.push(v)}`;
-  const out = sql.replace(PLACEHOLDER, (_, table, alias) => {
+  const out = sql.replace(new RegExp(`${PARAM.source}|${PLACEHOLDER.source}`, "gi"), (whole, param, table, alias) => {
+    if (param !== undefined) {
+      const declared = parameters.params ?? {};
+      if (!Object.hasOwn(declared, param)) throw new Error(`unknown placeholder ${whole}: no parameter "${param}" in \`params\``);
+      return bind(Object.hasOwn(parameters.values ?? {}, param) ? parameters.values[param] : declared[param].default);
+    }
     if (!(table in tableColumns)) throw new Error(`\`{{filters:${table}}}\` names a table that is not a source`);
     const q = alias ? `${ident(alias)}.` : "";
     const has = col => tableColumns[table].includes(col);

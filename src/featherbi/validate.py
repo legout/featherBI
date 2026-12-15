@@ -179,6 +179,85 @@ def locale_supported(tag):
     return True
 
 
+PARAM_KEYS = {"number": ["type", "label", "default", "min", "max", "step"], "choice": ["type", "label", "options", "default"]}
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+
+
+def check_params(config, dims, reserved):
+    """Spec 0018 §1: each rejection names the key. -> [message]."""
+    params = config.get("params")
+    if not isinstance(params, dict):
+        return []
+    errors = []
+    ranges = config.get("ranges") if isinstance(config.get("ranges"), dict) else {}
+    for name, spec in params.items():
+        at = f"params.{name}"
+        if not NAME.fullmatch(name):
+            errors.append(f"params: `{name}` is not a name; use letters, digits and _ (at most 64), not starting with a digit")
+            continue
+        if name in dims:
+            errors.append(f"params: `{name}` is also a dimension; name the parameter differently")
+        if name in ranges:
+            errors.append(f"params: `{name}` is also a range filter; name the parameter differently")
+        if name in {**reserved, "zoom": None}:
+            errors.append(f"params: `{name}` is reserved in the URL hash; name the parameter differently")
+        typ = spec.get("type")
+        if typ not in PARAM_KEYS:
+            errors.append(f"{at}.type: must be number or choice" if "type" in spec else f"{at}: needs `type`, number or choice")
+            continue
+        for key in spec:
+            if key not in PARAM_KEYS[typ]:
+                errors.append(f"{at}: unknown key `{key}`; a {typ} parameter has {', '.join(PARAM_KEYS[typ])}")
+        if "label" in spec and not isinstance(spec["label"], str):
+            errors.append(f"{at}.label: must be text")
+        if "default" not in spec:
+            errors.append(f"{at}: needs `default`")
+            continue
+        d = spec["default"]
+        if typ == "number":
+            for key in ["min", "max", "step"]:
+                if key in spec and not number(spec[key]):
+                    errors.append(f"{at}.{key}: must be a number")
+            if not number(d):
+                errors.append(f"{at}.default: must be a number")
+                continue
+            lo, hi, step = spec.get("min"), spec.get("max"), spec.get("step")
+            if number(lo) and number(hi) and lo > hi:
+                errors.append(f"{at}: min ({lo}) is above max ({hi})")
+            elif (number(lo) and d < lo) or (number(hi) and d > hi):
+                errors.append(f"{at}.default: {d} must be between min and max")
+            if "step" in spec and number(step) and step <= 0:
+                errors.append(f"{at}.step: must be greater than 0")
+            elif number(step) and not on_step(d, lo if number(lo) else 0, step):
+                errors.append(f"{at}.default: {d} is not on the step grid ({lo if number(lo) else 0} + n × {step})")
+        else:
+            options = spec.get("options")
+            if not isinstance(options, list) or not options:
+                errors.append(f"{at}.options: must be a list of at least one text or number")
+                continue
+            kinds = {kind(o) for o in options}
+            if not kinds <= {"string", "number"}:
+                errors.append(f"{at}.options: each option must be a text or a number")
+            elif len(kinds) > 1:
+                errors.append(f"{at}.options: all options must be of one type, text or number")
+            elif len({json.dumps(o) for o in options}) < len(options):
+                errors.append(f"{at}.options: an option is listed more than once")
+            elif not any(d == o and kind(d) == kind(o) for o in options):
+                errors.append(f"{at}.default: must be one of its options")
+    return errors
+
+
+def number(v):
+    """A YAML number: an int or a float, not a boolean."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def on_step(value, base, step):
+    """`value` is base + n × step for a whole n, up to the rounding of doubles."""
+    n = (value - base) / step
+    return abs(n - round(n)) <= 1e-9 * max(1, abs(n))
+
+
 def check_config(config):
     errors = []
     # pi-lens-ignore: unchecked-throwing-call-python
@@ -193,6 +272,7 @@ def check_config(config):
             errors.append(f"ranges: `{name}` is also a dimension; name the range filter differently")
         if name in reserved:
             errors.append(f"ranges: `{name}` is reserved for the {reserved[name]} in the URL hash; name the range filter differently")
+    errors += check_params(config, dims, reserved)
     if ("tiles" in config) == ("sections" in config):
         errors.append("give either `tiles` or `sections`, not both" if "tiles" in config else "give `tiles` or `sections`")
     if "layout" in config and "sections" not in config:
@@ -284,6 +364,7 @@ def check_ranges(config, columns, types):
 
 def _check_tiles(config, tiles, presets, columns, types, con):
     model, period = build_model(config, columns, lambda sql: rows(con, sql), types)
+    parameters = {"params": config.get("params") or {}, "values": {}}  # spec 0018 §1: each at its default
     noop = {"dims": {}, "from": None, "to": None}
     sample = {"dims": {k: [v[0]] for k, v in model["options"].items() if v}, **model["range"], "ranges": model.get("limits", {})}
     dims = config.get("dims") or {}
@@ -302,7 +383,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         out = []
         for mode, state in [("noop", noop), ("sample", sample)]:
             try:
-                x, params = expand(sql, state, model["dims"], model["date"], columns, exclude, model.get("ranges"))
+                x, params = expand(sql, state, model["dims"], model["date"], columns, exclude, model.get("ranges"), parameters)
             except ValueError as e:
                 raise ValueError(f"{where}: {e}") from None
             try:
@@ -525,7 +606,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     t = (encoded or {}).get("type")
                     kinds[role] = ("date" if t == "temporal" else "number" if t == "quantitative" else None) if role in bound_roles else None
             else:
-                x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+                x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"), parameters)
                 # `hbar` draws its result's `y` on the physical x axis and `x` (the category) on y; the link follows the axis.
                 swap = tile.get("preset") == "hbar"
                 try:  # a column the result lacks is left to the missing-column diagnostic below, not inferred here
@@ -623,7 +704,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     fail(f"missing result column{'s' if len(missing) > 1 else ''} {', '.join(f'\"{c}\"' for c in missing)} (got {', '.join(have) or 'none'})")
         # A lasso reads each mark's key from the result column named like its dimension.
         if tile.get("lasso") is not None:
-            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"), parameters)
             try:
                 # pi-lens-ignore: python-sql-injection -- trusted author SQL
                 have = [d[0] for d in run(f"SELECT * FROM ({x}) LIMIT 0", params).description]
@@ -633,7 +714,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                 fail(f'`lasso` on "{tile["lasso"]}": the result has no column "{tile["lasso"]}" to read each mark\'s key from')
         # Each role of an explicit `select` names a column of the result, typed for its target (`date`, a number for a range).
         if explicit:
-            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"), parameters)
             try:
                 # pi-lens-ignore: python-sql-injection -- trusted author SQL; the quoted column is a preset or `bind` name
                 have = [d[0] for d in run(f"SELECT * FROM ({x}) LIMIT 0", params).description]
@@ -653,7 +734,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         # A brushed axis has the type its target filters by: a date or timestamp for `date`, a number for a range filter.
         # Read from the result's own column types, so a result without rows is checked too.
         if brush:
-            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"))
+            x, params = expand(tile["sql"], noop, model["dims"], model["date"], columns, excluded(tile), model.get("ranges"), parameters)
             try:
                 got = run(f"SELECT typeof(any_value(x)) AS x, typeof(any_value(y)) AS y FROM ({x})", params).fetchone()
             except _SqlError as e:

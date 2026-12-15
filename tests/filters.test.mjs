@@ -113,6 +113,35 @@ test("an unknown table or placeholder is an error", () => {
   assert.throws(() => run("{{nope}}", none), /nope/);
 });
 
+// Spec 0018 §1: `{{param:<name>}}` is always a bound parameter, numbered in text order with the filter values.
+const params = { growth: { type: "number", default: 10 }, scenario: { type: "choice", options: ["base", "best"], default: "base" } };
+const withParams = (sql, state, values) => expand(sql, state, dims, date, tableColumns, [], {}, { params, values });
+
+test("a parameter is a bound value, in text order with the filter values", () => {
+  assert.deepEqual(
+    withParams("SELECT SUM(revenue) * (1 + {{param:growth}} / 100.0) FROM sales WHERE {{filters:sales}}", { ...none, dims: { region: ["EU"] } }, { growth: 20 }),
+    { sql: 'SELECT SUM(revenue) * (1 + $1 / 100.0) FROM sales WHERE "region" = $2', params: [20, "EU"] },
+  );
+});
+
+test("a parameter without a value in the state takes its default; spaces inside the braces are allowed", () => {
+  assert.deepEqual(withParams("SELECT {{ param: growth }} AS g, {{param:scenario}} AS s", none, {}), { sql: "SELECT $1 AS g, $2 AS s", params: [10, "base"] });
+});
+
+test("a parameter used twice is bound twice", () => {
+  assert.deepEqual(withParams("SELECT {{param:growth}} + {{param:growth}}", none, { growth: 5 }), { sql: "SELECT $1 + $2", params: [5, 5] });
+});
+
+test("a parameter value that looks like SQL stays a value", () => {
+  const hostile = "x'; DROP TABLE sales; --";
+  assert.deepEqual(withParams("SELECT {{param:scenario}}", none, { scenario: hostile }), { sql: "SELECT $1", params: [hostile] });
+});
+
+test("an unknown parameter is an error naming it; without params the placeholder is unknown", () => {
+  assert.throws(() => withParams("SELECT {{param:nope}}", none, {}), /\{\{param:nope\}\}/);
+  assert.throws(() => run("SELECT {{param:growth}}", none), /param:growth/);
+});
+
 test("the date anchor is the latest date across all dated tables", () => {
   const bounds = [{ min: "2025-01-05", max: "2025-03-25" }, { min: "2024-11-01", max: "2025-06-10" }];
   // 12 calendar months ending in the month of the latest date (June 2025): July 2024 .. 2025-06-10.

@@ -9,6 +9,9 @@ from .sources import ident
 # JS `\s` (Unicode spaces), but ASCII-only identifiers and case folding like JS `\w` with `/i`.
 _S = "[\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
 PLACEHOLDER = re.compile(rf"\{{\{{{_S}*filters:{_S}*([A-Za-z_]\w*)(?:{_S}+AS{_S}+([A-Za-z_]\w*))?{_S}*\}}\}}", re.IGNORECASE | re.ASCII)
+# Spec 0018 §1: a parameter's place in SQL, always a bound value. One pattern with the filters, so both number in text order.
+PARAM = rf"\{{\{{{_S}*param:{_S}*([A-Za-z_]\w*){_S}*\}}\}}"
+ANY_PLACEHOLDER = re.compile(rf"{PARAM}|{PLACEHOLDER.pattern}", re.IGNORECASE | re.ASCII)
 # Tile `option` keys that bind chart data; rejected at build time and ignored at render time.
 DATA_KEYS = ["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"]
 
@@ -92,8 +95,10 @@ def to_double(v, lower):
     return math.nextafter(d, math.inf if lower else -math.inf) if (off < 0 if lower else off > 0) else d
 
 
-def expand(sql, state, dims, date, table_columns, exclude=(), ranges=None):
+def expand(sql, state, dims, date, table_columns, exclude=(), ranges=None, parameters=None):
     """(sql, params): each placeholder becomes its active predicates with numbered parameters in text order.
+    `parameters` (spec 0018 §1) = {"params": the config's `params`, "values": {name: value}}: `{{param:<name>}}` binds the value, or
+    the parameter's default when `values` has none; filters and parameters share one numbering.
     state["ranges"] = {name: {min, max}}: both endpoints are `col BETWEEN $n AND $m`, one alone `col >= $n` or `col <= $n`."""
     params = []
 
@@ -102,7 +107,12 @@ def expand(sql, state, dims, date, table_columns, exclude=(), ranges=None):
         return f"${len(params)}"
 
     def one(m):
-        table, alias = m.group(1), m.group(2)
+        if m.group(1) is not None:
+            name, declared, values = m.group(1), (parameters or {}).get("params") or {}, (parameters or {}).get("values") or {}
+            if name not in declared:
+                raise ValueError(f"unknown placeholder {m.group(0)}: no parameter \"{name}\" in `params`")
+            return bind(values[name] if name in values else declared[name]["default"])
+        table, alias = m.group(2), m.group(3)
         if table not in table_columns:
             raise ValueError(f"`{{{{filters:{table}}}}}` names a table that is not a source")
         q = f"{ident(alias)}." if alias else ""
@@ -156,7 +166,7 @@ def expand(sql, state, dims, date, table_columns, exclude=(), ranges=None):
                 preds.append(f"{col} <= {end(hi, False)}")
         return " AND ".join(preds) if preds else "TRUE"
 
-    out = PLACEHOLDER.sub(one, sql)
+    out = ANY_PLACEHOLDER.sub(one, sql)
     left = re.search(r"\{\{[^}]*\}\}", out)
     if left:
         raise ValueError(f"unknown placeholder {left.group(0)}")
@@ -239,6 +249,8 @@ def build_model(config, table_columns, query, types=None):
         model["zoned"] = zoned
     if config.get("layout") == "tabs":
         model["tabs"] = len(config["sections"])
+    if config.get("params"):
+        model["params"] = config["params"]  # spec 0018 §1; a config without it embeds the model it always did
     if "ranges" in config:
         # `ranges` and `limits` only with range filters: a config without them embeds the model it always did.
         ranges = config["ranges"] or {}

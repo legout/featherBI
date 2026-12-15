@@ -15,6 +15,31 @@ const run = (cwd, ...args) => {
 };
 const ok = r => assert.equal(r.status, 0, `${r.error || ""}\n${r.stdout}\n${r.stderr}`);
 
+// Spec 0018 §1 / plan 0018 T1a: the build (filters.py) and the page (filters.mjs) expand the same SQL with parameters to
+// the same statement and the same parameter list, filter values and parameters numbered together in text order.
+test("filters.py and filters.mjs expand {{param:…}} with the filters alike", async () => {
+  const { expand } = await import(new URL("../src/featherbi/assets/filters.mjs", import.meta.url));
+  const dims = { region: { col: "region" } };
+  const tableColumns = { sales: ["order_date", "region", "revenue"] };
+  const params = { growth: { type: "number", default: 10 }, scenario: { type: "choice", options: ["base", "best"], default: "base" } };
+  const cases = [
+    ["SELECT SUM(revenue) * (1 + {{param:growth}} / 100.0) FROM sales WHERE {{filters:sales}}", { dims: { region: ["EU", "US"] }, from: null, to: null }, { growth: 20 }],
+    ["SELECT {{ param: scenario }}, {{param:growth}} + {{param:growth}} WHERE {{filters:sales}}", { dims: {}, from: null, to: null }, {}],
+    ["SELECT {{param:scenario}}", { dims: {}, from: null, to: null }, { scenario: "x'; DROP TABLE sales; --" }],
+  ];
+  const script = `import json, sys
+from featherbi.filters import expand
+for sql, state, values in json.load(sys.stdin):
+    x, params = expand(sql, state, ${JSON.stringify(dims).replaceAll('"', "'")}, None, ${JSON.stringify(tableColumns).replaceAll('"', "'")}, parameters={"params": json.loads(sys.argv[1]), "values": values})
+    print(json.dumps([x, params]))`;
+  const r = spawnSync("uv", ["run", "--locked", "--project", root, "python", "-c", script, JSON.stringify(params)], { input: JSON.stringify(cases), encoding: "utf8" });
+  ok(r);
+  const python = r.stdout.trim().split("\n").map(line => JSON.parse(line));
+  const js = cases.map(([sql, state, values]) => { const x = expand(sql, state, dims, null, tableColumns, [], {}, { params, values }); return [x.sql, x.params]; });
+  assert.deepEqual(python, js);
+  assert.deepEqual(js[0], ['SELECT SUM(revenue) * (1 + $1 / 100.0) FROM sales WHERE "region" IN ($2, $3)', [20, "EU", "US"]]);
+});
+
 test("Unicode placeholder alias is rejected with a tile diagnostic before output", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "python-placeholder-"));
   try {

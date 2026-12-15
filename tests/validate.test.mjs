@@ -93,6 +93,28 @@ const cases = [
   // Spec 0006 acceptance 6: an unknown `design` or tile `size`.
   ["an unknown design", c => (c.design = "magazine"), [], /design.*classic-bi.*market-desk.*timetable-board.*visible-grid.*report.*explorer/is],
   ["an unknown tile size", tile({ type: "kpi", sql: "SELECT 1 AS value", size: "huge" }), [], /tile "?t1"?.*size.*small.*medium.*large.*wide/is],
+  // Spec 0018 §1: parameters. Every rejection names the key, and a placeholder the tile.
+  ["a parameter without a type", c => (c.params = { growth: { default: 5 } }), [], /params\.growth.*type/is],
+  ["a parameter of an unknown type", c => (c.params = { growth: { type: "text", default: "x" } }), [], /params\.growth\.type.*number.*choice/is],
+  ["a number parameter without a default", c => (c.params = { growth: { type: "number" } }), [], /params\.growth.*default/is],
+  ["a number parameter whose default is text", c => (c.params = { growth: { type: "number", default: "5" } }), [], /params\.growth\.default.*number/is],
+  ["a number parameter with min above max", c => (c.params = { growth: { type: "number", default: 5, min: 10, max: 0 } }), [], /params\.growth.*min.*max/is],
+  ["a number parameter whose default is outside min and max", c => (c.params = { growth: { type: "number", default: 50, min: 0, max: 20 } }), [], /params\.growth\.default.*between/is],
+  ["a number parameter with a step of 0", c => (c.params = { growth: { type: "number", default: 5, step: 0 } }), [], /params\.growth\.step.*greater than 0/is],
+  ["a number parameter whose default is off the step grid", c => (c.params = { growth: { type: "number", default: 7, min: 0, step: 5 } }), [], /params\.growth\.default.*step/is],
+  ["a choice parameter without options", c => (c.params = { scenario: { type: "choice", options: [], default: "base" } }), [], /params\.scenario\.options/is],
+  ["a choice parameter with repeated options", c => (c.params = { scenario: { type: "choice", options: ["base", "base"], default: "base" } }), [], /params\.scenario\.options.*more than once/is],
+  ["a choice parameter with options of two types", c => (c.params = { scenario: { type: "choice", options: ["base", 2], default: "base" } }), [], /params\.scenario\.options.*one type/is],
+  ["a choice parameter whose default is not an option", c => (c.params = { scenario: { type: "choice", options: ["base", "best"], default: "worst" } }), [], /params\.scenario\.default.*options/is],
+  ["a parameter with an unknown key", c => (c.params = { growth: { type: "number", default: 5, unit: "%" } }), [], /params\.growth.*unknown key.*unit/is],
+  ["a parameter named like a dimension", c => (c.params = { region: { type: "number", default: 5 } }), [], /params.*`region`.*dimension/is],
+  ["a parameter named like a range filter", c => { c.ranges = { amount: { col: "revenue" } }; c.params = { amount: { type: "number", default: 5 } }; }, [], /params.*`amount`.*range/is],
+  ["a parameter named date", c => (c.params = { date: { type: "number", default: 5 } }), [], /params.*`date`.*reserved/is],
+  ["a parameter named zoom", c => (c.params = { zoom: { type: "number", default: 5 } }), [], /params.*`zoom`.*reserved/is],
+  ["a parameter name that is no identifier", c => (c.params = { "growth rate": { type: "number", default: 5 } }), [], /params.*growth rate/is],
+  ["an unknown parameter in tile SQL", tile({ type: "kpi", sql: "SELECT {{param:nope}} AS value" }), [], /tile "?t1"?.*\{\{param:nope\}\}/is],
+  ["a parameter in tile SQL without params", tile({ type: "kpi", sql: "SELECT {{param:growth}} AS value" }), [], /tile "?t1"?.*param:growth/is],
+  ["an unknown parameter in a KPI's compare", tile({ type: "kpi", sql: "SELECT 1 AS value", compare: "SELECT {{param:nope}} AS value" }), [], /tile "?t1"?.*param:nope/is],
   // Spec 0008 §1 and acceptance 7: every range rejection names the key.
   ["a range named like a dimension", c => (c.ranges = { region: { col: "revenue" } }), [], /ranges.*`region`.*dimension/is],
   ["a range named date", c => (c.ranges = { date: { col: "revenue" } }), [], /ranges.*`date`.*reserved/is],
@@ -145,6 +167,26 @@ const cases = [
     new RegExp(`tile "?t1"?.*option.*"${k}".*data`, "is"),
   ]),
 ];
+
+// Spec 0018 §1 and acceptance 1: a config with parameters builds, and the page binds each at its default (hand README:
+// revenue 2,260.50; × 1.1 = 2,486.55, × 1.5 for the "best" scenario is not the default).
+test("a config with parameters builds and its page uses the defaults", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "validate-params-"));
+  try {
+    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(tmp, "sales.parquet"));
+    execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT 'EU' AS region, 'EU' AS region_code, 100 AS target) TO 'targets.parquet'"], { cwd: tmp });
+    const config = base();
+    config.params = { growth: { type: "number", default: 10, min: 0, max: 50, step: 5 }, scenario: { type: "choice", options: ["base", "best"], default: "base" } };
+    config.tiles.push({ id: "grown", type: "kpi", title: "Grown", sql: "SELECT SUM(revenue) * (1 + {{param:growth}} / 100.0) * CASE {{param:scenario}} WHEN 'best' THEN 1.5 ELSE 1 END AS value FROM sales WHERE {{filters:sales}}" });
+    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify(config));
+    const r = build(tmp, "dashboard.yaml", "--out", "page.html");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const html = fs.readFileSync(path.join(tmp, "page.html"), "utf8");
+    assert.match(html, /"params":\{"growth":\{"type":"number","default":10,"min":0,"max":50,"step":5\}/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 for (const [name, change, args, expected] of cases) {
   test(`build rejects: ${name}`, () => {

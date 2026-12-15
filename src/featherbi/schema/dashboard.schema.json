@@ -43,6 +43,7 @@
         "properties": { "col": { "type": "string" }, "cols": { "type": "object", "additionalProperties": { "type": "string" } } }
       }
     },
+    "params": { "type": "object", "additionalProperties": { "type": "object" } },
     "ranges": {
       "type": "object",
       "additionalProperties": {

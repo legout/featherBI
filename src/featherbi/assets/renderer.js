@@ -354,7 +354,8 @@ const asOption = (dim, value, exactIdentity = false) => {
 };
 
 // SQL with the current state's filters expanded and bound, leaving out `exclude`.
-const filtered = (sql, exclude) => expand(sql, state, filters.dims, filters.date, filters.tableColumns, exclude, filters.ranges);
+// Parameters (spec 0018 §1) bind their values; until the page has controls for them (plan 0018 T1b), each is at its default.
+const filtered = (sql, exclude) => expand(sql, state, filters.dims, filters.date, filters.tableColumns, exclude, filters.ranges, { params: filters.params ?? {}, values: state.params ?? {} });
 // One tile query: the tile's SQL with the active filters expanded and bound.
 function run(engine, tile, sql) {
   const x = filtered(sql, excluded(tile));

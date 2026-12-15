@@ -32,7 +32,8 @@ tiles:
 | `params` | Optional. Named page inputs that are not filters (spec 0018): `name: { type: number, default, min?, max?, step?, label? }` or `name: { type: choice, options: [...], default, label? }`. `{{param:<name>}}` in any tile SQL puts the current value in as a bound value. See **Parameters** below. |
 | `design` | Optional. The page layout: `classic-bi` (default: header, a section rail on the left when the config has `sections`, the tiles in the middle, the filters in a panel on the right; on a narrow screen the panel is a `Filters` disclosure above the tiles), `market-desk` (a warm market page in a serif face: filters in a rail on the left, the active filters and the data status in a context rail on the right (on a screen too narrow for both rails and two columns of tiles, in a row under the header), tiles as ink-ruled blocks, compact tables), `timetable-board` (a top bar with the header and the filters in one row, the section rail on the left, KPIs as rows with the figure on the right, one red accent) `visible-grid` (the 12-column grid drawn as hairlines: filters in a column on the left, large KPI cells, tiles flush in their grid spans, the title on one filled plane) or `report` (a page that reads like a document: every tile in one column in config order, text tiles as body text at reading size, charts and tables without a card, a run of KPIs as one line of figures, the filters in one line under the header, `layout: stack` sections as chapters with a contents list at the left on a wide screen; it prints without its controls and with the active filters as text; `header.status` is `line` unless the config sets it) or `explorer` (for looking up rows: the first `table` tile of each group is the main surface, full width and as tall as the window allows (at least 28rem), with compact rows; KPIs stand in a compact row above it and the other tiles below; the filters are a panel on the left and their chips stand above the tiles; with `query` unset or `dock` the Query pane is open on load beside the table on a desktop-width window). On a narrow screen every design stacks the tiles in config order under a `Filters` disclosure. Any other name stops the build. `market-desk`, `timetable-board` and `visible-grid` bring their own colours, corners and font, `classic-bi`, `report` and `explorer` use the default theme's; a `theme` replaces them and keeps the layout. `--shell <file>` wins over `design`. |
 | `theme` | Optional. The look: a built-in theme (`default`, `corporate`, `minimal`, `high-contrast`) or a theme file relative to the config file, e.g. `./brand/theme.yaml`. See `themes.md`. |
-| `locale` | Optional. A BCP 47 tag such as `de-DE`: every number and date the page formats uses it (KPI values and Δ %, chart tooltips and value-axis labels, pivot cells, table cells, the table date column, the header line). Default `en-US`. The build rejects a tag its `Intl` does not support. It changes formats only, not the page's own labels. |
+| `locale` | Optional. A BCP 47 tag such as `de-DE`: every number and date the page formats uses it (KPI values and Δ %, chart tooltips and value-axis labels, pivot cells, table cells, the table date column, the header line). Default `en-US`. The build rejects a tag its `Intl` does not support. Its language also picks the page's own words (spec 0018 §5): `de-*` pages speak German, any other language English; author text is never translated. See **Page language** below. |
+| `labels` | Optional. Overrides single page texts by key: `labels: { reset: "Alles zurücksetzen" }`. A text with `{n}`, `{name}` and the like must keep exactly those slots. An unknown key or a changed slot stops the build naming the key. Keys below. |
 | `subtitle` | Optional. One line of plain text under the title, at most 200 characters. |
 | `panels` | Optional. `{sections, filters}`, each `open` (default: a collapse button on a desktop width), `closed` (starts collapsed to a strip) or `fixed` (no button). A collapsed filter panel names the number of active filters on its expand button. Collapse is not in the link and not saved. Below `lg` nothing changes. Parts a design does not draw as a side column (the `timetable-board` filter bar, the `market-desk` and `visible-grid` section strips) are ignored. |
 | `header` | Optional. `{title, status}`. `title`: `medium`, `large` (default) or `x-large`, the size of the page title. `status`: `row` (default: the data status as label–value pairs, *Data as of*, *Period*, *Source*, under the subtitle), `line` (one line with middle dots, as before 0.7) or `none`. Any other value stops the build naming the key. |
@@ -42,6 +43,137 @@ tiles:
 | `tiles` | The tiles, at least one; a config has either `tiles` or `sections`. Optional `id` (letters, digits, `_`, `-`) names the tile in error messages. |
 | `sections` | In place of `tiles`: a list of `{ title, tiles }`. `title` is required and unique; every section has at least one tile; tile ids are unique across all sections. Filters, chips, Reset, clicks and the URL hash work across all sections. Errors name the section and the tile: `section "<title>", tile "<id or number>": …`. |
 | `layout` | Only with `sections`. `stack` (default): each section is a titled group in config order, its KPIs in their own row at its top; the section rail jumps to a section. `tabs`: one tab per section in the section rail, the first open on load. Tiles in a closed tab do not query; opening a tab queries them for the current filters. The open tab is in the URL hash as `tab=<n>` (1-based) when it is not the first. |
+
+## Page language
+
+`locale` picks the language of the page's own words as well as its number and date formats: `de-DE`, `de-AT`, `de-CH` and any other `de-*` give German texts, every other language English with that locale's formats (`fr-FR`: English texts, French numbers). Without `locale` the page is English as before. Author text (titles, dimension and parameter names, notes, Markdown, option values) is never translated.
+
+`labels:` replaces single texts by key, after the language's table. A text with slots in braces keeps exactly those slots; `{n}` is a count, `{name}` a name, and so on.
+
+| Key | English | German |
+|---|---|---|
+| `openData` | Open data | Daten öffnen |
+| `openDataFor` | Open data: {label} | Daten öffnen: {label} |
+| `opening` | Opening… | Wird geöffnet… |
+| `query` | Query | Abfrage |
+| `darkTheme` | Dark theme | Dunkles Design |
+| `dataStatus` | Data status | Datenstand |
+| `filters` | Filters | Filter |
+| `filtersCount` | Filters ({n}) | Filter ({n}) |
+| `context` | Context | Kontext |
+| `activeFilters` | Active filters | Aktive Filter |
+| `data` | Data | Daten |
+| `none` | None | Keine |
+| `dates` | Dates {from} – {to} | Zeitraum {from} – {to} |
+| `collapseFilters` | Collapse filters | Filter einklappen |
+| `expandFilters` | Expand filters | Filter ausklappen |
+| `expandFiltersActive` | Expand filters, {n} active | Filter ausklappen, {n} aktiv |
+| `collapseSections` | Collapse sections | Abschnitte einklappen |
+| `expandSections` | Expand sections | Abschnitte ausklappen |
+| `expandSectionsActive` | Expand sections, {n} active | Abschnitte ausklappen, {n} aktiv |
+| `keyFigures` | Key figures | Kennzahlen |
+| `chartsAndNotes` | Charts and notes | Diagramme und Notizen |
+| `mainTable` | Main table | Haupttabelle |
+| `sections` | Sections | Abschnitte |
+| `sql` | SQL | SQL |
+| `notRunYet` | Not run yet. | Noch nicht ausgeführt. |
+| `copy` | Copy | Kopieren |
+| `copyLabel` | Copy {label} | {label} kopieren |
+| `copySql` | Copy SQL | SQL kopieren |
+| `copied` | Copied | Kopiert |
+| `copyFailed` | Copy failed: select the text | Kopieren fehlgeschlagen: Text markieren |
+| `maximize` | Maximize | Maximieren |
+| `restore` | Restore | Wiederherstellen |
+| `dashboard` | Dashboard | Dashboard |
+| `close` | Close | Schließen |
+| `back` | Back | Zurück |
+| `noMatches` | No matching values | Keine passenden Werte |
+| `search` | Search | Suchen |
+| `searchIn` | Search {name} | {name} durchsuchen |
+| `selectAll` | Select all | Alle auswählen |
+| `clear` | Clear | Leeren |
+| `all` | All | Alle |
+| `selected` | {n} selected | {n} ausgewählt |
+| `emptyValue` | (empty) | (leer) |
+| `min` | Min | Min |
+| `max` | Max | Max |
+| `rangeMinimum` | {name} minimum | {name} Minimum |
+| `rangeMaximum` | {name} maximum | {name} Maximum |
+| `enterNumberOrEmpty` | Enter a number, or leave the field empty. | Geben Sie eine Zahl ein oder lassen Sie das Feld leer. |
+| `enterRange` | Enter a value from {min} to {max}. | Geben Sie einen Wert von {min} bis {max} ein. |
+| `minAboveMax` | The minimum is above the maximum. Lower the minimum, or raise the maximum. | Das Minimum liegt über dem Maximum. Senken Sie das Minimum oder erhöhen Sie das Maximum. |
+| `enterNumber` | Enter a number. | Geben Sie eine Zahl ein. |
+| `enterValueBetween` | Enter a value from {min} to {max}{grid}. | Geben Sie einen Wert von {min} bis {max}{grid} ein. |
+| `enterValueOnGrid` | Enter a value{grid}. | Geben Sie einen Wert{grid} ein. |
+| `anyBound` | any | beliebig |
+| `stepGrid` |  in steps of {step} |  in Schritten von {step} |
+| `stepGridFrom` |  in steps of {step} from {min} |  in Schritten von {step} ab {min} |
+| `from` | From | Von |
+| `to` | To | Bis |
+| `dateGroup` | date | Datum |
+| `reset` | Reset | Zurücksetzen |
+| `remove` | Remove {text} | {text} entfernen |
+| `parameters` | Parameters | Parameter |
+| `notInLink` | Not in the link: {list}. | Nicht im Link: {list}. |
+| `unlinkedDim` | {name} ({n} values) | {name} ({n} Werte) |
+| `filtersApplied` | Filters applied: {list}. | Filter angewendet: {list}. |
+| `filtersReset` | Filters reset. | Filter zurückgesetzt. |
+| `loadingData` | Loading data | Daten werden geladen |
+| `loadingProgress` | Loading data {loaded} / {total} MB | Daten werden geladen {loaded} / {total} MB |
+| `download` | Download | Download |
+| `downloadTile` | Download {title} | {title} herunterladen |
+| `downloadFailed` | Download of {title} failed: {error} | Herunterladen von {title} fehlgeschlagen: {error} |
+| `noData` | No data for the current filters. | Keine Daten für die aktuellen Filter. |
+| `chartActions` | Chart actions | Diagrammaktionen |
+| `selectRange` | Select range | Bereich auswählen |
+| `rectangle` | Rectangle | Rechteck |
+| `lasso` | Lasso | Lasso |
+| `zoomBox` | Zoom box | Zoombereich |
+| `resetZoom` | Reset zoom | Zoom zurücksetzen |
+| `clearSelection` | Clear selection | Auswahl aufheben |
+| `rowsFiltered` | {n} rows (filtered) | {n} Zeilen (gefiltert) |
+| `rowsFirst` | first 1 000 rows | erste 1 000 Zeilen |
+| `rows` | {n} rows | {n} Zeilen |
+| `tileFailed` | Tile “{name}” could not be computed. Details are in the browser console. | Kachel „{name}“ konnte nicht berechnet werden. Details stehen in der Browserkonsole. |
+| `tileQueryFailed` | Tile “{name}”, query “{query}” could not be computed. Details are in the browser console. | Kachel „{name}“, Abfrage „{query}“ konnte nicht berechnet werden. Details stehen in der Browserkonsole. |
+| `tileNumber` | tile {n} | Kachel {n} |
+| `tableFailed` | Table “{table}” could not be loaded ({status}). Tiles that use it show an error. | Tabelle „{table}“ konnte nicht geladen werden ({status}). Kacheln, die sie verwenden, zeigen einen Fehler. |
+| `dataAsOf` | Data as of | Stand |
+| `period` | Period | Zeitraum |
+| `source` | Source | Quelle |
+| `opened` | Opened | Geöffnet |
+| `notOpened` | Open data to see this tile. | Öffnen Sie Daten, um diese Kachel zu sehen. |
+| `nFiles` | {n} files | {n} Dateien |
+| `openedOne` | Opened 1 file for {label}: {rows} rows. | 1 Datei für {label} geöffnet: {rows} Zeilen. |
+| `openedMany` | Opened {n} files for {label}: {rows} rows. | {n} Dateien für {label} geöffnet: {rows} Zeilen. |
+| `notAFile` | is not a {accept} file | ist keine {accept}-Datei |
+| `columnMissing` | column {name} is missing | Spalte {name} fehlt |
+| `columnType` | column {name} is {actual}, expected {type} | Spalte {name} ist {actual}, erwartet {type} |
+| `noRows` | no rows | keine Zeilen |
+| `expired` | This dashboard's data link has expired. Ask the author to rebuild it. | Der Datenlink dieses Dashboards ist abgelaufen. Bitten Sie die Person, die es erstellt hat, es neu zu erstellen. |
+| `availableUntil` | Data available until {date} | Daten verfügbar bis {date} |
+| `engineFailed` | The query engine could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page. | Die Abfrage-Engine konnte nicht von cdn.jsdelivr.net geladen werden. Prüfen Sie die Netzwerkverbindung und laden Sie die Seite neu. |
+| `snapshotFailed` | The snapshot could not be loaded. Check your network connection, then reload this page. (A --split dashboard is served by a web server such as python3 -m http.server; it does not open from file://.) | Die Daten konnten nicht geladen werden. Prüfen Sie die Netzwerkverbindung und laden Sie die Seite neu. (Ein --split-Dashboard wird über einen Webserver wie python3 -m http.server bereitgestellt; es öffnet nicht über file://.) |
+| `chartsFailed` | The chart library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page. | Die Diagrammbibliothek konnte nicht von cdn.jsdelivr.net geladen werden. Prüfen Sie die Netzwerkverbindung und laden Sie die Seite neu. |
+| `tablesFailed` | The table library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page. | Die Tabellenbibliothek konnte nicht von cdn.jsdelivr.net geladen werden. Prüfen Sie die Netzwerkverbindung und laden Sie die Seite neu. |
+| `vegaFailed` | The Vega library could not be loaded from cdn.jsdelivr.net. Check your network connection, then reload this page. | Die Vega-Bibliothek konnte nicht von cdn.jsdelivr.net geladen werden. Prüfen Sie die Netzwerkverbindung und laden Sie die Seite neu. |
+| `queryPanelFailed` | The query panel could not be loaded from cdn.jsdelivr.net. Check your network connection, then try again. | Der Abfragebereich konnte nicht von cdn.jsdelivr.net geladen werden. Prüfen Sie die Netzwerkverbindung und versuchen Sie es erneut. |
+| `run` | Run | Ausführen |
+| `table` | Table | Tabelle |
+| `chart` | Chart | Diagramm |
+| `keepAsTile` | Keep as tile | Als Kachel behalten |
+| `category` | Category | Kategorie |
+| `value` | Value | Wert |
+| `series` | Series | Reihe |
+| `noneOption` | none | keine |
+| `sqlStatement` | SQL statement | SQL-Anweisung |
+| `runsFiltered` | Runs with the page's filters on {table}. | Läuft mit den Filtern der Seite auf {table}. |
+| `runsUnfiltered` | Runs unfiltered; add {{filters:<table>}} to use the page's filters. | Läuft ungefiltert; fügen Sie {{filters:<table>}} ein, um die Filter der Seite zu verwenden. |
+| `keepNeedsServe` | Keep as tile needs `featherbi serve`: the page writes into your dashboard file through it. | „Als Kachel behalten“ braucht `featherbi serve`: Die Seite schreibt darüber in Ihre Dashboard-Datei. |
+| `keptAs` | Kept as "{title}"; the page reloads. | Als „{title}“ behalten; die Seite lädt neu. |
+| `keepFailed` | Keep as tile failed: {error} | Als Kachel behalten fehlgeschlagen: {error} |
+| `queryNumber` | Query {n} | Abfrage {n} |
+| `shellContract` | featherBI: this page's shell does not meet shell contract v7 ({reason}). | featherBI: Die Shell dieser Seite erfüllt den Shell-Vertrag v7 nicht ({reason}). |
 
 ## Open data
 

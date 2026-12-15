@@ -44,6 +44,8 @@ Read-only plain values. Strings are **text**, never HTML. `null` means absent. E
 
 | Member | Type | Meaning |
 |---|---|---|
+| `lang` | string | The BCP 47 tag of the page's words (spec 0018 §5): the config's `locale` when its language has a table (`de-*`), else `en`. (v7) |
+| `labels` | object | The page's words by key, in that language with the config's `labels` applied; each value is text, with `{slot}` placeholders where the key has them (the key list is in `references/config.md`). The renderer already sends localized text in every `update`, `alert`, `data` and `remote` call; a shell needs `labels` only for its own chrome (Reset, Filters, …). (v7) |
 | `title` | string | The dashboard title. |
 | `logo` | string \| null | The theme's logo as an embedded image URL (`data:`). |
 | `subtitle` | string \| null | The config's `subtitle`. |
@@ -160,7 +162,7 @@ A complete plain-DOM shell with multi-value selectors, range inputs, dates, chip
 
 ## Changes from v6
 
-Version 7 (spec 0018, plan 0018) adds `page.params`, `actions.param(name, value)` and `params` in `view.filters({…, params})` (each parameter's current value, by name). The builder and the page reject a `shell: 6` file and name v7. To migrate: change the first line to `shell: 7` and show a control per `page.params` entry that calls `actions.param` and is painted from `view.filters`' `params`; a v6 shell that only changes its first line builds and runs, its parameters stay at their defaults. It also adds `showSql` on each tile entry and the optional `sql(list)` member of a tile handle (spec 0018 §4), and the `control` tile type: a tile entry with `controls: [{kind, name}]` (see `groups`); a shell that does not know it shows its title and the names. Later tasks of plan 0018 add further members to v7 before it is released; they are listed here as they land.
+Version 7 (spec 0018, plan 0018) adds `page.params`, `actions.param(name, value)` and `params` in `view.filters({…, params})` (each parameter's current value, by name). The builder and the page reject a `shell: 6` file and name v7. To migrate: change the first line to `shell: 7` and show a control per `page.params` entry that calls `actions.param` and is painted from `view.filters`' `params`; a v6 shell that only changes its first line builds and runs, its parameters stay at their defaults. It also adds `showSql` on each tile entry and the optional `sql(list)` member of a tile handle (spec 0018 §4), and the `control` tile type: a tile entry with `controls: [{kind, name}]` (see `groups`); a shell that does not know it shows its title and the names. Finally `page.lang` and `page.labels` (spec 0018 §5): a shell that writes its own chrome reads its words from `page.labels`.
 
 ## Changes from v5
 

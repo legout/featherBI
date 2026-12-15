@@ -633,7 +633,7 @@ test("the marked span stays when the first series is hidden in the legend", asyn
   await marked(page, line, ["2025-03-15", 285]).toBe(false);
   expect(hash(page)).toBe("#date=2025-02-01..2025-02-28");
   // The span still follows the filter: to 2025-03-20 it covers 2025-03-15 (4 + 3 orders).
-  await page.getByLabel("To", { exact: true }).fill("2025-03-20");
+  await page.getByLabel("Bis", { exact: true }).fill("2025-03-20"); // a de-DE page: "To" is "Bis" (spec 0018 §5)
   await shows(page, "Orders", "7");
   await marked(page, line, ["2025-03-15", 285]).toBe(true);
   expect(errors).toEqual([]);

@@ -103,6 +103,11 @@ const cases = [
   ["a number parameter with a step of 0", c => (c.params = { growth: { type: "number", default: 5, step: 0 } }), [], /params\.growth\.step.*greater than 0/is],
   ["a number parameter whose default is off the step grid", c => (c.params = { growth: { type: "number", default: 7, min: 0, step: 5 } }), [], /params\.growth\.default.*step/is],
   ["a number parameter whose large default is off the step grid", c => (c.params = { growth: { type: "number", default: 1000000000.5, step: 1 } }), [], /params\.growth\.default.*step/is],
+  // Spec 0018 §5 and acceptance 7: `labels` names known keys and keeps each text's slots.
+  ["a label with an unknown key", c => (c.labels = { nope: "x" }), [], /labels.*`nope`/is],
+  ["a label that drops a required slot", c => (c.labels = { filtersCount: "Filter" }), [], /labels\.filtersCount.*\{n\}/is],
+  ["a label that is no text", c => (c.labels = { reset: 3 }), [], /labels\.reset/is],
+  ["a label with a slot its key does not have", c => (c.labels = { reset: "Reset {n}" }), [], /labels\.reset.*\{n\}/is],
   // Spec 0018 §3 and acceptance 5: a text tile's values each fit `{{value:…}}`, one row with one `value` column.
   ["a text value the markdown uses but values lacks", tile({ type: "text", markdown: "Total {{value:missing}}.", values: { rev: { sql: "SELECT 1 AS value" } } }), [], /tile "?t1"?.*missing/is],
   ["a text value nobody uses", tile({ type: "text", markdown: "Total {{value:rev}}.", values: { rev: { sql: "SELECT 1 AS value" }, spare: { sql: "SELECT 2 AS value" } } }), [], /tile "?t1"?.*spare.*not used/is],

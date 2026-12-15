@@ -19,7 +19,10 @@ const svg = (tag, attributes, child) => {
 };
 const NO_DATA_CLASS = "text-base-content/80";
 // An option as the viewer reads it: an empty string still needs a name.
-const optionText = value => (value === "" ? "(empty)" : String(value));
+// Spec 0018 §5: the page's own words, by key, from `page.labels` (set in mount); `{slot}` filled from `slots`.
+let labels = {};
+const say = (key, slots = {}) => (labels[key] ?? key).replace(/\{(\w+)\}/g, (whole, name) => (Object.hasOwn(slots, name) ? String(slots[name]) : whole));
+const optionText = value => (value === "" ? say("emptyValue") : String(value));
 const ICON = { class: "size-4", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round" };
 const sun = () => {
   const icon = svg("svg", { ...ICON, "aria-hidden": "true" }, svg("circle", { cx: 12, cy: 12, r: 4 }));
@@ -237,6 +240,7 @@ const DESIGNS = {
 };
 
 export function mount(root, page, actions) {
+  labels = page.labels ?? {};
   const D = DESIGNS[page.design] ?? CLASSIC;
   const leads = new Set(D.lead ? page.groups.map(group => group.tiles.find(tile => tile.type === "table")).filter(Boolean) : []);
   // The data-derived parts of `page`: view.data() replaces them when the viewer opens data (contract v6).
@@ -261,7 +265,7 @@ export function mount(root, page, actions) {
     const group = headerControls.appendChild(el("div", "relative"));
     const choose = page.open.map(({ name, label, accept, multiple }) => {
       const input = Object.assign(el("input", "hidden"), { type: "file", multiple, accept });
-      input.setAttribute("aria-label", `Open data: ${label}`);
+      input.setAttribute("aria-label", say("openDataFor", { label }));
       input.tabIndex = -1;
       input.onchange = () => {
         const files = [...input.files];
@@ -272,7 +276,7 @@ export function mount(root, page, actions) {
       return input;
     });
     const many = page.open.length > 1;
-    const button = group.appendChild(el("button", "btn btn-sm btn-ghost", "Open data"));
+    const button = group.appendChild(el("button", "btn btn-sm btn-ghost", say("openData")));
     button.type = "button";
     let menu = null;
     if (many) {
@@ -280,7 +284,7 @@ export function mount(root, page, actions) {
       button.setAttribute("aria-expanded", "false");
       menu = group.appendChild(el("div", "m-0 w-max flex-col gap-1 rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md open:flex"));
       menu.setAttribute("role", "menu");
-      menu.setAttribute("aria-label", "Open data");
+      menu.setAttribute("aria-label", say("openData"));
       menu.popover = "auto";
       menu.style.maxWidth = "min(20rem, calc(100vw - 1rem))";
       button.popoverTargetElement = menu;
@@ -307,14 +311,14 @@ export function mount(root, page, actions) {
     openers.button = button;
   }
   // Query: the launcher in the header (hidden until the renderer says the panel is ready), a pane with the renderer's panel host.
-  const launcher = page.query ? headerControls.appendChild(el("button", "btn btn-sm btn-ghost", "Query")) : null;
+  const launcher = page.query ? headerControls.appendChild(el("button", "btn btn-sm btn-ghost", say("query"))) : null;
   if (launcher) {
     launcher.hidden = true;
     launcher.onclick = () => actions.openQuery();
   }
   const toggle = headerControls.appendChild(el("label", "flex items-center gap-2"));
   const checkbox = Object.assign(el("input", "toggle toggle-sm theme-controller"), { type: "checkbox", id: "theme", value: "night" });
-  checkbox.setAttribute("aria-label", "Dark theme");
+  checkbox.setAttribute("aria-label", say("darkTheme"));
   toggle.append(sun(), checkbox, moon());
   toggle.hidden = !page.canToggleTheme;
   checkbox.onchange = () => actions.theme(checkbox.checked);
@@ -329,7 +333,7 @@ export function mount(root, page, actions) {
     if (live.status?.length && !D.context && statusMode === "row") {
       // One pair per item: the label small and muted, the value at text colour; a pair never breaks inside.
       const list = statusHost.appendChild(el("dl", "flex flex-wrap gap-x-6 gap-y-1"));
-      list.setAttribute("aria-label", "Data status");
+      list.setAttribute("aria-label", say("dataStatus"));
       for (const { label, value } of live.status) {
         const pair = list.appendChild(el("div", "flex min-w-0 items-baseline gap-1.5"));
         pair.append(el("dt", "shrink-0 text-xs whitespace-nowrap text-base-content/80", label), el("dd", "min-w-0 text-sm tabular-nums wrap-anywhere", value));
@@ -344,13 +348,13 @@ export function mount(root, page, actions) {
   const side = el("aside", D.side);
   if (D.filtersTop) frame.before(side);
   else frame.append(side);
-  side.setAttribute("aria-label", "Filters");
+  side.setAttribute("aria-label", say("filters"));
   const sideBody = side.appendChild(el("div", D.sideBody));
   const disclosure = sideBody.appendChild(el("button", "btn btn-sm btn-ghost w-full justify-between lg:hidden"));
-  const disclosureLabel = disclosure.appendChild(el("span", "", "Filters"));
+  const disclosureLabel = disclosure.appendChild(el("span", "", say("filters")));
   const arrow = disclosure.appendChild(chevron());
   const sideHead = sideBody.appendChild(el("div", "flex items-center justify-between gap-2"));
-  sideHead.append(el("h2", D.sideTitle, "Filters"));
+  sideHead.append(el("h2", D.sideTitle, say("filters")));
   const bar = sideBody.appendChild(el("div", D.bar));
   bar.id = "filters";
   disclosure.type = "button";
@@ -369,25 +373,25 @@ export function mount(root, page, actions) {
   if (D.context) {
     context = frame.appendChild(el("aside", D.context));
     context.id = "context";
-    context.setAttribute("aria-label", "Context");
+    context.setAttribute("aria-label", say("context"));
     // A column in the rail; from `lg` to `xl` one row under the header.
     const body = context.appendChild(el("div", "flex flex-col gap-4 px-4 py-2 text-xs sm:px-6 lg:max-xl:flex-row lg:max-xl:flex-wrap lg:max-xl:gap-x-10 lg:max-xl:gap-y-1 lg:max-xl:py-3 xl:sticky xl:top-0 xl:px-4 xl:py-6"));
-    body.append(el("h2", `${D.sideTitle} lg:max-xl:sr-only`, "Context"));
+    body.append(el("h2", `${D.sideTitle} lg:max-xl:sr-only`, say("context")));
     const block = (title, ...nodes) => {
       const section = body.appendChild(el("section", "flex flex-col items-start gap-1 lg:max-xl:flex-row lg:max-xl:flex-wrap lg:max-xl:items-center lg:max-xl:gap-x-3"));
       section.append(el("h3", "font-bold", title), ...nodes);
       return section;
     };
     activeFilters = el("div", "contents");
-    block("Active filters", activeFilters);
+    block(say("activeFilters"), activeFilters);
     // `header.status` (spec 0016 §1) in the context rail: pairs, the one line, or nothing.
     const mode = page.header?.status ?? "row";
     let dataBlock = null;
     paintContext = () => {
       dataBlock?.remove();
       dataBlock = null;
-      if (live.headerLine != null && mode === "line") dataBlock = block("Data", el("p", "text-base-content/80", live.headerLine));
-      if (live.status?.length && mode === "row") dataBlock = block("Data", ...live.status.map(({ label, value }) => el("p", "text-base-content/80", `${label} ${value}`)));
+      if (live.headerLine != null && mode === "line") dataBlock = block(say("data"), el("p", "text-base-content/80", live.headerLine));
+      if (live.status?.length && mode === "row") dataBlock = block(say("data"), ...live.status.map(({ label, value }) => el("p", "text-base-content/80", `${label} ${value}`)));
     };
     paintContext();
   }
@@ -398,11 +402,12 @@ export function mount(root, page, actions) {
   const collapsible = (name, { left, open: openParts, hide, head, strip: stripParent, width }) => {
     const mode = page.panels?.[name] ?? "open";
     if (mode === "fixed") return null;
-    const collapse = iconButton(`Collapse ${name}`, left ? LEFT : RIGHT);
+    const collapse = iconButton(say(name === "filters" ? "collapseFilters" : "collapseSections"), left ? LEFT : RIGHT);
     collapse.classList.add("max-lg:hidden");
     head(collapse);
     const strip = stripParent(el("div", "flex flex-col items-center gap-2 px-1 py-4 lg:sticky lg:top-0 lg:self-start"));
-    const expand = strip.appendChild(iconButton(`Expand ${name}`, left ? RIGHT : LEFT));
+    const [expandKey, activeKey] = name === "filters" ? ["expandFilters", "expandFiltersActive"] : ["expandSections", "expandSectionsActive"];
+    const expand = strip.appendChild(iconButton(say(expandKey), left ? RIGHT : LEFT));
     const badge = strip.appendChild(el("span", "badge badge-sm badge-primary tabular-nums"));
     badge.setAttribute("aria-hidden", "true"); // the button's name says it
     const state = { collapsed: mode === "closed", count: 0 };
@@ -414,7 +419,7 @@ export function mount(root, page, actions) {
       width(shut);
       collapse.setAttribute("aria-expanded", "true");
       expand.setAttribute("aria-expanded", "false");
-      expand.setAttribute("aria-label", state.count ? `Expand ${name}, ${state.count} active` : `Expand ${name}`);
+      expand.setAttribute("aria-label", state.count ? say(activeKey, { n: state.count }) : say(expandKey));
       badge.textContent = state.count;
       badge.hidden = !state.count;
     };
@@ -470,15 +475,15 @@ export function mount(root, page, actions) {
     const lead = D.lead ? main.appendChild(el("section", D.lead)) : null;
     const tiles = main.appendChild(el("section", D.grid));
     [kpis.id, tiles.id] = ["kpis", "tiles"];
-    kpis.setAttribute("aria-label", "Key figures");
-    tiles.setAttribute("aria-label", "Charts and notes");
-    lead?.setAttribute("aria-label", "Main table");
+    kpis.setAttribute("aria-label", say("keyFigures"));
+    tiles.setAttribute("aria-label", say("chartsAndNotes"));
+    lead?.setAttribute("aria-label", say("mainTable"));
     slots.push({ kpis, lead, tiles, boxes: [] });
   } else {
     // The section rail: the tab list (tabs), or buttons that jump to a section (stack).
     const strip = tabbed && D.railTabs; // the tabs of a design whose rail is a contents list
     const rail = el(tabbed ? "div" : "nav", strip || D.rail);
-    rail.setAttribute("aria-label", "Sections");
+    rail.setAttribute("aria-label", say("sections"));
     if (D.railTop || strip) frame.before(rail);
     else if (D.column) main.before(rail); // a contents list beside the column: nothing to collapse
     else {
@@ -560,13 +565,13 @@ export function mount(root, page, actions) {
   // Spec 0018 §4: a tile's SQL entry and its panel. The entry toggles the panel under the title; the panel lists the statements
   // the renderer gave (`handle.sql`), each with Copy; Escape in it closes it and returns the focus to the entry.
   const sqlEntry = i => {
-    const button = el("button", "btn btn-ghost btn-xs", "SQL");
+    const button = el("button", "btn btn-ghost btn-xs", say("sql"));
     const panel = el("div", "flex flex-col gap-2 rounded-field border border-base-300 bg-base-200 p-2 text-xs print:hidden");
     button.type = "button";
     panel.id = `tile-${i}-sql`;
     panel.hidden = true;
     panel.setAttribute("role", "region");
-    panel.setAttribute("aria-label", "SQL");
+    panel.setAttribute("aria-label", say("sql"));
     button.setAttribute("aria-controls", panel.id);
     button.setAttribute("aria-expanded", "false");
     const show = open => {
@@ -586,22 +591,22 @@ export function mount(root, page, actions) {
     let statements = [];
     const paint = () => {
       panel.replaceChildren(
-        ...(statements.length ? statements : [{ label: "", sql: "Not run yet." }]).map(({ label, sql }) => {
+        ...(statements.length ? statements : [{ label: "", sql: say("notRunYet") }]).map(({ label, sql }) => {
           const part = el("div", "flex flex-col gap-1");
           const head = part.appendChild(el("div", "flex items-center justify-between gap-2"));
           head.append(el("span", "font-semibold text-base-content/80", label));
           if (statements.length) {
-            const copy = head.appendChild(el("button", "btn btn-ghost btn-xs", "Copy"));
+            const copy = head.appendChild(el("button", "btn btn-ghost btn-xs", say("copy")));
             copy.type = "button";
-            copy.setAttribute("aria-label", label ? `Copy ${label}` : "Copy SQL");
+            copy.setAttribute("aria-label", label ? say("copyLabel", { label }) : say("copySql"));
             copy.onclick = async () => {
               try {
                 await navigator.clipboard.writeText(sql);
-                copy.textContent = "Copied";
+                copy.textContent = say("copied");
               } catch {
-                copy.textContent = "Copy failed: select the text";
+                copy.textContent = say("copyFailed");
               }
-              setTimeout(() => (copy.textContent = "Copy"), 1500);
+              setTimeout(() => (copy.textContent = say("copy")), 1500);
             };
           }
           const code = part.appendChild(el("pre", "overflow-x-auto whitespace-pre-wrap break-words font-mono", sql));
@@ -752,7 +757,7 @@ export function mount(root, page, actions) {
       if (kpi && !figures) {
         figures = column.appendChild(el("div", D.figures));
         figures.setAttribute("role", "group");
-        figures.setAttribute("aria-label", "Key figures");
+        figures.setAttribute("aria-label", say("keyFigures"));
       }
       if (!kpi) figures = null;
       (kpi ? figures : column).append(box);
@@ -782,7 +787,7 @@ export function mount(root, page, actions) {
     const workspace = el("div", "flex flex-1 flex-col lg:flex-row");
     dashboard.append(...[...root.children].filter(node => node !== status && node !== header));
     pane = el("section", "flex flex-col border-base-300 bg-base-100");
-    pane.setAttribute("aria-label", "Query");
+    pane.setAttribute("aria-label", say("query"));
     pane.hidden = true;
     const back = el("button", "btn btn-sm btn-ghost");
     back.type = "button";
@@ -791,10 +796,10 @@ export function mount(root, page, actions) {
       launcher.focus();
     };
     // Spec 0016 §3: the docked pane can take the page's full width; Escape gives the dock back.
-    const maximize = iconButton("Maximize", "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5");
+    const maximize = iconButton(say("maximize"), "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5");
     maximize.setAttribute("aria-pressed", "false");
     const head = el("div", "flex shrink-0 items-center gap-3 px-4 py-2");
-    head.append(el("h2", "flex-1 text-sm font-semibold", "Query"), maximize, back);
+    head.append(el("h2", "flex-1 text-sm font-semibold", say("query")), maximize, back);
     queryHost = el("div", "min-h-0 flex-1 overflow-auto");
     pane.append(head, queryHost);
     workspace.append(dashboard, pane);
@@ -824,10 +829,10 @@ export function mount(root, page, actions) {
       if (D.column) dashboard.classList.toggle("fb-screen-off", open && (!beside || full));
       else dashboard.hidden = open && (!beside || full);
       pane.className = `flex flex-col border-base-300 bg-base-100 ${beside && !full ? "lg:sticky lg:top-0 lg:h-screen lg:w-[min(28rem,40vw)] lg:shrink-0 lg:self-start lg:border-l" : "h-[85vh] min-h-96 w-full"}`;
-      back.textContent = page.queryPlacement === "tab" ? "Dashboard" : beside ? "Close" : "Back";
+      back.textContent = page.queryPlacement === "tab" ? say("dashboard") : beside ? say("close") : say("back");
       maximize.hidden = !beside;
       maximize.setAttribute("aria-pressed", String(full));
-      maximize.setAttribute("aria-label", full ? "Restore" : "Maximize");
+      maximize.setAttribute("aria-label", full ? say("restore") : say("maximize"));
       filtersAside(open && beside && !full);
     };
     maximize.onclick = () => {
@@ -856,7 +861,7 @@ export function mount(root, page, actions) {
     const panel = wrap.appendChild(el("div", "m-0 w-max max-w-[min(20rem,calc(100vw-1rem))] flex-col gap-2 overflow-hidden rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md open:flex"));
     const search = options.length > 10 ? panel.appendChild(el("input", "input input-sm w-full shrink-0")) : null;
     const list = panel.appendChild(el("div", "flex min-h-0 flex-col overflow-y-auto"));
-    const none = panel.appendChild(el("p", "px-2 py-1 text-base-content/80", "No matching values"));
+    const none = panel.appendChild(el("p", "px-2 py-1 text-base-content/80", say("noMatches")));
     const foot = panel.appendChild(el("div", "flex shrink-0 justify-between gap-2 border-t border-base-300 pt-2"));
     [caption.id, button.id, list.id] = [`filter-${i}-label`, `filter-${i}-button`, `filter-${i}-list`];
     button.type = "button";
@@ -896,8 +901,8 @@ export function mount(root, page, actions) {
     if (rows.length) (current = rows[0]).tabIndex = 0;
     if (search) {
       search.type = "search";
-      search.placeholder = "Search";
-      search.setAttribute("aria-label", `Search ${name}`);
+      search.placeholder = say("search");
+      search.setAttribute("aria-label", say("searchIn", { name }));
       search.oninput = () => {
         const term = search.value.trim().toLowerCase();
         for (const [k, row] of rows.entries()) row.hidden = !optionText(options[k]).toLowerCase().includes(term);
@@ -928,8 +933,8 @@ export function mount(root, page, actions) {
         document.activeElement.click();
       }
     };
-    const all = foot.appendChild(el("button", "btn btn-xs btn-ghost", "Select all"));
-    const clear = foot.appendChild(el("button", "btn btn-xs btn-ghost", "Clear"));
+    const all = foot.appendChild(el("button", "btn btn-xs btn-ghost", say("selectAll")));
+    const clear = foot.appendChild(el("button", "btn btn-xs btn-ghost", say("clear")));
     all.type = clear.type = "button";
     // Select all adds the options the search shows; Clear empties the set.
     all.onclick = () => actions.dim(name, options.filter((value, k) => !rows[k].hidden || chosen.some(v => Object.is(v, value))));
@@ -970,7 +975,7 @@ export function mount(root, page, actions) {
           row.setAttribute("aria-selected", on);
           boxes[k].checked = on;
         }
-        shown.textContent = !values.length ? "All" : values.length <= 2 ? values.map(optionText).join(", ") : `${values.length} selected`;
+        shown.textContent = !values.length ? say("all") : values.length <= 2 ? values.map(optionText).join(", ") : say("selected", { n: values.length });
         button.className = `select select-sm w-full cursor-pointer text-left${values.length ? D.on : ""}`;
       },
     };
@@ -996,14 +1001,14 @@ export function mount(root, page, actions) {
     wrap.setAttribute("aria-label", name);
     wrap.append(el("span", "text-base-content/80", name));
     const row = wrap.appendChild(el("div", "flex gap-2"));
-    const inputs = [["minimum", "Min", min], ["maximum", "Max", max]].map(([end, short, bound]) => {
+    const inputs = [["rangeMinimum", say("min"), min], ["rangeMaximum", say("max"), max]].map(([end, short, bound]) => {
       const input = row.appendChild(el("input", ""));
       input.type = "number";
       input.step = "any";
       if (min != null) input.min = min;
       if (max != null) input.max = max;
       input.placeholder = bound == null ? short : `${short} ${bound}`;
-      input.setAttribute("aria-label", `${name} ${end}`);
+      input.setAttribute("aria-label", say(end, { name }));
       return input;
     });
     // Why an edit did not filter, and what to change; announced, and tied to the input that was edited. In the text
@@ -1033,13 +1038,13 @@ export function mount(root, page, actions) {
         let value = null;
         let message = null;
         if (text === "") {
-          if (input.validity.badInput) message = "Enter a number, or leave the field empty.";
+          if (input.validity.badInput) message = say("enterNumberOrEmpty");
         } else {
           value = numeral(text);
           const [low, high] = k ? [painted.min, value] : [value, painted.max];
-          if (!Number.isFinite(Number(value))) message = "Enter a number, or leave the field empty.";
-          else if (min != null && (exact(value) < exact(min) || exact(value) > exact(max))) message = `Enter a value from ${min} to ${max}.`;
-          else if (low !== null && high !== null && exact(low) > exact(high)) message = "The minimum is above the maximum. Lower the minimum, or raise the maximum.";
+          if (!Number.isFinite(Number(value))) message = say("enterNumberOrEmpty");
+          else if (min != null && (exact(value) < exact(min) || exact(value) > exact(max))) message = say("enterRange", { min, max });
+          else if (low !== null && high !== null && exact(low) > exact(high)) message = say("minAboveMax");
         }
         settle(input, message);
         if (message == null) actions.range(name, ...(k ? [painted.min, value] : [value, painted.max]));
@@ -1102,18 +1107,18 @@ export function mount(root, page, actions) {
       problem.hidden = message == null;
     };
     settle(null);
-    const grid = step == null ? "" : ` in steps of ${step}${min != null && min !== 0 ? ` from ${min}` : ""}`;
+    const grid = step == null ? "" : min != null && min !== 0 ? say("stepGridFrom", { step, min }) : say("stepGrid", { step });
     input.onchange = () => {
       const value = input.value.trim() === "" || input.validity.badInput ? NaN : Number(input.value);
       // As filters.mjs onStep (the renderer's check): off the grid by more than the rounding of doubles at the values' scale.
       const base = min ?? 0;
       const off = step == null ? 0 : Math.abs(value - (base + Math.round((value - base) / step) * step));
       const message = !Number.isFinite(value)
-        ? "Enter a number."
+        ? say("enterNumber")
         : (min != null && value < min) || (max != null && value > max)
-          ? `Enter a value from ${min ?? "any"} to ${max ?? "any"}${grid}.`
+          ? say("enterValueBetween", { min: min ?? say("anyBound"), max: max ?? say("anyBound"), grid })
           : off > 4 * Number.EPSILON * Math.max(Math.abs(value), Math.abs(base), Math.abs(step ?? 0), 1)
-            ? `Enter a value${grid}.`
+            ? say("enterValueOnGrid", { grid })
             : null;
       settle(message);
       if (message == null) actions.param(name, value);
@@ -1127,7 +1132,7 @@ export function mount(root, page, actions) {
   };
   // The date range's From and To inputs.
   const dateInputs = () =>
-    [["from", "From"], ["to", "To"]].map(([key, label]) => {
+    [["from", say("from")], ["to", say("to")]].map(([key, label]) => {
       const input = el("input", "input input-sm w-full");
       input.type = "date";
       input.onchange = () => actions.date(key, input.value || null);
@@ -1153,7 +1158,7 @@ export function mount(root, page, actions) {
         const inputs = dateInputs();
         const wrap = el("div", "col-span-full grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-3");
         wrap.setAttribute("role", "group");
-        wrap.setAttribute("aria-label", "date");
+        wrap.setAttribute("aria-label", say("dateGroup"));
         wrap.append(...inputs.map(input => input.wrap));
         return [{ kind, name, part: { wrap, inputs } }];
       });
@@ -1169,12 +1174,12 @@ export function mount(root, page, actions) {
   let tileParts = []; // the control tiles' inputs (spec 0018 §2)
   let dates = [];
   const chips = el("div", D.chips);
-  const reset = el("button", D.reset, "Reset");
+  const reset = el("button", D.reset, say("reset"));
   const note = el("p", "text-base-content/80");
   const filterSentence = () => {
     const active = new Map();
     for (const [name, value] of filterValues) active.set(name, [...(active.get(name) ?? []), value]);
-    return active.size ? `Filters applied: ${[...active].map(([name, values]) => `${name} ${values.join(", ")}`).join("; ")}.` : "Filters reset.";
+    return active.size ? say("filtersApplied", { list: [...active].map(([name, values]) => `${name} ${values.join(", ")}`).join("; ") }) : say("filtersReset");
   };
   let filterValues = [];
   let announced;
@@ -1185,7 +1190,7 @@ export function mount(root, page, actions) {
     const node = el("span", D.chip, text);
     const x = el("button", "shrink-0 cursor-pointer", "×");
     x.type = "button";
-    x.setAttribute("aria-label", `Remove ${text}`);
+    x.setAttribute("aria-label", say("remove", { text }));
     x.onclick = remove;
     node.append(x);
     chips.append(node);
@@ -1202,7 +1207,7 @@ export function mount(root, page, actions) {
         controls = live.dimensions.map((dimension, i) => dimensionControl(i, dimension));
         spans = live.ranges.map(rangeControl);
         dates = page.hasDate ? dateInputs() : [];
-        chips.setAttribute("aria-label", "Active filters");
+        chips.setAttribute("aria-label", say("activeFilters"));
         reset.onclick = () => actions.reset();
         // The parameters under their own heading, after the filters (spec 0018 §1): inputs, not filters, so no chips. Built
         // once; after opened data the rebuilt filters go before it again.
@@ -1210,8 +1215,8 @@ export function mount(root, page, actions) {
           knobs = page.params.map(paramControl);
           paramGroup = el("div", "contents");
           paramGroup.setAttribute("role", "group");
-          paramGroup.setAttribute("aria-label", "Parameters");
-          paramGroup.append(el("h3", "col-span-full mt-1 text-xs font-semibold text-base-content/80 lg:w-full", "Parameters"), ...knobs.map(knob => knob.wrap));
+          paramGroup.setAttribute("aria-label", say("parameters"));
+          paramGroup.append(el("h3", "col-span-full mt-1 text-xs font-semibold text-base-content/80 lg:w-full", say("parameters")), ...knobs.map(knob => knob.wrap));
         }
         const group = paramGroup;
         tileParts = tileControls();
@@ -1224,7 +1229,7 @@ export function mount(root, page, actions) {
       // The dates count as a filter, with a chip, once they differ from the page's default range.
       const dated = live.defaultDates != null && (from !== live.defaultDates.from || to !== live.defaultDates.to);
       const active = sets.filter(values => values.length).length + bands.filter(({ min, max }) => min != null || max != null).length + dated;
-      disclosureLabel.textContent = active ? `Filters (${active})` : "Filters"; // the closed panel still says that filters apply
+      disclosureLabel.textContent = active ? say("filtersCount", { n: active }) : say("filters"); // the closed panel still says that filters apply
       // Spec 0016 §2: the collapsed panel counts what its chips would show, one per selected value, range and date range.
       panelState.filters?.count_(sets.reduce((n, values) => n + values.length, 0) + bands.filter(({ min, max }) => min != null || max != null).length + dated);
       for (const [i, control] of controls.entries()) control.paint(sets[i]);
@@ -1245,8 +1250,8 @@ export function mount(root, page, actions) {
         for (const value of sets[i]) chip(name, optionText(value), () => actions.toggle(name, value));
       }
       // Past 200 values the link does not carry a dimension's set (spec 0013 §4); the chips stay, and this says so.
-      const unlinked = live.dimensions.flatMap(({ name }, i) => (sets[i].length > 200 ? [`${name} (${sets[i].length} values)`] : []));
-      note.textContent = unlinked.length ? `Not in the link: ${unlinked.join(", ")}.` : "";
+      const unlinked = live.dimensions.flatMap(({ name }, i) => (sets[i].length > 200 ? [say("unlinkedDim", { name, n: sets[i].length })] : []));
+      note.textContent = unlinked.length ? say("notInLink", { list: unlinked.join(", ") }) : "";
       note.hidden = !unlinked.length;
       // One chip per active range; its × opens both ends.
       for (const [i, { name }] of live.ranges.entries()) {
@@ -1254,14 +1259,14 @@ export function mount(root, page, actions) {
       }
       // One chip for dates other than the default; its × restores the default range and leaves the other filters.
       if (dated) {
-        chip("date", `${from ?? "…"} – ${to ?? "…"}`, () => {
+        chip(say("dateGroup"), `${from ?? "…"} – ${to ?? "…"}`, () => {
           actions.date("from", live.defaultDates.from);
           actions.date("to", live.defaultDates.to);
         });
       }
       // The date range is a filter too: the rail never says "None" over a narrowed period.
-      const range = !dated && (from ?? to) ? el("p", "", `Dates ${from ?? "…"} – ${to ?? "…"}`) : null; // other dates are the chip
-      if (activeFilters) activeFilters.replaceChildren(...(active || range ? [chips, range, note].filter(Boolean) : [el("p", "text-base-content/80", "None")]));
+      const range = !dated && (from ?? to) ? el("p", "", say("dates", { from: from ?? "…", to: to ?? "…" })) : null; // other dates are the chip
+      if (activeFilters) activeFilters.replaceChildren(...(active || range ? [chips, range, note].filter(Boolean) : [el("p", "text-base-content/80", say("none"))]));
       if (focused >= 0) ([...chips.querySelectorAll("button")].at(Math.min(focused, chips.childElementCount - 1)) ?? reset).focus();
       announced ??= filterSentence(); // the first load is silent, including one opened from a filtered link
     },
@@ -1282,7 +1287,7 @@ export function mount(root, page, actions) {
       opener.item.setAttribute("aria-disabled", String(opener.busy.size > 0));
       opener.item.classList.toggle("btn-disabled", busy);
       openers.button.setAttribute("aria-busy", String(opener.busy.size > 0));
-      openers.button.textContent = opener.busy.size ? "Opening…" : "Open data";
+      openers.button.textContent = opener.busy.size ? say("opening") : say("openData");
     },
     round() {
       const sentence = filterSentence();
@@ -1322,12 +1327,12 @@ export function mount(root, page, actions) {
       else {
         if (!progress) {
           progress = { box: el("div", "space-y-1"), label: el("p", "text-sm text-base-content/80 tabular-nums"), bar: el("progress", "progress progress-primary w-full") };
-          progress.bar.setAttribute("aria-label", "Loading data");
+          progress.bar.setAttribute("aria-label", say("loadingData"));
           progress.box.append(progress.label, progress.bar);
           main.prepend(progress.box);
         }
         const mb = bytes => (bytes / 2 ** 20).toFixed(1);
-        progress.label.textContent = `Loading data ${mb(loading.loaded)} / ${mb(loading.total)} MB`;
+        progress.label.textContent = say("loadingProgress", { loaded: mb(loading.loaded), total: mb(loading.total) });
         progress.bar.max = loading.total;
         progress.bar.value = loading.loaded;
       }

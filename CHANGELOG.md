@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-15
+
+### Dashboards
+
 - **Page language.** `locale: de-*` now also makes the page's own words German (filter panel, header status, chart toolbar, Download, Query, tile states, status sentences, error messages); any other language keeps English words with that locale's formats. `labels:` overrides single texts by key; an unknown key or a changed `{slot}` stops the build. `<html lang>` follows. (#351, spec 0018 §5)
 - **Shown SQL.** `show_sql: true` on the page or on a tile (the tile's wins) gives each tile a **SQL** entry by its title: the statement as it last ran, the filters expanded and the values written in as literals, with Copy; Escape closes it. A text tile lists each `values` query, a custom tile each query; a control tile has none. Off by default. (#350, spec 0018 §4)
 - **Values in text.** A text tile's `values: {name: {sql, format}}` puts figures into its `markdown` as `{{value:<name>}}`: each query returns one `value` like a KPI and follows the filters and parameters; the figure is plain text (`…` before the first result, `–` for NULL or a failed query, with the tile's error). An unused entry, a missing one and a query of another shape stop the build naming the tile and the name. (#349, spec 0018 §3)

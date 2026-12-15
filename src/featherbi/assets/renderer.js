@@ -2726,9 +2726,13 @@ async function deltaScan(root) {
   const rows = await engine.query(sql, [...params, JSON.stringify(commits)]);
   const features = rows.map(r => r.feature).filter(Boolean);
   if (features.length) return { feature: features.join(", ") };
-  if (!rows.length) throw new Error("no active Delta files");
-  const paths = rows.map(r => quoted(location(r.path)));
-  return { source: `read_parquet([${paths.join(", ")}], union_by_name = true)` };
+  const columns = rows.filter(r => r.col != null);
+  if (!columns.length) throw new Error("missing Delta schema");
+  const paths = rows.filter(r => r.path != null).map(r => quoted(location(r.path)));
+  const empty = columns.map(r => `NULL AS ${ident(r.col)}`);
+  const projection = columns.map(r => `CAST(${ident(r.col)} AS ${r.sql_type}) AS ${ident(r.col)}`);
+  const scan = paths.length ? ` UNION ALL BY NAME FROM read_parquet([${paths.join(", ")}], union_by_name = true)` : "";
+  return { source: `(SELECT ${projection.join(", ")} FROM (SELECT ${empty.join(", ")} WHERE false${scan}))` };
 }
 
 async function liveView(name, spec) {

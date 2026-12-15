@@ -1,5 +1,5 @@
 -- The client passes the numbered NDJSON documents in order, not parsed actions.
-WITH actions AS (
+WITH RECURSIVE actions AS (
     /*checkpoint*/
     SELECT version, line::JSON AS action
     FROM unnest(?::JSON::VARCHAR[]) WITH ORDINALITY AS commits(body, version),
@@ -22,10 +22,44 @@ WITH actions AS (
     SELECT coalesce(added, removed) AS path FROM files
     WHERE added IS NOT NULL OR removed IS NOT NULL
     GROUP BY path HAVING arg_max(added IS NOT NULL, version)
+-- Follow the latest schema even if a column has never been written or all files were removed.
+-- Address vectors preserve field order while spelling nested types. Never interpolate a raw type.
+), nodes(addr, name, dtype, kind) AS (
+    SELECT []::INT[], NULL::VARCHAR, arg_max(action->>'$.metaData.schemaString', version)::JSON, 'struct'
+    FROM actions HAVING NOT EXISTS (SELECT 1 FROM features WHERE feature IS NOT NULL)
+    UNION ALL
+    SELECT list_append(addr, child.key::INT), child.value->>'name', child.value->'type',
+           coalesce(child.value->>'$.type.type', child.value->>'type')
+    FROM nodes, json_each(CASE kind
+        WHEN 'struct' THEN dtype->'fields'
+        WHEN 'array' THEN json_array(json_object('type', dtype->'elementType'))
+        WHEN 'map' THEN json_array(json_object('type', dtype->'keyType'), json_object('type', dtype->'valueType'))
+    END) child
+), tokens AS (
+    SELECT addr,
+        IF(len(addr) > 1 AND addr[-1] > 0, ', ', '') ||
+        IF(len(addr) > 1 AND name IS NOT NULL, '"' || replace(name, '"', '""') || '" ', '') ||
+        CASE
+            WHEN kind = 'struct' THEN 'STRUCT(' WHEN kind = 'map' THEN 'MAP(' WHEN kind = 'array' THEN ''
+            WHEN kind = 'string' THEN 'VARCHAR' WHEN kind = 'binary' THEN 'BLOB'
+            WHEN kind = 'byte' THEN 'TINYINT' WHEN kind = 'short' THEN 'SMALLINT' WHEN kind = 'long' THEN 'BIGINT'
+            WHEN kind = 'timestamp' THEN 'TIMESTAMPTZ' WHEN kind = 'timestamp_ntz' THEN 'TIMESTAMP'
+            WHEN kind IN ('boolean','integer','float','double','date') OR regexp_full_match(kind, 'decimal\([0-9]+,[0-9]+\)') THEN kind
+            ELSE error('Invalid Delta type')
+        END AS token
+    FROM nodes WHERE len(addr) > 0
+    UNION ALL
+    SELECT list_append(addr, 2147483647), IF(kind = 'array', '[]', ')')
+    FROM nodes WHERE len(addr) > 0 AND kind IN ('struct','map','array')
+), columns AS (
+    SELECT addr[1] AS pos, string_agg(token, '' ORDER BY addr) AS sql_type FROM tokens GROUP BY pos
 )
-SELECT DISTINCT feature, NULL AS path FROM features WHERE feature IS NOT NULL
+SELECT DISTINCT feature, NULL AS path, NULL AS col, NULL AS sql_type, NULL AS pos FROM features WHERE feature IS NOT NULL
+UNION ALL
+SELECT NULL, NULL, name, sql_type, pos FROM columns JOIN nodes ON addr = [pos]
 UNION ALL
 SELECT NULL, CASE
     WHEN regexp_matches(url_decode(path), '(^/|(^|/)\.\.?(/|$)|\\|^[a-zA-Z]+:)') OR regexp_matches(path, '[?#*]') THEN error('Invalid Delta path')
-    ELSE path END
+    ELSE path END, NULL, NULL, NULL
 FROM active
+ORDER BY pos

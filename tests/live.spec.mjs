@@ -17,7 +17,10 @@ async function build({ dir }, sources, dims = { region: { col: "region" } }, ...
   const tiles = Object.keys(sources).map(name => ({
     type: "kpi", title: name, format: "currency", sql: `SELECT sum(revenue) AS value FROM "${name}" WHERE {{filters:${name}}}`,
   }));
-  const config = { title: "Sales", sources, dims, show_sql: true, tiles };
+  return buildPage(dir, { title: "Sales", sources, dims, show_sql: true, tiles }, ...args);
+}
+
+async function buildPage(dir, config, ...args) {
   fs.writeFileSync(path.join(dir, "page.yaml"), JSON.stringify(config));
   await promisify(execFile)(cliCommand, cliArgs(["build", "page.yaml", "--out", "page.html", ...args]), { cwd: dir });
   return pathToFileURL(path.join(dir, "page.html")).href;
@@ -91,6 +94,29 @@ test("Delta applies the delete after the checkpoint, then isolates protocol and 
   for (const feature of ["deletionVectors", "columnMapping", "futureReader"]) {
     commit(3, { protocol: { minReaderVersion: 3, minWriterVersion: 7, readerFeatures: [feature] } });
     await failed(new RegExp(`sales.*${feature}`));
+  }
+});
+
+test("Delta metadata adds a typed column without writing files and survives the final removal", async ({ page }) => {
+  const { dir, url, sql } = server;
+  const { checkpoint, commit } = delta(server);
+  checkpoint();
+  const version0 = path.join(dir, "logs/_delta_log/00000000000000000000.json");
+  const { metaData } = fs.readFileSync(version0, "utf8").trim().split("\n").map(JSON.parse).find(a => a.metaData);
+  const schema = JSON.parse(metaData.schemaString);
+  schema.fields.push({ name: "note", type: "string", nullable: true, metadata: {} });
+  commit(3, { metaData: { ...metaData, schemaString: JSON.stringify(schema) } });
+  const statement = "SELECT count(*) FILTER (WHERE note IS NULL AND typeof(note) = 'VARCHAR') AS value";
+  const config = {
+    title: "Sales", sources: { sales: { live: { delta: `${url}/logs` } } },
+    tiles: [{ type: "kpi", title: "Missing notes", sql: statement + " FROM sales" }],
+  };
+  for (const count of [8, 0]) {
+    if (!count) commit(4, ...["eu.parquet", "extra.parquet"].map(path => ({ remove: { path, deletionTimestamp: Date.now(), dataChange: true } })));
+    expect(JSON.parse(sql(statement + " FROM delta_scan('logs')"))).toEqual([{ value: count }]);
+    await page.goto(await buildPage(dir, config));
+    await expect(total(page, "Missing notes")).toHaveText(String(count));
+    await expect(page.getByRole("alert")).toHaveCount(0);
   }
 });
 

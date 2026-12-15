@@ -209,13 +209,18 @@ def delta_source(con, url):
     params.append(json.dumps(commits))
     # pi-lens-ignore: python-sql-injection -- only the fixed checkpoint clause varies; all inputs are bound
     rows = con.execute(sql, params).fetchall()
-    features = [feature for feature, _ in rows if feature]
+    features = [feature for feature, *_ in rows if feature]
     if features:
         raise ValueError("unsupported Delta feature: " + ", ".join(features))
-    if not rows:
-        raise ValueError("no active Delta files")
-    paths = ", ".join(quote(location(path)) for _, path in rows)
-    return f"read_parquet([{paths}], union_by_name = true)"
+    columns = [(ident(col), typ) for _, _, col, typ, _ in rows if col is not None]
+    if not columns:
+        raise ValueError("missing Delta schema")
+    paths = ", ".join(quote(location(path)) for _, path, *_ in rows if path is not None)
+    empty = ", ".join(f"NULL AS {col}" for col, _ in columns)
+    projection = ", ".join(f"CAST({col} AS {typ}) AS {col}" for col, typ in columns)
+    scan = f" UNION ALL BY NAME FROM read_parquet([{paths}], union_by_name = true)" if paths else ""
+    # pi-lens-ignore: S608 -- names and URLs quoted above; delta.sql builds types from a closed grammar
+    return f"(SELECT {projection} FROM (SELECT {empty} WHERE false{scan}))"
 
 
 def stage_live(con, name, live):

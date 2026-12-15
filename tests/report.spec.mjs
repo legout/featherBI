@@ -42,7 +42,9 @@ tiles:
     sql: "SELECT region AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1"
   - type: text
     title: Reading note
-    markdown: "Twelve **rows** of sales."
+    values:
+      rev: {sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}", format: currency}
+    markdown: "Twelve **rows** of sales, {{value:rev}} in all."
   - type: table
     title: Sales rows
     source: sales
@@ -141,6 +143,15 @@ test.describe("desktop 1440×900", () => {
     const region = await filterButton(page, "region").boundingBox();
     expect(region.y + region.height).toBeLessThanOrEqual(boxes.Summary.y);
     expect(region.y).toBe((await filterButton(page, "channel").boundingBox()).y);
+    // Spec 0018 §3, plan T3: a value reads as prose: inside the sentence, at the paragraph's size, and it follows the filters.
+    const note = tile(page, "Reading note").locator("p");
+    await expect(note).toHaveText("Twelve rows of sales, $2,260.50 in all.");
+    const prose = await note.evaluate(p => {
+      const value = [...p.querySelectorAll("span")].find(span => span.textContent === "$2,260.50");
+      const [a, b] = [getComputedStyle(p), getComputedStyle(value)];
+      return { inline: b.display === "inline", size: a.fontSize === b.fontSize, lines: Math.round(p.getBoundingClientRect().height / parseFloat(a.lineHeight)) };
+    });
+    expect(prose).toEqual({ inline: true, size: true, lines: 1 });
     await euJourney(page);
     expect(errors).toEqual([]);
   });

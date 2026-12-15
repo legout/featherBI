@@ -173,9 +173,23 @@ Worked examples: `examples/selection` (`dashboard.yaml`, `vega.yaml`, its README
 | `table` | `source`, `columns` | none: the renderer pages the source table; every column must exist in it |
 | `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
 | `vega` | `spec`, `sql`, `select`, `zoom`, `click`, `exclude`, `size` | any: the rows become the spec's `data.values` |
-| `text` | `markdown` | none |
+| `text` | `markdown`, optional `values`, `exclude` | none; each `values` query one row with one column `value`; see below |
 | `control` | `controls`, `title`, `size` | none: no query; see below |
 | `custom` | `entry`, `queries`, optional `styles`, `assets`, `exclude` | one named `{columns, rows}` result per query; see below |
+
+### Values in text
+
+A text tile can show figures inside its sentences (spec 0018 §3):
+
+```yaml
+- type: text
+  values:
+    rev:  { sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}", format: currency }
+    grow: { sql: "SELECT {{param:growth}} AS value", format: { decimals: 1, unit: "%" } }
+  markdown: "Revenue this period: **{{value:rev}}**, planned growth {{value:grow}}."
+```
+
+`values` maps a name (letters, digits and `_`, up to 64, not starting with a digit) to `{ sql, format }`. Each query returns one row with one column named `value`, as a KPI's `sql`, and runs under the page's filters and parameters (and the tile's `exclude`); `format` is a KPI's. `{{value:<name>}}` in `markdown` becomes the formatted value as plain text, never Markdown or HTML, also inside `**…**`. Before the first result it shows `…`, a NULL shows `–`, and a failing query shows `–` and the tile's error. A name in `markdown` without a `values` entry, an entry `markdown` does not use, and a query with another result than one `value` column stop the build naming the tile and the name. A text tile without `values` runs no query.
 
 ### The control tile
 

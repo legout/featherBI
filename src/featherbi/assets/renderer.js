@@ -2094,27 +2094,60 @@ function mountSqlTable(tile, handle) {
 // Text tiles take a small Markdown subset: #, ## and ### headings, paragraphs, "- " lists, **bold**, *italic* and [label](http(s) link).
 // Everything else stays literal text; every node is built from text, never from HTML.
 const INLINE = /\*\*(.+?)\*\*|\*(.+?)\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
-function inline(parent, text) {
+// Spec 0018 §3: `{{value:<name>}}` in a text tile becomes a node whose text the tile's query sets, never Markdown or HTML.
+const VALUE = /\{\{\s*value:\s*([^{}\s]+)\s*\}\}/g;
+function placeValues(parent, text, slots) {
   let at = 0;
-  for (const m of text.matchAll(INLINE)) {
-    const node = m[1] != null ? el("strong", "font-semibold", m[1]) : m[2] != null ? el("em", "", m[2]) : Object.assign(el("a", "link", m[3]), { href: m[4], target: "_blank", rel: "noopener" });
+  for (const m of slots ? text.matchAll(VALUE) : []) {
+    const node = el("span", "tabular-nums", "…");
+    (slots[m[1]] ??= []).push(node);
     parent.append(text.slice(at, m.index), node);
     at = m.index + m[0].length;
   }
   parent.append(text.slice(at));
 }
+function inline(parent, text, slots) {
+  let at = 0;
+  for (const m of text.matchAll(INLINE)) {
+    const node = m[1] != null ? el("strong", "font-semibold") : m[2] != null ? el("em", "") : Object.assign(el("a", "link"), { href: m[4], target: "_blank", rel: "noopener" });
+    placeValues(node, m[1] ?? m[2] ?? m[3], slots);
+    placeValues(parent, text.slice(at, m.index), slots);
+    parent.append(node);
+    at = m.index + m[0].length;
+  }
+  placeValues(parent, text.slice(at), slots);
+}
 function mountText(tile, handle) {
   const body = handle.host;
   const flat = s => s.trim().replace(/\s*\n\s*/g, " ");
+  const values = Object.entries(tile.values ?? {});
+  const slots = values.length ? {} : null; // without `values` the text is as it always was
   for (const block of String(tile.markdown ?? "").trim().split(/\n\s*\n/)) {
     const heading = block.match(/^(#{1,3}) +(.*)$/s);
-    if (heading) inline(body.appendChild(el(`h${heading[1].length + LEVEL}`, "text-base font-semibold text-base-content")), flat(heading[2]));
+    if (heading) inline(body.appendChild(el(`h${heading[1].length + LEVEL}`, "text-base font-semibold text-base-content")), flat(heading[2]), slots);
     else if (block.startsWith("- ")) {
       const list = body.appendChild(el("ul", "list-disc space-y-1 pl-5"));
-      for (const item of block.split(/^- /m).slice(1)) inline(list.appendChild(el("li", "")), flat(item));
-    } else inline(body.appendChild(el("p", "")), flat(block));
+      for (const item of block.split(/^- /m).slice(1)) inline(list.appendChild(el("li", "")), flat(item), slots);
+    } else inline(body.appendChild(el("p", "")), flat(block), slots);
   }
-  return async () => {};
+  if (!values.length) return async () => {};
+  const formats = Object.fromEntries(values.map(([name, spec]) => [name, formatter(spec.format)]));
+  const paint = (name, text) => (slots[name] ?? []).forEach(node => (node.textContent = text));
+  // Each value as a KPI's: one row, `value` formatted, NULL as –; a query that fails leaves – and fails the tile.
+  return async (engine, current) => {
+    if (!engine) return;
+    for (const [name] of values) paint(name, "…");
+    handle.update({ busy: true });
+    const results = await Promise.allSettled(values.map(([, spec]) => run(engine, tile, spec.sql)));
+    if (!current()) return; // an older state's result is never painted
+    for (const [k, [name]] of values.entries()) {
+      const value = results[k].status === "fulfilled" ? results[k].value[0]?.value : null;
+      paint(name, value == null ? "–" : typeof value === "number" || typeof value === "bigint" ? formats[name].format(value) : String(value));
+    }
+    handle.update({ busy: false });
+    const failed = results.find(result => result.status === "rejected");
+    if (failed) throw failed.reason;
+  };
 }
 
 // A custom tile owns its host's contents, but not filter validation, query generations or the shell's error chrome.
@@ -2453,7 +2486,7 @@ const NOT_OPENED = "Open data to see this tile.";
 const sourceName = name => new RegExp(`(?:\\b(?:from|join)\\s+"?${name}"?(?![\\w"])|\\{\\{\\s*filters:\\s*${name}\\b)`, "i");
 // Sources that start empty and have not been opened: the tiles that read one show NOT_OPENED, not an empty chart.
 const unopened = new Set(Object.entries(config.open ?? {}).filter(([, o]) => o.start === "empty").map(([name]) => name));
-const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {})].filter(sql => typeof sql === "string");
+const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {}), ...Object.values(tile.values ?? {}).map(value => value.sql)].filter(sql => typeof sql === "string");
 // Spec 0018 §1: a tile runs again for a parameter only when one of its queries names it.
 const naming = (tile, name) => reads(tile).some(sql => namesParam(sql, name));
 // The table references of every FROM clause, split at its top-level commas (`FROM a, b` reads both), ending at the clause's
@@ -2675,7 +2708,7 @@ const groups = page.groups.map(group =>
   group.tiles.map(() => {
     const tile = config.tiles[at];
     const handle = view.tiles[at++];
-    if (tile.type !== "text" && tile.type !== "control") handle.update({ busy: true }); // neither runs a query
+    if (!(tile.type === "text" && !tile.values) && tile.type !== "control") handle.update({ busy: true }); // neither runs a query
     return [tile, handle, MOUNT[tile.type]?.(tile, handle) ?? (async () => {})];
   }),
 );

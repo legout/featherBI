@@ -42,6 +42,8 @@ test.beforeAll(() => {
   const click = plain.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    click: day\n    exclude: [day, date]\n    option: {series: [{showAllSymbol: true}]}\n");
   if (!click.includes("click: day")) throw new Error("the hand fixture no longer has the line this test configures");
   fs.writeFileSync(path.join(tmp, "click.yaml"), click);
+  // The same line without the fixture's symbol override: ECharts thins the symbols of a dense axis (issue #344).
+  fs.writeFileSync(path.join(tmp, "dense.yaml"), click.replace("    option: {series: [{showAllSymbol: true}]}\n", ""));
   const off = brush.replace("    preset: line\n    title: Daily revenue\n", "    preset: line\n    title: Daily revenue\n    zoom: false\n");
   if (!off.includes("zoom: false")) throw new Error("the hand brush fixture no longer has the line this test configures");
   fs.writeFileSync(path.join(tmp, "off.yaml"), off);
@@ -337,6 +339,50 @@ test("double-click reset preserves active filters, while genuine single clicks r
   expect(new URLSearchParams(params).get("day")).toBe("2025-02-15");
   expect(new URLSearchParams(params).get("date")).toBe("2025-02-01..2025-02-28");
   expect(new URLSearchParams(params).get("region")).toBe("EU");
+  expect(errors).toEqual([]);
+});
+
+// Issue #344: on a dense line ECharts draws only some point symbols; a click (and Ctrl/Cmd-click) on the line where a day has
+// no symbol still picks that day. 700 px wide so the axis is dense with any system font.
+test("a click on the line picks a day whose symbol ECharts thinned, and Ctrl/Cmd-click adds another", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 600 });
+  const errors = await open(page, "dense", "#date=2025-01-01..2025-03-31");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$2,260.50");
+  // Days whose symbol is not drawn, with their place on the line (the chart scrolled into view first, as chartPoint does).
+  await tile(page, title).getByRole("img").evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+  const thinned = await tile(page, title).getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const chart = (await import(charts.url)).getInstanceByDom(node);
+    const data = chart.getModel().getSeriesByIndex(0).getData();
+    const box = node.getBoundingClientRect();
+    const days = [];
+    data.each(i => {
+      const row = data.getRawDataItem(i);
+      // Days with revenue only: a day without a sale is no option of the `day` filter, drawn symbol or not.
+      if (data.getItemGraphicEl(i) || !(row.y > 0)) return;
+      const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, [row.x, row.y]);
+      days.push({ day: row.x, x: box.x + x, y: box.y + y });
+    });
+    return days;
+  });
+  expect(thinned.length, "days with revenue whose symbol is thinned").toBeGreaterThanOrEqual(2);
+  const [first, second] = [thinned[0], thinned.at(-1)];
+  // The filter panel is a closed disclosure at this width, so the state is read from the link (and the chips exist).
+  const days = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).getAll("day");
+  await page.mouse.click(first.x, first.y);
+  await expect.poll(days).toEqual([first.day]);
+  await expect(page.getByRole("button", { name: `Remove day: ${first.day}`, includeHidden: true })).toHaveCount(1);
+  await page.waitForTimeout(600); // past the double-click window, so the next click is a click of its own
+  await page.keyboard.down("ControlOrMeta");
+  await page.mouse.click(second.x, second.y);
+  await page.keyboard.up("ControlOrMeta");
+  await expect.poll(days).toEqual([first.day, second.day]);
+  // A click away from the line, between two days, picks nothing.
+  await page.waitForTimeout(600);
+  await page.mouse.click(first.x + 4, first.y - 60);
+  await page.waitForTimeout(800);
+  expect(days()).toEqual([first.day, second.day]);
   expect(errors).toEqual([]);
 });
 

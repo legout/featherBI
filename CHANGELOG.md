@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Clicks on dense line charts.** A `line` or `area` tile with `click:` picks the day nearest to a click on the line, also where ECharts drew no symbol for it on a dense axis; before, which days could be clicked depended on the font and the window width. A click away from the line still picks nothing. (#344)
 - **320 px with doubled text.** A tile's title row wraps, so its toolbar (Download, zoom buttons) goes under a long title instead of widening the page; table columns get a wider minimum when the page loads with large text, so headers stay readable, and the rows scroll sideways inside the table. (#340)
 - **`design: explorer`.** For looking up rows: the first table of each group is the main surface, full width and as tall as the window allows, with compact rows; KPIs above it, the other tiles below; filters on the left with their chips above the tiles; the Query pane opens on load beside the table on a desktop-width window unless `query` says otherwise. (#336, spec 0017)
 - **`design: report`.** A page that reads like a document: every tile in one column in config order, text at reading size, charts and tables without cards, a run of KPIs as one line of figures, filters in one line under the header, stacked sections as chapters with a contents list. It prints without its controls and keeps the active filters as text. (#335, spec 0017)

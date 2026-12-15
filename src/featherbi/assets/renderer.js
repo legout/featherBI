@@ -1493,6 +1493,9 @@ function mountFreeChart(tile, handle) {
 // at 200 % text (#340); the rows scroll sideways inside the table when the columns are wider than the tile.
 const columnMin = () => Math.round(6.25 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16));
 
+// How far from a line point a click still picks it, in px: the size of a drawn symbol's hit area and a little more.
+const LINE_REACH = 12;
+
 function mountChart(tile, handle) {
   const preset = config.presets[tile.preset];
   const carriedZoom = new Set(); // a preserved window may temporarily span 0–100% of the refreshed data
@@ -1512,17 +1515,39 @@ function mountChart(tile, handle) {
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(node);
     // A click selects the clicked element's key columns in the tile's click dimensions; with Ctrl or Cmd it toggles them.
-    chart.on("click", p => {
+    const pickRow = (row, mouse) => {
       const pairs = clickPairs(tile).filter(([, i]) => i < preset.click.length);
       const dims = pairs.map(([dim]) => dim);
-      const values = pairs.map(([dim, i]) => asOption(dim, p.data?.[preset.click[i]]));
+      const values = pairs.map(([dim, i]) => asOption(dim, row?.[preset.click[i]]));
       if (!dims.length || values.some(v => v == null)) return;
-      const mouse = p.event?.event;
       const toggle = Boolean(mouse?.ctrlKey || mouse?.metaKey);
       const apply = () => pick(dims, values, toggle, Boolean(mouse?.shiftKey));
       if (zoomable(tile)) tools.deferClick(mouse, apply);
       else apply();
+    };
+    const pointClicks = new WeakSet(); // the DOM clicks a drawn point already handled
+    chart.on("click", p => {
+      if (p.event?.event) pointClicks.add(p.event.event);
+      pickRow(p.data, p.event?.event);
     });
+    // Issue #344: on a dense axis ECharts draws only some point symbols, so a day without one has nothing to click. A click
+    // on the line picks the nearest point within reach, drawn or not.
+    if (["line", "area"].includes(tile.preset) && clickPairs(tile).length) chart.getZr().on("click", event => setTimeout(() => {
+      // After this click's handlers ran, whatever their order: a click a drawn point took is not picked twice.
+      if (pointClicks.has(event.event)) return;
+      let best = null;
+      chart.getModel().eachSeriesByType("line", series => {
+        const data = series.getData();
+        const [xDim, yDim] = ["x", "y"].map(axis => data.getDimension([].concat(series.getEncode().get(axis))[0])); // a name or a list of names
+        data.each(i => {
+          // The point's place from its values: a thinned point has no drawn symbol to take it from.
+          const [x, y] = chart.convertToPixel({ seriesIndex: series.seriesIndex }, [data.get(xDim, i), data.get(yDim, i)]);
+          const d = Math.hypot(x - event.offsetX, y - event.offsetY);
+          if (d < (best?.d ?? Infinity)) best = { d, row: data.getRawDataItem(i) };
+        });
+      });
+      if (best && best.d <= LINE_REACH) pickRow(best.row, event.event);
+    }));
     if (tools) chart.getZr().on("click", tools.onClick);
     legend?.attach(chart, node);
     if (zoomable(tile)) {

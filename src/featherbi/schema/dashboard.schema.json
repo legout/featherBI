@@ -22,6 +22,17 @@
       "additionalProperties": {
         "type": "object",
         "properties": {
+          "live": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "parquet": { "type": "string" },
+              "iceberg": { "type": "string" },
+              "ducklake": { "type": "string" },
+              "hive": { "type": "boolean" },
+              "table": { "type": "string", "minLength": 1 }
+            }
+          },
           "open": {
             "type": "object",
             "required": ["sample"],

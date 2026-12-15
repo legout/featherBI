@@ -10,6 +10,7 @@ import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import duckdb
 
@@ -129,11 +130,66 @@ def open_query(spec, files):
     return combine.replace("{{rows}}", stack) if combine else f"SELECT * FROM {stack}"
 
 
+def live_url(value, where):
+    try:
+        url = urlsplit(value if isinstance(value, str) else "")
+        if url.port == 0 or not isinstance(value, str) or any(c.isspace() for c in value):
+            raise ValueError
+        local = url.hostname in ("localhost", "127.0.0.1", "::1")
+        if url.hostname and url.username is None and not url.fragment and (url.scheme == "https" or (local and url.scheme == "http")):
+            return url
+    except ValueError:
+        pass
+    raise ValueError(f"{where}: use an HTTPS URL without credentials (HTTP only on loopback)")
+
+
+def live_source(name, spec):
+    where = f'source "{name}": live'
+    formats = {"ducklake", "iceberg", "parquet"}.intersection(spec) if isinstance(spec, dict) else set()
+    if len(formats) != 1:
+        raise ValueError(f"{where}: give exactly one format: ducklake, iceberg or parquet")
+    fmt = formats.pop()
+    url = live_url(spec[fmt], f"{where}.{fmt}")
+    if fmt == "parquet" and (not url.path.endswith(".parquet") or "*" in url.path or "[" in url.path):
+        raise ValueError(f"{where}.parquet: name one .parquet file, not a glob")
+    if fmt == "ducklake" and (not isinstance(spec.get("table"), str) or not spec["table"].strip()):
+        raise ValueError(f"{where}.ducklake needs a table")
+    allowed = {"ducklake": {"table"}, "parquet": {"hive"}, "iceberg": set()}[fmt]
+    for key in spec.keys() - {fmt} - allowed:
+        raise ValueError(f"{where}.{key} is not allowed with {fmt}")
+    return {"format": fmt, "url": spec[fmt], **{k: spec[k] for k in allowed if k in spec}}
+
+
+def stage_live(con, name, live):
+    """Only the disposable validation database gets rows. Tile SQL still runs locked and read-only."""
+    fmt, url = live["format"], live["url"]
+    try:
+        if fmt == "ducklake":
+            # pi-lens-ignore: python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- ATTACH requires a quoted literal
+            con.execute(f"ATTACH {quote('ducklake:' + url)} AS __fb_lake (READ_ONLY)")
+            path = con.execute("SELECT data_path FROM ducklake_settings('__fb_lake')").fetchall()[0][0]
+            live_url(path, f'source "{name}": live.ducklake data_path')
+            source = f"__fb_lake.main.{ident(live['table'])}"
+        elif fmt == "iceberg":
+            source = f"iceberg_scan({quote(url)}, allow_moved_paths = true)"
+        else:
+            source = f"read_parquet({quote(url)}, hive_partitioning = {live.get('hive', False)})"
+        # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- fixed readers with quoted URLs and identifiers
+        con.execute(f"CREATE TABLE {ident(name)} AS FROM {source}")
+        if fmt == "ducklake":
+            con.execute("DETACH __fb_lake")
+    except duckdb.Error as e:
+        message = str(e).splitlines()[0].replace(url, url.split("?")[0])
+        raise ValueError(f'source "{name}": live.{fmt}: {message}') from None
+
+
 def snapshot(sources, cwd):
     """({name: Parquet bytes}, {name: {contract, empty}} of the openable sources): one ordered snapshot per source."""
     tables, opens = {}, {}
     with tempfile.TemporaryDirectory(prefix="featherbi-") as tmp:
         for name, spec in sources.items():
+            if "live" in spec:
+                continue
             file = Path(tmp, f"{name}.parquet")
             prelude, query = plan(spec)
             if "open" in spec:

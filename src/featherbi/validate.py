@@ -1,4 +1,4 @@
-"""Build-time validation: schema, then every tile SQL against the snapshot only, in a locked read-only session."""
+"""Validate tile SQL against the declared tables in a locked read-only session."""
 
 import json
 import re
@@ -11,11 +11,11 @@ from typing import Any, NoReturn
 import duckdb
 
 from .config import preset_key
-from .filters import DATA_KEYS, build_model, excluded, expand
+from .filters import DATA_KEYS, build_model, default_range, excluded, expand
+from .sources import ident, quote, rows, stage_live
 
 MAPS = ["world", "europe", "germany"]
 BIND_ROLES = ["x", "y", "color", "size", "name", "value", "lat", "lon"]
-from .sources import ident, quote, rows
 
 PACKAGE = files("featherbi")
 # Set before any tile SQL runs and locked, so tile SQL can neither read outside the snapshot nor load extensions.
@@ -309,8 +309,8 @@ def check_config(config):
     return errors
 
 
-def validate(config, snapshots):
-    """Check the config and every tile against the snapshot; -> (filter model, period). Raises naming the tile."""
+def validate(config, snapshots, live):
+    """Check the config and every tile against the declared tables; -> (filter model, period). Raises naming the tile."""
     errors = check_config(config)
 
     def tile_name(tiles, i):
@@ -345,7 +345,7 @@ def validate(config, snapshots):
     # pi-lens-ignore: unchecked-throwing-call-python
     presets = {p.name[:-5]: json.loads(p.read_text(encoding="utf-8")) for p in PACKAGE.joinpath("assets/presets").iterdir() if p.name.endswith(".json")}
     with tempfile.TemporaryDirectory(prefix="featherbi-validate-") as tmp:
-        # A fresh database holds only the snapshot tables; it is reopened read-only for the tile checks.
+        # Only the declared tables enter this database. Reopen read-only for the tile checks.
         db = str(Path(tmp, "snapshot.duckdb"))
         with duckdb.connect(db) as writer:
             for name, data in snapshots.items():
@@ -353,6 +353,8 @@ def validate(config, snapshots):
                 # pi-lens-ignore: unchecked-throwing-call-python
                 f.write_bytes(data)
                 writer.execute(f"CREATE TABLE {ident(name)} AS SELECT * FROM read_parquet({quote(f)})")
+            for name, spec in live.items():
+                stage_live(writer, name, spec)
         with duckdb.connect(db, read_only=True) as con:
             types = {}
             for r in rows(con, "SELECT table_name AS t, column_name AS c, data_type AS type FROM information_schema.columns ORDER BY ordinal_position"):
@@ -361,7 +363,17 @@ def validate(config, snapshots):
             check_ranges(config, columns, types)
             # pi-lens-ignore: python-sql-injection -- fixed lock statements, no author input
             con.execute(LOCK)
-            return _check_tiles(config, tiles, presets, columns, types, con)
+            model, period = _check_tiles(config, tiles, presets, columns, types, con)
+            if live:
+                for name, spec in live.items():
+                    spec["contract"] = [{"name": col, "type": typ} for col, typ in types[name].items()]
+                # The page derives these from all available tables at load time, not from stale live values.
+                model["options"] = {key: [] for key in model["options"]}
+                model["range"] = default_range(model["date"], [])
+                if "limits" in model:
+                    model["limits"] = {key: {"min": None, "max": None} for key in model["limits"]}
+                period = None
+            return model, period
 
 
 BRUSH_PRESETS = ["line", "area", "scatter"]
@@ -694,6 +706,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
             else:
                 if tile["source"] not in columns:
                     fail(f'source "{tile["source"]}" is not a source')
+                if "live" in config["sources"][tile["source"]]:
+                    fail(f'live source "{tile["source"]}" has no snapshot row numbers; use a table with `sql`')
                 if not isinstance(tile.get("columns"), list) or not tile["columns"]:
                     fail("a table needs `columns`")
                 for c in tile["columns"]:

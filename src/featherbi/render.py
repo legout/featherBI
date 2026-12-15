@@ -47,7 +47,7 @@ def page_language(config):
     return {"lang": tag, "labels": {**tables[lang], **(config.get("labels") or {})}}
 
 
-def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, *, opens=None, custom):
+def render(config, theme, snapshots, model, period, shell, mode="default", remote=None, *, opens=None, live=None, custom):
     """`shell`: the checked shell bytes. Modes (spec 0001 §Outputs): default embeds the snapshot and loads the libraries from
     the CDN with SRI; offline inlines every library too; split ships the snapshot as Parquet files next to the page.
     `opens`: the openable sources' {name: {contract, empty}} from the snapshot phase (spec 0015 §2)."""
@@ -126,6 +126,8 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         data["sections"] = [{"title": s["title"], "tiles": len(s["tiles"])} for s in config["sections"]]
         data["layout"] = config.get("layout", "stack")
     data["filters"] = model
+    if live:
+        data["live"] = live
     if opens:
         # Openable sources (spec 0015 §2, ADR 0010 decision 2): their read and combine travel so the page can run them over
         # the viewer's files; an ordinary source's SQL never does. `accept` is the sample's one file type.

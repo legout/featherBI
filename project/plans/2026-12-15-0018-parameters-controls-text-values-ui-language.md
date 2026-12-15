@@ -30,6 +30,8 @@ One issue and one PR per task, in order T1 → T2 → T3 → T4 → T5 → V. Al
 - [ ] Page: acceptance 1, 2, 3 and 10; hash round trip; a tile without the placeholder does not re-run (count its queries).
 - [ ] `shell: 6` rejected naming v7; plain shell receives `page.params`; an invalid `actions.param` changes nothing.
 
+**Delivery (owner, 2026-12-15, option a):** T1 ships in two PRs on #347. **T1a** — build side and expansion without UI: `params` in config, schema and validation (every rejection of spec §1), `{{param:…}}` in `filters.py` and `assets/filters.mjs` with the same SQL and parameter list, every build-time `expand` binding the defaults, `params` in the page's filter model, the renderer binding the defaults. **T1b** — renderer state and `actions.param`, hash `p.<name>`, Reset, re-run only the tiles that name a parameter, the filter panel's Parameters group, `shell: 7`, docs, browser tests and the UI review.
+
 ## T2 (#348) — Control tile (lane standard, `ui`)
 
 **Owns:** `config.py`/`schema`/`validate.py` (`type: control`, `controls`), `assets/renderer.js` (no query, no busy, page tile entry with `controls`), `assets/shell.js` (one control per entry using the filter panel's controls, kept in step with the panel; narrow stacking), `references/{config.md,shell.md}`, `CONTEXT.md`, CHANGELOG.

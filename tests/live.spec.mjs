@@ -179,6 +179,20 @@ test("a readable DuckLake catalog with denied data fails once even without filte
   await expect(page.getByText("Not read", { exact: true })).toHaveCount(2); // status and KPI
 });
 
+test("a DuckLake attachment must not turn a blocked Parquet request into a 404", async ({ page }) => {
+  const { url, failures } = server;
+  const href = await build(server, {
+    orders: { live: { ducklake: `${url}/web.ducklake`, table: "sales" } },
+    sales: { live: { parquet: `${url}/sales.parquet` } }, fixed,
+  });
+  failures.set("/sales.parquet", "cors");
+  await page.goto(href);
+  await expect(total(page, "fixed")).toHaveText("$42.00");
+  await expect(total(page, "orders")).toHaveText("$2,260.50");
+  await expect(tile(page, "sales")).toContainText("Not read");
+  await expect(page.getByRole("alert")).toHaveText(/sales.*network.*CORS/i);
+});
+
 test("one alert per failed source; a snapshot remains usable", async ({ page }) => {
   const { url, failures } = server;
   const source = key => ({ live: { parquet: `${url}/sales.parquet?${key}` } });

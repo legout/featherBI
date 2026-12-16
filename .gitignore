@@ -8,3 +8,4 @@ examples/*/*.parquet
 __pycache__/
 examples/open-data/*.csv
 examples/open-data/*.xlsx
+site/

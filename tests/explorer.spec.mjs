@@ -49,6 +49,7 @@ test.beforeAll(() => {
   fs.writeFileSync(path.join(tmp, "explorer.yaml"), EXPLORER);
   fs.writeFileSync(path.join(tmp, "tab.yaml"), `query: tab\n${EXPLORER}`);
   fs.writeFileSync(path.join(tmp, "off.yaml"), `query: false\n${EXPLORER}`);
+  fs.writeFileSync(path.join(tmp, "long.yaml"), `title: Long\nname: long\ndesign: explorer\nsources:\n  big: {read: "range(300) t(id)"}\ntiles:\n  - {type: table, title: Long rows, source: big, columns: [id]}\n`);
   fs.writeFileSync(path.join(tmp, "corporate.yaml"), `theme: corporate\n${EXPLORER}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -191,6 +192,58 @@ test("explorer: 390 px, then 320 px, then doubled text keep the order, the filte
   await noOverflow(page, 1280);
   expect(errors).toEqual([]);
 });
+
+// Issue #394: the keyboard focus of a populated, scrollable table viewport is painted at the table's edge, over the rows.
+// Pixels, not computed style: an outline on the inner viewport is hidden behind its rows.
+for (const [name, size, rootFont, reducedMotion] of [["desktop", { width: 1440, height: 900 }, "", "no-preference"], ["320 px, doubled text, reduced motion", { width: 320, height: 700 }, "32px", "reduce"]]) {
+  test(`explorer: Tab from Download paints a focus ring on a populated table viewport, not on a mouse click (${name})`, { tag: "@firefox" }, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.emulateMedia({ reducedMotion });
+    await page.goto(built("long.yaml"));
+    const long = tile(page, "Long rows");
+    await expect(long.locator(".tabulator-row").first()).toBeVisible();
+    if (rootFont) await page.evaluate(f => { document.documentElement.style.fontSize = f; }, rootFont);
+    const grid = long.locator(".tabulator");
+    const viewport = long.locator(".tabulator-tableholder");
+    await grid.scrollIntoViewIfNeeded();
+    // Pixels of the grid's four edge bands (3 px) that differ between two screenshots, read back through a canvas.
+    const edgeDiff = async (a, b) => page.evaluate(async ([x, y]) => {
+      const draw = async data => { const img = new Image(); img.src = `data:image/png;base64,${data}`; await img.decode(); const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0); return g.getImageData(0, 0, c.width, c.height); };
+      const [p, q] = [await draw(x), await draw(y)];
+      let sides = [0, 0, 0, 0];
+      for (let j = 0; j < p.height; j++) for (let i = 0; i < p.width; i++) {
+        const k = (j * p.width + i) * 4;
+        if (p.data[k] === q.data[k] && p.data[k + 1] === q.data[k + 1] && p.data[k + 2] === q.data[k + 2]) continue;
+        if (j < 3) sides[0]++; if (j >= p.height - 3) sides[1]++; if (i < 3) sides[2]++; if (i >= p.width - 3) sides[3]++;
+      }
+      return sides.map((n, s) => n / (s < 2 ? p.width : p.height));
+    }, [a, b]);
+    const shot = async () => (await grid.screenshot({ animations: "disabled" })).toString("base64");
+    const download = long.getByRole("combobox");
+    await download.focus();
+    await page.mouse.move(0, 0);
+    const blurred = await shot();
+    await page.keyboard.press("Tab");
+    await expect(viewport).toBeFocused();
+    // Every side of the table shows the ring (about 1 changed pixel per edge pixel, 3 px band of a 2 px ring).
+    for (const covered of await edgeDiff(blurred, await shot())) expect(covered).toBeGreaterThan(0.9);
+    // Keyboard scrolling still works and the ring stays on the table, not the rows that scroll beneath it.
+    await page.keyboard.press("PageDown");
+    await expect.poll(() => viewport.evaluate(n => n.scrollTop)).toBeGreaterThan(0);
+    const scrolledFocused = await shot();
+    await viewport.evaluate(n => n.blur());
+    for (const covered of await edgeDiff(await shot(), scrolledFocused)) expect(covered).toBeGreaterThan(0.9);
+    // A mouse click on the viewport focuses it without the ring.
+    await viewport.evaluate(n => { n.scrollTop = 0; });
+    await download.focus();
+    await page.mouse.move(0, 0);
+    const before = await shot();
+    await long.locator(".tabulator-cell").first().click();
+    await page.mouse.move(0, 0);
+    // (A clicked row may tint a few edge pixels; a ring would change nearly all of them.)
+    for (const covered of await edgeDiff(before, await shot())) expect(covered).toBeLessThan(0.3);
+  });
+}
 
 // Issue #340: 320 px and doubled text together.
 test("explorer: 320 px with doubled text has no horizontal scroll, also with the filters open", async ({ page }) => {

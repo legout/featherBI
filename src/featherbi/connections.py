@@ -12,6 +12,30 @@ from ruamel.yaml.error import YAMLError
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 OPTIONS = ("endpoint", "region", "url_style", "use_ssl")
 KEYS = {"access_key": "AWS_ACCESS_KEY_ID", "secret_key": "AWS_SECRET_ACCESS_KEY", "session_token": "AWS_SESSION_TOKEN"}
+# One provider kind per connection type; referencing a credential of another kind is a provider mismatch.
+PROVIDERS = {"aws_profile": "s3", "env": "s3", "dotenv": "s3"}
+
+
+def check(credentials, where):
+    """Validate one credentials mapping (inline or a named entry) and return its provider."""
+    if not isinstance(credentials, dict) or not credentials:
+        raise ValueError(f"{where}: credentials mapping required")
+    provider = credentials.get("provider")
+    if provider == "aws_profile":
+        valid = isinstance(credentials.get("profile"), str) and credentials["profile"].strip() and not credentials.keys() - {"provider", "profile"}
+    elif provider in ("env", "dotenv"):
+        allowed = {"provider", *KEYS}
+        if provider == "dotenv":
+            allowed.add("file")
+        valid = not credentials.keys() - allowed
+        valid = valid and all(isinstance(credentials.get(k, v), str) and re.fullmatch(r"[A-Za-z_]\w*", credentials.get(k, v)) for k, v in KEYS.items())
+        if provider == "dotenv":
+            valid = valid and isinstance(credentials.get("file"), str) and credentials["file"].startswith(("/", "~/"))
+    else:
+        raise ValueError(f"{where}: check credentials provider and fields")
+    if not valid:
+        raise ValueError(f"{where}: check credentials provider and fields")
+    return provider
 
 
 def catalog():
@@ -23,6 +47,16 @@ def catalog():
     entries = data.get("connections") if isinstance(data, dict) else None
     if not isinstance(entries, dict) or not entries:
         raise ValueError("connections.yaml needs a connections mapping")
+    # Top-level named credentials (spec 0020 A1): identities only, reused by reference.
+    named = {}
+    if isinstance(data, dict) and data.get("credentials") is not None:
+        named = data["credentials"]
+        if not isinstance(named, dict):
+            raise ValueError("credentials must be a mapping of names to credential definitions")
+        for credname, cred in named.items():
+            if not isinstance(credname, str) or not NAME.fullmatch(credname):
+                raise ValueError("invalid credential name or definition")
+            check(cred, credname)
     for name, spec in entries.items():
         if not isinstance(name, str) or not NAME.fullmatch(name) or not isinstance(spec, dict):
             raise ValueError("invalid connection name or definition")
@@ -38,23 +72,14 @@ def catalog():
         if spec.get("url_style", "vhost") not in ("path", "vhost") or not isinstance(spec.get("use_ssl", True), bool):
             raise ValueError(f"{name}: check url_style and use_ssl")
         credentials = spec.get("credentials")
-        if not isinstance(credentials, dict) or not credentials:
-            raise ValueError(f"{name}: credentials mapping required")
-        provider = credentials.get("provider")
-        if provider == "aws_profile":
-            valid = isinstance(credentials.get("profile"), str) and credentials["profile"].strip() and not credentials.keys() - {"provider", "profile"}
-        elif provider in ("env", "dotenv"):
-            allowed = {"provider", *KEYS}
-            if provider == "dotenv":
-                allowed.add("file")
-            valid = not credentials.keys() - allowed
-            valid = valid and all(isinstance(credentials.get(k, v), str) and re.fullmatch(r"[A-Za-z_]\w*", credentials.get(k, v)) for k, v in KEYS.items())
-            if provider == "dotenv":
-                valid = valid and isinstance(credentials.get("file"), str) and credentials["file"].startswith(("/", "~/"))
-        else:
-            valid = False
-        if not valid:
-            raise ValueError(f"{name}: check credentials provider and fields")
+        if isinstance(credentials, str):
+            # A reference reuses the identity only; scope and endpoint stay on the connection.
+            if not NAME.fullmatch(credentials) or credentials not in named:
+                raise ValueError(f"{name}: unknown credential reference")
+            credentials = spec["credentials"] = named[credentials]
+        provider = check(credentials, name)
+        if PROVIDERS.get(provider) != spec["type"]:
+            raise ValueError(f"{name}: credential provider {provider} does not support {spec['type']}")
     return entries
 
 

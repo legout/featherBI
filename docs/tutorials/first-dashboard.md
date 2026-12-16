@@ -2,15 +2,15 @@
 
 In this tutorial you build a sales dashboard from a small CSV file, open it in a browser and use its filters. You need [uv](https://docs.astral.sh/uv/) and a browser. It takes about ten minutes.
 
-Every command below was run against the commit pinned in the first step.
+Use version 0.10.0 to follow this tutorial.
 
 ## 1. Set up a folder and the command
 
-Make an empty folder and a shell alias for the builder. The alias pins a tested commit, so the tutorial keeps working when `main` moves.
+Make an empty folder and a shell alias for the builder. The alias pins the release, so the tutorial keeps working when `main` moves.
 
 ```sh
 mkdir sales-demo && cd sales-demo
-alias featherbi='uvx --from git+https://github.com/legout/featherBI@2aa12ed6ec7543598145a082e21c250b72e6a16c featherbi'
+alias featherbi='uvx featherbi@0.10.0'
 featherbi --version
 ```
 

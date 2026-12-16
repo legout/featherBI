@@ -90,7 +90,7 @@ test("support explorer with high-contrast: Tickets 800, Open tickets 80, lookup 
   const holder = grid(p, "Ticket lookup").locator(".tabulator-tableholder");
   await holder.focus();
   await expect(holder).toBeFocused();
-  expect(await holder.evaluate(n => getComputedStyle(n).outlineStyle)).not.toBe("none");
+  expect(await grid(p, "Ticket lookup").locator(".tabulator").evaluate(n => getComputedStyle(n).outlineStyle)).not.toBe("none");
   await chart(p, "Tickets by priority");
   expect(errors).toEqual([]);
 });

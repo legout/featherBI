@@ -59,3 +59,14 @@ tiles:
     sql: >
       SELECT transit_days AS lo, transit_days + 1 AS hi, COUNT(*) AS count
       FROM shipments WHERE {{filters:shipments}} GROUP BY 1 ORDER BY 1
+  - type: echarts
+    preset: sankey
+    title: Shipments allocated from carrier to region
+    sql: >
+      SELECT carrier AS source, region AS target, COUNT(*) AS value
+      FROM shipments WHERE {{filters:shipments}} GROUP BY 1, 2 ORDER BY 1, 2
+  - type: table
+    title: Shipments by carrier and region (table)
+    sql: >
+      SELECT carrier, region, COUNT(*) AS shipments
+      FROM shipments WHERE {{filters:shipments}} GROUP BY 1, 2 ORDER BY 1, 2

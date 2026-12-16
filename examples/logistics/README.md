@@ -19,3 +19,7 @@ Row `i` (0 … 1199): `ship_date = 2025-03-01 + (i mod 30)` days; `carrier` by i
 | Late shipments | `480` | transit 4 and 5: 2 of every 5 rows, 240 cycles × 2 |
 | Average transit days | `3` | mean of 1 … 5 |
 | Weight kg | `21,000` | 200 cycles of six rows, each 5 + 10 + … + 30 = 105 |
+
+## Sankey: carrier to region
+
+The `sankey` shows how each carrier's shipments are **allocated** to the four regions of the data. It is an allocation of rows, not a map of physical routes. Carrier = i mod 3 and region = i mod 4 meet in all 12 pairs, each 1 200 / 12 = `100` shipments. A table of the same 12 rows stands beside it, as the preset rules require. A click on a link sets the carrier and the region filters.

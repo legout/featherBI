@@ -22,3 +22,7 @@ for 2, `Tool break` for 3. `run_min = 480 − stop`; the ideal rate is 2 parts/m
 | OEE % | `81.53` | good 46 960 of the ideal output of the planned time 2 · 28 800 = 57 600 (= 0.875 · 0.95 · 0.9808) |
 
 Pareto check: `Jam` has 10 days × 180 = 1 800 of the 3 600 downtime minutes (50 %).
+
+## Gauge: OEE against an illustrative target
+
+The `gauge` shows OEE as a percentage of **85 %, an illustrative target chosen for this example, not data**: 81.53 / 85 = `95.9`. Without a real target a gauge would invent one; the tile title says so. It follows the machine and reason filters.

@@ -21,3 +21,16 @@ Line `i` (0 … 143): `dept` by i mod 4 (Sales, Ops, R&D, Admin, factor p + 1 = 
 | Lines over plan | `48` | the 12 lines of each of the 4 overspend months |
 
 Waterfall check: variance by account is Payroll 4 000, Software 2 000, Travel 800 (4 · account base).
+
+## Coverage variant: `dashboard-report.yaml`
+
+The same ledger as a document: `design: report` with `theme: corporate`, one reading column that prints without its controls. It adds the flat `sunburst` (one ring of 12 department-account pairs, not a hierarchy) with a table of the same rows beside it.
+
+    uv run --locked --project ../.. featherbi build dashboard-report.yaml
+
+- Plan: `204,000` (as above)
+- Actual: `210,800` (as above)
+- Variance: `6,800` (as above)
+- Actual by department and account (table), Sales Payroll: `12,400` (4 overspend months at 1 200 + 8 months at 950 (Sales factor 1, Payroll 1 000))
+
+The table has 12 rows (4 departments × 3 accounts); their actuals add up to 210 800.

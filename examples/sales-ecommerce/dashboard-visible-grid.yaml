@@ -1,0 +1,36 @@
+title: Sales and e-commerce
+name: sales-ecommerce-visible-grid
+design: visible-grid
+sources:
+  orders:
+    read: "read_parquet('orders.parquet')"
+dims:
+  channel: {col: channel}
+  category: {col: category}
+date: {col: order_date, default: all}
+tiles:
+  - type: kpi
+    title: Orders
+    sql: "SELECT COUNT(DISTINCT order_id) AS value FROM orders WHERE {{filters:orders}}"
+  - type: kpi
+    title: Revenue
+    sql: "SELECT SUM(revenue) AS value FROM orders WHERE {{filters:orders}}"
+  - type: echarts
+    preset: stacked-bar
+    title: Revenue by channel and category
+    size: wide
+    click: channel
+    sql: >
+      SELECT channel AS x, SUM(revenue) AS y, category AS series
+      FROM orders WHERE {{filters:orders}} GROUP BY 1, 3 ORDER BY 1, 3
+  - type: echarts
+    preset: treemap
+    title: Revenue by category and channel
+    sql: >
+      SELECT category || ' ' || channel AS name, SUM(revenue) AS value
+      FROM orders WHERE {{filters:orders}} GROUP BY category, channel ORDER BY 1
+  - type: table
+    title: Revenue by category and channel (table)
+    sql: >
+      SELECT category || ' ' || channel AS name, SUM(revenue) AS value
+      FROM orders WHERE {{filters:orders}} GROUP BY category, channel ORDER BY 1

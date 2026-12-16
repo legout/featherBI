@@ -1,0 +1,33 @@
+title: Stock OHLCV
+name: stock-ohlcv-market-desk
+subtitle: Two tickers, 100 days
+design: market-desk
+sources:
+  prices:
+    read: "read_parquet('prices.parquet')"
+dims:
+  ticker: {col: ticker}
+date: {col: day, default: all}
+tiles:
+  - type: kpi
+    title: Volume
+    sql: "SELECT SUM(volume) AS value FROM prices WHERE {{filters:prices}}"
+  - type: kpi
+    title: Highest high
+    sql: "SELECT MAX(high) AS value FROM prices WHERE {{filters:prices}}"
+  - type: kpi
+    title: Lowest low
+    sql: "SELECT MIN(low) AS value FROM prices WHERE {{filters:prices}}"
+  - type: echarts
+    preset: candlestick
+    title: AAA daily candles
+    size: large
+    sql: >
+      SELECT day AS x, open, high, low, close, volume
+      FROM prices WHERE ticker = 'AAA' AND {{filters:prices}} ORDER BY day
+  - type: table
+    title: Ticker summary
+    click: ticker
+    sql: >
+      SELECT ticker, SUM(volume) AS volume, MAX(high) AS high, MIN(low) AS low, arg_max(close, day) AS last_close
+      FROM prices WHERE {{filters:prices}} GROUP BY 1 ORDER BY 1

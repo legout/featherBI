@@ -19,3 +19,13 @@ Row `i` (0 … 199): `ticker` AAA for even `i`, BBB for odd; `d = i div 2` (0 �
 | Highest high | `251` | BBB opens 150 + d; at d = 98 open 248, close 249, high 251 (d = 99 gives 249 and 247, also 251) |
 | Lowest low | `99` | AAA at d = 0: open 100, close 101, low 99 (d = 3 gives low 100) |
 | AAA last close | `197` | d = 99 is 3 mod 4: open 199, close 199 − 2 |
+
+## Coverage variant: `dashboard-market-desk.yaml`
+
+The same data in the `market-desk` design (a market page: filters in a left rail, one dominant candle chart, a compact table).
+
+    uv run --locked --project ../.. featherbi build dashboard-market-desk.yaml
+
+- Volume: `240,000` (as above)
+- Highest high: `251` (as above)
+- Ticker summary, volume per ticker: `120,000` (AAA and BBB) (20 cycles of 6 000 per ticker)

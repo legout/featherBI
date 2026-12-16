@@ -21,6 +21,7 @@ nav = [
     { "Dashboard config" = "reference/config.md" },
     { "Connections catalog" = "reference/connections.md" },
   ] },
+  { "Examples" = "examples.md" },
   { "Explanation" = [
     { "Boundaries and trust" = "explanation/boundaries.md" },
   ] },

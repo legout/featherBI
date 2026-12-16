@@ -18,3 +18,12 @@ Row `i` (0 … 799): `opened = 2025-03-01 + (i mod 30)` days; `channel` by i mod
 | Open tickets | `80` | i mod 10 = 0 |
 | Average first response min | `27.5` | mean of 10, 15, … 45 |
 | Average CSAT | `3` | mean of 1 … 5 |
+
+## Coverage variant: `dashboard-explorer.yaml`
+
+`design: explorer` with `theme: high-contrast`: the ticket table is the main surface and the Query pane is open beside it on a desktop window. Two KPIs, a priority bar and a channel donut (the same charts as above) follow.
+
+    uv run --locked --project ../.. featherbi build dashboard-explorer.yaml
+
+- Tickets: `800` (as above)
+- Open tickets: `80` (as above)

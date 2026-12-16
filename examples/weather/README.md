@@ -60,3 +60,14 @@ every dry reading are outside:
 ## A second config in this folder
 
 `dashboard-timetable.yaml` is the same data with another look: the `timetable-board` design and `layout: tabs`, one tab per section. Build it with `featherbi build dashboard-timetable.yaml`. It shows that a config, not the data, decides the page.
+
+## Coverage variant: `dashboard-timetable-minimal.yaml`
+
+`design: timetable-board` with `theme: minimal`, two tabs. **Temperature** has an `area` of the average of the three stations per day; **Rainfall** has a `calendar` of the precipitation of all stations per day (90 days, a wet day every sixth day) and the station bar. A calendar needs one row per day, so the daily sum over the three stations is used.
+
+    uv run --locked --project ../.. featherbi build dashboard-timetable-minimal.yaml
+
+- Average temperature: `13.2 °C` (13.17 as above, one decimal)
+- Precipitation, sum of station totals: `210 mm` (as above)
+
+Each wet day (d mod 6 = 5) shows 4 + 2 + 8 = 14 mm in the calendar; 15 such days.

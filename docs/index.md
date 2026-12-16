@@ -17,6 +17,7 @@ The builder is a Python command, `featherbi`. It reads your sources with DuckDB,
 
 - **[Tutorial: build your first dashboard](tutorials/first-dashboard.md)**: profile a CSV, write a config, build a page, filter it. About ten minutes.
 - **[How-to guides](how-to/output-modes.md)**: pick an output mode, read a lake live in the browser, build from private cloud storage.
+- **[Examples](examples.md)**: every design, theme and preset, with the example that shows it.
 - **[Reference](reference/cli.md)**: commands and flags, config keys, the connections catalog.
 - **[Explanation](explanation/boundaries.md)**: what is snapshot and what is live, what the page contains, and who can read it.
 

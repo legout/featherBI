@@ -297,7 +297,7 @@ test("the feature examples build, and the custom tiles filter the dashboard both
 
 // The two config variants reuse the data of their example and build with it.
 test("the config variants build next to their example", () => {
-  for (const [d, config] of [["weather", "dashboard-timetable.yaml"], ["sales-ecommerce", "dashboard-minimal.yaml"]]) {
+  for (const [d, config] of [["weather", "dashboard-timetable.yaml"], ["sales-ecommerce", "dashboard-minimal.yaml"], ["stock-ohlcv", "dashboard-market-desk.yaml"], ["accounting-plan-actual", "dashboard-report.yaml"], ["sales-ecommerce", "dashboard-visible-grid.yaml"], ["support-tickets", "dashboard-explorer.yaml"], ["weather", "dashboard-timetable-minimal.yaml"]]) {
     const dir = path.join(root, "examples", d);
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "variant-"));
     try {

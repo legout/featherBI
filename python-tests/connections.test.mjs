@@ -106,8 +106,12 @@ test("named credentials reuse identities and are rejected with bad references be
   assert.deepEqual(inline.schema, named.schema);
   const before = requests;
   // Unknown references are rejected before any request reaches the endpoint.
-  write({ credentials: { lake: credential }, connections: { broken: { ...base, scope: "s3://lake/", credentials: "missing" } } });
-  await assert.rejects(run("profile", "--connection", "broken", read), /unknown credential/);
+  write({ credentials: { lake: credential }, connections: { broken: { ...base, scope: "s3://lake/", credentials: "dummy-token-value" } } });
+  await assert.rejects(run("profile", "--connection", "broken", read), error => {
+    assert.match(error.message, /unknown credential/);
+    assert.doesNotMatch(error.message, /dummy-token-value/);
+    return true;
+  });
   // A named and an inline connection sharing one identity still cannot share a selected scope.
   write({ credentials: { lake: credential }, connections: {
     named: { ...base, scope: "s3://lake/", credentials: "lake" },

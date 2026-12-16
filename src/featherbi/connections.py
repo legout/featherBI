@@ -55,7 +55,7 @@ def catalog():
             raise ValueError("credentials must be a mapping of names to credential definitions")
         for credname, cred in named.items():
             if not isinstance(credname, str) or not NAME.fullmatch(credname):
-                raise ValueError(f"{credname}: invalid credential name or definition")
+                raise ValueError("invalid credential name or definition")
             check(cred, credname)
     for name, spec in entries.items():
         if not isinstance(name, str) or not NAME.fullmatch(name) or not isinstance(spec, dict):
@@ -75,7 +75,7 @@ def catalog():
         if isinstance(credentials, str):
             # A reference reuses the identity only; scope and endpoint stay on the connection.
             if not NAME.fullmatch(credentials) or credentials not in named:
-                raise ValueError(f"{name}: unknown credential reference {credentials}")
+                raise ValueError(f"{name}: unknown credential reference")
             credentials = spec["credentials"] = named[credentials]
         provider = check(credentials, name)
         if PROVIDERS.get(provider) != spec["type"]:

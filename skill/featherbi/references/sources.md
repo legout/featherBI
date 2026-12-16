@@ -168,6 +168,8 @@ featherbi profile --connection reports --connection internal "read_parquet('s3:/
 
 Source sessions use read-only catalogs. Use temporary views, not persistent views. DuckDB read-only mode does not restrict writes to external storage. The builder still creates local working files and embeds snapshot **data**. Connections are not passed to browser-side `live` sources or to the separate `--remote` uploader. Only run trusted dashboard SQL.
 
+For scheduled builds in GitHub Actions or GitLab CI, see [Protected snapshot builds](ci-snapshots.md): protected inputs or federation, refresh and stale builds, and restricted artifact and site access for all embedded rows.
+
 ### OneLake files and Delta tables
 
 **Status: unqualified until verified.** The schema of a Parquet file and a Delta table was resolved on two owner-approved Lakehouse objects, with the Azure CLI, with a Storage token and in a container without the CLI. Row counts, aggregates, a token that expires during a query, listing rights and the refusal of writes were not tested against OneLake. Compare a `COUNT` and a sum with the source before you rely on a dashboard.

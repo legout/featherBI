@@ -43,7 +43,9 @@ For Delta, name the root containing `_delta_log/`. The builder and page read cla
 
 On open, the page reads the tables as DuckDB views and recomputes filter choices, bounds and dates. **Live** shows the local read time. Reload to read again. A failed source says **Not read**; check access or rebuild if the columns changed. Other sources remain available.
 
-Anyone with the HTML can read its URLs, including presigned links. Never supply credentials. Every object must be reachable, not just the catalog. Allow GET and HEAD, the Range request header and origin `null` for `file://`; expose Content-Length, Content-Range and Accept-Ranges. Offline builds still need network access for live data.
+Anyone with the HTML can read its URLs, including presigned links. Never supply credentials. Every object must be reachable, not just the catalog. Allow GET and HEAD, the Range request header and origin `null` for `file://`; expose Content-Length, Content-Range and Accept-Ranges.
+
+**Offline libraries, live data.** `featherbi build dashboard.yaml --offline` embeds the engine and the extensions the dashboard needs. The browser contacts the lake, not a CDN. If the lake is unreachable, the page still opens and its snapshot tiles still work. For a report that must show every figure without a network, build snapshots instead of using `live`.
 
 ## Rules for remote snapshots
 

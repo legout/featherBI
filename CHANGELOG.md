@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Offline libraries with live data.** `--offline` embeds the required lake readers, not the live rows. If the lake is unreachable, snapshot tiles still work. (#365)
+
 - **Live Delta.** Point `live: {delta: …}` at a table directory. The builder and page replay the log from the last classic checkpoint and skip removed files. Unsupported reader features are reported by name. (#364)
 
 - **Live views.** Open DuckLake, Iceberg and Parquet URLs in the dashboard. Filters, Query and downloads use the live views; the header reports when data was read. Reload to read it again. (#363)

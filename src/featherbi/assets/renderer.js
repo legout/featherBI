@@ -2767,7 +2767,7 @@ async function liveView(name, spec) {
 }
 
 async function liveError(name, error) {
-  // DuckDB can report only "No files found" for a 403. Ask for headers only on failure.
+  // DuckDB can hide a 403 as "No files found", or report a blocked HEAD as 404 after DuckLake attaches.
   const detail = firstLine(error);
   const { url, format } = config.live[name];
   let target = format === "iceberg" ? `${url.replace(/\/$/, "")}/metadata/version-hint.text` : url;
@@ -2775,8 +2775,12 @@ async function liveError(name, error) {
     const file = detail.match(/No files found that match the pattern "([^"]+)"/)?.[1];
     target = file?.startsWith(new URL(url).origin + "/") ? file : null;
   }
-  const status = Number(detail.match(/(?:HTTP|status|code)\D{0,12}(403|404)\b/i)?.[1]) ||
-    (target && await fetch(target, { method: "HEAD", credentials: "omit" }).then(r => r.status, () => 0));
+  let status = Number(detail.match(/(?:HTTP|status|code)\D{0,12}(403|404)\b/i)?.[1]);
+  if (target && (!status || status === 404)) {
+    const response = await fetch(target, { method: "HEAD", credentials: "omit" }).catch(() => null);
+    if (!response) return say("liveNetwork", { name });
+    if (!response.ok) status = response.status;
+  }
   if (status === 403) return say("liveDenied", { name });
   if (status === 404 || /does not exist|not found/i.test(detail)) return say("liveMissing", { name });
   return say("liveNetwork", { name });

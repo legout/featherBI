@@ -23,7 +23,7 @@ sources:
     table: sales
 ```
 
-The build installs the `delta`, `iceberg` or `ducklake` extension when the source names it (`delta_scan`, `iceberg_scan`, the `ducklake:` prefix). On S3, the paths become `s3://…` and the credentials come from a DuckDB secret or the environment (*S3 and SeaweedFS* below); never put them in the config. Read only what the dashboard needs: a `read` expression may filter and project (`(SELECT … FROM delta_scan('…') WHERE …)`), so the snapshot stays small.
+The build installs the `delta`, `iceberg` or `ducklake` extension when the source names it (`delta_scan`, `iceberg_scan`, the `ducklake:` prefix). On S3, the paths become `s3://…` and the credentials come from a DuckDB secret or the environment (*S3 and SeaweedFS* below); never put them in the config. A Delta table in Microsoft OneLake is a `connection` source (*OneLake files and Delta tables* below). Read only what the dashboard needs: a `read` expression may filter and project (`(SELECT … FROM delta_scan('…') WHERE …)`), so the snapshot stays small.
 
 ## Live sources
 
@@ -65,6 +65,7 @@ Anyone with the HTML can read its URLs, including presigned links. Never supply 
 | pg_lake | unqualified until verified |
 | pg_ducklake | unqualified until verified |
 | S3 | unqualified until verified |
+| OneLake Files and Delta Tables | schema access only: resolved on owner-approved objects with DuckDB 2.0.1 (2026-12-16); rows and aggregates not yet compared |
 | SeaweedFS | unqualified until verified |
 | Iceberg REST catalog | unqualified until verified |
 | SharePoint / OneDrive | unqualified until verified |
@@ -161,9 +162,57 @@ featherbi connections test reports
 featherbi profile --connection reports --connection internal "read_parquet('s3://reports/internal/sales.parquet')"
 ```
 
-`test` checks local secret creation, not bucket permissions. Use `profile` on a known object to exercise access. Named profiles use the shared AWS credentials file (default `~/.aws/credentials`) or DuckDB's named config provider. Environment and dotenv values default to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optional `AWS_SESSION_TOKEN`. With custom key names, specify the token variable explicitly if needed. Dotenv accepts literal `NAME=value` lines, optional surrounding quotes and whole-line comments, without shell expansion. Use absolute or `~/` paths outside the project. Restrict file access; an agent with unrestricted shell access is not isolated.
+`test` checks local secret creation, not storage permissions. Use `profile` on a known object to exercise access. Named profiles use the shared AWS credentials file (default `~/.aws/credentials`) or DuckDB's named config provider. Environment and dotenv values default to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optional `AWS_SESSION_TOKEN`. With custom key names, specify the token variable explicitly if needed. Dotenv accepts literal `NAME=value` lines, optional surrounding quotes and whole-line comments, without shell expansion. Use absolute or `~/` paths outside the project. Restrict file access; an agent with unrestricted shell access is not isolated.
 
 Source sessions use read-only catalogs. Use temporary views, not persistent views. DuckDB read-only mode does not restrict writes to external storage. The builder still creates local working files and embeds snapshot **data**. Connections are not passed to browser-side `live` sources or to the separate `--remote` uploader. Only run trusted dashboard SQL.
+
+### OneLake files and Delta tables
+
+**Status: unqualified until verified.** The schema of a Parquet file and a Delta table was resolved on two owner-approved Lakehouse objects, with the Azure CLI, with a Storage token and in a container without the CLI. Row counts, aggregates, a token that expires during a query, listing rights and the refusal of writes were not tested against OneLake. Compare a `COUNT` and a sum with the source before you rely on a dashboard.
+
+A Lakehouse item is reached by its workspace and item GUIDs. Keep the connection in `~/.config/featherbi/connections.yaml`, never in the dashboard:
+
+```yaml
+credentials:
+  fabric: {provider: azure_cli}
+connections:
+  lake:
+    type: onelake
+    workspace_id: 11111111-2222-4333-8444-555555555555
+    item_id: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+    credentials: fabric
+  reports:
+    type: onelake
+    workspace_id: 11111111-2222-4333-8444-555555555555
+    item_id: bbbbbbbb-cccc-4ddd-8eee-ffffffffffff
+    credentials: {provider: access_token, token_file: ~/.config/featherbi/onelake.token}
+```
+
+Two providers, and nothing else is tried when one fails:
+
+- `azure_cli` uses the sign-in of the Azure CLI: run `az login` yourself; DuckDB asks `az` for a Storage token when a request needs it. No managed identity, environment variable or other account is used.
+- `access_token` is a short-lived Storage bearer token in an external file with an absolute or `~/` path, for example what `az account get-access-token --resource https://storage.azure.com --query accessToken -o tsv` prints. The file is read again at the start of every source session, so a new token in the same file is used by the next `build`, `serve` rebuild or `profile`. A query that is already running is not refreshed.
+
+Name the item's `Files/` for Parquet files and `Tables/` for Delta tables. A source takes either one:
+
+```yaml
+connections: [lake]
+sources:
+  sample: { connection: lake, file: Files/curated/sales.parquet }
+  dbo_sales: { connection: lake, table: dbo.sales }   # Tables/dbo/sales
+  plain_sales: { connection: lake, table: sales }      # Tables/sales
+```
+
+`table` is read with `delta_scan`, at the current version of its transaction log; removed files are not read, and a `Tables/` path is never a folder of files. `profile` takes the same paths as item-relative arguments when exactly one OneLake connection is selected:
+
+```sh
+featherbi connections scopes
+featherbi profile --connection lake Files/curated/sales.parquet Tables/dbo/sales Tables/sales
+```
+
+Paths stay inside the item: a segment of `..` or `.`, an empty segment, a backslash, percent-encoding, a query or a fragment stops the build before any sign-in. A `table` is `name` or `schema.name` of letters, digits, `_` and `-`. Several selected connections with the same workspace and item are rejected as one scope, and an item path is ambiguous when more than one OneLake connection is selected; give the full `abfss://…` path in a `read` expression instead.
+
+Each source session gets one temporary Azure secret for the selected connection, covering that item only. The identity needs read access granted in Fabric or Azure: a scope picks a secret, it does not authorize anything. Ask the workspace admin for a role that can read but not write. When OneLake refuses a request, the error names the connection and how to renew; it repeats neither the token nor the server's response. Do not read the token file into a prompt and do not paste tokens into issues; an agent with unrestricted shell access is not isolated.
 
 ## Iceberg REST catalog
 
@@ -198,7 +247,7 @@ Anything that needs an interactive login (Microsoft sign-in, MFA, a cookie) is *
 
 ## `profile` output
 
-`profile` prints a JSON array, one object per source: `source`, `schema`, `count` (always exact), `samples` (up to 5 distinct values per column), and `sampled: true` when the statistics come from a sample. It never writes files or sends data anywhere. Each `schema` entry (`name`, `type`) also carries:
+`profile` prints a JSON array, one object per source: `source`, `schema`, `count` (always exact), `samples` (up to 5 distinct values per column), and `sampled: true` when the statistics come from a sample. An argument is a DuckDB table expression, a file, or (with one OneLake connection selected) an item path such as `Files/sales.parquet` or `Tables/dbo/sales`. It never writes files or sends data anywhere. Each `schema` entry (`name`, `type`) also carries:
 
 | Field | For | Meaning |
 |---|---|---|

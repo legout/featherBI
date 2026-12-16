@@ -118,7 +118,7 @@ test("a dashboard reads GCS (both aliases) and S3 sources through their own iden
   for (const text of [fs.readFileSync(path.join(cwd, "mixed.html"), "utf8"), built.stdout + built.stderr]) assert.doesNotMatch(text, leaky);
 });
 
-test("a path outside every GCS scope resolves to no secret and is refused", t => {
+test("an uncovered GCS path matches no selected secret; the proxy simulates a refusal", t => {
   const { cwd, env, audit } = project(t);
   for (const url of ["gs://gcsbucket/prefix-other/a.parquet", "gcs://otherbucket/prefix/a.parquet"]) {
     const r = python(cwd, { ...env, FB_ROUTES: JSON.stringify({}) }, "profile", "--connection", "lake", `read_parquet('${url}')`);

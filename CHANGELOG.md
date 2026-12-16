@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Protected snapshot builds in CI.** A guide with synthetic GitHub Actions and GitLab CI recipes for private-storage snapshots: trusted branches, federation or protected inputs, scheduled refresh, stale builds, an output secret check, and restricted artifact and site access for all embedded rows. Unqualified: no CI run or cloud access (spec 0020 A4). See [Protected snapshot builds](skill/featherbi/references/ci-snapshots.md). (#381)
+
 - **Google Cloud Storage.** A `type: gcs` connection (`gs://<bucket>/<prefix>/` and its `gcs://` alias) with an OAuth token file, the explicit `gcloud` CLI or HMAC keys from named environment or external dotenv variables reads files through a temporary, scoped, read-only secret; no ambient or AWS credential is tried. Unqualified until verified against a real bucket; the identity still needs a storage-side read-only grant (spec 0020 A3, A4).
 
 - **Azure Blob Storage and ADLS Gen2.** A `type: azure` connection (a storage account and account-qualified Blob `az://<account>.blob.core.windows.net/<container>/` or ADLS Gen2 `abfss://<container>@<account>.dfs.core.windows.net/` prefixes) with the Azure CLI sign-in or a short-lived Storage token from an external file reads Parquet files and Delta tables named in `read` expressions into snapshots, for `build`, `serve` and `profile`. Each source session gets one temporary scoped Azure secret per selected connection, isolated from persistent secrets, so accounts that share a container name keep their own identity. Unqualified: verified against synthetic fixtures only. See [Azure Blob Storage and ADLS Gen2](skill/featherbi/references/sources.md#azure-blob-storage-and-adls-gen2). (#379)

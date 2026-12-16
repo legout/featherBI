@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Azure Blob Storage and ADLS Gen2.** A `type: azure` connection (a storage account and account-qualified Blob `az://<account>.blob.core.windows.net/<container>/` or ADLS Gen2 `abfss://<container>@<account>.dfs.core.windows.net/` prefixes) with the Azure CLI sign-in or a short-lived Storage token from an external file reads Parquet files and Delta tables named in `read` expressions into snapshots, for `build`, `serve` and `profile`. Each source session gets one temporary scoped Azure secret per selected connection, isolated from persistent secrets, so accounts that share a container name keep their own identity. Unqualified: verified against synthetic fixtures only. See [Azure Blob Storage and ADLS Gen2](skill/featherbi/references/sources.md#azure-blob-storage-and-adls-gen2). (#379)
+
 - **OneLake files and Delta tables.** A `type: onelake` connection (workspace and item GUID) with the Azure CLI sign-in or a short-lived Storage token from an external file reads Parquet files (`file: Files/…`) and Delta tables at their current version (`table: name` or `schema.name`) into snapshots, for `build`, `serve` and `profile`. Each source session gets one temporary Azure secret for that item; the token file is read again for every session. See [OneLake files and Delta tables](skill/featherbi/references/sources.md#onelake-files-and-delta-tables). (#378)
 
 - **Private S3 connections.** Select named profiles, environment variables or external dotenv files for snapshot builds, preview and profiling. Read-only source sessions use temporary DuckDB secrets with separate scopes. See [Private connections](skill/featherbi/references/sources.md#private-connections-for-authoring). (#373)

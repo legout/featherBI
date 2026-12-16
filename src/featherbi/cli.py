@@ -19,7 +19,7 @@ from .render import PACKAGE, render
 from .sources import live_source, opened, profile, snapshot
 from .validate import validate
 
-USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--shell <file>] [--port <n>] [--debounce <s>] | profile [--connection NAME] <table expression, file or OneLake item path>… | connections {list,scopes,test NAME}"
+USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--shell <file>] [--port <n>] [--debounce <s>] | profile [--connection NAME] <table expression, file, OneLake item path or Azure storage path>… | connections {list,scopes,test NAME}"
 
 
 def earlier_build(out):
@@ -128,10 +128,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="featherbi", description="Build portable dashboards from DuckDB sources and a YAML config.", usage=USAGE)
     parser.add_argument("--version", action="version", version=f"featherbi {version('featherbi')}")
     commands = parser.add_subparsers(dest="command", required=True)
-    p = commands.add_parser("profile", help="describe sources (DuckDB table expressions, files or OneLake item paths) as JSON")
+    p = commands.add_parser("profile", help="describe sources (DuckDB table expressions, files, OneLake item paths or Azure storage paths) as JSON")
     p.add_argument("--connection", action="append", default=[])
     p.add_argument("sources", nargs="+")
-    c = commands.add_parser("connections", help="inspect native S3 and OneLake connections")
+    c = commands.add_parser("connections", help="inspect native S3, OneLake and Azure connections")
     actions = c.add_subparsers(dest="action", required=True)
     actions.add_parser("list")
     actions.add_parser("scopes")

@@ -66,6 +66,7 @@ Anyone with the HTML can read its URLs, including presigned links. Never supply 
 | pg_ducklake | unqualified until verified |
 | S3 | unqualified until verified |
 | OneLake Files and Delta Tables | schema access only: resolved on owner-approved objects with DuckDB 2.0.1 (2026-12-16); rows and aggregates not yet compared |
+| Azure Blob Storage and ADLS Gen2 | unqualified until verified: read with DuckDB 2.0.1 (2026-12-16) against synthetic fixtures only; no real storage account was read |
 | SeaweedFS | unqualified until verified |
 | Iceberg REST catalog | unqualified until verified |
 | SharePoint / OneDrive | unqualified until verified |
@@ -151,7 +152,7 @@ connections:
     credentials: {provider: dotenv, file: ~/.config/featherbi/development.env}
 ```
 
-Add `connections: [reports, internal]` at the top level of `dashboard.yaml` for `build` and `serve`. Each source session gets temporary S3 secrets for just the selected names. End each prefix with a slash. DuckDB picks the longest match; identical selected scopes are rejected, even on different endpoints. Use distinct prefixes or separate builds.
+Add `connections: [reports, internal]` at the top level of `dashboard.yaml` for `build` and `serve`. Each source session gets temporary secrets for just the selected names. End each prefix with a slash. DuckDB picks the longest match; identical selected scopes are rejected, even on different endpoints. Use distinct prefixes or separate builds.
 
 A connection's `credentials` is either an inline mapping or the name of a top-level `credentials` entry. Named entries carry the identity only — provider and its fields, never scope, endpoint or other connection settings — so several connections reuse one identity with their own scopes and endpoints. Unknown names, entries with connection settings and providers that do not fit the connection type are rejected when the catalog is read, before any network access.
 
@@ -212,7 +213,49 @@ featherbi profile --connection lake Files/curated/sales.parquet Tables/dbo/sales
 
 Paths stay inside the item: a segment of `..` or `.`, an empty segment, a backslash, percent-encoding, a query or a fragment stops the build before any sign-in. A `table` is `name` or `schema.name` of letters, digits, `_` and `-`. Several selected connections with the same workspace and item are rejected as one scope, and an item path is ambiguous when more than one OneLake connection is selected; give the full `abfss://…` path in a `read` expression instead.
 
-Use literal spaces in file paths, for example `Files/Quarterly Reports/sales.parquet`. Each source session gets one temporary Azure secret for the selected connection, covering that item only. Sessions with OneLake selected ignore the user’s persistent DuckDB secrets, so select any other needed connections explicitly. The identity needs read access granted in Fabric or Azure: a scope picks a secret, it does not authorize anything. Ask the workspace admin for a role that can read but not write. When OneLake refuses a request, the error names the connection and how to renew; it repeats neither the token nor the server's response. Do not read the token file into a prompt and do not paste tokens into issues; an agent with unrestricted shell access is not isolated.
+Use literal spaces in file paths, for example `Files/Quarterly Reports/sales.parquet`. Each source session gets one temporary Azure secret for the selected connection, covering that item only. Sessions with OneLake selected ignore the user’s persistent DuckDB secrets, so select any other needed connections explicitly. The identity needs read access granted in Fabric or Azure: a scope picks a secret, it does not authorize anything. Ask the workspace admin for a role that can read but not write. When OneLake refuses a request, the error names the connection and how to renew; it repeats neither the token nor the server’s response. Do not read the token file into a prompt and do not paste tokens into issues; an agent with unrestricted shell access is not isolated.
+
+### Azure Blob Storage and ADLS Gen2
+
+**Status: unqualified until verified.** DuckDB 2.0.1 selected the expected temporary secrets for synthetic Blob and ADLS Gen2 URLs (2026-12-16). Tests then replaced those URLs with local Parquet and Delta fixtures. No Azure account was accessed. Row counts, aggregates, a token that expires during a query, listing rights and the refusal of writes were not tested against Azure. Compare a `COUNT` and a sum with the source before you rely on a dashboard.
+
+A storage account is reached by account-qualified paths. Keep the connection in `~/.config/featherbi/connections.yaml`, never in the dashboard:
+
+```yaml
+credentials:
+  fabric: {provider: azure_cli}
+connections:
+  blob:
+    type: azure
+    account_name: reports2026
+    scope: [az://reports2026.blob.core.windows.net/sales/, abfss://sales@reports2026.dfs.core.windows.net/]
+    credentials: fabric
+  lake:
+    type: azure
+    account_name: analytics
+    scope: abfss://curated@analytics.dfs.core.windows.net/
+    credentials: {provider: access_token, token_file: ~/.config/featherbi/azure.token}
+```
+
+`account_name` is the storage account, and every scope must name it. A scope is one prefix or a list of them, each ending in a slash: Blob `az://<account>.blob.core.windows.net/<container>/` or ADLS Gen2 `abfss://<container>@<account>.dfs.core.windows.net/`, each optionally followed by a folder path. Only the global Azure endpoints `blob.core.windows.net` and `dfs.core.windows.net` are accepted; other Azure clouds are not qualified. A short form such as `az://sales/` leaves the account to the secret, so it is rejected, as is a scope that names another account; both stop before any sign-in. The providers are the two of OneLake above (`azure_cli` and `access_token`), and nothing else is tried when one fails.
+
+Sources use `read` expressions with the full paths; `profile` takes the same paths:
+
+```yaml
+connections: [blob, lake]
+sources:
+  sales: {read: "read_parquet('az://reports2026.blob.core.windows.net/sales/2026.parquet')"}
+  orders: {read: "delta_scan('abfss://curated@analytics.dfs.core.windows.net/warehouse/orders')"}
+```
+
+```sh
+featherbi connections scopes
+featherbi profile --connection blob --connection lake "az://reports2026.blob.core.windows.net/sales/2026.parquet" "delta_scan('abfss://curated@analytics.dfs.core.windows.net/warehouse/orders')"
+```
+
+Two accounts with the same container name keep their own identity: a path resolves to the secret of the connection whose scope it is in, and a path that no selected connection covers gets none. A Delta table on ADLS Gen2 is read with `delta_scan` at the current version of its transaction log. Each source session gets one temporary Azure secret per selected connection, covering its prefixes only, and sessions with OneLake or Azure selected ignore the user’s persistent DuckDB secrets; select any other needed connections explicitly.
+
+**Require a read-only grant.** The identity needs a role such as *Storage Blob Data Reader* on the storage account, the container or the ADLS folder, assigned in Azure. A scope picks a secret; it does not authorize anything, and a read-only DuckDB catalog does not restrict what the identity may write in the storage. Ask the account owner for read-only access, and do not build dashboards with an account-wide Owner or Contributor sign-in. When Azure storage refuses a request, the error names the connection and how to renew; it repeats neither the token nor the server’s response. Nothing is forwarded to the browser or to the separate `--remote` uploader. Do not read the token file into a prompt and do not paste tokens into issues; an agent with unrestricted shell access is not isolated.
 
 ## Iceberg REST catalog
 

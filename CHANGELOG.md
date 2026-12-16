@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Private S3 connections.** Select named profiles, environment variables or external dotenv files for snapshot builds, preview and profiling. Read-only source sessions use temporary DuckDB secrets with separate scopes. See [Private connections](skill/featherbi/references/sources.md#private-connections-for-authoring). (#373)
+
 - **Offline libraries with live data.** `--offline` embeds the required lake readers, not the live rows. If the lake is unreachable, snapshot tiles still work. (#365)
 
 - **Live Delta.** Point `live: {delta: …}` at a table directory. The builder and page replay the log from the last classic checkpoint and skip removed files. Unsupported reader features are reported by name. (#364)

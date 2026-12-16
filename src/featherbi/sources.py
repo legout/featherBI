@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 
 import duckdb
 
+from .connections import install
+
 # Secrets come only from the environment or DuckDB secrets, never from the config.
 CREDENTIAL_KEY = re.compile(r"password|passwd|secret|key_id|token", re.IGNORECASE)
 
@@ -95,15 +97,22 @@ def plan(spec):
 
 
 @contextlib.contextmanager
-def opened(prelude, cwd):
-    """A fresh source session whose relative paths resolve against cwd."""
-    with contextlib.chdir(cwd):
-        con = duckdb.connect()
+def opened(prelude, cwd, connections):
+    """DuckDB cannot open :memory: read-only. Initialise an empty private catalog first."""
+    with tempfile.TemporaryDirectory(prefix="featherbi-source-") as tmp, contextlib.chdir(cwd):
+        catalog = Path(tmp, "source.duckdb")
+        duckdb.connect(catalog).close()
+        con = duckdb.connect(catalog, read_only=True)
         try:
+            install(con, connections)
             if prelude:
                 # pi-lens-ignore: python-sql-injection
                 con.execute(prelude)
             yield con
+        except duckdb.Error:
+            if connections:
+                raise ValueError("private source query failed; check SQL, connection scopes and permissions") from None
+            raise
         finally:
             con.close()
 
@@ -248,7 +257,7 @@ def stage_live(con, name, live):
         raise ValueError(f'source "{name}": live.{fmt}: {message}') from None
 
 
-def snapshot(sources, cwd):
+def snapshot(sources, cwd, connections):
     """({name: Parquet bytes}, {name: {contract, empty}} of the openable sources): one ordered snapshot per source."""
     tables, opens = {}, {}
     with tempfile.TemporaryDirectory(prefix="featherbi-") as tmp:
@@ -264,7 +273,7 @@ def snapshot(sources, cwd):
             sql = f"COPY (SELECT *, row_number() OVER () AS __row FROM ({query} ORDER BY ALL) ORDER BY __row) TO {quote(file)} {PARQUET}"  # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL, as the snapshot always ran
             try:
                 # pi-lens-ignore: python-sql-injection
-                with opened(prelude, cwd) as con:
+                with opened(prelude, cwd, connections) as con:
                     con.execute(sql)  # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL
                     if "open" in spec:
                         # The contract (spec 0015 §2): the prepared table's columns, fixed by the build for the page to check.
@@ -285,13 +294,13 @@ NUMERIC_TYPE = re.compile(r"^(DECIMAL\(\d+,\d+\)|U?(TINY|SMALL|BIG|HUGE)?INT(EGE
 TIME_TYPE = re.compile(r"^(DATE|TIMESTAMP(_S|_MS|_NS)?)$")
 
 
-def profile(exprs, cwd):
+def profile(exprs, cwd, connections):
     """`profile` arguments are table expressions; a bare path is read as a file."""
     out = []
     for expr in exprs:
         prelude, query = plan({"read": expr if "(" in expr else quote(expr)})
         try:
-            with opened(prelude, cwd) as con:
+            with opened(prelude, cwd, connections) as con:
                 out.append(_profile(con, expr, query))
         except duckdb.Error as e:
             raise ValueError(f"{expr}: DuckDB could not read the source: {e}") from None
@@ -299,7 +308,9 @@ def profile(exprs, cwd):
 
 
 def _profile(con, expr, query):
-    q = lambda sql: rows(con, sql, exact=False)
+    def q(sql):
+        return rows(con, sql, exact=False)
+
     schema = q(f"SELECT column_name AS name, column_type AS type FROM (DESCRIBE {query})")
     n = int(q(f"SELECT count(*)::BIGINT AS n FROM ({query})")[0]["n"])
     # Above 5 M rows the per-column statistics use a fixed-seed 1 M-row sample; count stays exact.

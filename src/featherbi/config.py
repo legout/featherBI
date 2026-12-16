@@ -11,7 +11,7 @@ from .sources import CREDENTIAL_KEY, OPEN_EXT
 from .theme import load_theme
 
 ENGINES = ["duckdb-wasm", "haybarn"]  # the first is the default
-KEYS = ["title", "name", "engine", "design", "theme", "locale", "labels", "subtitle", "source_label", "header", "panels", "sources", "dims", "ranges", "params", "date", "query", "show_sql", "tiles", "layout", "sections"]
+KEYS = ["title", "name", "engine", "design", "theme", "locale", "labels", "subtitle", "source_label", "header", "panels", "connections", "sources", "dims", "ranges", "params", "date", "query", "show_sql", "tiles", "layout", "sections"]
 
 
 class _Constructor(SafeConstructor):

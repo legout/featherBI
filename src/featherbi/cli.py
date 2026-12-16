@@ -1,6 +1,7 @@
 """featherBI: `build <dashboard.yaml>` turns a dashboard config into one HTML file (or a --split folder); `profile` describes sources."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -11,13 +12,14 @@ from pathlib import Path
 import duckdb
 
 from .config import load_config
+from .connections import catalog, selected
 from .custom import custom_inputs
 from .remote import remote
 from .render import PACKAGE, render
-from .sources import live_source, profile, snapshot
+from .sources import live_source, opened, profile, snapshot
 from .validate import validate
 
-USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--shell <file>] [--port <n>] [--debounce <s>] | profile <table expression or file>…"
+USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--shell <file>] [--port <n>] [--debounce <s>] | profile [--connection NAME] <table expression or file>… | connections {list,scopes,test NAME}"
 
 
 def earlier_build(out):
@@ -86,7 +88,7 @@ def build(args):
     live = {name: live_source(name, source["live"]) for name, source in config["sources"].items() if "live" in source}
     if live and args.remote is not None:
         raise ValueError(f'source "{next(iter(live))}": `live` cannot be combined with --remote')
-    snapshots, opens = snapshot(config["sources"], folder)
+    snapshots, opens = snapshot(config["sources"], folder, selected(config.get("connections", [])))
     model, period = validate(config, snapshots, live)
     # start: empty (spec 0015 §1): the tiles were checked against the sample, and the page embeds only the contract.
     for name, o in opens.items():
@@ -127,7 +129,13 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=f"featherbi {version('featherbi')}")
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("profile", help="describe sources (DuckDB table expressions or files) as JSON")
+    p.add_argument("--connection", action="append", default=[])
     p.add_argument("sources", nargs="+")
+    c = commands.add_parser("connections", help="inspect native S3 connections")
+    actions = c.add_subparsers(dest="action", required=True)
+    actions.add_parser("list")
+    actions.add_parser("scopes")
+    actions.add_parser("test", help="check secret resolution locally, not bucket permissions").add_argument("name")
     b = commands.add_parser("build", help="build a dashboard config into one HTML file or a --split folder")
     b.add_argument("config")
     b.add_argument("--out", help="output file or --split folder (default: dist/<name>.html or dist/<name> next to the config)")
@@ -146,14 +154,19 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "serve":
         from .preview import Preview
-        try:
+        with contextlib.suppress(KeyboardInterrupt):
             Preview(main, Path(args.config), args.port, args.debounce, args.shell).run()
-        except KeyboardInterrupt:
-            pass
         return 0
     try:
         if args.command == "profile":
-            print(json.dumps(profile(args.sources, Path.cwd()), indent=2, ensure_ascii=False, allow_nan=False))
+            print(json.dumps(profile(args.sources, Path.cwd(), selected(args.connection)), indent=2, ensure_ascii=False, allow_nan=False))
+        elif args.command == "connections":
+            if args.action == "test":
+                with opened("", Path.cwd(), selected([args.name])):
+                    print(f"{args.name}: temporary secret created; bucket permissions not tested")
+            else:
+                for name, spec in catalog().items():
+                    print(name, *(spec["scope"] if args.action == "scopes" else []))
         else:
             build(args)
     except (ValueError, OSError, duckdb.Error) as e:

@@ -16,6 +16,7 @@
     "header": { "type": "object", "additionalProperties": false, "properties": { "title": { "enum": ["medium", "large", "x-large"] }, "status": { "enum": ["row", "line", "none"] } } },
     "query": { "enum": ["dock", "tab", false] },
     "show_sql": { "type": "boolean" },
+    "connections": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" } },
     "sources": {
       "type": "object",
       "minProperties": 1,

@@ -121,22 +121,45 @@ sources:
     read: "read_parquet('s3://reports/sales/*.parquet')"
 ```
 
-Create the secret once, outside the config, for example in the DuckDB CLI (values from the environment, not typed into a file you commit):
+### Private connections for authoring
 
-```sql
-CREATE PERSISTENT SECRET reports_s3 (TYPE s3, PROVIDER credential_chain);
+Keep the following in `~/.config/featherbi/connections.yaml`, never in the dashboard. Use storage identities with read-only permissions. Scopes choose a secret; they do not enforce permissions.
+
+```yaml
+connections:
+  reports:
+    type: s3
+    scope: [s3://reports/, s3://archive/]
+    region: eu-central-1
+    credentials: {provider: aws_profile, profile: reports-readonly}
+  internal:
+    type: s3
+    scope: s3://reports/internal/
+    endpoint: seaweed.internal:8333
+    url_style: path
+    use_ssl: true
+    credentials: {provider: env, access_key: LAKE_ID, secret_key: LAKE_SECRET, session_token: LAKE_TOKEN}
+  development:
+    type: s3
+    scope: s3://development/
+    endpoint: localhost:9000
+    url_style: path
+    use_ssl: false
+    credentials: {provider: dotenv, file: ~/.config/featherbi/development.env}
 ```
 
-SeaweedFS speaks the S3 protocol; it needs a custom endpoint and usually path-style URLs. Put the endpoint in the secret, not in `dashboard.yaml`:
+Add `connections: [reports, internal]` at the top level of `dashboard.yaml` for `build` and `serve`. Each source session gets temporary S3 secrets for just the selected names. End each prefix with a slash. DuckDB picks the longest match; identical selected scopes are rejected, even on different endpoints. Use distinct prefixes or separate builds.
 
-```sql
-CREATE PERSISTENT SECRET seaweed (
-  TYPE s3, KEY_ID '<from your secret store>', SECRET '<from your secret store>',
-  ENDPOINT 'seaweed.internal:8333', URL_STYLE 'path', USE_SSL false
-);
+```sh
+featherbi connections list
+featherbi connections scopes
+featherbi connections test reports
+featherbi profile --connection reports --connection internal "read_parquet('s3://reports/internal/sales.parquet')"
 ```
 
-(The placeholders are not values. Run that statement yourself; never paste real keys into a file in this repository.)
+`test` checks local secret creation, not bucket permissions. Use `profile` on a known object to exercise access. Named profiles use the shared AWS credentials file (default `~/.aws/credentials`) or DuckDB's named config provider. Environment and dotenv values default to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optional `AWS_SESSION_TOKEN`. With custom key names, specify the token variable explicitly if needed. Dotenv accepts literal `NAME=value` lines, optional surrounding quotes and whole-line comments, without shell expansion. Use absolute or `~/` paths outside the project. Restrict file access; an agent with unrestricted shell access is not isolated.
+
+Source sessions use read-only catalogs. Use temporary views, not persistent views. DuckDB read-only mode does not restrict writes to external storage. The builder still creates local working files and embeds snapshot **data**. Connections are not passed to browser-side `live` sources or to the separate `--remote` uploader. Only run trusted dashboard SQL.
 
 ## Iceberg REST catalog
 

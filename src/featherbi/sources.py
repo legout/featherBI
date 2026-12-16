@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 import duckdb
 
-from .connections import AZURE, guidance, install, item_path
+from .connections import PRIVATE, guidance, install, item_path
 
 # Secrets come only from the environment or DuckDB secrets, never from the config.
 CREDENTIAL_KEY = re.compile(r"password|passwd|secret|key_id|token", re.IGNORECASE)
@@ -123,9 +123,9 @@ def opened(prelude, cwd, connections):
     with tempfile.TemporaryDirectory(prefix="featherbi-source-") as tmp, contextlib.chdir(cwd):
         catalog = Path(tmp, "source.duckdb")
         duckdb.connect(catalog).close()
-        # A longer-lived, more specific user secret must not override the selected OneLake or Azure identity.
+        # A longer-lived, more specific user secret must not override the selected OneLake, Azure or GCS identity.
         config = {}
-        if any(spec["type"] in AZURE for spec in connections.values()):
+        if any(spec["type"] in PRIVATE for spec in connections.values()):
             config["secret_directory"] = str(Path(tmp, "secrets"))
         con = duckdb.connect(catalog, read_only=True, config=config)
         try:

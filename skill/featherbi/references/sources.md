@@ -67,6 +67,7 @@ Anyone with the HTML can read its URLs, including presigned links. Never supply 
 | S3 | unqualified until verified |
 | OneLake Files and Delta Tables | schema access only: resolved on owner-approved objects with DuckDB 2.0.1 (2026-12-16); rows and aggregates not yet compared |
 | Azure Blob Storage and ADLS Gen2 | unqualified until verified: read with DuckDB 2.0.1 (2026-12-16) against synthetic fixtures only; no real storage account was read |
+| Google Cloud Storage | unqualified until verified: read with DuckDB 2.0.1 (2026-12-16) against synthetic fixtures only; no real bucket was read |
 | SeaweedFS | unqualified until verified |
 | Iceberg REST catalog | unqualified until verified |
 | SharePoint / OneDrive | unqualified until verified |
@@ -256,6 +257,36 @@ featherbi profile --connection blob --connection lake "az://reports2026.blob.cor
 Two accounts with the same container name keep their own identity: a path resolves to the secret of the connection whose scope it is in, and a path that no selected connection covers gets none. A Delta table on ADLS Gen2 is read with `delta_scan` at the current version of its transaction log. Each source session gets one temporary Azure secret per selected connection, covering its prefixes only, and sessions with OneLake or Azure selected ignore the user’s persistent DuckDB secrets; select any other needed connections explicitly.
 
 **Require a read-only grant.** The identity needs a role such as *Storage Blob Data Reader* on the storage account, the container or the ADLS folder, assigned in Azure. A scope picks a secret; it does not authorize anything, and a read-only DuckDB catalog does not restrict what the identity may write in the storage. Ask the account owner for read-only access, and do not build dashboards with an account-wide Owner or Contributor sign-in. When Azure storage refuses a request, the error names the connection and how to renew; it repeats neither the token nor the server’s response. Nothing is forwarded to the browser or to the separate `--remote` uploader. Do not read the token file into a prompt and do not paste tokens into issues; an agent with unrestricted shell access is not isolated.
+
+### Google Cloud Storage
+
+**Status: unqualified until verified.** DuckDB 2.0.1 selected the expected temporary `gcs` secret for synthetic `gs://` and `gcs://` URLs (2026-12-16). Tests then replaced those URLs with local Parquet fixtures. No Google Cloud bucket was accessed. Row counts, aggregates, a token that expires during a query, listing rights and the refusal of writes were not tested against Google Cloud. Compare a `COUNT` and a sum with the source before you rely on a dashboard.
+
+Keep the connection in `~/.config/featherbi/connections.yaml`, never in the dashboard:
+
+```yaml
+credentials:
+  gtoken: {provider: access_token, token_file: ~/.config/featherbi/gcs.token}
+connections:
+  events:
+    type: gcs
+    scope: gs://reports-bucket/exports/
+    credentials: gtoken
+  archive:
+    type: gcs
+    scope: [gs://archive-bucket/2026/]
+    credentials: {provider: gcloud_cli}
+  hmac:
+    type: gcs
+    scope: gcs://hmac-bucket/
+    credentials: {provider: env, access_key: GCS_HMAC_KEY, secret_key: GCS_HMAC_SECRET}
+```
+
+A scope is one prefix or a list, each `gs://<bucket>/<prefix>/` or the alias `gcs://<bucket>/<prefix>/`, ending in a slash; both spellings name the same prefix and one secret answers both. Selecting two connections whose scopes name the same prefix (in either spelling) is rejected before any session or sign-in. Providers: `access_token` (an OAuth token in an external file with an absolute or `~/` path, read again for each source session), `gcloud_cli` (runs `gcloud auth print-access-token` explicitly, without a shell; run `gcloud auth login` yourself), and HMAC keys through `env` or an external `dotenv` file with `access_key` and `secret_key` naming the variables explicitly. Nothing else is tried: no application-default credentials, no metadata server, no AWS variables. A failed provider stops with `check credentials and options`; the token and key never appear in the message.
+
+Sources use `read` expressions with the full paths; `profile` takes the same paths. A path outside every selected scope gets no selected secret. Scopes are not an allowlist: storage permissions determine whether the read succeeds. Each read-only source session gets one temporary secret per selected connection, covering its prefixes only; sessions with GCS selected ignore the user's persistent DuckDB secrets, so select any other needed connections explicitly.
+
+**Require a read-only grant.** The identity needs a role such as *Storage Object Viewer* on the bucket (an HMAC key belongs to a service account with only that role), granted in Google Cloud. A scope picks a secret; it does not authorize anything, and a read-only DuckDB catalog does not restrict what the identity may write in the bucket. When Google Cloud refuses a request, the error names the connection and how to renew; it repeats neither the token nor the response. Nothing is forwarded to the browser or to the separate `--remote` uploader. Do not read the token file into a prompt and do not paste tokens into issues; an agent with unrestricted shell access is not isolated.
 
 ## Iceberg REST catalog
 

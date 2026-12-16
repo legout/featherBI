@@ -62,6 +62,8 @@ tiles:
   - type: echarts
     preset: sankey
     title: Shipments allocated from carrier to region
+    click: [carrier, region]
+    exclude: [carrier, region]
     sql: >
       SELECT carrier AS source, region AS target, COUNT(*) AS value
       FROM shipments WHERE {{filters:shipments}} GROUP BY 1, 2 ORDER BY 1, 2

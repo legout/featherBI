@@ -16,15 +16,17 @@ tiles:
     sql: "SELECT SUM(plan) AS value FROM ledger WHERE {{filters:ledger}}"
   - type: kpi
     title: Actual
-    sql: "SELECT SUM(actual) AS value FROM ledger WHERE {{filters:ledger}}"
+    sql: >
+      SELECT SUM(actual) AS value FROM ledger WHERE {{filters:ledger}}
   - type: kpi
     title: Variance
-    sql: "SELECT SUM(actual - plan) AS value FROM ledger WHERE {{filters:ledger}}"
+    sql: >
+      SELECT SUM(actual - plan) AS value FROM ledger WHERE {{filters:ledger}}
   - type: text
     title: Reading the variance
     markdown: >
-      Costs: variance is actual minus plan, so a positive figure is overspend. Overspend falls in the
-      months March, June, September and December.
+      Costs: variance is actual minus plan, so a positive figure is
+      overspend. Overspend falls in March, June, September and December.
   - type: echarts
     preset: waterfall
     title: Variance by account
@@ -48,6 +50,7 @@ tiles:
       FROM ledger WHERE {{filters:ledger}} GROUP BY dept, account ORDER BY 1
   - type: table
     title: Actual by department and account (table)
+    size: large
     sql: >
       SELECT dept || ' ' || account AS name, SUM(actual) AS value
       FROM ledger WHERE {{filters:ledger}} GROUP BY dept, account ORDER BY 1

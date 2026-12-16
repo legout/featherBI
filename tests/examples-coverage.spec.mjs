@@ -87,6 +87,10 @@ test("support explorer with high-contrast: Tickets 800, Open tickets 80, lookup 
   await expect(tile(p, "Tickets").getByText("800", { exact: true })).toBeVisible();
   await expect(tile(p, "Open tickets").getByText("80", { exact: true })).toBeVisible();
   await expect(grid(p, "Ticket lookup").locator(".tabulator-row").first()).toBeVisible();
+  const holder = grid(p, "Ticket lookup").locator(".tabulator-tableholder");
+  await holder.focus();
+  await expect(holder).toBeFocused();
+  expect(await holder.evaluate(n => getComputedStyle(n).outlineStyle)).not.toBe("none");
   await chart(p, "Tickets by priority");
   expect(errors).toEqual([]);
 });
@@ -95,11 +99,15 @@ test("weather timetable-board with minimal: area, calendar, 13.2 °C average, 21
   const errors = await open(p, "weather", "dashboard-timetable-minimal.yaml");
   expect(await design(p)).toBe("timetable-board");
   expect(await primary(p)).toBe(PRIMARY.minimal);
-  await expect(tile(p, "Average temperature")).toContainText(/13\.2\s°C/); // 26/3 + 4.5 = 13.17
+  await p.setViewportSize({ width: 320, height: 700 });
+  await p.addStyleTag({ content: "html { font-size: 32px !important; }" });
+  await expect.poll(() => p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await expect(tile(p, "Mean °C")).toContainText(/13\.2\s°C/); // 26/3 + 4.5 = 13.17
   await chart(p, "Average temperature by day (°C)");
   await p.getByRole("tab", { name: "Rainfall" }).click();
-  await expect(tile(p, "Precipitation, sum of station totals")).toContainText(/210\smm/); // 15 wet days x (4 + 2 + 8)
-  await chart(p, "Precipitation by day (mm, all stations)");
+  await expect.poll(() => p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await expect(tile(p, "Rainfall")).toContainText(/210\smm/); // 15 wet days x (4 + 2 + 8)
+  await chart(p, "Precipitation by day (mm)");
   expect(errors).toEqual([]);
 });
 

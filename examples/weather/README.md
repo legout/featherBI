@@ -67,7 +67,7 @@ every dry reading are outside:
 
     uv run --locked --project ../.. featherbi build dashboard-timetable-minimal.yaml
 
-- Average temperature: `13.2 °C` (13.17 as above, one decimal)
-- Precipitation, sum of station totals: `210 mm` (as above)
+- Mean °C: `13.2 °C` (13.17 as above, one decimal)
+- Rainfall: `210 mm` (as above)
 
-Each wet day (d mod 6 = 5) shows 4 + 2 + 8 = 14 mm in the calendar; 15 such days.
+With all stations selected, each wet day (d mod 6 = 5) shows 4 + 2 + 8 = 14 mm in the calendar; 15 such days. Filtering a station updates the totals.

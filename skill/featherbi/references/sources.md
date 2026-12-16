@@ -126,6 +126,8 @@ sources:
 Keep the following in `~/.config/featherbi/connections.yaml`, never in the dashboard. Use storage identities with read-only permissions. Scopes choose a secret; they do not enforce permissions.
 
 ```yaml
+credentials:
+  lake: {provider: env, access_key: LAKE_ID, secret_key: LAKE_SECRET, session_token: LAKE_TOKEN}
 connections:
   reports:
     type: s3
@@ -138,7 +140,7 @@ connections:
     endpoint: seaweed.internal:8333
     url_style: path
     use_ssl: true
-    credentials: {provider: env, access_key: LAKE_ID, secret_key: LAKE_SECRET, session_token: LAKE_TOKEN}
+    credentials: lake
   development:
     type: s3
     scope: s3://development/
@@ -149,6 +151,8 @@ connections:
 ```
 
 Add `connections: [reports, internal]` at the top level of `dashboard.yaml` for `build` and `serve`. Each source session gets temporary S3 secrets for just the selected names. End each prefix with a slash. DuckDB picks the longest match; identical selected scopes are rejected, even on different endpoints. Use distinct prefixes or separate builds.
+
+A connection's `credentials` is either an inline mapping or the name of a top-level `credentials` entry. Named entries carry the identity only — provider and its fields, never scope, endpoint or other connection settings — so several connections reuse one identity with their own scopes and endpoints. Unknown names, entries with connection settings and providers that do not fit the connection type are rejected when the catalog is read, before any network access.
 
 ```sh
 featherbi connections list

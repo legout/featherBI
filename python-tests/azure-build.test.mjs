@@ -166,19 +166,23 @@ test("a path that no selected connection covers resolves to no secret and is ref
 });
 
 test("a refused Azure request gives renewal guidance and repeats neither the response nor the token", t => {
-  const { cwd, env } = project(t);
+  const { cwd, env, audit } = project(t);
   const route = two + "sample.parquet";
   // DuckDB's HTTP failures follow this template of the pinned extension; the provider's own text is not verified here.
-  const refusal = (status, reason, code) => `IO Error: AzureStorageFileSystem could not open file: '${route}', HTTP GET error on '${route}' (HTTP ${status} ${reason}). Original error message: '{"error":{"code":"${code}","message":"Private response marker"}}'`;
-  const run = refuse => python(cwd, guard, { ...env, FB_ROUTES: JSON.stringify({ [route]: hand }), FB_REFUSE: refuse }, "profile", "--connection", "token", route);
+  const refusal = (status, reason, code) => `IO Error: AzureStorageFileSystem could not open file: '${route}', HTTP GET error on '${route}' (HTTP ${status} ${reason}). Original error message: '{"error":{"code":"${code}","message":"Private response marker ${token}"}}'`;
+  const run = refuse => python(cwd, guard, { ...env, FB_ROUTES: JSON.stringify({ [route]: hand }), FB_REFUSE: refuse }, "profile", "--connection", "cli", "--connection", "token", route);
   const expired = run(refusal(401, "Unauthorized", "InvalidAuthenticationInfo"));
   assert.equal(expired.status, 1, expired.stdout);
+  assert.deepEqual(events(audit), ["secret cli acctone", "secret token accttwo", `pick ${route} fb_azure_1`]);
   for (const expected of [/Azure connection token/, /token file/, /az login/, /not refreshed/, /read-only role/]) assert.match(expired.stderr, expected);
   // A missing file is not a credential problem: it keeps the ordinary private-source message.
   const missing = run(refusal(404, "Not Found", "BlobNotFound"));
   assert.equal(missing.status, 1, missing.stdout);
   assert.match(missing.stderr, /private source query failed/);
-  for (const r of [expired, missing]) assert.doesNotMatch(r.stdout + r.stderr, leaky);
+  for (const r of [expired, missing]) {
+    assert.doesNotMatch(r.stdout + r.stderr, leaky);
+    assert.doesNotMatch(r.stdout + r.stderr, /Private response marker/);
+  }
 });
 
 test("an account mismatch is rejected when the catalog is read, before any source session", t => {

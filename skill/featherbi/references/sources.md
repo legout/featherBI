@@ -217,7 +217,7 @@ Use literal spaces in file paths, for example `Files/Quarterly Reports/sales.par
 
 ### Azure Blob Storage and ADLS Gen2
 
-**Status: unqualified until verified.** A Blob file, an ADLS Gen2 file and a Delta table on ADLS Gen2 were read with DuckDB 2.0.1 (2026-12-16) with Azure CLI and token-file secrets, against synthetic fixtures only: no real storage account was read, and nothing here proves access to yours. Row counts, aggregates, a token that expires during a query, listing rights and the refusal of writes were not tested against Azure. Compare a `COUNT` and a sum with the source before you rely on a dashboard.
+**Status: unqualified until verified.** DuckDB 2.0.1 selected the expected temporary secrets for synthetic Blob and ADLS Gen2 URLs (2026-12-16). Tests then replaced those URLs with local Parquet and Delta fixtures. No Azure account was accessed. Row counts, aggregates, a token that expires during a query, listing rights and the refusal of writes were not tested against Azure. Compare a `COUNT` and a sum with the source before you rely on a dashboard.
 
 A storage account is reached by account-qualified paths. Keep the connection in `~/.config/featherbi/connections.yaml`, never in the dashboard:
 

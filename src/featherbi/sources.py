@@ -123,7 +123,11 @@ def opened(prelude, cwd, connections):
     with tempfile.TemporaryDirectory(prefix="featherbi-source-") as tmp, contextlib.chdir(cwd):
         catalog = Path(tmp, "source.duckdb")
         duckdb.connect(catalog).close()
-        con = duckdb.connect(catalog, read_only=True)
+        # A longer-lived, more specific user secret must not override the selected OneLake identity.
+        config = {}
+        if any(spec["type"] == "onelake" for spec in connections.values()):
+            config["secret_directory"] = str(Path(tmp, "secrets"))
+        con = duckdb.connect(catalog, read_only=True, config=config)
         try:
             install(con, connections)
             if prelude:

@@ -18,7 +18,7 @@ PROVIDERS = {"aws_profile": "s3", "env": "s3", "dotenv": "s3", "azure_cli": "one
 KIND = {"s3": "S3", "onelake": "OneLake"}
 # OneLake (spec 0020 A2): a Lakehouse item under a workspace and an item GUID. Files/ holds Parquet files, Tables/ Delta tables.
 ONELAKE = "onelake.dfs.fabric.microsoft.com"
-SEGMENT = re.compile(r"[^/\\?#\s%\x00-\x1f\x7f]+")
+SEGMENT = re.compile(r"[^/\\?#%\x00-\x1f\x7f-\x9f]+")
 # What OneLake answers to an expired token, a failed sign-in or an identity without read access, as DuckDB reports it.
 DENIED = re.compile(r"HTTP\s+(?:status\s+code\s+)?40[13]\b|Unauthorized|Forbidden|AuthenticationFailed|ExpiredToken|InvalidAuthenticationInfo|Authorization(?:PermissionMismatch|Failure)|Access denied|any credential in the chain|get-access-token|Failed to get token", re.IGNORECASE)
 

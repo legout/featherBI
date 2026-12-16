@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const workspace = "11111111-2222-4333-8444-555555555555";
 const item = `abfss://${workspace}@onelake.dfs.fabric.microsoft.com/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/`;
 const other = `abfss://${workspace}@onelake.dfs.fabric.microsoft.com/cccccccc-dddd-4eee-8fff-000000000000/`;
-const files = { sample: `${item}Files/sample.parquet`, dbo: `${item}Tables/dbo/sales`, plain: `${item}Tables/sales` };
+const files = { sample: `${item}Files/Quarterly Reports/sample.parquet`, dbo: `${item}Tables/dbo/sales`, plain: `${item}Tables/sales` };
 const old = "dummy-onelake-old";
 const next = "dummy-onelake-new";
 const hand = path.join(root, "fixtures/hand/sales.parquet"); // 12 rows, revenue 2,260.50; EU 6 rows, 850.00
@@ -113,7 +113,7 @@ test("an item file and Delta tables build and profile from a OneLake connection,
   const routes = { ...deltaTables(cwd), [files.sample]: hand };
   const run = (...args) => python(cwd, guard, { ...env, FB_ROUTES: JSON.stringify(routes) }, ...args);
   const dashboard = { title: "Lake", connections: ["lake"], sources: {
-    sample: { connection: "lake", file: "Files/sample.parquet" },
+    sample: { connection: "lake", file: "Files/Quarterly Reports/sample.parquet" },
     dbo_sales: { connection: "lake", table: "dbo.sales" },
     plain_sales: { connection: "lake", table: "sales" } },
     tiles: ["sample", "dbo_sales", "plain_sales"].map(s => ({ type: "kpi", sql: `SELECT sum(revenue) AS value FROM ${s}` })) };
@@ -123,9 +123,9 @@ test("an item file and Delta tables build and profile from a OneLake connection,
   assert.equal(snapshot(cwd, "lake.html", "sample"), "12 2260.50");
   assert.equal(snapshot(cwd, "lake.html", "dbo_sales"), "6 850.00");
   assert.equal(snapshot(cwd, "lake.html", "plain_sales"), "12 2260.50");
-  const profiled = run("profile", "--connection", "lake", "Files/sample.parquet", "Tables/dbo/sales", "Tables/sales");
+  const profiled = run("profile", "--connection", "lake", "Files/Quarterly Reports/sample.parquet", "Tables/dbo/sales", "Tables/sales");
   ok(profiled);
-  assert.deepEqual(JSON.parse(profiled.stdout).map(p => [p.source, p.count]), [["Files/sample.parquet", 12], ["Tables/dbo/sales", 6], ["Tables/sales", 12]]);
+  assert.deepEqual(JSON.parse(profiled.stdout).map(p => [p.source, p.count]), [["Files/Quarterly Reports/sample.parquet", 12], ["Tables/dbo/sales", 6], ["Tables/sales", 12]]);
   // One bound temporary secret per source session (three builds, three profiles), and every route reached by both: a build reads
   // once, a profile runs its schema, count and statistics statements over it.
   assert.deepEqual(events(audit).filter(e => e.startsWith("secret")), Array(6).fill(`secret ${old}`));
@@ -154,11 +154,18 @@ test("OneLake secrets are temporary, cover the item only and hold one identity",
   }));
   // Item paths for the secret lookup: two inside the first item, one in the second, and two no featherBI secret covers
   // (an item whose GUID shares its prefix, and an item of the same workspace).
-  const inside = [`${item}Files/sample.parquet`, `${item}Tables/dbo/sales/_delta_log/00000000000000000000.json`, `${other}Tables/sales`, `${item.slice(0, -1)}f/Files/a.parquet`, `abfss://${workspace}@onelake.dfs.fabric.microsoft.com/zzzzzzzz-0000-4000-8000-000000000000/Files/a.parquet`];
+  const inside = [`${item}Files/Quarterly Reports/sample.parquet`, `${item}Tables/dbo/sales/_delta_log/00000000000000000000.json`, `${other}Tables/sales`, `${item.slice(0, -1)}f/Files/a.parquet`, `abfss://${workspace}@onelake.dfs.fabric.microsoft.com/zzzzzzzz-0000-4000-8000-000000000000/Files/a.parquet`];
   const r = python(cwd, `import json
 from featherbi.connections import selected
 from featherbi.sources import opened, quote, rows
+import duckdb
+from pathlib import Path
 inside = ${JSON.stringify(inside)}
+with duckdb.connect() as ambient:
+    assert Path(ambient.execute("SELECT current_setting('secret_directory')").fetchone()[0]).expanduser().resolve().is_relative_to(Path.home().resolve())
+    ambient.execute("INSTALL azure; LOAD azure")
+    ambient.execute("CREATE PERSISTENT SECRET other_account (TYPE azure, PROVIDER access_token, ACCOUNT_NAME 'onelake', ACCESS_TOKEN 'synthetic', SCOPE ?)", [inside[0].rsplit("/", 1)[0] + "/"])
+    assert ambient.execute("SELECT name FROM which_secret(?, 'azure')", [inside[0]]).fetchone() == ("other_account",)
 with opened("", ".", selected(["cli", "token"])) as con:
     secrets = [s for s in rows(con, "SELECT name, provider, scope, persistent, storage, secret_string FROM duckdb_secrets()") if s["name"].startswith("fb_onelake_")]
     picks = [[r["name"] for r in rows(con, "SELECT name FROM which_secret(" + quote(p) + ", 'azure')")] for p in inside]

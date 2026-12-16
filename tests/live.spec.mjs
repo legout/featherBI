@@ -120,6 +120,39 @@ test("Delta metadata adds a typed column without writing files and survives the 
   }
 });
 
+test("--offline inlines only the needed extensions and still reads the lake", async ({ page }) => {
+  const { dir, url, sql } = server;
+  const requests = new Set();
+  page.on("request", request => {
+    if (/^https?:/.test(request.url())) requests.add(new URL(request.url()).origin);
+  });
+  const extensions = () => page.evaluate(() => {
+    const { engine } = JSON.parse(document.getElementById("dashboard").textContent);
+    return Object.entries({ ...engine.extensions, ...engine.later })
+      .map(([name, entry]) => entry.data?.startsWith("data:application/wasm;base64,") ? name : "external").sort();
+  });
+  await build(server, { fixed }, {}, "--offline");
+  const control = path.join(dir, "snapshot.html");
+  fs.renameSync(path.join(dir, "page.html"), control);
+  await page.goto(pathToFileURL(control).href);
+  await expect(total(page, "fixed")).toHaveText("$42.00");
+  expect(await extensions()).toEqual(["excel", "parquet"]);
+  expect(requests.size).toBe(0);
+
+  const href = await build(server, { sales: { live: { parquet: `${url}/sales.parquet` } }, fixed }, {}, "--offline");
+  sql("COPY (FROM 'sales.parquet' WHERE region='EU') TO 'eu.parquet'");
+  fs.renameSync(path.join(dir, "eu.parquet"), path.join(dir, "sales.parquet"));
+  await page.goto(href);
+  await expect(total(page, "sales")).toHaveText("$850.00");
+  expect(await extensions()).toEqual(["excel", "httpfs", "parquet"]);
+  await page.context().setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("alert")).toHaveText(/sales.*network.*CORS/i);
+  await expect(tile(page, "sales")).toContainText("Not read");
+  await expect(total(page, "fixed")).toHaveText("$42.00");
+  expect([...requests]).toEqual([url]);
+});
+
 test("reload reads the new file and reports a changed contract without losing the snapshot", async ({ page }) => {
   const { dir, url, sql } = server;
   const href = await build(server, { sales: { live: { parquet: `${url}/sales.parquet` } }, fixed });

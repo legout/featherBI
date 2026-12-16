@@ -3,6 +3,7 @@
 import configparser
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import duckdb
@@ -14,10 +15,15 @@ GUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 OPTIONS = ("endpoint", "region", "url_style", "use_ssl")
 KEYS = {"access_key": "AWS_ACCESS_KEY_ID", "secret_key": "AWS_SECRET_ACCESS_KEY", "session_token": "AWS_SESSION_TOKEN"}
 # One provider kind per connection type; referencing a credential of another kind is a provider mismatch.
-PROVIDERS = {"aws_profile": ("s3",), "env": ("s3",), "dotenv": ("s3",), "azure_cli": ("onelake", "azure"), "access_token": ("onelake", "azure")}
-KIND = {"s3": "S3", "onelake": "OneLake", "azure": "Azure"}
+PROVIDERS = {"aws_profile": ("s3",), "env": ("s3",), "dotenv": ("s3",), "azure_cli": ("onelake", "azure"), "access_token": ("onelake", "azure", "gcs"), "gcloud_cli": ("gcs",)}
+PROVIDERS["env"] = PROVIDERS["dotenv"] = ("s3", "gcs")
+KIND = {"s3": "S3", "onelake": "OneLake", "azure": "Azure", "gcs": "GCS"}
+# Google Cloud Storage (spec 0020 A4): `gs://<bucket>/<prefix>/` and its alias `gcs://`, both answered by one secret.
+GCS = re.compile(r"(gs|gcs)://([a-z0-9][a-z0-9._-]{1,221})/((?:[^?#\s\\/]+/)*)")
 # Connections whose secrets come from DuckDB's azure extension: OneLake and Azure Blob and ADLS Gen2.
 AZURE = ("onelake", "azure")
+# Types whose source session must not see a longer-lived user secret of DuckDB's default secret directory.
+PRIVATE = (*AZURE, "gcs")
 # OneLake (spec 0020 A2): a Lakehouse item under a workspace and an item GUID. Files/ holds Parquet files, Tables/ Delta tables.
 ONELAKE = "onelake.dfs.fabric.microsoft.com"
 # Azure Blob and ADLS Gen2 (spec 0020 A3): a storage account and account-qualified prefixes ending in /, so a container does not cover
@@ -45,7 +51,7 @@ def check(credentials, where):
         valid = valid and all(isinstance(credentials.get(k, v), str) and re.fullmatch(r"[A-Za-z_]\w*", credentials.get(k, v)) for k, v in KEYS.items())
         if provider == "dotenv":
             valid = valid and isinstance(credentials.get("file"), str) and credentials["file"].startswith(("/", "~/"))
-    elif provider == "azure_cli":
+    elif provider in ("azure_cli", "gcloud_cli"):
         valid = not credentials.keys() - {"provider"}
     elif provider == "access_token":
         # Read again for every source session (spec 0020 A2), from a file outside the project.
@@ -98,6 +104,14 @@ def catalog():
                 if found != account:
                     raise ValueError(f"{name}: scope is not qualified with account {account}; every scope must name the connection's account_name")
             spec["scope"] = scopes
+        elif spec.get("type") == "gcs":
+            scopes = spec.get("scope")
+            scopes = scopes if isinstance(scopes, list) else [scopes]
+            matches = [m for m in (GCS.fullmatch(s) if isinstance(s, str) else None for s in scopes) if m]
+            if spec.keys() - {"type", "scope", "credentials"} or not scopes or len(matches) != len(scopes):
+                raise ValueError(f"{name}: scope must contain GCS prefixes gs://<bucket>/<prefix>/ or gcs://<bucket>/<prefix>/ ending in /")
+            # Both aliases name one identity: a scope covers its own and the other spelling.
+            spec["scope"] = list(dict.fromkeys(f"{alias}://{m[2]}/{m[3]}" for m in matches for alias in ("gs", "gcs")))
         elif spec.get("type") != "s3" or spec.keys() - {"type", "scope", "credentials", *OPTIONS}:
             raise ValueError(f"{name}: expected an S3 connection with supported options")
         else:
@@ -117,6 +131,9 @@ def catalog():
                 raise ValueError(f"{name}: unknown credential reference")
             credentials = spec["credentials"] = named[credentials]
         provider = check(credentials, name)
+        given = set(spec["credentials"])
+        if spec["type"] == "gcs" and provider in ("env", "dotenv") and not ({"access_key", "secret_key"} <= given and "session_token" not in given):
+            raise ValueError(f"{name}: GCS HMAC credentials need explicit access_key and secret_key variable names")
         if spec["type"] not in PROVIDERS.get(provider, ()):
             raise ValueError(f"{name}: credential provider {provider} does not support {spec['type']}")
     return entries
@@ -174,8 +191,14 @@ def item_path(value, where="", folder=None):
     return value
 
 
-def auth(credentials):
+def auth(credentials, kind=""):
     provider = credentials["provider"]
+    if provider == "gcloud_cli":
+        # The explicit command alone (spec 0020 A4): no shell, no ambient application-default credentials.
+        token = subprocess.run(["gcloud", "auth", "print-access-token"], capture_output=True, text=True, check=True, timeout=60).stdout.strip()
+        if not token or any(c.isspace() for c in token):
+            raise ValueError("missing credentials")
+        return {"BEARER_TOKEN": token}
     if provider == "azure_cli":
         # The CLI alone (spec 0020 A2): DuckDB asks `az` for a token when a request needs it; no other identity is tried.
         return {"PROVIDER": "credential_chain", "CHAIN": "cli"}
@@ -183,7 +206,7 @@ def auth(credentials):
         token = Path(credentials["token_file"]).expanduser().read_text(encoding="utf-8").strip()
         if not token or any(c.isspace() for c in token):
             raise ValueError("missing credentials")
-        return {"PROVIDER": "access_token", "ACCESS_TOKEN": token}
+        return {"BEARER_TOKEN": token} if kind == "GCS" else {"PROVIDER": "access_token", "ACCESS_TOKEN": token}
     if provider == "aws_profile":
         profile = credentials["profile"]
         # Explicit profiles must never fall back to ambient credentials.
@@ -199,27 +222,35 @@ def auth(credentials):
         token = None  # never mix custom keys with an unrelated ambient AWS session
     if not key or not secret or ("session_token" in credentials and not token):
         raise ValueError("missing credentials")
+    if kind == "GCS":
+        return {"KEY_ID": key, "SECRET": secret}
     return {"key_id": key, "secret": secret, **({"session_token": token} if token else {})}
 
 
 # Where a read-only grant comes from; a scope picks a secret, it does not authorize anything (spec 0020 A4).
-GRANT = {"onelake": "Read access itself is granted in Fabric or Azure with a read-only role on the item or workspace.",
+GRANT = {"gcs": "Read access itself is granted in Google Cloud with a read-only role such as Storage Object Viewer on the bucket, or an HMAC key of a service account that has only that role.",
+         "onelake": "Read access itself is granted in Fabric or Azure with a read-only role on the item or workspace.",
          "azure": "Read access itself is granted in Azure with a read-only role such as Storage Blob Data Reader on the storage account or container."}
+
+
+RENEW = {"gcs": "Write a fresh OAuth token to the token file, run gcloud auth login for the gcloud CLI, or check the HMAC key,",
+         "onelake": "Write a fresh Storage token to the token file, or run az login for Azure CLI credentials,",
+         "azure": "Write a fresh Storage token to the token file, or run az login for Azure CLI credentials,"}
 
 
 def guidance(error, entries):
     """Renewal guidance when OneLake or Azure storage refused a request of a selected connection, or ''; the connection is named, DuckDB's
     message (URL, response body) is not repeated (spec 0020 A2, A3)."""
-    private = {name: spec for name, spec in entries.items() if spec["type"] in AZURE}
+    private = {name: spec for name, spec in entries.items() if spec["type"] in PRIVATE}
     if not private or not DENIED.search(str(error)):
         return ""
     named = [name for name, spec in private.items() if any(scope in str(error) for scope in spec["scope"])] or list(private)
     out = []
-    for kind in AZURE:
+    for kind in PRIVATE:
         group = [name for name in named if private[name]["type"] == kind]
         if group:
             out.append(f"{KIND[kind]} connection {', '.join(group)}: the request was refused, or no token could be acquired. The token or sign-in has probably expired, "
-                       "or the identity lacks read access. Write a fresh Storage token to the token file, or run az login for Azure CLI credentials, then run again: "
+                       f"or the identity lacks read access. {RENEW[kind]} then run again: "
                        f"each new source session reads the token file again; a running query is not refreshed. {GRANT[kind]}")
     return " ".join(out)
 
@@ -230,14 +261,16 @@ def install(con, entries):
         try:
             if kind == "S3":
                 options = {k: spec[k] for k in (*OPTIONS, "scope") if k in spec}
+            elif kind == "GCS":
+                options = {"SCOPE": spec["scope"]}
             else:
                 # The extension provides the secret type. OneLake names its service as the account, an Azure connection its storage
                 # account; the secret covers the connection's scopes only (spec 0020 A4).
                 con.execute("INSTALL azure; LOAD azure;")
                 options = {"ACCOUNT_NAME": spec["account_name"] if kind == "Azure" else "onelake", "SCOPE": spec["scope"]}
-            options.update(auth(spec["credentials"]))
+            options.update(auth(spec["credentials"], kind))
             fields = ", ".join(f"{key} ?" for key in options)
             # pi-lens-ignore: python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- fixed option names only; all values bound
-            con.execute(f"CREATE TEMPORARY SECRET fb_{spec['type']}_{i} (TYPE {'s3' if kind == 'S3' else 'azure'}, {fields})", list(options.values()))
-        except (OSError, ValueError, configparser.Error, duckdb.Error):
-            raise ValueError(f"{name}: cannot initialize a temporary {kind} secret; " + ("check credentials and options" if kind == "S3" else "check the Azure extension and the credentials")) from None
+            con.execute(f"CREATE TEMPORARY SECRET fb_{spec['type']}_{i} (TYPE {'s3' if kind == 'S3' else spec['type'] if kind == 'GCS' else 'azure'}, {fields})", list(options.values()))
+        except (OSError, ValueError, configparser.Error, duckdb.Error, subprocess.SubprocessError):
+            raise ValueError(f"{name}: cannot initialize a temporary {kind} secret; " + ("check credentials and options" if kind in ("S3", "GCS") else "check the Azure extension and the credentials")) from None

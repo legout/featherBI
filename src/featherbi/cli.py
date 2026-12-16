@@ -19,7 +19,7 @@ from .render import PACKAGE, render
 from .sources import live_source, opened, profile, snapshot
 from .validate import validate
 
-USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--shell <file>] [--port <n>] [--debounce <s>] | profile [--connection NAME] <table expression, file, OneLake item path or Azure storage path>… | connections {list,scopes,test NAME}"
+USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--shell <file>] [--port <n>] [--debounce <s>] | profile [--connection NAME] <table expression, file, OneLake item path, Azure or GCS storage path>… | connections {list,scopes,test NAME}"
 
 
 def earlier_build(out):
@@ -131,7 +131,7 @@ def main(argv=None):
     p = commands.add_parser("profile", help="describe sources (DuckDB table expressions, files, OneLake item paths or Azure storage paths) as JSON")
     p.add_argument("--connection", action="append", default=[])
     p.add_argument("sources", nargs="+")
-    c = commands.add_parser("connections", help="inspect native S3, OneLake and Azure connections")
+    c = commands.add_parser("connections", help="inspect native S3, OneLake, Azure and GCS connections")
     actions = c.add_subparsers(dest="action", required=True)
     actions.add_parser("list")
     actions.add_parser("scopes")

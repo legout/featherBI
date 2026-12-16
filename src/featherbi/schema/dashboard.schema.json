@@ -23,6 +23,9 @@
       "additionalProperties": {
         "type": "object",
         "properties": {
+          "connection": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" },
+          "file": { "type": "string", "minLength": 1 },
+          "table": { "type": "string", "minLength": 1 },
           "live": {
             "type": "object",
             "additionalProperties": false,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **OneLake files and Delta tables.** A `type: onelake` connection (workspace and item GUID) with the Azure CLI sign-in or a short-lived Storage token from an external file reads Parquet files (`file: Files/…`) and Delta tables at their current version (`table: name` or `schema.name`) into snapshots, for `build`, `serve` and `profile`. Each source session gets one temporary Azure secret for that item; the token file is read again for every session. See [OneLake files and Delta tables](skill/featherbi/references/sources.md#onelake-files-and-delta-tables). (#378)
+
 - **Private S3 connections.** Select named profiles, environment variables or external dotenv files for snapshot builds, preview and profiling. Read-only source sessions use temporary DuckDB secrets with separate scopes. See [Private connections](skill/featherbi/references/sources.md#private-connections-for-authoring). (#373)
 
 - **Offline libraries with live data.** `--offline` embeds the required lake readers, not the live rows. If the lake is unreachable, snapshot tiles still work. (#365)

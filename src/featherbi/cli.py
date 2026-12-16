@@ -19,7 +19,7 @@ from .render import PACKAGE, render
 from .sources import live_source, opened, profile, snapshot
 from .validate import validate
 
-USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--shell <file>] [--port <n>] [--debounce <s>] | profile [--connection NAME] <table expression or file>… | connections {list,scopes,test NAME}"
+USAGE = "featherbi build <dashboard.yaml> [--out <path>] [--offline | --split | --remote s3://<bucket>/<prefix> [--expires <n>h|<n>d]] [--shell <file>] [--notify [--port <n>]] | serve <dashboard.yaml> [--shell <file>] [--port <n>] [--debounce <s>] | profile [--connection NAME] <table expression, file or OneLake item path>… | connections {list,scopes,test NAME}"
 
 
 def earlier_build(out):
@@ -128,14 +128,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="featherbi", description="Build portable dashboards from DuckDB sources and a YAML config.", usage=USAGE)
     parser.add_argument("--version", action="version", version=f"featherbi {version('featherbi')}")
     commands = parser.add_subparsers(dest="command", required=True)
-    p = commands.add_parser("profile", help="describe sources (DuckDB table expressions or files) as JSON")
+    p = commands.add_parser("profile", help="describe sources (DuckDB table expressions, files or OneLake item paths) as JSON")
     p.add_argument("--connection", action="append", default=[])
     p.add_argument("sources", nargs="+")
-    c = commands.add_parser("connections", help="inspect native S3 connections")
+    c = commands.add_parser("connections", help="inspect native S3 and OneLake connections")
     actions = c.add_subparsers(dest="action", required=True)
     actions.add_parser("list")
     actions.add_parser("scopes")
-    actions.add_parser("test", help="check secret resolution locally, not bucket permissions").add_argument("name")
+    actions.add_parser("test", help="check secret resolution locally, not storage permissions").add_argument("name")
     b = commands.add_parser("build", help="build a dashboard config into one HTML file or a --split folder")
     b.add_argument("config")
     b.add_argument("--out", help="output file or --split folder (default: dist/<name>.html or dist/<name> next to the config)")
@@ -163,7 +163,7 @@ def main(argv=None):
         elif args.command == "connections":
             if args.action == "test":
                 with opened("", Path.cwd(), selected([args.name])):
-                    print(f"{args.name}: temporary secret created; bucket permissions not tested")
+                    print(f"{args.name}: temporary secret created; storage permissions not tested")
             else:
                 for name, spec in catalog().items():
                     print(name, *(spec["scope"] if args.action == "scopes" else []))

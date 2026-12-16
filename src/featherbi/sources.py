@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 import duckdb
 
-from .connections import install
+from .connections import guidance, install, item_path
 
 # Secrets come only from the environment or DuckDB secrets, never from the config.
 CREDENTIAL_KEY = re.compile(r"password|passwd|secret|key_id|token", re.IGNORECASE)
@@ -26,6 +26,8 @@ CREDENTIAL_KEY = re.compile(r"password|passwd|secret|key_id|token", re.IGNORECAS
 OPEN_EXT = (".csv", ".tsv", ".parquet", ".json", ".ndjson", ".xlsx")
 # Fixed Parquet options keep the snapshot identical between builds.
 PARQUET = "(FORMAT parquet, PARQUET_VERSION v1, COMPRESSION zstd, ROW_GROUP_SIZE 122880)"
+# A Delta table of a OneLake item, as `table` names it: `name` or `schema.name`.
+TABLE = re.compile(r"[\w-]+(?:\.[\w-]+)?")
 
 # Extensions a source needs, found from its table expression or attach prefix.
 EXTENSIONS = [
@@ -96,22 +98,45 @@ def plan(spec):
     return " ".join(prelude), query
 
 
+def item_read(lake, path):
+    """`read_parquet(…)` for a checked item-relative Files/ path, `delta_scan(…)` for a Tables/ path: a Delta table is read through
+    its log at its current version, never as a folder of files (spec 0020 A2)."""
+    return f"{'delta_scan' if path.startswith('Tables/') else 'read_parquet'}({quote(lake['scope'][0] + path)})"
+
+
+def source_read(spec, connections, where):
+    """A `connection` source's read expression: `file` is one of a OneLake item's Parquet files, `table` a Delta table."""
+    lake = connections.get(spec["connection"])
+    if not lake or lake["type"] != "onelake":
+        raise ValueError(f'{where}: connection "{spec["connection"]}" is not a OneLake connection')
+    if "file" in spec:
+        return item_read(lake, item_path(spec["file"], f"{where}: `file`", "Files"))
+    table = spec["table"]
+    if not isinstance(table, str) or not TABLE.fullmatch(table):
+        raise ValueError(f'{where}: `table` must be a table or schema.table of letters, digits, `_` and `-`')
+    return item_read(lake, "Tables/" + table.replace(".", "/"))
+
+
 @contextlib.contextmanager
 def opened(prelude, cwd, connections):
     """DuckDB cannot open :memory: read-only. Initialise an empty private catalog first."""
     with tempfile.TemporaryDirectory(prefix="featherbi-source-") as tmp, contextlib.chdir(cwd):
         catalog = Path(tmp, "source.duckdb")
         duckdb.connect(catalog).close()
-        con = duckdb.connect(catalog, read_only=True)
+        # A longer-lived, more specific user secret must not override the selected OneLake identity.
+        config = {}
+        if any(spec["type"] == "onelake" for spec in connections.values()):
+            config["secret_directory"] = str(Path(tmp, "secrets"))
+        con = duckdb.connect(catalog, read_only=True, config=config)
         try:
             install(con, connections)
             if prelude:
                 # pi-lens-ignore: python-sql-injection
                 con.execute(prelude)
             yield con
-        except duckdb.Error:
+        except duckdb.Error as e:
             if connections:
-                raise ValueError("private source query failed; check SQL, connection scopes and permissions") from None
+                raise ValueError(guidance(e, connections) or "private source query failed; check SQL, connection scopes and permissions") from None
             raise
         finally:
             con.close()
@@ -261,11 +286,13 @@ def snapshot(sources, cwd, connections):
     """({name: Parquet bytes}, {name: {contract, empty}} of the openable sources): one ordered snapshot per source."""
     tables, opens = {}, {}
     with tempfile.TemporaryDirectory(prefix="featherbi-") as tmp:
+        # Every expression is resolved and checked before the first session opens, so a rejected path never reaches an identity.
+        reads = {name: source_read(spec, connections, f'source "{name}"') for name, spec in sources.items() if "connection" in spec}
         for name, spec in sources.items():
             if "live" in spec:
                 continue
             file = Path(tmp, f"{name}.parquet")
-            prelude, query = plan(spec)
+            prelude, query = plan({"read": reads[name]} if name in reads else spec)
             if "open" in spec:
                 query = open_query(spec, sample_files(spec, name, cwd))
             # A fixed row order and fixed Parquet options keep the snapshot identical between builds.
@@ -295,10 +322,20 @@ TIME_TYPE = re.compile(r"^(DATE|TIMESTAMP(_S|_MS|_NS)?)$")
 
 
 def profile(exprs, cwd, connections):
-    """`profile` arguments are table expressions; a bare path is read as a file."""
-    out = []
+    """`profile` arguments are table expressions; a bare path is read as a file. With one OneLake connection selected, an item-relative
+    `Files/…` or `Tables/…` path names one of its Parquet files or Delta tables."""
+    lakes = [spec for spec in connections.values() if spec["type"] == "onelake"]
+    reads = []
     for expr in exprs:
-        prelude, query = plan({"read": expr if "(" in expr else quote(expr)})
+        if lakes and isinstance(expr, str) and expr.startswith(("Files/", "Tables/")):
+            if len(lakes) > 1:
+                raise ValueError("several OneLake connections are selected, so a Files/ or Tables/ path cannot say which item it is in; select one connection or give the full abfss:// path")
+            reads.append(item_read(lakes[0], item_path(expr)))
+        else:
+            reads.append(expr if "(" in expr else quote(expr))
+    out = []
+    for expr, read in zip(exprs, reads, strict=True):
+        prelude, query = plan({"read": read})
         try:
             with opened(prelude, cwd, connections) as con:
                 out.append(_profile(con, expr, query))

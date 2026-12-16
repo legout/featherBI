@@ -93,6 +93,14 @@ def load_config(file):
             extra = spec.keys() - {"live"}
             need(not extra, f'source "{source}": `live` cannot be combined with {", ".join(map(str, extra))}')
             continue
+        if "connection" in spec:
+            # An item file or Delta table of a OneLake connection (spec 0020 A2); its path is checked before any session opens.
+            names = c.get("connections") if isinstance(c.get("connections"), list) else []
+            extra = spec.keys() - {"connection", "file", "table"}
+            need(not extra, f'source "{source}": `connection` cannot be combined with {", ".join(map(str, extra))}')
+            need(isinstance(spec["connection"], str) and spec["connection"] in names, f'source "{source}": `connection` must name a connection in the dashboard\'s `connections` list')
+            need(("file" in spec) != ("table" in spec), f'source "{source}": `connection` needs `file` or `table`')
+            continue
         attach = isinstance(spec.get("attach"), str)
         need(isinstance(spec.get("read"), str) != attach, f'source "{source}": give either `read` (a DuckDB table expression) or `attach`')
         need(not attach or isinstance(spec.get("table"), str) != isinstance(spec.get("sql"), str), f'source "{source}": `attach` needs `table` or `sql`')

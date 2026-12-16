@@ -1,0 +1,20 @@
+# Spec 0020: Private cloud connections and credential help
+
+Status: **revision 1, approved for native implementation** (owner, 2026-12-16: “ja” to N0–N5 including focused PRs, CI and squash merges). Scope: A1–A4 only. B5–B7 remain proposals. Builds on #373 and [spec 0019](2026-12-15-0019-live-lakehouse-sources.md). No new tenant access, deployment or release authorized.
+
+## A. Native authoring and snapshots
+
+- **A1.** Keep existing inline S3 credentials and dashboard connection names working. In the local connections catalog also accept a credential name referencing a top-level credentials mapping. Reject unknown references, provider mismatches and indistinguishable selected scopes before network access. Reuse identities, not scope or endpoint settings.
+- **A2.** Start with OneLake by workspace and item GUID. Resolve a relative Files path for Parquet and a Tables path for Delta (with or without schema). Never replace Delta log semantics with a directory glob. Reject paths escaping the item. Support explicit Azure CLI or a short-lived Storage bearer token from an external file. Reopen the token file for each new session; no implicit fallback to another identity. On expiry give a safe renewal message; no promise of refreshing an active query.
+- **A3.** Extend to ADLS Gen2 and Blob with account-qualified paths and the same Azure providers, then GCS with explicit Google CLI, OAuth token file or HMAC via environment/external dotenv. Prove each format/provider before advertising it. Support multiple selected connections in profile, build and serve. Keep remote uploads separate.
+- **A4.** Use temporary scoped secrets in read-only source sessions. Require storage-side read-only grants; scopes are not authorization. No secret values in dashboard config, artifacts, output diagnostics, logs or examples. Never read credentials into a prompt for an agent. No implicit forwarding from build to browser. CI may use protected inputs or federated identities to build snapshots. Protect artifacts and hosting for the full embedded dataset, not just displayed rows.
+
+## B. Conditional browser work, not authorized by A
+
+- **B5.** Keep existing snapshot and public live behavior unchanged. Before adding private live reads, prove authenticated requests for each host and format in the real browser runtime, including preflight, Range, redirects, expiry and Delta log/data access where applicable. Native success is not evidence. Require a reviewed threat-model decision covering trusted scripts and dashboard SQL, Query, exports, permitted destinations, credential disposal and hosting origins. Block unsupported combinations; never fall back to broader credentials.
+- **B6.** Every runtime credential request, including renewal and retry, has a small visible **?** button beside the request. It opens a labelled, keyboard- and touch-accessible popup, not a hover tooltip. Escape or Close returns focus to the button without submitting, clearing fields or making a request. Provide localized English/German defaults for each method and optional author-supplied plain-text instructions and contact per connection. Allow contact-only instructions where self-service is unavailable. Never show an empty popup. No executable markup, interpolated secrets or commands run by the page. Only deliberately public help belongs in HTML.
+- **B7.** Explain what to obtain, where, and how to renew it. For Azure distinguish signing in with az login from obtaining a Storage access token. For temporary S3 credentials explain the key pair and session token. A contact grants access or explains the approved process, never receives tokens. On cancel or failure leave unrelated sources usable. Never persist entered credentials, include them in URLs or expose them through UI, SQL history, exports or errors.
+
+## Boundaries
+
+Browser credentials change the trust model of ADR 0008 and the live contract of spec 0019. Require a separate ADR and implementation approval after feasibility evidence. No shell contract change, deployment, app registration, managed identity setup, SQL connectors, discovery, SSO or broker in this revision.

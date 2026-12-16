@@ -14,12 +14,19 @@ GUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 OPTIONS = ("endpoint", "region", "url_style", "use_ssl")
 KEYS = {"access_key": "AWS_ACCESS_KEY_ID", "secret_key": "AWS_SECRET_ACCESS_KEY", "session_token": "AWS_SESSION_TOKEN"}
 # One provider kind per connection type; referencing a credential of another kind is a provider mismatch.
-PROVIDERS = {"aws_profile": "s3", "env": "s3", "dotenv": "s3", "azure_cli": "onelake", "access_token": "onelake"}
-KIND = {"s3": "S3", "onelake": "OneLake"}
+PROVIDERS = {"aws_profile": ("s3",), "env": ("s3",), "dotenv": ("s3",), "azure_cli": ("onelake", "azure"), "access_token": ("onelake", "azure")}
+KIND = {"s3": "S3", "onelake": "OneLake", "azure": "Azure"}
+# Connections whose secrets come from DuckDB's azure extension: OneLake and Azure Blob and ADLS Gen2.
+AZURE = ("onelake", "azure")
 # OneLake (spec 0020 A2): a Lakehouse item under a workspace and an item GUID. Files/ holds Parquet files, Tables/ Delta tables.
 ONELAKE = "onelake.dfs.fabric.microsoft.com"
+# Azure Blob and ADLS Gen2 (spec 0020 A3): a storage account and account-qualified prefixes ending in /, so a container does not cover
+# one whose name starts the same: Blob `az://<account>.blob.core.windows.net/<container>/`, ADLS Gen2 `abfss://<container>@<account>.dfs.core.windows.net/`.
+ACCOUNT = re.compile(r"[a-z0-9]{3,24}")
+BLOB = re.compile(r"az://([a-z0-9]{3,24})\.blob\.core\.windows\.net/[a-z0-9-]+(?:/[^?#\s\\]+)*/")
+ADLS = re.compile(r"abfss://[a-z0-9-]+@([a-z0-9]{3,24})\.dfs\.core\.windows\.net/(?:[^?#\s\\]+/)*")
 SEGMENT = re.compile(r"[^/\\?#%\x00-\x1f\x7f-\x9f]+")
-# What OneLake answers to an expired token, a failed sign-in or an identity without read access, as DuckDB reports it.
+# What OneLake and Azure storage answer to an expired token, a failed sign-in or an identity without read access, as DuckDB reports it.
 DENIED = re.compile(r"HTTP\s+(?:status\s+code\s+)?40[13]\b|Unauthorized|Forbidden|AuthenticationFailed|ExpiredToken|InvalidAuthenticationInfo|Authorization(?:PermissionMismatch|Failure)|Access denied|any credential in the chain|get-access-token|Failed to get token", re.IGNORECASE)
 
 
@@ -77,6 +84,20 @@ def catalog():
             if spec.keys() - {"type", "workspace_id", "item_id", "credentials"} or not (isinstance(workspace, str) and isinstance(item, str) and GUID.fullmatch(workspace) and GUID.fullmatch(item)):
                 raise ValueError(f"{name}: expected a OneLake connection with workspace_id and item_id GUIDs")
             spec["scope"] = [f"abfss://{workspace.lower()}@{ONELAKE}/{item.lower()}/"]
+        elif spec.get("type") == "azure":
+            # Azure Blob and ADLS Gen2 (spec 0020 A3): account-qualified prefixes only, each naming the connection's account.
+            account, scopes = spec.get("account_name"), spec.get("scope")
+            scopes = scopes if isinstance(scopes, list) else [scopes]
+            if spec.keys() - {"type", "account_name", "scope", "credentials"} or not isinstance(account, str) or not ACCOUNT.fullmatch(account) or not scopes:
+                raise ValueError(f"{name}: expected an Azure connection with account_name, scope and credentials")
+            for scope in scopes:
+                # A short form such as az://<container>/ leaves the account to the secret, so it cannot say which account is meant.
+                found = account_of(scope)
+                if found is None:
+                    raise ValueError(f"{name}: scope must contain account-qualified Blob (az://<account>.blob.core.windows.net/<container>/) or ADLS Gen2 (abfss://<container>@<account>.dfs.core.windows.net/) prefixes ending in /")
+                if found != account:
+                    raise ValueError(f"{name}: scope is not qualified with account {account}; every scope must name the connection's account_name")
+            spec["scope"] = scopes
         elif spec.get("type") != "s3" or spec.keys() - {"type", "scope", "credentials", *OPTIONS}:
             raise ValueError(f"{name}: expected an S3 connection with supported options")
         else:
@@ -96,9 +117,15 @@ def catalog():
                 raise ValueError(f"{name}: unknown credential reference")
             credentials = spec["credentials"] = named[credentials]
         provider = check(credentials, name)
-        if PROVIDERS.get(provider) != spec["type"]:
+        if spec["type"] not in PROVIDERS.get(provider, ()):
             raise ValueError(f"{name}: credential provider {provider} does not support {spec['type']}")
     return entries
+
+
+def account_of(scope):
+    """The storage account an Azure Blob or ADLS Gen2 prefix is qualified with, or None for any other text."""
+    match = BLOB.fullmatch(scope) or ADLS.fullmatch(scope) if isinstance(scope, str) else None
+    return match[1] if match else None
 
 
 def selected(names):
@@ -175,32 +202,42 @@ def auth(credentials):
     return {"key_id": key, "secret": secret, **({"session_token": token} if token else {})}
 
 
+# Where a read-only grant comes from; a scope picks a secret, it does not authorize anything (spec 0020 A4).
+GRANT = {"onelake": "Read access itself is granted in Fabric or Azure with a read-only role on the item or workspace.",
+         "azure": "Read access itself is granted in Azure with a read-only role such as Storage Blob Data Reader on the storage account or container."}
+
+
 def guidance(error, entries):
-    """Renewal guidance when OneLake refused a request of a selected connection, or ''; the connection is named, DuckDB's
-    message (URL, response body) is not repeated (spec 0020 A2)."""
-    lakes = {name: spec for name, spec in entries.items() if spec["type"] == "onelake"}
-    if not lakes or not DENIED.search(str(error)):
+    """Renewal guidance when OneLake or Azure storage refused a request of a selected connection, or ''; the connection is named, DuckDB's
+    message (URL, response body) is not repeated (spec 0020 A2, A3)."""
+    private = {name: spec for name, spec in entries.items() if spec["type"] in AZURE}
+    if not private or not DENIED.search(str(error)):
         return ""
-    named = [name for name, spec in lakes.items() if spec["scope"][0] in str(error)] or list(lakes)
-    return (f"OneLake connection {', '.join(named)}: the request was refused, or no token could be acquired. The token or sign-in has probably expired, "
-            "or the identity lacks read access to the item. Write a fresh Storage token to the token file, or run az login for Azure CLI credentials, then run again: "
-            "each new source session reads the token file again; a running query is not refreshed. Read access itself is granted in Fabric or Azure "
-            "with a read-only role on the item or workspace.")
+    named = [name for name, spec in private.items() if any(scope in str(error) for scope in spec["scope"])] or list(private)
+    out = []
+    for kind in AZURE:
+        group = [name for name in named if private[name]["type"] == kind]
+        if group:
+            out.append(f"{KIND[kind]} connection {', '.join(group)}: the request was refused, or no token could be acquired. The token or sign-in has probably expired, "
+                       "or the identity lacks read access. Write a fresh Storage token to the token file, or run az login for Azure CLI credentials, then run again: "
+                       f"each new source session reads the token file again; a running query is not refreshed. {GRANT[kind]}")
+    return " ".join(out)
 
 
 def install(con, entries):
     for i, (name, spec) in enumerate(entries.items()):
         kind = KIND[spec["type"]]
         try:
-            if kind == "OneLake":
-                # The extension provides the secret type; the secret covers the item only (spec 0020 A4).
-                con.execute("INSTALL azure; LOAD azure;")
-                options = {"ACCOUNT_NAME": "onelake", "SCOPE": spec["scope"][0]}
-            else:
+            if kind == "S3":
                 options = {k: spec[k] for k in (*OPTIONS, "scope") if k in spec}
+            else:
+                # The extension provides the secret type. OneLake names its service as the account, an Azure connection its storage
+                # account; the secret covers the connection's scopes only (spec 0020 A4).
+                con.execute("INSTALL azure; LOAD azure;")
+                options = {"ACCOUNT_NAME": spec["account_name"] if kind == "Azure" else "onelake", "SCOPE": spec["scope"]}
             options.update(auth(spec["credentials"]))
             fields = ", ".join(f"{key} ?" for key in options)
             # pi-lens-ignore: python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- fixed option names only; all values bound
-            con.execute(f"CREATE TEMPORARY SECRET fb_{spec['type']}_{i} (TYPE {'azure' if kind == 'OneLake' else 's3'}, {fields})", list(options.values()))
+            con.execute(f"CREATE TEMPORARY SECRET fb_{spec['type']}_{i} (TYPE {'s3' if kind == 'S3' else 'azure'}, {fields})", list(options.values()))
         except (OSError, ValueError, configparser.Error, duckdb.Error):
-            raise ValueError(f"{name}: cannot initialize a temporary {kind} secret; " + ("check the Azure extension and the credentials" if kind == "OneLake" else "check credentials and options")) from None
+            raise ValueError(f"{name}: cannot initialize a temporary {kind} secret; " + ("check credentials and options" if kind == "S3" else "check the Azure extension and the credentials")) from None

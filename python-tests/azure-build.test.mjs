@@ -38,6 +38,8 @@ def record(line):
 class Connection:
     def __init__(self, con, source): self.con, self.source = con, source
     def __getattr__(self, name): return getattr(self.con, name)
+    def __enter__(self): self.con.__enter__(); return self
+    def __exit__(self, *args): return self.con.__exit__(*args)
     def execute(self, sql, *args, **kwargs):
         if not self.source: return self.con.execute(sql, *args, **kwargs)
         if re.match(r'^\s*CREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+SECRET\b', sql, re.I):
@@ -49,7 +51,7 @@ class Connection:
     def sql(self, sql, *args, **kwargs): return self.con.sql(self.rewrite(sql), *args, **kwargs)
     def pick(self, url):
         names = [r[0] for r in self.con.execute("SELECT name FROM which_secret(?, 'azure')", [url]).fetchall()]
-        record('pick ' + url + ' ' + ' '.join(names))
+        record(('pick ' + url + ' ' + ' '.join(names)).rstrip())
     def rewrite(self, sql):
         if not self.source: return sql
         for url, local in routes.items():
@@ -152,13 +154,14 @@ test("profile and build route account-qualified Blob and ADLS paths of two accou
 test("a path that no selected connection covers resolves to no secret and is refused without falling back to another account", t => {
   const { cwd, env, audit } = project(t);
   const run = (...args) => python(cwd, guard, { ...env, FB_ROUTES: JSON.stringify({ [one + "sample.parquet"]: hand }) }, ...args);
-  // Another account with the same container, another container of a selected account, and an ADLS path of another account.
+  // Another account with the same container, another container of a selected account, and an ADLS path of another account: DuckDB's
+  // own resolution names no secret, so neither selected identity is used.
   for (const url of ["az://acctthree.blob.core.windows.net/shared/sample.parquet", one.replace("/shared/", "/shared-other/") + "sample.parquet", "abfss://shared@acctthree.dfs.core.windows.net/sample.parquet"]) {
     const r = run("profile", "--connection", "cli", "--connection", "token", one + "sample.parquet", url);
     assert.equal(r.status, 1, r.stdout);
     assert.match(r.stderr, /private source query failed/);
     assert.doesNotMatch(r.stdout + r.stderr, /dummy-azure-storage-token|unexpected remote URL/);
-    assert.deepEqual(events(audit).filter(e => e.startsWith(`pick ${url} `)), [`pick ${url} `]);
+    assert.deepEqual(events(audit).filter(e => e.startsWith(`pick ${url}`)), [`pick ${url}`]);
   }
 });
 

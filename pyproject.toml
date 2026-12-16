@@ -1,6 +1,7 @@
 [project]
 name = "featherbi"
-version = "0.9.0"
+version = "0.10.0"
+readme = "README.md"
 description = "Build portable, self-contained BI dashboards from DuckDB sources and a YAML config."
 license = "MIT"
 license-files = ["src/featherbi/LICENSE"]
@@ -11,6 +12,10 @@ dependencies = [
     "tree-sitter==0.27.0",
     "tree-sitter-javascript==0.25.0",
 ]
+
+[project.urls]
+Documentation = "https://legout.github.io/featherBI/"
+Repository = "https://github.com/legout/featherBI"
 
 [project.scripts]
 featherbi = "featherbi.cli:main"

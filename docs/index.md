@@ -5,10 +5,10 @@ featherBI turns a short `dashboard.yaml` and your data into **one HTML file**: K
 The builder is a Python command, `featherbi`. It reads your sources with DuckDB, checks every tile's SQL against them, and writes a page whose own DuckDB engine runs the tiles in the browser.
 
 !!! note "Install source"
-    featherBI is not on PyPI. These docs install a tested commit of `main`:
+    Run the CLI from [PyPI](https://pypi.org/project/featherbi/) with uv:
 
     ```sh
-    uvx --from git+https://github.com/legout/featherBI@2aa12ed6ec7543598145a082e21c250b72e6a16c featherbi --help
+    uvx featherbi@0.10.0 --help
     ```
 
     You need [uv](https://docs.astral.sh/uv/) and nothing else: no Node, no DuckDB executable.

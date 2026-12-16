@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-16
+
+- **Installation and guides.** Install `featherbi` from PyPI. The [documentation site](https://legout.github.io/featherBI/) includes a first dashboard tutorial, recipes, reference and explanations.
+- **Reusable credentials.** Share a named identity across local connections without sharing their storage prefixes.
+- **Live reads.** Distinguish blocked cross-origin reads from missing files after DuckLake attachment.
+
 - **Protected snapshot builds in CI.** A guide with synthetic GitHub Actions and GitLab CI recipes for private-storage snapshots: trusted branches, federation or protected inputs, scheduled refresh, stale builds, an output secret check, and restricted artifact and site access for all embedded rows. Unqualified: no CI run or cloud access (spec 0020 A4). See [Protected snapshot builds](skill/featherbi/references/ci-snapshots.md). (#381)
 
 - **Google Cloud Storage.** A `type: gcs` connection (`gs://<bucket>/<prefix>/` and its `gcs://` alias) with an OAuth token file, the explicit `gcloud` CLI or HMAC keys from named environment or external dotenv variables reads files through a temporary, scoped, read-only secret; no ambient or AWS credential is tried. Unqualified until verified against a real bucket; the identity still needs a storage-side read-only grant (spec 0020 A3, A4).

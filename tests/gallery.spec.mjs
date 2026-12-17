@@ -71,6 +71,62 @@ for (const [name, viewport, scale] of [["desktop", { width: 1280, height: 800 },
   });
 }
 
+// #398: actual Tab/hover and painted focus, not just a computed outline.
+for (const scheme of ["light", "dark"]) {
+  test(`intro links retain readable text on keyboard focus and hover (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto(`${origin}/gallery/`);
+    const example = page.locator("article").getByRole("link", { name: "Examples", exact: true });
+    const check = () => example.evaluate(node => {
+      const luminance = color => color.match(/[\d.]+/g).slice(0, 3).map(Number)
+        .map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const fg = luminance(getComputedStyle(node).color);
+      const bg = luminance(getComputedStyle(document.body).backgroundColor);
+      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+    });
+    await page.getByRole("link", { name: "view the source commit" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(example).toBeFocused();
+    await expect.poll(check).toBeGreaterThanOrEqual(4.5);
+    await example.hover();
+    await expect.poll(check).toBeGreaterThanOrEqual(4.5);
+  });
+}
+
+for (const [label, viewport, font] of [
+  ["desktop", { width: 1440, height: 900 }, ""],
+  ["phone", { width: 320, height: 700 }, ""],
+  ["phone with doubled text", { width: 320, height: 700 }, "32px"],
+]) test(`Tab to the screenshot paints a visible outline (${label})`, async ({ page }) => {
+  await page.setViewportSize(viewport);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${origin}/gallery/`);
+  if (font) await page.addStyleTag({ content: `html { font-size: ${font} !important }` });
+  await page.locator("article").getByRole("link", { name: "Examples", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  const preview = page.getByRole("link", { name: "Preview dashboard: Classic BI" });
+  await expect(preview).toBeFocused();
+  // Focus must bring the image itself into view, and change real visible pixels.
+  const rect = await preview.evaluate(n => { const r = n.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+  expect(rect.top).toBeLessThan(viewport.height - 10);
+  expect(rect.bottom).toBeGreaterThan(10);
+  const focused = (await page.screenshot()).toString("base64");
+  await preview.evaluate(n => n.blur());
+  const blurred = (await page.screenshot()).toString("base64");
+  const changed = await page.evaluate(async ([a, b]) => {
+    const pixels = async data => {
+      const img = new Image(); img.src = `data:image/png;base64,${data}`; await img.decode();
+      const canvas = document.createElement("canvas"); canvas.width = img.width; canvas.height = img.height;
+      const ctx = canvas.getContext("2d"); ctx.drawImage(img, 0, 0); return ctx.getImageData(0, 0, img.width, img.height).data;
+    };
+    const x = await pixels(a), y = await pixels(b); let count = 0;
+    for (let i = 0; i < x.length; i += 4) if (x[i] !== y[i] || x[i + 1] !== y[i + 1] || x[i + 2] !== y[i + 2]) count++;
+    return count;
+  }, [focused, blurred]);
+  expect(changed).toBeGreaterThan(100);
+});
+
 test("a normal click opens the real dashboard; a direct reload of the project URL works; a filter narrows it", async ({ page }) => {
   const errors = [];
   page.on("console", m => m.type() === "error" && errors.push(m.text()));

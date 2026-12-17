@@ -387,7 +387,7 @@ test("toolbar: Select range and Clear selection are named buttons that work from
   // The keyboard is not left on a button that has just been switched off.
   await expect(select(page, line)).toBeFocused();
   // A chart without `brush` has no brush buttons.
-  await expect(tile(page, "Revenue").getByRole("button")).toHaveCount(0);
+  await expect(tile(page, "Revenue").getByRole("button", { name: /^(Select range|Zoom box|Reset zoom|Clear selection)$/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

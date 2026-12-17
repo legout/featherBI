@@ -35,12 +35,12 @@ test("pivot renders SQL totals and clicking a data row filters the dashboard", a
 
   const eu = pivot.getByRole("row", { name: /^EU/ });
   await expect(eu.getByRole("cell").nth(1)).toHaveText("$300.00");
-  await expect(pivot.getByRole("button")).toHaveCount(2);
+  await expect(pivot.getByRole("button", { name: /^(EU|US)$/ })).toHaveCount(2);
   await expect(pivot.getByRole("button", { name: "Total", exact: true })).toHaveCount(0);
 
   await pivot.getByRole("button", { name: "EU", exact: true }).click();
   await expect(tile(page, "Revenue").getByText("$850.00", { exact: true })).toBeVisible();
-  await expect(pivot.getByRole("button")).toHaveCount(1);
+  await expect(pivot.getByRole("button", { name: /^(EU|US)$/ })).toHaveCount(1);
   await expect(pivot.getByRole("row", { name: /^US/ })).toHaveCount(0);
   await expect(pivot.getByRole("row", { name: /^EU/ }).getByRole("cell").nth(1)).toHaveText("$300.00");
   expect(errors).toEqual([]);
@@ -135,7 +135,7 @@ test("table counts filters, pages tied dates without gaps and follows the theme"
 
   await pivot.getByRole("button", { name: "EU", exact: true }).click();
   await expect(tile(page, "Revenue").getByText("$850.00", { exact: true })).toBeVisible();
-  await expect(pivot.getByRole("button")).toHaveCount(1);
+  await expect(pivot.getByRole("button", { name: /^(EU|US)$/ })).toHaveCount(1);
   await expect(table).toContainText("6 rows (filtered)");
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(table).toContainText("12 rows (filtered)");

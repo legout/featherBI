@@ -107,6 +107,16 @@ test("show_sql: the Revenue entry shows the statement as it ran, Copy copies it,
   await expect(text.locator("pre")).toHaveText([`SELECT SUM(revenue) AS value FROM sales WHERE "region" = 'EU'`, `SELECT COUNT(*) AS value FROM sales WHERE "region" = 'EU'`]);
   await expect(text.getByRole("button", { name: "Copy rev" })).toBeVisible();
   await expect(text.getByRole("button", { name: "Copy rows" })).toBeVisible();
+  // A collapsed tile remembers whether its SQL panel was open; expanding never opens a previously closed panel.
+  const summary = tile(page, "Summary");
+  await summary.getByRole("button", { name: "Collapse Summary" }).click();
+  await expect(text).toBeHidden();
+  await summary.getByRole("button", { name: "Expand Summary" }).click();
+  await expect(text).toBeVisible();
+  await entry(page, "Summary").click();
+  await summary.getByRole("button", { name: "Collapse Summary" }).click();
+  await summary.getByRole("button", { name: "Expand Summary" }).click();
+  await expect(text).toBeHidden();
   expect(errors).toEqual([]);
 });
 

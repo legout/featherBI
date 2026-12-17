@@ -190,13 +190,14 @@ test("--split served by http.server shows the acceptance 1 values: totals, EU cl
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "outputs-split-"));
   let server;
   try {
-    build(["fixtures/hand/acceptance.yaml"]); // the default build: fixtures/hand/dist/hand-acceptance.html
+    const referenceHtml = path.join(dir, "hand-acceptance.html");
+    build(["fixtures/hand/acceptance.yaml", "--out", referenceHtml]); // into this test's own temp dir: two workers must not share a fixture-dist path
     const folder = path.join(dir, "hand-acceptance");
     build(["fixtures/hand/acceptance.yaml", "--split", "--out", folder]);
     expect(fs.readdirSync(folder).sort()).toEqual(["index.html", "sales.parquet", "targets.parquet"]); // one Parquet per snapshot table
 
     // The default build over file:// is the reference.
-    const referenceErrors = await open(page, pathToFileURL(path.join(root, "fixtures/hand/dist/hand-acceptance.html")).href);
+    const referenceErrors = await open(page, pathToFileURL(referenceHtml).href);
     const reference = await shown(page);
     expect(reference.kpi).toBe("$2,260.50");
     expect(reference.pivot).toContain("$300.00"); // EU × 2025-02

@@ -1,6 +1,6 @@
 # Examples
 
-Every folder in [`examples/`](https://github.com/legout/featherBI/tree/main/examples) builds as it is: `duckdb < make.sql` writes deterministic data, then `featherbi build <config>`. Each README lists figures worked out on paper from the data rule. Pages are built by the same command you use; no screenshots are published here, so build one to see it.
+Every folder in [`examples/`](https://github.com/legout/featherBI/tree/main/examples) builds as it is: `duckdb < make.sql` writes deterministic data, then `featherbi build <config>`. Each README lists figures worked out on paper from the data rule. Pages are built by the same command you use; the [Gallery](gallery.md) shows eight of them built.
 
 ```sh
 cd examples/stock-ohlcv

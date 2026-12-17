@@ -1,0 +1,163 @@
+title: Beijing air & weather
+name: beijing-air-public-timetable
+subtitle: 12 stations, four years of daily observations
+source_label: UCI Beijing air quality · CC BY 4.0 · 2013–2017 snapshot
+design: timetable-board
+layout: tabs
+sources:
+  observations:
+    read: "read_parquet('gallery_air.parquet')"
+dims:
+  station: {col: station}
+date: {col: day, default: all}
+sections:
+  - title: Overview
+    tiles:
+      - type: kpi
+        title: Average PM2.5
+        format: {decimals: 2, unit: "µg/m³"}
+        sql: >
+          SELECT AVG(pm25) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: kpi
+        title: Peak station-day PM2.5
+        format: {decimals: 1, unit: "µg/m³"}
+        sql: >
+          SELECT MAX(pm25) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: kpi
+        title: Stations
+        sql: >
+          SELECT COUNT(DISTINCT station) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: kpi
+        title: Rainy station-days
+        sql: >
+          SELECT COUNT(*) FILTER (WHERE precip_mm > 0) AS value
+          FROM observations WHERE {{filters:observations}}
+      - type: text
+        title: A city reveals its seasons
+        markdown: >
+          PM2.5, temperature and wind come from twelve Beijing monitoring
+          stations. The daily city curve averages the available station values;
+          switch to a single station or select a date span to see whether the
+          pattern is local or shared. Missing station-days remain missing.
+      - type: echarts
+        preset: line
+        title: Daily PM2.5 and temperature
+        size: large
+        select: date
+        sql: >
+          SELECT day AS x, AVG(pm25) AS y, 'PM2.5 · µg/m³' AS series
+          FROM observations WHERE {{filters:observations}} GROUP BY day
+          UNION ALL
+          SELECT day, AVG(temp_c), 'Temperature · °C'
+          FROM observations WHERE {{filters:observations}} GROUP BY day
+          ORDER BY 3, 1
+      - type: echarts
+        preset: heatmap
+        title: PM2.5 by station and month
+        sql: >
+          SELECT station AS x, strftime(day, '%Y-%m') AS y,
+            ROUND(AVG(pm25), 1) AS value
+          FROM observations WHERE {{filters:observations}}
+          GROUP BY 1, 2 ORDER BY 2, 1
+      - type: echarts
+        preset: line
+        title: Monthly precipitation
+        sql: >
+          SELECT date_trunc('month', day) AS x,
+            SUM(precip_mm) AS y, station AS series
+          FROM observations WHERE {{filters:observations}}
+          GROUP BY 1, 3 ORDER BY 3, 1
+  - title: Station comparison
+    tiles:
+      - type: echarts
+        preset: boxplot
+        title: PM2.5 distribution by station
+        size: large
+        click: station
+        exclude: [station]
+        sql: >
+          SELECT station AS name, MIN(pm25) AS min,
+            quantile_cont(pm25, 0.25) AS q1,
+            median(pm25) AS median,
+            quantile_cont(pm25, 0.75) AS q3,
+            MAX(pm25) AS max
+          FROM observations WHERE {{filters:observations}}
+          GROUP BY station ORDER BY median
+      - type: echarts
+        preset: hbar
+        title: Average PM2.5 by station
+        click: station
+        exclude: [station]
+        sql: >
+          SELECT station AS x, AVG(pm25) AS y
+          FROM observations WHERE {{filters:observations}}
+          GROUP BY station ORDER BY y DESC
+      - type: echarts
+        preset: scatter
+        title: Wind versus PM2.5
+        sql: >
+          SELECT wind_mps AS x, pm25 AS y, station
+          FROM observations WHERE {{filters:observations}}
+          ORDER BY station, day
+      - type: table
+        title: Station summary
+        sql: >
+          SELECT station,
+            ROUND(AVG(pm25), 1) AS avg_pm25,
+            ROUND(MAX(pm25), 1) AS max_pm25,
+            ROUND(AVG(temp_c), 1) AS avg_temp_c,
+            ROUND(SUM(precip_mm), 1) AS rain_mm,
+            SUM(valid_hours) AS source_hours
+          FROM observations WHERE {{filters:observations}}
+          GROUP BY station ORDER BY avg_pm25 DESC
+  - title: Extreme days
+    tiles:
+      - type: kpi
+        title: Station-days above 55.4
+        sql: >
+          SELECT COUNT(*) FILTER (WHERE pm25 > 55.4) AS value
+          FROM observations WHERE {{filters:observations}}
+      - type: kpi
+        title: Windy station-days
+        sql: >
+          SELECT COUNT(*) FILTER (WHERE wind_mps >= 4) AS value
+          FROM observations WHERE {{filters:observations}}
+      - type: echarts
+        preset: calendar
+        title: City-average PM2.5 by day
+        size: large
+        select: date
+        sql: >
+          SELECT day AS x, AVG(pm25) AS y FROM observations
+          WHERE {{filters:observations}} GROUP BY day ORDER BY day
+      - type: echarts
+        preset: hbar
+        title: Peak PM2.5 by station
+        click: station
+        exclude: [station]
+        sql: >
+          SELECT station AS x, MAX(pm25) AS y
+          FROM observations WHERE {{filters:observations}}
+          GROUP BY station ORDER BY y DESC
+      - type: table
+        title: Highest station-days
+        sql: >
+          SELECT day, station, pm25, temp_c, wind_mps, precip_mm
+          FROM observations WHERE {{filters:observations}}
+          ORDER BY pm25 DESC LIMIT 100
+  - title: Data & method
+    tiles:
+      - type: text
+        title: Public measurements, visible uncertainty
+        markdown: >
+          **Source:** Chen, S. (2017), *Beijing Multi-Site Air Quality*, UCI
+          Machine Learning Repository,
+          [doi:10.24432/C5RK5G](https://doi.org/10.24432/C5RK5G), licensed
+          CC BY 4.0. Twelve hourly station files were aggregated to daily rows.
+          `pm25`, temperature and wind are averages; precipitation is a daily
+          sum; `valid_hours` preserves source coverage. The 55.4 display line is
+          a visual exploration threshold, not a medical or regulatory claim.
+          No missing value is converted to zero.

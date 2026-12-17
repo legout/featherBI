@@ -153,7 +153,7 @@ const DESIGNS = {
     heading: "text-lg font-bold tracking-tight",
     kpis: "grid grid-cols-12 gap-x-8 border-t-2 border-base-content bg-base-100 px-4",
     span: { ...SPAN, small: "col-span-12 @3xl:col-span-6" },
-    kpi: "stat grid-cols-[1fr_auto] items-center rounded-box border-x-0 border-t-0 border-b border-solid border-base-300 bg-base-100 px-0 py-2 max-lg:px-4",
+    kpi: "stat grid-cols-[minmax(0,1fr)_auto] items-center rounded-box border-x-0 border-t-0 border-b border-solid border-base-300 bg-base-100 px-0 py-2 max-lg:px-4",
     kpiValue: "stat-value col-start-2 row-span-3 row-start-1 min-w-0 whitespace-normal leading-tight text-right text-4xl tabular-nums wrap-anywhere",
     card: "card border border-base-300 bg-base-100",
     cardTitle: "card-title border-b border-base-300 pb-2 text-sm font-bold",
@@ -218,7 +218,7 @@ const DESIGNS = {
     card: "fb-keep",
     cardBody: "flex flex-col gap-3",
     cardTitle: "text-base font-semibold",
-    text: "fb-prose max-w-[72ch] space-y-4 text-lg leading-relaxed",
+    text: "fb-prose max-w-[72ch] space-y-4 text-lg leading-relaxed wrap-anywhere",
     span: { small: "", medium: "", large: "", wide: "" },
   },
   // Looking things up (spec 0017 §3): the first table of a group is the main surface, full width and as tall as the
@@ -642,7 +642,7 @@ export function mount(root, page, actions) {
       const lead = leads.has(tile);
       if (lead) box.dataset.lead = "";
       const height = lead ? D.leadTable : tile.size === "large" ? D.tall : tile.type === "table" ? D.table : (tile.size === "wide" && D.wideChart) || D.chart;
-      const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title text-base-content/80" : D.cardTitle, tile.title);
+      const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title min-w-0 whitespace-normal wrap-anywhere text-base-content/80" : D.cardTitle, tile.title);
       title.id = `tile-${i}-title`;
       box.setAttribute("role", "group");
       box.setAttribute("aria-labelledby", title.id);
@@ -664,7 +664,7 @@ export function mount(root, page, actions) {
       };
       const shown = tile.showSql ? sqlEntry(i) : null;
       if (kpi) {
-        const value = el("div", `${D.kpiValue} skeleton w-40 text-transparent`, "0");
+        const value = el("div", `${D.kpiValue} skeleton w-40 max-w-full text-transparent`, "0");
         const delta = el("div", "stat-desc text-sm text-base-content/80 tabular-nums");
         box.append(title, value, delta);
         if (tile.note != null) box.append(el("div", "text-xs text-base-content/80", tile.note));
@@ -696,7 +696,7 @@ export function mount(root, page, actions) {
       }
       const inner = el("div", D.cardBody);
       tools.append(...[title, toolbar].filter(Boolean));
-      const body = el("div", { echarts: `skeleton relative ${height}`, vega: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full`, control: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] items-start gap-3" }[tile.type] ?? D.text ?? "max-w-prose space-y-2 text-sm leading-relaxed");
+      const body = el("div", { echarts: `skeleton relative ${height}`, vega: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full`, control: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] items-start gap-3" }[tile.type] ?? D.text ?? "max-w-prose space-y-2 text-sm leading-relaxed wrap-anywhere");
       // The host is the renderer's: a chart and a Vega tile get their own node, a grid and a text tile the body itself.
       let host = body;
       let empty = null;

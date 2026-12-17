@@ -37,3 +37,22 @@ Books 9 000, Toys 11 000, Garden 13 000, Sports 15 000, Home 17 000 (sum 65 000)
 - Treemap table, Books Web: `1,000` (channel = i mod 4 and category = i mod 5 meet when i mod 20 = 0: 50 orders at revenue 20)
 
 The table has 20 rows (i mod 20 is unique per pair), each 50 orders.
+
+## Gallery snapshot: `dashboard-gallery.yaml`
+
+    duckdb < make-gallery.sql
+    uv run --locked --project ../.. featherbi build dashboard-gallery.yaml
+
+The gallery keeps the small test fixture and also builds
+`gallery_retail.parquet` from `data/retail_monthly.csv.gz`. The source is
+Chen, D. (2015), *Online Retail*, UCI Machine Learning Repository,
+[doi:10.24432/C5BW33](https://doi.org/10.24432/C5BW33), CC BY 4.0.
+All 541,909 original invoice lines were aggregated into 1,477 month × country
+× product rows. The eight largest country groups and 30 highest-revenue
+product groups remain named; every other value is retained in an explicit
+Other bucket. Customer IDs are not included in the snapshot.
+
+The independently calculated gallery checks are net revenue `9,747,747.93`,
+units `5,660,981`, returned units `484,531`, and Germany net revenue
+`221,698.21`. Snapshot SHA-256:
+`6d28cee4317557ecd5e26b55b942193fe994fcd4973495397233ba3e49c34575`.

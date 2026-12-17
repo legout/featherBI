@@ -71,3 +71,18 @@ every dry reading are outside:
 - Rainfall: `210 mm` (as above)
 
 With all stations selected, each wet day (d mod 6 = 5) shows 4 + 2 + 8 = 14 mm in the calendar; 15 such days. Filtering a station updates the totals.
+
+## Gallery snapshot: `dashboard-timetable-gallery.yaml`
+
+    duckdb < make-gallery.sql
+    uv run --locked --project ../.. featherbi build dashboard-timetable-gallery.yaml
+
+The gallery uses `data/beijing_air_daily.csv.gz`, derived from Chen, S. (2017),
+*Beijing Multi-Site Air Quality*, UCI Machine Learning Repository,
+[doi:10.24432/C5RK5G](https://doi.org/10.24432/C5RK5G), CC BY 4.0.
+Twelve hourly station files were aggregated to 17,532 daily station rows from
+2013-03-01 through 2017-02-28. PM2.5, PM10, temperature and wind are averages;
+precipitation is a sum. Missing observations are not converted to zero and
+source-hour coverage is retained. The rounded gallery mean is `79.87 µg/m³`.
+Snapshot SHA-256:
+`defab178f8f4f13fc446d0c6edf451568516e10845cffb7ed786e790066f8188`.

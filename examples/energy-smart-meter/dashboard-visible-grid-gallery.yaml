@@ -1,0 +1,160 @@
+title: Household energy rhythm
+name: household-energy-public-visible-grid
+subtitle: 47 months of one household, December 2006–November 2010
+source_label: UCI household power consumption · CC BY 4.0 · hourly snapshot
+design: visible-grid
+layout: tabs
+sources:
+  readings:
+    read: "read_parquet('gallery_energy.parquet')"
+date: {col: read_at, default: all}
+sections:
+  - title: Consumption
+    tiles:
+      - type: kpi
+        title: Consumption
+        format: {decimals: 2, unit: kWh}
+        sql: >
+          SELECT SUM(kwh) AS value FROM readings
+          WHERE {{filters:readings}}
+      - type: kpi
+        title: Peak demand
+        format: {decimals: 2, unit: kW}
+        sql: >
+          SELECT MAX(peak_kw) AS value FROM readings
+          WHERE {{filters:readings}}
+      - type: kpi
+        title: Observed hours
+        sql: >
+          SELECT COUNT(*) AS value FROM readings
+          WHERE {{filters:readings}}
+      - type: kpi
+        title: Observed days
+        sql: >
+          SELECT COUNT(DISTINCT CAST(read_at AS DATE)) AS value FROM readings
+          WHERE {{filters:readings}}
+      - type: echarts
+        preset: line
+        title: Daily household consumption
+        size: large
+        select: date
+        sql: >
+          SELECT CAST(read_at AS DATE) AS x, SUM(kwh) AS y
+          FROM readings WHERE {{filters:readings}}
+          GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: hbar
+        title: Average daily consumption by year
+        format: {decimals: 2, unit: kWh}
+        sql: >
+          WITH daily AS (
+            SELECT CAST(read_at AS DATE) AS day, SUM(kwh) AS kwh
+            FROM readings WHERE {{filters:readings}} GROUP BY day
+          )
+          SELECT strftime(day, '%Y') AS x, AVG(kwh) AS y
+          FROM daily GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: calendar
+        title: Consumption by day
+        sql: >
+          SELECT CAST(read_at AS DATE) AS x, SUM(kwh) AS y
+          FROM readings WHERE {{filters:readings}}
+          GROUP BY 1 ORDER BY 1
+  - title: Daily rhythm
+    tiles:
+      - type: text
+        title: When is the house using power?
+        markdown: >
+          Hour-of-day and weekday patterns reveal routines that disappear in a
+          yearly total. The cells are average hourly kWh, not totals: months
+          with more observations therefore do not receive visual weight merely
+          because they lasted longer.
+      - type: echarts
+        preset: heatmap
+        title: Average demand by weekday and hour
+        size: large
+        sql: >
+          SELECT strftime(read_at, '%a') AS x, hour(read_at) AS y,
+            ROUND(AVG(kwh), 3) AS value
+          FROM readings WHERE {{filters:readings}}
+          GROUP BY 1, 2, isodow(read_at)
+          ORDER BY isodow(read_at), 2
+      - type: echarts
+        preset: line
+        title: Average hourly consumption
+        sql: >
+          SELECT hour(read_at) AS x, AVG(kwh) AS y
+          FROM readings WHERE {{filters:readings}} GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: line
+        title: Working days and weekends
+        sql: >
+          SELECT hour(read_at) AS x, AVG(kwh) AS y,
+            CASE WHEN isodow(read_at) <= 5 THEN 'Weekday'
+              ELSE 'Weekend' END AS series
+          FROM readings WHERE {{filters:readings}}
+          GROUP BY 1, 3 ORDER BY 3, 1
+      - type: table
+        title: Highest-demand hours
+        sql: >
+          SELECT read_at, kwh, peak_kw, readings
+          FROM readings WHERE {{filters:readings}}
+          ORDER BY peak_kw DESC LIMIT 100
+  - title: Sub-metering
+    tiles:
+      - type: kpi
+        title: Kitchen
+        format: {decimals: 2, unit: kWh}
+        sql: >
+          SELECT SUM(sub1_kwh) AS value FROM readings
+          WHERE {{filters:readings}}
+      - type: kpi
+        title: Laundry room
+        format: {decimals: 2, unit: kWh}
+        sql: >
+          SELECT SUM(sub2_kwh) AS value FROM readings
+          WHERE {{filters:readings}}
+      - type: kpi
+        title: Water and cooling
+        format: {decimals: 2, unit: kWh}
+        sql: >
+          SELECT SUM(sub3_kwh) AS value FROM readings
+          WHERE {{filters:readings}}
+      - type: echarts
+        preset: stacked-bar
+        title: Sub-metered energy by month
+        size: large
+        sql: >
+          SELECT strftime(read_at, '%Y-%m') AS x,
+            SUM(sub1_kwh) AS y, 'Kitchen' AS series
+          FROM readings WHERE {{filters:readings}} GROUP BY 1
+          UNION ALL
+          SELECT strftime(read_at, '%Y-%m'),
+            SUM(sub2_kwh), 'Laundry room'
+          FROM readings WHERE {{filters:readings}} GROUP BY 1
+          UNION ALL
+          SELECT strftime(read_at, '%Y-%m'),
+            SUM(sub3_kwh), 'Water and cooling'
+          FROM readings WHERE {{filters:readings}} GROUP BY 1
+          ORDER BY 1, 3
+      - type: echarts
+        preset: scatter
+        title: Hourly whole-home versus peak demand
+        sql: >
+          SELECT AVG(kwh) AS x, MAX(peak_kw) AS y,
+            CAST(read_at AS DATE) AS day
+          FROM readings WHERE {{filters:readings}}
+          GROUP BY day ORDER BY day
+  - title: Data & method
+    tiles:
+      - type: text
+        title: Public historical data, frozen for this page
+        markdown: >
+          **Source:** Hebrail, G. and Berard, A. (2006), *Individual Household
+          Electric Power Consumption*, UCI Machine Learning Repository,
+          [doi:10.24432/C58K54](https://doi.org/10.24432/C58K54), licensed
+          CC BY 4.0. The original one-minute values were aggregated to one row
+          per hour. `kwh` is mean active power in kW over the observed hour;
+          `peak_kw` is the highest minute-level power. Sub-meter values remain
+          rounded to three decimals in kWh. This is one household, not a city or
+          a representative energy benchmark.

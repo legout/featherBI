@@ -1,0 +1,123 @@
+title: Select a market chapter
+name: stock-selection-public-vega
+design: classic-bi
+layout: tabs
+subtitle: Brush weeks, select stocks, follow the page
+source_label: UCI Dow Jones Index · CC BY 4.0 · 2011 weekly snapshot
+sources:
+  prices:
+    read: "read_parquet('gallery_prices.parquet')"
+dims:
+  ticker: {col: ticker}
+date: {col: day, default: all}
+sections:
+  - title: Linked selection
+    tiles:
+      - type: kpi
+        title: Stocks in selection
+        sql: >
+          SELECT COUNT(DISTINCT ticker) AS value FROM prices
+          WHERE {{filters:prices}}
+      - type: kpi
+        title: Average weekly return
+        format: {decimals: 2, unit: "%"}
+        sql: >
+          SELECT AVG(weekly_return_pct) AS value FROM prices
+          WHERE {{filters:prices}}
+      - type: kpi
+        title: Weekly observations
+        sql: >
+          SELECT COUNT(*) AS value FROM prices
+          WHERE {{filters:prices}}
+      - type: text
+        title: One brush, every tile
+        markdown: >
+          Drag across the indexed market line to select a period. The line
+          keeps its full timeline for context; the stock ranking, risk/return
+          view and table follow the selected dates. Click a stock bar to
+          cross-filter the line itself. Press Reset to restore all 30
+          constituents and 25 weekly observations per stock.
+      - type: vega
+        title: Equal-weight market index
+        size: large
+        select: {x: date}
+        sql: >
+          WITH indexed AS (
+            SELECT day, ticker,
+              100 * close / first_value(close) OVER w AS close_index
+            FROM prices WHERE {{filters:prices}}
+            WINDOW w AS (PARTITION BY ticker ORDER BY day)
+          )
+          SELECT day, AVG(close_index) AS close_index
+          FROM indexed GROUP BY day ORDER BY day
+        spec:
+          mark: {type: line, point: true, strokeWidth: 3}
+          encoding:
+            x:
+              field: day
+              type: temporal
+              scale: {type: utc}
+              axis: {title: Week ending}
+            y:
+              field: close_index
+              type: quantitative
+              axis: {title: Indexed close, format: ".1f"}
+      - type: vega
+        title: Average weekly return by stock
+        select: {color: ticker}
+        sql: >
+          SELECT ticker, AVG(weekly_return_pct) AS weekly_return
+          FROM prices WHERE {{filters:prices}}
+          GROUP BY ticker ORDER BY weekly_return DESC
+        spec:
+          params:
+            - {name: pick, select: {type: point, fields: [ticker]}}
+          mark: bar
+          encoding:
+            y: {field: ticker, type: nominal, sort: "-x"}
+            x: {field: weekly_return, type: quantitative}
+            color: {field: ticker, type: nominal, legend: null}
+            opacity: {condition: {param: pick, value: 1}, value: 0.35}
+  - title: Range explorer
+    tiles:
+      - type: vega
+        title: Return versus volatility for the selected weeks
+        size: large
+        select: {color: ticker}
+        sql: >
+          SELECT ticker, AVG(weekly_return_pct) AS avg_return,
+            STDDEV_SAMP(weekly_return_pct) AS volatility
+          FROM prices WHERE {{filters:prices}}
+          GROUP BY ticker ORDER BY ticker
+        spec:
+          params:
+            - {name: pick, select: {type: point, fields: [ticker]}}
+          mark: {type: point, filled: true, size: 140}
+          encoding:
+            x: {field: avg_return, type: quantitative}
+            y: {field: volatility, type: quantitative}
+            color: {field: ticker, type: nominal, legend: null}
+            tooltip:
+              - {field: ticker, type: nominal}
+              - {field: avg_return, type: quantitative, format: ".2f"}
+              - {field: volatility, type: quantitative, format: ".2f"}
+            opacity: {condition: {param: pick, value: 1}, value: 0.3}
+      - type: table
+        title: Selected stock-week rows
+        source: prices
+        columns:
+          [day, ticker, open, high, low, close, volume, weekly_return_pct]
+  - title: Data & method
+    tiles:
+      - type: text
+        title: Historical and interactive, not live
+        markdown: >
+          **Source:** Brown, M. (2013), *Dow Jones Index*, UCI Machine Learning
+          Repository, [doi:10.24432/C5788V](https://doi.org/10.24432/C5788V),
+          licensed CC BY 4.0. This page uses 750 weekly OHLCV rows for
+          30 stocks.
+          The indexed line is recalculated for selected stocks. Its own date
+          brush shades the selected span while keeping the full timeline for
+          context; the other tiles receive the date filter. It is an equally
+          weighted demonstration, not a licensed index product. Vega-Lite
+          controls the marks and brushing; featherBI synchronizes the page.

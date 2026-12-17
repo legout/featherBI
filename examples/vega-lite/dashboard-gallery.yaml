@@ -1,0 +1,120 @@
+title: Online retail in Vega-Lite
+name: online-retail-public-vega
+design: classic-bi
+layout: tabs
+subtitle: One real dataset, linked marks and readable declarations
+source_label: UCI Online Retail · CC BY 4.0 · monthly snapshot
+sources:
+  sales:
+    read: "read_parquet('gallery_retail.parquet')"
+dims:
+  country: {col: country}
+  product: {col: product}
+date: {col: month, default: all}
+sections:
+  - title: Revenue story
+    tiles:
+      - type: kpi
+        title: Net revenue
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT SUM(revenue) AS value FROM sales
+          WHERE {{filters:sales}}
+      - type: kpi
+        title: Units
+        sql: "SELECT SUM(units) AS value FROM sales WHERE {{filters:sales}}"
+      - type: text
+        title: Linked marks, same SQL
+        markdown: >
+          Drag a month range in the line chart, or choose a country in the bar
+          chart. Vega-Lite owns the marks and featherBI owns the page filter;
+          every tile then reads the same selected range. This is real monthly
+          e-commerce data, not a diagram of hand-written values.
+      - type: vega
+        title: Monthly net revenue
+        size: large
+        select: {x: date}
+        sql: >
+          SELECT month, SUM(revenue) AS revenue FROM sales
+          WHERE {{filters:sales}} GROUP BY month ORDER BY month
+        spec:
+          mark: {type: line, point: true, strokeWidth: 3}
+          encoding:
+            x:
+              field: month
+              type: temporal
+              scale: {type: utc}
+              axis: {title: Month}
+            y:
+              field: revenue
+              type: quantitative
+              axis: {title: Net revenue (GBP), format: ",.0f"}
+      - type: vega
+        title: Revenue by country
+        select: {color: country}
+        sql: >
+          SELECT country, SUM(revenue) AS revenue FROM sales
+          WHERE {{filters:sales}} GROUP BY country ORDER BY revenue DESC
+        spec:
+          params:
+            - {name: pick, select: {type: point, fields: [country]}}
+          mark: bar
+          encoding:
+            x: {field: country, type: nominal, sort: "-y"}
+            y: {field: revenue, type: quantitative}
+            color: {field: country, type: nominal, legend: null}
+            opacity: {condition: {param: pick, value: 1}, value: 0.35}
+  - title: Product mix
+    tiles:
+      - type: vega
+        title: Revenue and volume by product
+        size: large
+        select: {color: product}
+        sql: >
+          SELECT product, SUM(revenue) AS revenue,
+            SUM(units) AS units
+          FROM sales WHERE {{filters:sales}} GROUP BY product
+        spec:
+          params:
+            - {name: pick, select: {type: point, fields: [product]}}
+          mark: {type: point, filled: true, size: 100}
+          encoding:
+            x: {field: units, type: quantitative}
+            y: {field: revenue, type: quantitative}
+            color: {field: product, type: nominal, legend: null}
+            tooltip:
+              - {field: product, type: nominal}
+              - {field: units, type: quantitative}
+              - {field: revenue, type: quantitative, format: ",.0f"}
+            opacity: {condition: {param: pick, value: 1}, value: 0.3}
+      - type: vega
+        title: Monthly revenue by country
+        size: wide
+        sql: >
+          SELECT month, country, SUM(revenue) AS revenue
+          FROM sales WHERE {{filters:sales}}
+          GROUP BY month, country ORDER BY country, month
+        spec:
+          mark: area
+          encoding:
+            x: {field: month, type: temporal}
+            y: {field: revenue, type: quantitative, stack: zero}
+            color: {field: country, type: nominal}
+      - type: table
+        title: Product totals
+        sql: >
+          SELECT product, SUM(revenue) AS net_revenue,
+            SUM(units) AS units
+          FROM sales WHERE {{filters:sales}}
+          GROUP BY product ORDER BY net_revenue DESC
+  - title: Data & method
+    tiles:
+      - type: text
+        title: Same public snapshot as Classic BI
+        markdown: >
+          **Source:** Chen, D. (2015), *Online Retail*, UCI Machine Learning
+          Repository, [doi:10.24432/C5BW33](https://doi.org/10.24432/C5BW33),
+          licensed CC BY 4.0. This page reuses the compact month, country and
+          product snapshot from the Classic BI example. Vega-Lite receives SQL
+          rows; it does not fetch the public dataset in the browser. The data
+          and SQL stay inside the generated page.

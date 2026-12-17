@@ -141,6 +141,15 @@
   line-height: 1.3;
   font-weight: 700;
 }
+/* A rem-sized KPI skeleton must fit its cell in every browser, including at
+   doubled text. Firefox does not cap Tailwind's fixed width with max-width
+   before the stat's grid resolves. */
+.stat-value.skeleton {
+  width: min(10rem, 100%);
+}
+[data-design="timetable-board"] .stat-value.skeleton {
+  width: min(10rem, 40vw);
+}
 /* Query over the whole page takes the dashboard off the screen, not off the paper (shell.js, `column` designs). */
 @media screen {
   .fb-screen-off { display: none; }

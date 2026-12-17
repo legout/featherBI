@@ -1,0 +1,129 @@
+title: 2025 finance brief
+name: accounting-plan-actual-gallery-report
+subtitle: An intentionally synthetic management report
+source_label: Synthetic and deterministic · 4 departments · 3 cost accounts
+design: report
+theme: corporate
+layout: tabs
+sources:
+  ledger:
+    read: "read_parquet('ledger.parquet')"
+dims:
+  dept: {col: dept}
+  account: {col: account}
+date: {col: month, default: all}
+sections:
+  - title: Executive brief
+    tiles:
+      - type: kpi
+        title: Plan
+        sql: "SELECT SUM(plan) AS value FROM ledger WHERE {{filters:ledger}}"
+      - type: kpi
+        title: Actual
+        sql: "SELECT SUM(actual) AS value FROM ledger WHERE {{filters:ledger}}"
+      - type: kpi
+        title: Variance
+        sql: >
+          SELECT SUM(actual - plan) AS value FROM ledger
+          WHERE {{filters:ledger}}
+      - type: kpi
+        title: Variance %
+        format: {decimals: 1, unit: "%"}
+        sql: >
+          SELECT 100.0 * SUM(actual - plan) /
+            NULLIF(SUM(plan), 0) AS value
+          FROM ledger WHERE {{filters:ledger}}
+      - type: text
+        title: Reading the brief
+        markdown: >
+          Costs use **actual minus plan**: a positive variance is overspend.
+          The synthetic scenario deliberately concentrates pressure in quarter
+          ends. Start with the summary, then use the Drivers tab to separate
+          account pressure from department mix. Filters update both the figures
+          and the explanatory tables.
+      - type: echarts
+        preset: waterfall
+        title: Variance by account
+        size: large
+        sql: >
+          SELECT account AS x, SUM(actual - plan) AS y
+          FROM ledger WHERE {{filters:ledger}} GROUP BY account ORDER BY account
+      - type: echarts
+        preset: line
+        title: Plan and actual by month
+        select: date
+        sql: >
+          SELECT date_trunc('month', month) AS x, SUM(plan) AS y,
+            'Plan' AS series
+          FROM ledger WHERE {{filters:ledger}} GROUP BY 1
+          UNION ALL
+          SELECT date_trunc('month', month), SUM(actual), 'Actual'
+          FROM ledger WHERE {{filters:ledger}} GROUP BY 1 ORDER BY 3, 1
+  - title: Drivers
+    tiles:
+      - type: text
+        title: Find where the variance lives
+        markdown: >
+          A single total can hide offsetting departments. The heatmap makes
+          department-by-account pressure visible; the bar charts then rank the
+          same variance from both directions. Click either dimension to focus
+          the report without changing the accounting definition.
+      - type: echarts
+        preset: heatmap
+        title: Variance by department and account
+        size: large
+        click: [dept, account]
+        sql: >
+          SELECT dept AS x, account AS y,
+            SUM(actual - plan) AS value
+          FROM ledger WHERE {{filters:ledger}}
+          GROUP BY dept, account ORDER BY dept, account
+      - type: echarts
+        preset: bar
+        title: Variance by department
+        click: dept
+        exclude: [dept]
+        sql: >
+          SELECT dept AS x, SUM(actual - plan) AS y
+          FROM ledger WHERE {{filters:ledger}} GROUP BY dept ORDER BY y DESC
+      - type: echarts
+        preset: hbar
+        title: Variance by account
+        click: account
+        exclude: [account]
+        sql: >
+          SELECT account AS x, SUM(actual - plan) AS y
+          FROM ledger WHERE {{filters:ledger}} GROUP BY account ORDER BY y DESC
+  - title: Monthly detail
+    tiles:
+      - type: echarts
+        preset: line
+        title: Variance through the year
+        size: large
+        select: date
+        sql: >
+          SELECT date_trunc('month', month) AS x,
+            SUM(actual - plan) AS y, dept AS series
+          FROM ledger WHERE {{filters:ledger}}
+          GROUP BY 1, 3 ORDER BY 3, 1
+      - type: table
+        title: Plan and actual detail
+        size: large
+        sql: >
+          SELECT month, dept, account, plan, actual,
+            actual - plan AS variance,
+            ROUND(100.0 * (actual - plan) / NULLIF(plan, 0), 2)
+              AS variance_pct
+          FROM ledger WHERE {{filters:ledger}}
+          ORDER BY month, dept, account
+  - title: Assumptions
+    tiles:
+      - type: text
+        title: Synthetic by design
+        markdown: >
+          This report deliberately uses synthetic data because real planning
+          records are sensitive and rarely reusable in public documentation.
+          The generator is deterministic: four departments, three accounts and
+          twelve months. No person, company or real budget is represented.
+          The public example is useful for learning report structure, filter
+          behavior and print layout—not for benchmarking a business.

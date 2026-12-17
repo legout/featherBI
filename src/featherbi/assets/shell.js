@@ -642,7 +642,7 @@ export function mount(root, page, actions) {
       const lead = leads.has(tile);
       if (lead) box.dataset.lead = "";
       const height = lead ? D.leadTable : tile.size === "large" ? D.tall : tile.type === "table" ? D.table : (tile.size === "wide" && D.wideChart) || D.chart;
-      const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title min-w-0 whitespace-normal wrap-anywhere text-base-content/80" : D.cardTitle, tile.title);
+      const title = el(kpi ? "div" : `h${level}`, kpi ? "stat-title min-w-0 whitespace-normal wrap-anywhere text-base-content/80" : `${D.cardTitle} min-w-0 wrap-anywhere`, tile.title);
       title.id = `tile-${i}-title`;
       box.setAttribute("role", "group");
       box.setAttribute("aria-labelledby", title.id);
@@ -703,11 +703,13 @@ export function mount(root, page, actions) {
       collapse.title = collapse.getAttribute("aria-label");
       collapse.setAttribute("aria-expanded", "true");
       let collapsed = false;
+      let sqlPanelOpen = false;
       collapse.onclick = () => {
         collapsed = !collapsed;
+        if (collapsed && shown) sqlPanelOpen = !shown.panel.hidden;
         body.hidden = collapsed;
         if (toolbar) toolbar.hidden = collapsed;
-        if (shown) shown.panel.hidden = collapsed;
+        if (shown) shown.panel.hidden = collapsed || !sqlPanelOpen;
         box.dataset.collapsed = String(collapsed);
         const label = say(collapsed ? "expandTile" : "collapseTile", { title: tile.title });
         collapse.setAttribute("aria-label", label);

@@ -32,10 +32,11 @@ sections:
       - type: text
         title: One brush, every tile
         markdown: >
-          Drag across the indexed market line to select a period. The stock
-          ranking, risk/return view and table follow the exact same date range.
-          Click a stock bar to cross-filter the market line. Press Reset to
-          restore all 30 constituents and 25 weekly observations per stock.
+          Drag across the indexed market line to select a period. The line
+          keeps its full timeline for context; the stock ranking, risk/return
+          view and table follow the selected dates. Click a stock bar to
+          cross-filter the line itself. Press Reset to restore all 30
+          constituents and 25 weekly observations per stock.
       - type: vega
         title: Equal-weight market index
         size: large
@@ -115,7 +116,8 @@ sections:
           Repository, [doi:10.24432/C5788V](https://doi.org/10.24432/C5788V),
           licensed CC BY 4.0. This page uses 750 weekly OHLCV rows for
           30 stocks.
-          The indexed line is recalculated from the selected stocks and weeks;
-          it is an equally weighted demonstration, not a licensed index product.
-          Vega-Lite controls the marks and brushing, while featherBI keeps all
-          tiles synchronized.
+          The indexed line is recalculated for selected stocks. Its own date
+          brush shades the selected span while keeping the full timeline for
+          context; the other tiles receive the date filter. It is an equally
+          weighted demonstration, not a licensed index product. Vega-Lite
+          controls the marks and brushing; featherBI synchronizes the page.

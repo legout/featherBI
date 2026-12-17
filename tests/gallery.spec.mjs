@@ -161,6 +161,39 @@ for (const [name, scale] of [["320 px", 1], ["320 px at 200% text", 2]]) {
   });
 }
 
+test("gallery analysis controls use valid keys and chronological axes @firefox", async ({ page }) => {
+  await page.goto(`${origin}/gallery/demo/timetable-board/`);
+  await page.getByRole("tab", { name: "Extreme days", exact: true }).click();
+  const peak = page.getByRole("group", { name: "Peak PM2.5 by station", exact: true });
+  await peak.scrollIntoViewIfNeeded();
+  const point = await peak.getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const echarts = await import(charts.url), chart = echarts.getInstanceByDom(node);
+    const option = chart.getOption(), row = option.dataset[0].source[0];
+    const box = node.getBoundingClientRect();
+    const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, [row.y / 2, row.x]);
+    return { station: row.x, x: box.x + x, y: box.y + y };
+  });
+  await page.mouse.click(point.x, point.y);
+  await expect(page.getByLabel("Active filters")).toContainText(`station: ${point.station}`);
+  await expect(page.getByRole("group", { name: /^Highest station-days/ }).locator(".tabulator-row").first())
+    .toContainText(point.station);
+
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  const rainfall = page.getByRole("group", { name: "Monthly precipitation", exact: true });
+  await expect(rainfall.getByRole("button", { name: /Select range/ })).toHaveCount(0);
+
+  await page.goto(`${origin}/gallery/demo/explorer/`);
+  await page.getByRole("tab", { name: "Workload", exact: true }).click();
+  const intake = page.getByRole("group", { name: "Daily intake", exact: true }).getByRole("img");
+  const dates = await intake.evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const echarts = await import(charts.url);
+    return echarts.getInstanceByDom(node).getOption().xAxis[0].data;
+  });
+  expect(dates).toEqual([...dates].sort());
+});
+
 for (const { slug } of entries) test(`${slug}: every gallery tab settles without errors or narrow-screen overflow @firefox`, async ({ page }) => {
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));

@@ -2,7 +2,7 @@
 
 A collection of working dashboards, each built as one ordinary HTML page from the checked-in example. These are not screenshots of a separate product: every preview opens the same page that was captured by this build. The source links point to the exact commit: [view the source commit](https://github.com/legout/featherBI/commit/@SHA@).
 
-Six examples use **frozen public-data snapshots** from openly licensed UCI datasets. Two deliberately remain synthetic, because public reports and support queues would otherwise imply real budgets or expose customer-like information. Each dashboard says which case it is in its header and Data & method tab. Nothing is downloaded at gallery-build time: the small, derived source snapshots are checked in, reproducible and attributed.
+Six examples use **frozen public-data snapshots** from openly licensed UCI datasets. Two deliberately remain synthetic, because public reports and support queues would otherwise imply real budgets or expose customer-like information. Each dashboard says which case it is in its header and Data & method tab. No source data is downloaded at gallery-build time: the small, derived snapshots are checked in, reproducible and attributed. JavaScript libraries still use the network as described below.
 
 The dashboards load their JavaScript libraries from jsDelivr and run in the browser, so a network connection is still required. The non-offline pages are about 1 MB each. To rebuild one with the same config and data, see [Examples](examples.md).
 

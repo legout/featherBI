@@ -65,7 +65,6 @@ sections:
       - type: echarts
         preset: line
         title: Monthly precipitation
-        select: date
         sql: >
           SELECT date_trunc('month', day) AS x,
             SUM(precip_mm) AS y, station AS series
@@ -136,14 +135,13 @@ sections:
           WHERE {{filters:observations}} GROUP BY day ORDER BY day
       - type: echarts
         preset: hbar
-        title: Highest daily pollution episodes
+        title: Peak PM2.5 by station
         click: station
         exclude: [station]
         sql: >
-          SELECT strftime(day, '%Y-%m-%d') || ' · ' || station AS x,
-            AVG(pm25) AS y
+          SELECT station AS x, MAX(pm25) AS y
           FROM observations WHERE {{filters:observations}}
-          GROUP BY day, station ORDER BY y DESC LIMIT 20
+          GROUP BY station ORDER BY y DESC
       - type: table
         title: Highest station-days
         sql: >

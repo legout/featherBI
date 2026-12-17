@@ -24,7 +24,7 @@ sections:
           SELECT COUNT(DISTINCT day) AS value FROM prices
           WHERE {{filters:prices}}
       - type: kpi
-        title: Weekly volume
+        title: Total volume
         format: {decimals: 0}
         sql: "SELECT SUM(volume) AS value FROM prices WHERE {{filters:prices}}"
       - type: kpi
@@ -136,8 +136,9 @@ sections:
           Learning Repository,
           [doi:10.24432/C5788V](https://doi.org/10.24432/C5788V).
           Licensed CC BY 4.0. The gallery stores a compact CSV snapshot and
-          generates Parquet locally; no network request is made while building
-          or opening the dashboard. Dollar signs were removed from price
+          generates Parquet locally; no source-data request is made while
+          building or opening the dashboard. Libraries may still load from
+          jsDelivr. Dollar signs were removed from price
           columns and dates were normalized to ISO format. This is a historical
           example, not current market data or investment advice.
       - type: table

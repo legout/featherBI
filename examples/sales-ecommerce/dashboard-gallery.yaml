@@ -24,7 +24,7 @@ sections:
         title: Units sold
         sql: "SELECT SUM(units) AS value FROM sales WHERE {{filters:sales}}"
       - type: kpi
-        title: Countries
+        title: Country groups
         sql: >
           SELECT COUNT(DISTINCT country) AS value FROM sales
           WHERE {{filters:sales}}

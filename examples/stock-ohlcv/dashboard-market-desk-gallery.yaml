@@ -1,0 +1,151 @@
+title: Dow Jones market desk
+name: stock-ohlcv-public-market-desk
+subtitle: 30 stocks, weekly OHLCV, January–June 2011
+source_label: UCI Dow Jones Index · CC BY 4.0 · historical weekly snapshot
+design: market-desk
+layout: tabs
+sources:
+  prices:
+    read: "read_parquet('gallery_prices.parquet')"
+dims:
+  ticker: {col: ticker}
+date: {col: day, default: all}
+sections:
+  - title: Market overview
+    tiles:
+      - type: kpi
+        title: Stocks
+        sql: >
+          SELECT COUNT(DISTINCT ticker) AS value FROM prices
+          WHERE {{filters:prices}}
+      - type: kpi
+        title: Weeks
+        sql: >
+          SELECT COUNT(DISTINCT day) AS value FROM prices
+          WHERE {{filters:prices}}
+      - type: kpi
+        title: Weekly volume
+        format: {decimals: 0}
+        sql: "SELECT SUM(volume) AS value FROM prices WHERE {{filters:prices}}"
+      - type: kpi
+        title: Best weekly return
+        format: {decimals: 2, unit: "%"}
+        sql: >
+          SELECT MAX(weekly_return_pct) AS value FROM prices
+          WHERE {{filters:prices}}
+      - type: text
+        title: What happened in 2011?
+        markdown: >
+          This is an equal-weight market index rebuilt from 30 Dow Jones
+          constituents. The first week of every stock is rebased to 100, so
+          the candles compare performance rather than dollar prices. Choose a
+          symbol or brush a date span to follow one stock through the same view.
+      - type: echarts
+        preset: candlestick
+        title: Equal-weight market index (100 = first week)
+        size: large
+        select: date
+        sql: >
+          WITH indexed AS (
+            SELECT day, ticker, volume,
+              100 * open / first_value(open) OVER w AS open,
+              100 * high / first_value(open) OVER w AS high,
+              100 * low / first_value(open) OVER w AS low,
+              100 * close / first_value(open) OVER w AS close
+            FROM prices WHERE {{filters:prices}}
+            WINDOW w AS (PARTITION BY ticker ORDER BY day)
+          )
+          SELECT day AS x, AVG(open) AS open, AVG(high) AS high,
+            AVG(low) AS low, AVG(close) AS close, SUM(volume) AS volume
+          FROM indexed GROUP BY day ORDER BY day
+      - type: echarts
+        preset: line
+        title: Relative close by stock (100 = first week)
+        size: wide
+        sql: >
+          SELECT day AS x,
+            100 * close / first_value(close) OVER w AS y,
+            ticker AS series
+          FROM prices WHERE {{filters:prices}}
+          WINDOW w AS (PARTITION BY ticker ORDER BY day)
+          ORDER BY ticker, day
+      - type: echarts
+        preset: hbar
+        title: Average weekly return by stock
+        click: ticker
+        exclude: [ticker]
+        format: {decimals: 2, unit: "%"}
+        sql: >
+          SELECT ticker AS x, AVG(weekly_return_pct) AS y
+          FROM prices WHERE {{filters:prices}} GROUP BY ticker ORDER BY y DESC
+  - title: Market breadth
+    tiles:
+      - type: text
+        title: Breadth shows the whole market
+        markdown: >
+          A positive market average can hide a narrow rally. This view counts
+          the advancing and declining constituents week by week, then compares
+          return with weekly volatility. The orange-to-blue balance makes weak
+          weeks visible before the table explains them.
+      - type: echarts
+        preset: stacked-bar
+        title: Advancing and declining stocks by week
+        size: large
+        select: date
+        sql: >
+          SELECT day AS x,
+            COUNT(*) FILTER (WHERE weekly_return_pct > 0) AS y,
+            'Advancing' AS series
+          FROM prices WHERE {{filters:prices}} GROUP BY day
+          UNION ALL
+          SELECT day,
+            -COUNT(*) FILTER (WHERE weekly_return_pct < 0),
+            'Declining'
+          FROM prices WHERE {{filters:prices}} GROUP BY day ORDER BY 1, 3
+      - type: echarts
+        preset: scatter
+        title: Return versus volatility
+        sql: >
+          SELECT AVG(weekly_return_pct) AS x,
+            STDDEV_SAMP(weekly_return_pct) AS y,
+            ticker
+          FROM prices WHERE {{filters:prices}} GROUP BY ticker ORDER BY ticker
+      - type: echarts
+        preset: boxplot
+        title: Weekly return distribution by stock
+        click: ticker
+        exclude: [ticker]
+        sql: >
+          SELECT ticker AS name, MIN(weekly_return_pct) AS min,
+            quantile_cont(weekly_return_pct, 0.25) AS q1,
+            median(weekly_return_pct) AS median,
+            quantile_cont(weekly_return_pct, 0.75) AS q3,
+            MAX(weekly_return_pct) AS max
+          FROM prices WHERE {{filters:prices}} GROUP BY ticker ORDER BY median
+      - type: table
+        title: Weekly stock detail
+        source: prices
+        columns:
+          [day, ticker, open, high, low, close, volume, weekly_return_pct]
+  - title: Data & method
+    tiles:
+      - type: text
+        title: Public historical data, frozen for this page
+        markdown: >
+          **Source:** Brown, M. (2013), *Dow Jones Index*, UCI Machine
+          Learning Repository,
+          [doi:10.24432/C5788V](https://doi.org/10.24432/C5788V).
+          Licensed CC BY 4.0. The gallery stores a compact CSV snapshot and
+          generates Parquet locally; no network request is made while building
+          or opening the dashboard. Dollar signs were removed from price
+          columns and dates were normalized to ISO format. This is a historical
+          example, not current market data or investment advice.
+      - type: table
+        title: Constituent summary
+        sql: >
+          SELECT ticker,
+            MIN(day) AS first_week, MAX(day) AS last_week,
+            ROUND(AVG(weekly_return_pct), 2) AS avg_weekly_return_pct,
+            ROUND(STDDEV_SAMP(weekly_return_pct), 2) AS weekly_volatility_pct,
+            SUM(volume)::BIGINT AS volume
+          FROM prices WHERE {{filters:prices}} GROUP BY ticker ORDER BY ticker

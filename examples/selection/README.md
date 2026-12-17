@@ -2,6 +2,17 @@
 
 The example for spec 0013 (selection everywhere): one dashboard with the three fixtures the acceptance examples use. It is a feature example, not a domain. Later tasks add the charts that select on it.
 
+## Gallery snapshot: `vega-gallery.yaml`
+
+    duckdb < make-gallery.sql
+    uv run --locked --project ../.. featherbi build vega-gallery.yaml
+
+The linked-selection gallery page uses the frozen UCI Dow Jones snapshot from
+Brown, M. (2013), *Dow Jones Index*,
+[doi:10.24432/C5788V](https://doi.org/10.24432/C5788V), CC BY 4.0. It contains
+750 real weekly OHLCV rows for 30 stocks. The small test fixtures below remain
+unchanged so every selection gesture keeps its hand-derived oracle.
+
 ```sh
 duckdb < make.sql
 featherbi build dashboard.yaml

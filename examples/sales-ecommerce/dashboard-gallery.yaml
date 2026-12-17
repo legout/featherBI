@@ -1,0 +1,156 @@
+title: Online retail pulse
+name: online-retail-public-classic-bi
+subtitle: 13 months of real e-commerce activity, 2010–2011
+source_label: UCI Online Retail · CC BY 4.0 · monthly country/product snapshot
+design: classic-bi
+layout: tabs
+sources:
+  sales:
+    read: "read_parquet('gallery_retail.parquet')"
+dims:
+  country: {col: country}
+  product: {col: product}
+date: {col: month, default: all}
+sections:
+  - title: Business overview
+    tiles:
+      - type: kpi
+        title: Net revenue
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT SUM(revenue) AS value FROM sales
+          WHERE {{filters:sales}}
+      - type: kpi
+        title: Units sold
+        sql: "SELECT SUM(units) AS value FROM sales WHERE {{filters:sales}}"
+      - type: kpi
+        title: Countries
+        sql: >
+          SELECT COUNT(DISTINCT country) AS value FROM sales
+          WHERE {{filters:sales}}
+      - type: kpi
+        title: Returned units
+        sql: >
+          SELECT SUM(returned_units) AS value FROM sales
+          WHERE {{filters:sales}}
+      - type: text
+        title: A year with a pronounced peak
+        markdown: >
+          Revenue is shown in GBP after cancellations and returns. The curve is
+          intentionally not smoothed: the late-2011 peak, quieter summer and
+          month-to-month country mix are part of the source story. Select a
+          country or product to keep the same analysis in focus.
+      - type: echarts
+        preset: line
+        title: Monthly net revenue
+        size: large
+        select: date
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT month AS x, SUM(revenue) AS y FROM sales
+          WHERE {{filters:sales}} GROUP BY month ORDER BY month
+      - type: echarts
+        preset: waterfall
+        title: Gross sales less returns
+        sql: >
+          SELECT 'Gross sales' AS x, SUM(gross_revenue) AS y FROM sales
+          WHERE {{filters:sales}}
+          UNION ALL
+          SELECT 'Returns', -SUM(return_value) FROM sales
+          WHERE {{filters:sales}}
+      - type: echarts
+        preset: donut
+        title: Revenue by country group
+        click: country
+        exclude: [country]
+        sql: >
+          SELECT country AS name, SUM(revenue) AS value FROM sales
+          WHERE {{filters:sales}} GROUP BY country ORDER BY value DESC
+  - title: Products
+    tiles:
+      - type: kpi
+        title: Gross revenue
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT SUM(gross_revenue) AS value FROM sales
+          WHERE {{filters:sales}}
+      - type: kpi
+        title: Return value
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT SUM(return_value) AS value FROM sales
+          WHERE {{filters:sales}}
+      - type: echarts
+        preset: hbar
+        title: Top products by net revenue
+        size: large
+        click: product
+        exclude: [product]
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT product AS x, SUM(revenue) AS y FROM sales
+          WHERE {{filters:sales}} GROUP BY product ORDER BY y DESC LIMIT 15
+      - type: echarts
+        preset: treemap
+        title: Product revenue mix
+        click: product
+        exclude: [product]
+        sql: >
+          SELECT product AS name, SUM(revenue) AS value FROM sales
+          WHERE {{filters:sales}} GROUP BY product ORDER BY value DESC
+      - type: table
+        title: Product detail
+        sql: >
+          SELECT product, SUM(revenue) AS net_revenue,
+            SUM(units) AS units,
+            SUM(returned_units) AS returned_units
+          FROM sales WHERE {{filters:sales}} GROUP BY product
+          ORDER BY net_revenue DESC
+  - title: Countries
+    tiles:
+      - type: text
+        title: Compare markets without inventing channels
+        markdown: >
+          The source identifies countries, not Web/App/Store channels. Eight
+          countries with the largest source volume remain named; the rest are
+          retained as one **Other countries** group. This keeps the overview
+          readable without dropping any revenue.
+      - type: echarts
+        preset: bar
+        title: Net revenue by country
+        size: large
+        click: country
+        exclude: [country]
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT country AS x, SUM(revenue) AS y FROM sales
+          WHERE {{filters:sales}} GROUP BY country ORDER BY y DESC
+      - type: echarts
+        preset: line
+        title: Monthly revenue by country
+        select: date
+        sql: >
+          SELECT month AS x, SUM(revenue) AS y, country AS series
+          FROM sales WHERE {{filters:sales}}
+          GROUP BY month, country ORDER BY country, month
+      - type: table
+        title: Country summary
+        sql: >
+          SELECT country, SUM(revenue) AS net_revenue,
+            SUM(units) AS units,
+            SUM(returned_units) AS returned_units
+          FROM sales WHERE {{filters:sales}} GROUP BY country
+          ORDER BY net_revenue DESC
+  - title: Data & method
+    tiles:
+      - type: text
+        title: Public historical data, frozen for this page
+        markdown: >
+          **Source:** Chen, D. (2015), *Online Retail*, UCI Machine Learning
+          Repository, [doi:10.24432/C5BW33](https://doi.org/10.24432/C5BW33),
+          licensed CC BY 4.0. This gallery snapshot aggregates 541,909 source
+          lines to month × country group × product group. The eight largest
+          countries and thirty highest-revenue products remain named; all
+          other values are retained in explicit Other buckets. No customer IDs
+          are included. Dates, product descriptions and monetary figures are
+          historical; the public page does not identify real customers.

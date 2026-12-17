@@ -34,3 +34,10 @@ The same ledger as a document: `design: report` with `theme: corporate`, one rea
 - Actual by department and account (table), Sales Payroll: `12,400` (4 overspend months at 1 200 + 8 months at 950 (Sales factor 1, Payroll 1 000))
 
 The table has 12 rows (4 departments × 3 accounts); their actuals add up to 210 800.
+
+## Gallery report: `dashboard-report-gallery.yaml`
+
+The gallery adds task-oriented Executive brief, Drivers, Monthly detail and
+Assumptions tabs over the same deterministic ledger. The report is visibly
+synthetic: it represents no person, company or real budget. That explicit
+choice avoids passing invented accounting data off as a public company record.

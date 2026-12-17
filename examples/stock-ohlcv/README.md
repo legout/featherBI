@@ -29,3 +29,20 @@ The same data in the `market-desk` design (a market page: filters in a left rail
 - Volume: `240,000` (as above)
 - Highest high: `251` (as above)
 - Ticker summary, volume per ticker: `120,000` (AAA and BBB) (20 cycles of 6 000 per ticker)
+
+## Gallery snapshot: `dashboard-market-desk-gallery.yaml`
+
+    duckdb < make-gallery.sql
+    uv run --locked --project ../.. featherbi build dashboard-market-desk-gallery.yaml
+
+The gallery uses a separate frozen snapshot, `data/dow_jones.csv.gz`, from
+Brown, M. (2013), *Dow Jones Index*, UCI Machine Learning Repository,
+[doi:10.24432/C5788V](https://doi.org/10.24432/C5788V), CC BY 4.0.
+It contains 750 weekly OHLCV rows for 30 stocks from January–June 2011.
+Dollar signs were removed and dates normalized; no browser or build-time
+network request is used. The generated `gallery_prices.parquet` has 30 stocks,
+25 weeks and 88,160,851,055 total weekly volume. This historical dataset is not
+current market data or investment advice.
+
+Snapshot SHA-256:
+`dd744d8fa1b184b9f5b07af9e049c4ede9a83dcded02bf79b8eb56c907b3a677`.

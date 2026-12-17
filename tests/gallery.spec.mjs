@@ -1,6 +1,6 @@
-// Issue #395: the published gallery, checked as served under the project prefix (tools/gallery-serve.mjs) over a site built by
+// Issue #395/#399: the published gallery, checked as served under the project prefix (tools/gallery-serve.mjs) over a site built by
 // `zensical build --clean` + `node tools/build-gallery.mjs site <sha>`. Skipped when that site has not been built.
-// Figures are from examples/sales-ecommerce/README.md: Revenue 65,000; Web is every fourth row, mean revenue 60 over 250 rows = 15,000.
+// The retail figures come from the frozen UCI snapshot; Germany's signed revenue is derived from that same public-data aggregate.
 import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import { entries } from "../tools/gallery-entries.mjs";
@@ -31,6 +31,9 @@ test("every link and image of the gallery resolves under the project prefix; the
     expect(res.status(), u).toBe(200);
   }
   expect(local).toBeGreaterThan(entries.length * 2); // image + demo per entry, plus the site's own assets
+  expect((html.match(/class="gallery-badge gallery-badge--public"/g) ?? [])).toHaveLength(6);
+  expect((html.match(/class="gallery-badge gallery-badge--synthetic"/g) ?? [])).toHaveLength(2);
+  expect(html).toContain("frozen public-data snapshots");
   for (const { slug } of entries) {
     expect(html).toContain(`href="../gallery/demo/${slug}/" aria-label="Preview dashboard:`);
     const png = Buffer.from(await (await request.get(`${origin}/gallery/img/${slug}.png`)).body());
@@ -103,9 +106,9 @@ for (const [label, viewport, font] of [
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${origin}/gallery/`);
   if (font) await page.addStyleTag({ content: `html { font-size: ${font} !important }` });
-  await page.locator("article").getByRole("link", { name: "Examples", exact: true }).focus();
+  await page.locator("h2#public-data-flagships > a").focus();
   await page.keyboard.press("Tab");
-  const preview = page.getByRole("link", { name: "Preview dashboard: Classic BI" });
+  const preview = page.getByRole("link", { name: "Preview dashboard: Market desk" });
   await expect(preview).toBeFocused();
   // Focus must bring the image itself into view, and change real visible pixels.
   const rect = await preview.evaluate(n => { const r = n.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
@@ -135,11 +138,11 @@ test("a normal click opens the real dashboard; a direct reload of the project UR
   await page.getByRole("link", { name: "Preview dashboard: Classic BI" }).click();
   await expect(page).toHaveURL(`${origin}/gallery/demo/classic-bi/`);
   await page.reload(); // direct URL load, no client state
-  const revenue = amount => expect(page.getByRole("group", { name: "Revenue", exact: true }).getByText(amount, { exact: true })).toBeVisible();
-  await revenue("65,000");
-  await setFilter(page, "channel", "Web");
-  await revenue("15,000");
-  await expect(page.getByLabel("Active filters")).toContainText("channel: Web");
+  const revenue = amount => expect(page.getByRole("group", { name: "Net revenue", exact: true }).getByText(amount, { exact: true })).toBeVisible();
+  await revenue("£9,747,747.93");
+  await setFilter(page, "country", "Germany");
+  await revenue("£221,698.21");
+  await expect(page.getByLabel("Active filters")).toContainText("country: Germany");
   expect(errors).toEqual([]);
 });
 
@@ -147,13 +150,32 @@ for (const [name, scale] of [["320 px", 1], ["320 px at 200% text", 2]]) {
   test(`the served dashboard has no horizontal scroll with a filter applied, panel open or closed (${name})`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto(`${origin}/gallery/demo/classic-bi/#channel=Web`);
+    await page.goto(`${origin}/gallery/demo/classic-bi/#country=Germany`);
     if (scale > 1) await page.addStyleTag({ content: "html { font-size: 200% !important }" });
-    await expect(page.getByRole("group", { name: "Revenue", exact: true }).getByText("15,000", { exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Net revenue", exact: true }).getByText("£221,698.21", { exact: true })).toBeVisible();
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await overflow()).toBeLessThanOrEqual(0);
     await page.getByRole("button", { name: /ilters/ }).first().click();
-    await page.getByRole("button", { name: /^channel / }).click();
+    await page.getByRole("button", { name: /^country / }).click();
     expect(await overflow()).toBeLessThanOrEqual(0);
   });
 }
+
+for (const { slug } of entries) test(`${slug}: every gallery tab settles without errors or narrow-screen overflow @firefox`, async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  page.on("console", m => m.type() === "error" && errors.push(m.text()));
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${origin}/gallery/demo/${slug}/`);
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const tabs = await page.getByRole("tab").allTextContents();
+  expect(tabs.length).toBeGreaterThan(1);
+  for (const name of tabs) {
+    await page.getByRole("tab", { name, exact: true }).click();
+    await expect.poll(() => page.locator("[aria-busy=true]:visible").count()).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), name)
+      .toBeLessThanOrEqual(0);
+  }
+  expect(errors).toEqual([]);
+});

@@ -1,0 +1,143 @@
+title: Support queue explorer
+name: support-tickets-gallery-explorer
+subtitle: An intentionally synthetic, highly explorable service desk
+design: explorer
+theme: high-contrast
+layout: tabs
+source_label: Synthetic and deterministic · 800 tickets · no customer data
+sources:
+  tickets:
+    read: "read_parquet('tickets.parquet')"
+dims:
+  channel: {col: channel}
+  priority: {col: priority}
+date: {col: opened, default: all}
+sections:
+  - title: Queue
+    tiles:
+      - type: kpi
+        title: Tickets
+        sql: "SELECT COUNT(*) AS value FROM tickets WHERE {{filters:tickets}}"
+      - type: kpi
+        title: Open tickets
+        sql: >
+          SELECT COUNT(*) FILTER
+            (WHERE status NOT IN ('Resolved', 'Closed')) AS value
+          FROM tickets WHERE {{filters:tickets}}
+      - type: kpi
+        title: First response
+        format: {decimals: 0, unit: min}
+        sql: >
+          SELECT AVG(first_response_min) AS value FROM tickets
+          WHERE {{filters:tickets}}
+      - type: kpi
+        title: CSAT
+        format: {decimals: 2}
+        sql: >
+          SELECT AVG(csat) AS value FROM tickets
+          WHERE {{filters:tickets}}
+      - type: table
+        title: Ticket lookup
+        source: tickets
+        columns:
+          - ticket_id
+          - opened
+          - channel
+          - priority
+          - status
+          - first_response_min
+          - csat
+  - title: Workload
+    tiles:
+      - type: text
+        title: Follow a queue, not a vanity chart
+        markdown: >
+          Use the priority and channel charts to narrow the queue. The table
+          follows the same filter, while Query can be used for a one-off SQL
+          question. This is a deliberately synthetic operational surface with
+          no copied customer text, identity or case history.
+      - type: echarts
+        preset: heatmap
+        title: Tickets by priority and weekday
+        size: large
+        click: [priority]
+        sql: >
+          SELECT priority AS x, strftime(opened, '%a') AS y,
+            COUNT(*) AS value
+          FROM tickets WHERE {{filters:tickets}}
+          GROUP BY 1, 2, isodow(opened)
+          ORDER BY 1, isodow(opened)
+      - type: echarts
+        preset: bar
+        title: Tickets by priority
+        click: priority
+        exclude: [priority]
+        sql: >
+          SELECT priority AS x, COUNT(*) AS y FROM tickets
+          WHERE {{filters:tickets}} GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: bar
+        title: Tickets by channel
+        click: channel
+        exclude: [channel]
+        sql: >
+          SELECT channel AS x, COUNT(*) AS y FROM tickets
+          WHERE {{filters:tickets}} GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: line
+        title: Daily intake
+        select: date
+        sql: >
+          SELECT opened AS x, COUNT(*) AS y, status AS series
+          FROM tickets WHERE {{filters:tickets}}
+          GROUP BY 1, 3 ORDER BY 3, 1
+  - title: Service quality
+    tiles:
+      - type: echarts
+        preset: boxplot
+        title: Response-time distribution by priority
+        size: large
+        click: priority
+        exclude: [priority]
+        sql: >
+          SELECT priority AS name,
+            MIN(first_response_min) AS min,
+            quantile_cont(first_response_min, 0.25) AS q1,
+            median(first_response_min) AS median,
+            quantile_cont(first_response_min, 0.75) AS q3,
+            MAX(first_response_min) AS max
+          FROM tickets WHERE {{filters:tickets}}
+          GROUP BY priority ORDER BY median
+      - type: echarts
+        preset: scatter
+        title: Response time versus satisfaction
+        sql: >
+          SELECT first_response_min AS x, csat AS y, priority
+          FROM tickets WHERE {{filters:tickets}}
+          GROUP BY 1, 2, 3 ORDER BY 1, 2
+      - type: echarts
+        preset: bar
+        title: Average satisfaction by channel
+        click: channel
+        exclude: [channel]
+        sql: >
+          SELECT channel AS x, AVG(csat) AS y FROM tickets
+          WHERE {{filters:tickets}} GROUP BY channel ORDER BY y DESC
+      - type: table
+        title: Response and satisfaction detail
+        sql: >
+          SELECT priority, channel, COUNT(*) AS tickets,
+            ROUND(AVG(first_response_min), 1) AS avg_first_response_min,
+            ROUND(AVG(csat), 2) AS avg_csat
+          FROM tickets WHERE {{filters:tickets}}
+          GROUP BY priority, channel ORDER BY priority, channel
+  - title: About the data
+    tiles:
+      - type: text
+        title: Synthetic because the queue is sensitive
+        markdown: >
+          No support dataset is downloaded or represented here. The 800 rows
+          are generated from deterministic arithmetic so IDs, response times
+          and ratings can be rebuilt in CI. This protects the public example
+          from accidental customer data while still demonstrating a large
+          lookup table, filters, cross-filtering and the SQL Query panel.

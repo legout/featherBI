@@ -1,6 +1,6 @@
 # Examples
 
-Every folder is a dashboard you can build as it is. Each has a `make.sql` that writes its data next to it (deterministic: no clock, no random, no network), a `dashboard.yaml` and a `README.md` with what it shows and where its figures come from. The data files are not in the repository; `make.sql` makes them.
+Every folder is a dashboard you can build as it is. Each has a `make.sql` that writes its data next to it (deterministic: no clock, no random, no network), a `dashboard.yaml` and a `README.md` with what it shows and where its figures come from. Generated Parquet files are not in the repository; `make.sql` makes them. The gallery's openly licensed public examples also keep a small, frozen, attributed CSV snapshot in `data/` so a Pages build never downloads external source data.
 
 From any example folder:
 

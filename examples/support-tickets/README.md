@@ -27,3 +27,10 @@ Row `i` (0 … 799): `opened = 2025-03-01 + (i mod 30)` days; `channel` by i mod
 
 - Tickets: `800` (as above)
 - Open tickets: `80` (as above)
+
+## Gallery explorer: `dashboard-explorer-gallery.yaml`
+
+The gallery page adds Queue, Workload, Service quality and About the data tabs.
+It remains deliberately synthetic and contains no copied customer text or
+identity: the deterministic rows exist to demonstrate a dense lookup table,
+filtering, cross-filtering and the Query panel without publishing a real queue.

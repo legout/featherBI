@@ -1,5 +1,5 @@
 // Builds the example gallery into an already built docs site (#395): node tools/build-gallery.mjs <site> <sha>
-// For each curated example: duckdb < make.sql in a scratch copy, a real `featherbi build` page (CDN mode) to
+// For each curated example: run its configured deterministic DuckDB script in a scratch copy, build a real page (CDN mode) to
 // <site>/gallery/demo/<slug>/index.html, and a screenshot of that very page to <site>/gallery/img/<slug>.png.
 // Any build, console, request or render error aborts: nothing partial is left for the Pages artifact.
 import { execFileSync } from "node:child_process";
@@ -26,7 +26,13 @@ async function shoot(browser, file, entry, png) {
     await page.waitForFunction(() => ![...document.querySelectorAll("[aria-busy=true]")].some(n => n.offsetParent) // a closed tab does not query
       && [...document.querySelectorAll("canvas")].filter(c => c.offsetParent).every(c => c.width > 0 && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v)), null, { timeout: 90_000 });
     await page.evaluate(() => document.fonts.ready);
-    const alerts = await page.evaluate(() => [...document.querySelectorAll("[role=alert]")].filter(n => !n.hidden && n.textContent.trim()).map(n => n.textContent.trim()));
+    // Tabulator briefly exposes its loading live region before hiding it again;
+    // wait for the visible state to settle, while still failing on a persistent alert.
+    await page.waitForFunction(() => [...document.querySelectorAll("[role=alert]")]
+      .every(n => !n.getClientRects().length || !n.textContent.trim()), null, { timeout: 15_000 });
+    const alerts = await page.evaluate(() => [...document.querySelectorAll("[role=alert]")]
+      .filter(n => n.getClientRects().length && n.textContent.trim())
+      .map(n => n.textContent.trim()));
     if (alerts.length) problems.push("the page shows an alert: " + alerts.join(" | "));
     const design = await page.evaluate(() => document.documentElement.dataset.design ?? "classic-bi"); // the default design sets no attribute
     if (design !== entry.design) problems.push(`design is ${design}, not ${entry.design}`);
@@ -51,7 +57,8 @@ export async function buildGallery(site, sha) {
     for (const entry of entries) {
       const dir = path.join(scratch, entry.slug);
       fs.cpSync(path.join(root, "examples", entry.example), dir, { recursive: true });
-      execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql")), stdio: ["pipe", "inherit", "inherit"] });
+      const make = entry.make ?? "make.sql";
+      execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, make)), stdio: ["pipe", "inherit", "inherit"] });
       const html = path.join(demo, entry.slug, "index.html");
       fs.mkdirSync(path.dirname(html), { recursive: true });
       execFileSync("uv", ["run", "--locked", "--project", root, "featherbi", "build", entry.config, "--out", html], { cwd: dir, stdio: "inherit" });

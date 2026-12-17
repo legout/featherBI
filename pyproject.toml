@@ -1,6 +1,6 @@
 [project]
 name = "featherbi"
-version = "0.10.0"
+version = "0.10.1"
 readme = "README.md"
 description = "Build portable, self-contained BI dashboards from DuckDB sources and a YAML config."
 license = "MIT"

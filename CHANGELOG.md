@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.10.1 - 2026-12-17
+
+- **Interactive gallery.** A public [examples gallery](https://legout.github.io/featherBI/gallery/) now publishes eight working dashboards, with six examples derived from licensed public datasets and synthetic examples clearly identified. Each preview links to its exact source and interactive dashboard.
+- **Broader examples.** Existing examples now cover every built-in design, every bundled theme and all 21 ECharts presets, including a Vega-Lite showcase and a linked-selection example.
+- **Collapsible tiles.** Every non-KPI tile can be collapsed from its title row without changing filters or link state. Chart controls stay on one row, and hover or keyboard focus explains each icon with a tooltip.
+- **Clearer Query SQL.** The Query editor shows the author's readable statement without the internal snapshot key `__row`; that hidden key is still added for execution, download and saved tiles.
+- **Table focus.** Keyboard focus is now visibly painted around a populated table viewport, not only its heading or an offscreen control.
+
 ## 0.10.0 - 2026-12-16
 
 - **Installation and guides.** Install `featherbi` from PyPI. The [documentation site](https://legout.github.io/featherBI/) includes a first dashboard tutorial, recipes, reference and explanations.

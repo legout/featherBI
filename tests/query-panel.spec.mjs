@@ -52,6 +52,8 @@ test("the panel completes a column, runs a statement under the filters, charts i
     await page.getByRole("button", { name: "Query" }).click();
     const editor = page.getByRole("textbox", { name: "SQL statement" });
     const panel = editor.locator("xpath=ancestor::*[.//button[normalize-space(.)='Chart']][1]");
+    await expect(editor).toHaveText("SELECT * FROM orders LIMIT 100");
+    await expect(panel.locator("th", { hasText: "__row" })).toHaveCount(0);
     await expect(panel.locator("tbody tr")).toHaveCount(12); // the first statement: the 12 rows
 
     // Completion after a dot: orders.ch offers channel.

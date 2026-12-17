@@ -3125,6 +3125,11 @@ async function buildQueryPanel() {
   echarts ??= charts;
   const names = [...Object.keys(tables), ...Object.keys(config.live ?? {}).filter(name => !failedLive.has(name))];
   const projection = name => Object.hasOwn(tables, name) ? "* EXCLUDE (__row)" : "*";
+  const escapePattern = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const concealRow = text => Object.keys(tables).reduce((sql, name) => [name, ident(name)].reduce((part, tableName) => {
+    const table = escapePattern(tableName);
+    return part.replace(new RegExp(`(SELECT\\s+\\*)\\s+(FROM\\s+${table})(?=\\s|$|;)`, "gi"), "$1 EXCLUDE (__row) $2");
+  }, sql), text);
   const firstTable = config.live ? ident(names[0]) : names[0];
   const schema = {};
   // pi-lens-ignore: no-sql-in-code-js
@@ -3171,7 +3176,7 @@ async function buildQueryPanel() {
   const editor = new cm.EditorView({
     parent: editorNode,
     state: cm.EditorState.create({
-      doc: names.length ? `SELECT ${projection(names[0])} FROM ${firstTable} LIMIT 100` : "SELECT 1",
+      doc: names.length ? `SELECT * FROM ${firstTable} LIMIT 100` : "SELECT 1",
       extensions: [
         cm.history(),
         cm.closeBrackets(),
@@ -3190,14 +3195,15 @@ async function buildQueryPanel() {
   async function run() {
     const text = editor.state.doc.toString().trim().replace(/;+\s*$/, "");
     if (!text) return;
-    const x = filtered(text, []);
+    const internalSql = concealRow(text);
+    const x = filtered(internalSql, []);
     try {
       // pi-lens-ignore: no-sql-in-code-js
       await engine.arrow(`EXPLAIN ${x.sql}`, x.params); // the statement alone, so a syntax error names the author's text
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       last = rows;
-      lastSql = text;
+      lastSql = internalSql;
       problem.hidden = true;
       const table = (text.match(/\{\{filters:([^}]+)\}\}/) ?? [])[1];
       info.textContent = table ? say("runsFiltered", { table }) : say("runsUnfiltered");

@@ -5,6 +5,7 @@ site_url = "https://legout.github.io/featherBI/"
 repo_url = "https://github.com/legout/featherBI"
 repo_name = "legout/featherBI"
 docs_dir = "docs"
+extra_css = ["stylesheets/gallery.css"]
 site_dir = "site"
 nav = [
   { "Home" = "index.md" },
@@ -22,6 +23,7 @@ nav = [
     { "Connections catalog" = "reference/connections.md" },
   ] },
   { "Examples" = "examples.md" },
+  { "Gallery" = "gallery.md" },
   { "Explanation" = [
     { "Boundaries and trust" = "explanation/boundaries.md" },
   ] },

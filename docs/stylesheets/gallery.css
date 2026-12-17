@@ -1,0 +1,10 @@
+/* One column on narrow screens and at large text; two columns only when each card keeps a readable measure. */
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 2rem 1.5rem; }
+.gallery-preview { display: block; }
+.gallery-item img { width: 100%; height: auto; border: 1px solid var(--md-default-fg-color--lightest); }
+.gallery-item h2 { margin-top: 0; }
+.gallery-item a:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+/* Keep gallery text links readable on focus and hover in both themes. */
+.md-typeset:has(.gallery) a:not(.md-button):is(:focus-visible, :hover) {
+  color: var(--md-typeset-a-color);
+}

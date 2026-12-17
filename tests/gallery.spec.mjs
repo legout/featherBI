@@ -169,7 +169,7 @@ test("gallery analysis controls use valid keys and chronological axes @firefox",
   const point = await peak.getByRole("img").evaluate(async node => {
     const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
     const echarts = await import(charts.url), chart = echarts.getInstanceByDom(node);
-    const option = chart.getOption(), row = option.dataset[0].source[0];
+    const option = chart.getOption(), row = option.dataset[0].source[1];
     const box = node.getBoundingClientRect();
     const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, [row.y / 2, row.x]);
     return { station: row.x, x: box.x + x, y: box.y + y };

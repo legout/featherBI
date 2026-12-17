@@ -1,4 +1,4 @@
-// Issue #395/#399: the published gallery, checked as served under the project prefix (tools/gallery-serve.mjs) over a site built by
+// Issues #395/#399/#404: the published gallery, checked as served under the project prefix (tools/gallery-serve.mjs) over a site built by
 // `zensical build --clean` + `node tools/build-gallery.mjs site <sha>`. Skipped when that site has not been built.
 // The retail figures come from the frozen UCI snapshot; Germany's signed revenue is derived from that same public-data aggregate.
 import fs from "node:fs";
@@ -13,6 +13,14 @@ test.skip(!fs.existsSync(`${site}/gallery/index.html`), "no built site: run the 
 let origin, server;
 test.beforeAll(async () => ({ server, origin } = await serve(site)));
 test.afterAll(() => server.close());
+// Zensical's optional repository stars/release facts call GitHub. Their rate limit
+// is unrelated to the gallery journey; keep that dependency deterministic.
+test.beforeEach(async ({ page }) => page.route("https://api.github.com/repos/legout/featherBI**", route => route.fulfill({
+  status: 200,
+  contentType: "application/json",
+  headers: { "access-control-allow-origin": "*" },
+  body: JSON.stringify({ tag_name: "v0.0.0", stargazers_count: 0, forks_count: 0 }),
+})));
 
 test("every link and image of the gallery resolves under the project prefix; the PNGs are real 1280x800 screenshots; sources are pinned to one SHA", async ({ request }) => {
   const html = fs.readFileSync(`${site}/gallery/index.html`, "utf8");

@@ -3,3 +3,7 @@
 .gallery-item img { width: 100%; height: auto; border: 1px solid var(--md-default-fg-color--lightest); }
 .gallery-item h2 { margin-top: 0; }
 .gallery-item a:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+/* Keep ordinary source-link text readable on focus and hover in both themes. */
+.md-typeset:has(.gallery) :is(.gallery-item a:not(.md-button), a[href*="/commit/"]):is(:focus-visible, :hover) {
+  color: var(--md-typeset-a-color);
+}

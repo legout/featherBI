@@ -20,6 +20,7 @@ test("every link and image of the gallery resolves under the project prefix; the
   const shas = new Set([...html.matchAll(/github\.com\/legout\/featherBI\/(?:blob|commit)\/([0-9a-f]{40}|@SHA@)/g)].map(m => m[1]));
   expect([...shas]).toHaveLength(1);
   expect([...shas][0]).toMatch(/^[0-9a-f]{40}$/);
+  expect(fs.readFileSync(`${site}/search.json`, "utf8")).not.toContain("@SHA@");
   let local = 0;
   for (const u of urls) {
     const target = new URL(u, origin + "/gallery/");
@@ -31,6 +32,7 @@ test("every link and image of the gallery resolves under the project prefix; the
   }
   expect(local).toBeGreaterThan(entries.length * 2); // image + demo per entry, plus the site's own assets
   for (const { slug } of entries) {
+    expect(html).toContain(`href="../gallery/demo/${slug}/" aria-label="Preview dashboard:`);
     const png = Buffer.from(await (await request.get(`${origin}/gallery/img/${slug}.png`)).body());
     expect(png.subarray(1, 4).toString(), slug).toBe("PNG");
     expect([png.readUInt32BE(16), png.readUInt32BE(20)], slug).toEqual([1280, 800]);
@@ -52,6 +54,19 @@ for (const [name, viewport, scale] of [["desktop", { width: 1280, height: 800 },
     const open = page.getByRole("link", { name: "Open the dashboard: Classic BI" });
     await open.focus();
     expect(await open.evaluate(n => getComputedStyle(n).outlineStyle + getComputedStyle(n).outlineWidth)).not.toMatch(/^none|0px$/);
+    const source = page.getByRole("link", { name: "Classic BI config" });
+    await source.focus();
+    const contrast = await source.evaluate(node => {
+      const rgb = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => {
+        v /= 255;
+        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+      const luminance = color => rgb(color).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const fg = luminance(getComputedStyle(node).color);
+      const bg = luminance(getComputedStyle(document.body).backgroundColor);
+      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
     await expect(page.locator(".gallery-item").getByRole("link", { name: / config$/ })).toHaveCount(entries.length);
   });
 }
@@ -61,7 +76,7 @@ test("a normal click opens the real dashboard; a direct reload of the project UR
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", e => errors.push(String(e)));
   await page.goto(`${origin}/gallery/`);
-  await page.getByRole("link", { name: "Open the dashboard: Classic BI" }).click();
+  await page.getByRole("link", { name: "Preview dashboard: Classic BI" }).click();
   await expect(page).toHaveURL(`${origin}/gallery/demo/classic-bi/`);
   await page.reload(); // direct URL load, no client state
   const revenue = amount => expect(page.getByRole("group", { name: "Revenue", exact: true }).getByText(amount, { exact: true })).toBeVisible();

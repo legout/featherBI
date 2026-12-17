@@ -23,7 +23,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('pages-pr-{0}', github.event.pull_request.number) || 'pages' }}
   cancel-in-progress: false
 
 jobs:
@@ -44,10 +44,12 @@ jobs:
           persist-credentials: false
       # v10.4.2
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: 0.13.12
       # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 22
+          node-version: 22.24.0
           cache: npm
       - name: Install the DuckDB CLI
         run: |

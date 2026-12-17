@@ -146,7 +146,7 @@ function splitStamp(raw, unit) {
 function downloadButton(handle, tile) {
   if (!handle.toolbar) return;
   const run = async format => exportTile(engine, tile, `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-"))(format); // the engine exists once the page has started
-  const select = el("select", "select select-ghost select-xs max-w-[7rem]");
+  const select = el("select", "select select-ghost select-xs max-w-[7rem] shrink-0");
   select.setAttribute("aria-label", say("downloadTile", { title: tile.title }));
   select.append(new Option(say("download"), ""), new Option("CSV", "csv"), new Option("Parquet", "parquet"), new Option("Excel", "xlsx"));
   select.onchange = async () => {
@@ -889,12 +889,36 @@ function toolIcon(...paths) {
   for (const d of paths) icon.appendChild(document.createElementNS(NS, "path")).setAttribute("d", d);
   return icon;
 }
+let toolbarTip = null;
+function showToolTip(button, text) {
+  if (!toolbarTip) {
+    toolbarTip = el("div", "pointer-events-none fixed z-50 max-w-[min(18rem,calc(100vw-1rem))] rounded-field bg-neutral px-2 py-1 text-xs text-neutral-content shadow-lg");
+    toolbarTip.setAttribute("role", "tooltip");
+    toolbarTip.hidden = true;
+    document.body.append(toolbarTip);
+  }
+  toolbarTip.textContent = text;
+  toolbarTip.hidden = false;
+  const { left, top, width, height } = button.getBoundingClientRect();
+  const x = Math.max(8, Math.min(innerWidth - toolbarTip.offsetWidth - 8, left + width / 2 - toolbarTip.offsetWidth / 2));
+  const below = top + height + 8;
+  const y = below + toolbarTip.offsetHeight <= innerHeight ? below : Math.max(8, top - toolbarTip.offsetHeight - 8);
+  toolbarTip.style.left = `${x}px`;
+  toolbarTip.style.top = `${y}px`;
+}
+function hideToolTip() {
+  if (toolbarTip) toolbarTip.hidden = true;
+}
 function toolButton(name, icon) {
-  const button = el("button", "btn btn-xs btn-ghost btn-square");
+  const button = el("button", "btn btn-xs btn-ghost btn-square shrink-0");
   button.type = "button";
-  button.title = name;
   button.setAttribute("aria-label", name);
+  button.dataset.tip = name;
   button.append(icon);
+  button.addEventListener("pointerenter", () => showToolTip(button, name));
+  button.addEventListener("pointerleave", hideToolTip);
+  button.addEventListener("focus", () => showToolTip(button, name));
+  button.addEventListener("blur", hideToolTip);
   return button;
 }
 // The chart toolbar (spec 0008 §2–§4): drag tools and local zoom above the renderer-owned plot.
@@ -1052,7 +1076,7 @@ function parkFocus(handle, ...others) {
 // A chart with a click or legend but no drag tool: the same named group, with Clear selection only (the shell's toolbar; none, no button).
 function mountClear(handle, owned) {
   if (!handle.toolbar || !owned.length) return;
-  const bar = handle.toolbar.appendChild(el("div", "flex flex-wrap justify-end gap-1"));
+  const bar = handle.toolbar.appendChild(el("div", "chart-actions flex shrink-0 flex-nowrap justify-end gap-1"));
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", say("chartActions"));
   const clear = bar.appendChild(toolButton(say("clearSelection"), toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6")));
@@ -1081,7 +1105,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const zoom = zoomable(tile);
   const frame = host.appendChild(el("div", "relative flex size-full flex-col"));
   // In the shell's toolbar beside the heading, outside the plot; a handle without one keeps an overlay (above the no-data text, so the tile keeps its design height).
-  const bar = handle.toolbar ? handle.toolbar.appendChild(el("div", "flex flex-wrap justify-end gap-1")) : frame.appendChild(el("div", "absolute right-0 top-0 z-10 flex justify-end gap-1"));
+  const bar = handle.toolbar ? handle.toolbar.appendChild(el("div", "chart-actions flex shrink-0 flex-nowrap justify-end gap-1")) : frame.appendChild(el("div", "absolute right-0 top-0 z-10 flex justify-end gap-1"));
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", say("chartActions"));
   const plot = frame.appendChild(el("div", "relative min-h-0 flex-1"));

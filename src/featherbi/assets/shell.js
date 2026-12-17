@@ -649,9 +649,11 @@ export function mount(root, page, actions) {
       // The tile's toolbar (shell contract v4): a place beside the title for the renderer's buttons, the download of spec 0012.
       // The title row wraps: on a narrow tile, or with large text, the toolbar goes under a long title instead of out of the tile (#340).
       const tools = kpi ? null : el("div", "flex min-w-0 flex-wrap items-start justify-between gap-2");
-      // One row beside the title as before; only on a narrow canvas (or with large text) it may wrap inside the tile.
+      const titleRow = tools ? el("div", "flex min-w-0 flex-1 items-center gap-1") : null;
+      if (titleRow) titleRow.append(title);
+      // One row beside the title as before; the toolbar itself never wraps. On a narrow canvas it scrolls inside the tile.
       // A control tile (spec 0018 §2) has no toolbar: it runs no query, so it has nothing to download.
-      const toolbar = tools && tile.type !== "control" ? el("div", "flex items-center gap-1 @max-md:min-w-0 @max-md:max-w-full @max-md:flex-wrap") : null;
+      const toolbar = tools && tile.type !== "control" ? el("div", "chart-toolbar flex max-w-full min-w-0 items-center gap-1 overflow-x-auto") : null;
       let error = null; // one alert per tile, at the top of the page
       const common = patch => {
         if ("title" in patch) title.textContent = patch.title;
@@ -695,8 +697,26 @@ export function mount(root, page, actions) {
         continue;
       }
       const inner = el("div", D.cardBody);
-      tools.append(...[title, toolbar].filter(Boolean));
       const body = el("div", { echarts: `skeleton relative ${height}`, vega: `skeleton relative ${height}`, pivot: "w-full text-sm", table: `${height} w-full`, custom: `${height} w-full`, control: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] items-start gap-3" }[tile.type] ?? D.text ?? "max-w-prose space-y-2 text-sm leading-relaxed wrap-anywhere");
+      const collapse = iconButton(say("collapseTile", { title: tile.title }), "M6 15l6-6 6 6");
+      collapse.classList.add("shrink-0");
+      collapse.title = collapse.getAttribute("aria-label");
+      collapse.setAttribute("aria-expanded", "true");
+      let collapsed = false;
+      collapse.onclick = () => {
+        collapsed = !collapsed;
+        body.hidden = collapsed;
+        if (toolbar) toolbar.hidden = collapsed;
+        if (shown) shown.panel.hidden = collapsed;
+        box.dataset.collapsed = String(collapsed);
+        const label = say(collapsed ? "expandTile" : "collapseTile", { title: tile.title });
+        collapse.setAttribute("aria-label", label);
+        collapse.setAttribute("aria-expanded", String(!collapsed));
+        collapse.title = label;
+        collapse.querySelector("path").setAttribute("d", collapsed ? "M6 9l6 6 6-6" : "M6 15l6-6 6 6");
+      };
+      titleRow.append(collapse);
+      tools.append(...[titleRow, toolbar].filter(Boolean));
       // The host is the renderer's: a chart and a Vega tile get their own node, a grid and a text tile the body itself.
       let host = body;
       let empty = null;

@@ -191,6 +191,34 @@ test("generated Vega binding leaves an unmodified wheel to page scrolling", asyn
   expect(errors).toEqual([]);
 });
 
+test("a tile collapses by keyboard and chart controls stay on one tooltipped row", async ({ page }) => {
+  const errors = await open(page, "hand");
+  const chart = tile(page, "Daily revenue");
+  await shows(page, "Revenue", "$2,260.50");
+  const collapse = chart.getByRole("button", { name: "Collapse Daily revenue" });
+  await collapse.focus();
+  await page.keyboard.press("Enter");
+  const expand = chart.getByRole("button", { name: "Expand Daily revenue" });
+  await expect(expand).toBeFocused();
+  await expect(chart.getByRole("img")).toBeHidden();
+  await expect(chart.getByRole("combobox")).toBeHidden();
+  await page.keyboard.press("Space");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(collapse).toBeFocused();
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const tool = chart.getByRole("button", { name: "Select range" });
+  await tool.hover();
+  await expect(tool).toHaveAttribute("data-tip", "Select range");
+  await expect(page.getByRole("tooltip")).toHaveText("Select range");
+  const boxes = await Promise.all((await chart.locator(".chart-toolbar button, .chart-toolbar select").all()).map(n => n.boundingBox()));
+  expect(boxes.length).toBeGreaterThan(1);
+  expect(Math.max(...boxes.map(b => b.y)) - Math.min(...boxes.map(b => b.y))).toBeLessThan(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  expect(errors).toEqual([]);
+});
+
 test("toolbar: named keyboard controls switch the drag tool, and zoom false removes zoom controls", async ({ page }) => {
   const errors = await open(page, "plain");
   await shows(page, "Revenue", "$2,260.50");

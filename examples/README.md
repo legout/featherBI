@@ -15,7 +15,16 @@ Twenty dashboards, one per domain playbook in `skill/featherbi/references/domain
 
 `accounting-plan-actual`, `air-quality`, `energy-smart-meter`, `fleet-maintenance`, `hr`, `issue-tracking`, `it-operations-logs`, `logistics`, `oee-downtime`, `saas-subscriptions`, `sales-ecommerce`, `sensor-time-series`, `spc-quality`, `sports-tournament-results`, `stock-ohlcv`, `support-tickets`, `vehicle-telematics`, `weather`, `web-product-analytics`, and `end-of-line-test`.
 
-Two of them carry a second config: `weather/dashboard-timetable.yaml` (another design, tabs) and `sales-ecommerce/dashboard-minimal.yaml` (the smallest useful dashboard on that data).
+Several carry more configs: `weather/dashboard-timetable.yaml` (another design, tabs) and `sales-ecommerce/dashboard-minimal.yaml` (the smallest useful dashboard on that data), and the coverage variants below.
+
+## Designs, themes and presets
+
+[`docs/examples.md`](../docs/examples.md) (the *Examples* page of the documentation) is the index: every design, theme and preset with the example that shows it, and the two Vega-Lite examples (`vega-lite` and `selection/vega.yaml`). The extra configs next to the domain examples are variants on the same data:
+
+- `stock-ohlcv/dashboard-market-desk.yaml` (`market-desk`), `accounting-plan-actual/dashboard-report.yaml` (`report`, `corporate`, flat `sunburst`), `sales-ecommerce/dashboard-visible-grid.yaml` (`visible-grid`, `stacked-bar`, `treemap`), `support-tickets/dashboard-explorer.yaml` (`explorer`, `high-contrast`), `weather/dashboard-timetable-minimal.yaml` (`timetable-board`, `minimal`, `area`, `calendar`).
+- The `gauge` (`oee-downtime`, an illustrative target), `pie` (`end-of-line-test`) and `sankey` (`logistics`) are tiles in the existing dashboards.
+
+`tests/examples-coverage.spec.mjs` builds each and checks its figures.
 
 ## Analysis
 

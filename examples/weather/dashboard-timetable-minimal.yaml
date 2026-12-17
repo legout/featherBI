@@ -1,0 +1,50 @@
+title: Weather observations
+name: weather-observations-minimal
+subtitle: Daily temperature and precipitation by station
+design: timetable-board
+theme: minimal
+layout: tabs
+sources:
+  observations:
+    read: "read_parquet('observations.parquet')"
+dims:
+  station: {col: station}
+date: {col: day, default: all}
+sections:
+  - title: Temperature
+    tiles:
+      - type: kpi
+        title: Mean °C
+        format: {decimals: 1, unit: °C}
+        sql: >
+          SELECT AVG(temp_c) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: echarts
+        preset: area
+        title: Average temperature by day (°C)
+        size: large
+        sql: >
+          SELECT day AS x, AVG(temp_c) AS y
+          FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1
+  - title: Rainfall
+    tiles:
+      - type: kpi
+        title: Rainfall
+        format: {unit: mm}
+        sql: >
+          SELECT SUM(precip_mm) AS value FROM observations
+          WHERE {{filters:observations}}
+      - type: echarts
+        preset: calendar
+        title: Precipitation by day (mm)
+        size: large
+        sql: >
+          SELECT day AS x, SUM(precip_mm) AS y
+          FROM observations WHERE {{filters:observations}} GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: bar
+        title: Precipitation by station (mm)
+        click: station
+        sql: >
+          SELECT station AS x, SUM(precip_mm) AS y FROM observations
+          WHERE {{filters:observations}} GROUP BY station ORDER BY station

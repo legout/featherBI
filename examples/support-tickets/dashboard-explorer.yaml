@@ -1,0 +1,41 @@
+title: Support tickets
+name: support-tickets-explorer
+design: explorer
+theme: high-contrast
+sources:
+  tickets:
+    read: "read_parquet('tickets.parquet')"
+dims:
+  channel: {col: channel}
+  priority: {col: priority}
+date: {col: opened, default: all}
+tiles:
+  - type: kpi
+    title: Tickets
+    sql: "SELECT COUNT(*) AS value FROM tickets WHERE {{filters:tickets}}"
+  - type: kpi
+    title: Open tickets
+    sql: >
+      SELECT COUNT(*) AS value FROM tickets
+      WHERE status NOT IN ('Resolved', 'Closed') AND {{filters:tickets}}
+  - type: table
+    title: Ticket lookup
+    source: tickets
+    columns:
+      [ticket_id, opened, channel, priority, status, first_response_min, csat]
+  - type: echarts
+    preset: bar
+    title: Tickets by priority
+    click: priority
+    exclude: [priority]
+    sql: >
+      SELECT priority AS x, COUNT(*) AS y
+      FROM tickets WHERE {{filters:tickets}} GROUP BY 1 ORDER BY 1
+  - type: echarts
+    preset: bar
+    title: Tickets by channel
+    click: channel
+    exclude: [channel]
+    sql: >
+      SELECT channel AS x, COUNT(*) AS y
+      FROM tickets WHERE {{filters:tickets}} GROUP BY 1

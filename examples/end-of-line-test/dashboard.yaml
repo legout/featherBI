@@ -47,3 +47,9 @@ tiles:
     sql: >
       SELECT station AS x, COUNT(*) AS y
       FROM tests WHERE result = 'FAIL' AND {{filters:tests}} GROUP BY 1 ORDER BY 1
+  - type: echarts
+    preset: pie
+    title: Pass and fail
+    sql: >
+      SELECT result AS name, COUNT(*) AS value
+      FROM tests WHERE {{filters:tests}} GROUP BY 1 ORDER BY 1

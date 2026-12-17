@@ -49,3 +49,12 @@ tiles:
     sql: >
       SELECT machine AS x, ROUND(100.0 * SUM(produced - scrap) / SUM(planned_min * ideal_per_min), 2) AS y
       FROM shifts WHERE {{filters:shifts}} GROUP BY 1 ORDER BY 1
+  - type: echarts
+    preset: gauge
+    title: OEE as % of an illustrative 85 % target
+    sql: >
+      SELECT ROUND(
+        10000.0 * SUM(produced - scrap)
+          / SUM(planned_min * ideal_per_min) / 85, 1
+      ) AS value
+      FROM shifts WHERE {{filters:shifts}}

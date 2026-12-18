@@ -2,7 +2,7 @@
 
 `dashboard.yaml` is one YAML mapping. The build validates it against a JSON schema shipped with the CLI and runs every tile's SQL before it writes anything.
 
-This page lists the keys and their meaning. The exhaustive reference, with every tile option, preset and page label, is [`config.md`](https://github.com/legout/featherBI/blob/main/skill/featherbi/references/config.md) in the repository.
+This page lists the keys and their meaning. See [Themes](themes.md) for page styling and [Chart presets](presets.md) for every chart result contract and interaction.
 
 ```yaml
 title: Sales overview
@@ -32,7 +32,7 @@ tiles:
 | `tiles` or `sections` | One of them is required. `sections` is a list of `{ title, tiles }`. |
 | `layout` | With `sections`: `stack` (default) or `tabs`. |
 | `design` | Page layout; `classic-bi` by default. Others include `report` and `explorer`. |
-| `theme` | A built-in theme (`default`, `corporate`, `minimal`, `high-contrast`) or a theme file. |
+| `theme` | A built-in theme (`default`, `corporate`, `minimal`, `high-contrast`) or a theme file. See [Themes](themes.md). |
 | `locale` | A BCP 47 tag such as `de-DE`: formats numbers and dates and picks German or English page text. |
 | `labels` | Override single page texts by key. |
 | `subtitle`, `source_label`, `header`, `panels` | Header text and chrome. |
@@ -76,7 +76,7 @@ Interaction keys: `click`, `select` (click, drag, rectangle or lasso sets a filt
 
 ## Where to look next
 
-- Presets and which gestures each supports: [`presets.md`](https://github.com/legout/featherBI/blob/main/skill/featherbi/references/presets.md).
-- Themes: [`themes.md`](https://github.com/legout/featherBI/blob/main/skill/featherbi/references/themes.md).
+- Presets and which gestures each supports: [Chart presets](presets.md).
+- Built-in and custom page styling: [Themes](themes.md).
 - Build errors: [`troubleshooting.md`](https://github.com/legout/featherBI/blob/main/skill/featherbi/references/troubleshooting.md).
 - Worked dashboards: the [`examples/`](https://github.com/legout/featherBI/tree/main/examples) folder.

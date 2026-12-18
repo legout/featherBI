@@ -20,6 +20,8 @@ nav = [
   { "Reference" = [
     { "Command line" = "reference/cli.md" },
     { "Dashboard config" = "reference/config.md" },
+    { "Themes" = "reference/themes.md" },
+    { "Chart presets" = "reference/presets.md" },
     { "Connections catalog" = "reference/connections.md" },
   ] },
   { "Examples" = "examples.md" },

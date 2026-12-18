@@ -2,7 +2,7 @@
 
 In this tutorial you build a sales dashboard from a small CSV file, open it in a browser and use its filters. You need [uv](https://docs.astral.sh/uv/) and a browser. It takes about ten minutes.
 
-Use version 0.10.0 to follow this tutorial.
+Use version 0.10.1 to follow this tutorial.
 
 ## 1. Set up a folder and the command
 
@@ -10,7 +10,7 @@ Make an empty folder and a shell alias for the builder. The alias pins the relea
 
 ```sh
 mkdir sales-demo && cd sales-demo
-alias featherbi='uvx featherbi@0.10.0'
+alias featherbi='uvx featherbi@0.10.1'
 featherbi --version
 ```
 

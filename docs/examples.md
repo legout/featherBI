@@ -5,7 +5,7 @@ Every folder in [`examples/`](https://github.com/legout/featherBI/tree/main/exam
 ```sh
 cd examples/stock-ohlcv
 duckdb < make.sql
-uvx featherbi@0.10.0 build dashboard-market-desk.yaml
+uvx featherbi@0.10.1 build dashboard-market-desk.yaml
 ```
 
 ## Designs
@@ -21,6 +21,8 @@ uvx featherbi@0.10.0 build dashboard-market-desk.yaml
 
 ## Themes
 
+See the [Themes reference](reference/themes.md) for every token, palette behaviour, fonts, logos and contrast checks.
+
 | Theme | Example config |
 |---|---|
 | `default` | any config without `theme`, for instance [`sales-ecommerce/dashboard.yaml`](https://github.com/legout/featherBI/blob/main/examples/sales-ecommerce/dashboard.yaml) |
@@ -30,6 +32,8 @@ uvx featherbi@0.10.0 build dashboard-market-desk.yaml
 | your own theme file | [`acme-theme`](https://github.com/legout/featherBI/tree/main/examples/acme-theme) |
 
 ## Chart presets
+
+See the [Chart presets reference](reference/presets.md) for result columns, interactions, selection, zoom and a guide to choosing each chart.
 
 | Preset | Example |
 |---|---|

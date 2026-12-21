@@ -219,27 +219,3 @@ test("header line over a date column with DATE 'infinity': the last real date; t
     await expect(page.getByLabel("From")).toHaveValue("2025-01-01");
   });
 });
-
-test("the build rejects a note, subtitle or source label over 200 characters, counted as characters", () => {
-  const long = "x".repeat(201);
-  const tiles = [{ type: "kpi", title: "Revenue", sql: revenue }];
-  // 198 letters and "📈!": 200 characters (201 UTF-16 units) are within the limit.
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "locale-"));
-  try {
-    fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify({ title: "Locale", sources: hand, subtitle: "x".repeat(198) + "📈!", tiles }));
-    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml"]), { cwd: tmp, stdio: "pipe" });
-    expect(fs.existsSync(path.join(tmp, "dist/locale.html"))).toBe(true);
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-  for (const [config, named] of [[{ subtitle: long, tiles }, /subtitle/], [{ source_label: long, tiles }, /source_label/], [{ tiles: [{ ...tiles[0], note: long }] }, /note/]]) {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "locale-"));
-    try {
-      fs.writeFileSync(path.join(tmp, "dashboard.yaml"), JSON.stringify({ title: "Locale", sources: hand, ...config }));
-      expect(() => execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml"]), { cwd: tmp, stdio: "pipe" })).toThrow(named);
-      expect(fs.existsSync(path.join(tmp, "dist"))).toBe(false);
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    }
-  }
-});

@@ -1,6 +1,6 @@
 # ADR 0001: Dashboard stack (snapshot + Haybarn + ECharts/DaisyUI/AG Grid, Perspective on demand)
 
-Status: accepted. The owner adopted it on 2026-11-24 ("So übernehmen") after the round-3 probe. Amended 2026-12-03: decision 2 now names upstream duckdb-wasm as the default browser engine (the owner chose the switch over a spike, #219). Amended 2026-12-15: the per-source live mode postponed below is [spec 0019](../specs/2026-12-15-0019-live-lakehouse-sources.md): DuckLake, Iceberg, Delta (through its log, in SQL) and Parquet read in the page from public or presigned `https://` URLs (owner approval of spec 0019 revision 2).
+Status: accepted. The owner adopted it on 2026-11-24 ("So übernehmen") after the round-3 probe. Amended 2026-12-03: decision 2 now names upstream duckdb-wasm as the default browser engine (the owner chose the switch over a spike, #219). Amended 2026-12-15: the per-source live mode postponed below is [spec 0019](../specs/2026-12-15-0019-live-lakehouse-sources.md): DuckLake, Iceberg, Delta (through its log, in SQL) and Parquet read in the page from public or presigned `https://` URLs (owner approval of spec 0019 revision 2). Amended 2026-12-21: decision 4 now uses `@tanstack/table-core` with semantic DaisyUI HTML tables and a unified DuckDB SQL pipeline ([ADR 0011](0011-unified-duckdb-tables-on-tanstack-table-core.md), [spec 0021](../specs/2026-12-21-0021-interactive-tables.md); supersedes [ADR 0009](0009-tables-without-ag-grid.md)).
 Evidence: [archive/research/2026-11-24-dashboard-stack.md](../archive/research/2026-11-24-dashboard-stack.md)
 
 ## Context
@@ -21,8 +21,8 @@ At the original decision, neither Postgres nor Delta had a DuckDB browser extens
    - The heatmap is an ECharts tile.
    - No other chart library.
 4. **Tables:**
-   - **Pivot:** DuckDB SQL (`GROUPING SETS`) rendered as a DaisyUI table.
-   - **Large raw data:** AG Grid Community (MIT), infinite row model. Every sort, filter and scroll is a bound-parameter SQL query.
+   - **Pivot:** DuckDB SQL (`GROUPING SETS`) rendered as a DaisyUI table (sortable, optional heatmap shading, CSV/Excel download; spec 0021).
+   - **Interactive tables (`table` tiles and Query results):** `@tanstack/table-core` (MIT, zero dependencies) rendered as a semantic DaisyUI HTML `<table>` backed by bound-parameter DuckDB SQL for pagination, multi-sort, search, column filter pills, footer aggregations and lazy column summaries ([ADR 0011](0011-unified-duckdb-tables-on-tanstack-table-core.md), replacing AG Grid / Tabulator / Grid.js).
 5. **Design:** DaisyUI 5 + Tailwind 4 CSS, generated at build time and inlined. No Tailwind runtime. Light and dark themes.
 6. **Perspective only as on-demand "Explore".**
    - It loads lazily on first open and is never re-rendered by the filter path.

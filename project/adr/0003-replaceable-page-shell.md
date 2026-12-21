@@ -39,4 +39,4 @@ Decision 6 applies. The query panel replaces Explore: `page.exploreTable`, `expl
 - The renderer gets a seam and some indirection; markup moves into `shell.js`. The default page must not change (spec 0005 acceptance 1 compares the rendered page, not the HTML bytes, because the renderer itself is embedded).
 - The shell contract becomes a public interface; changes need a version bump and a note in the CHANGELOG.
 - A derived shell is responsible for its own accessibility, `file://` and `--offline` behaviour; this repository tests only the default shell and a minimal test shell.
-- Charts and tables keep ECharts and AG Grid in every shell, so their theming stays in the renderer's `chartTheme()` and grid theme hooks.
+- Charts and tables keep ECharts and `@tanstack/table-core` (amended by [ADR 0011](0011-unified-duckdb-tables-on-tanstack-table-core.md); formerly AG Grid, then Tabulator in ADR 0009) in every shell, so their theming stays in the renderer's `chartTheme()` and table tokens.

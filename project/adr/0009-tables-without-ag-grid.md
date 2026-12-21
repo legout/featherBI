@@ -1,6 +1,6 @@
 # ADR 0009: Tables without AG Grid
 
-Status: **accepted** (owner, 2026-12-05, with [spec 0012](../specs/2026-12-05-0012-interactive-dashboards.md)).
+Status: **superseded** by [ADR 0011](0011-unified-duckdb-tables-on-tanstack-table-core.md) (owner, 2026-12-21, with [spec 0021](../specs/2026-12-21-0021-interactive-tables.md)). Previously accepted (owner, 2026-12-05, with [spec 0012](../specs/2026-12-05-0012-interactive-dashboards.md)).
 
 ## Context
 

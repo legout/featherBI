@@ -79,6 +79,7 @@ jobs:
           version: 0.13.12
       - run: uv sync --locked
       - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - run: node --test 'tests/*.test.mjs'
       - run: npm run test:python
 

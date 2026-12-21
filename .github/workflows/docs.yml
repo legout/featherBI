@@ -64,6 +64,9 @@ jobs:
       - run: uvx zensical==0.1.6 build --clean --strict
       # Any failure here leaves no upload: the artifact step below does not run.
       - run: node tools/build-gallery.mjs site "$GALLERY_SHA"
+      - run: node --test tests/gallery.test.mjs
+        env:
+          GALLERY_SITE: site
       - run: npx playwright test tests/gallery.spec.mjs --project=chromium
         env:
           GALLERY_SITE: site

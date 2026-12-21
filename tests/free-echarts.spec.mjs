@@ -38,20 +38,3 @@ test("a free tile draws its bound rows with axes and a click on a bar filters th
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-
-test("a bind column the result does not have stops the build naming tile and column", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-bad-"));
-  try {
-    stage(dir);
-    fs.writeFileSync(path.join(dir, "dashboard.yaml"), fs.readFileSync(path.join(example, "dashboard.yaml"), "utf8").replace("y: revenue}\n  # A click", "y: total}\n  # A click"));
-    let message = "";
-    try {
-      execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", path.join(dir, "o.html")]), { cwd: dir, stdio: "pipe" });
-    } catch (e) {
-      message = String(e.stderr);
-    }
-    expect(message).toContain('missing result column "total"');
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});

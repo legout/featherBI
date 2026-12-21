@@ -14,6 +14,10 @@ function build(config) {
   execFileSync(cliCommand, cliArgs(["build", config]), { cwd: root, stdio: "pipe" });
 }
 
+test.beforeAll(() => {
+  for (const config of ["fixtures/hand/dashboard.yaml", "fixtures/hand/haybarn.yaml", "fixtures/hand/acceptance.yaml"]) build(config);
+});
+
 async function open(page, html) {
   const errors = [];
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
@@ -53,12 +57,11 @@ async function clickChart(page, title, point, dx = 0) {
 }
 
 // Expected values are the hand-computed ones in fixtures/hand/README.md.
-for (const [engine, config, html] of [
+for (const [engine, , html] of [
   ["default, upstream duckdb-wasm", "fixtures/hand/dashboard.yaml", "fixtures/hand/dist/hand.html"],
   ["Haybarn-Wasm", "fixtures/hand/haybarn.yaml", "fixtures/hand/dist/hand-haybarn.html"],
 ]) {
   test(`hand dashboard shows the hand total as Revenue (${engine})`, async ({ page }) => {
-    build(config);
     const errors = await open(page, html);
     await expect(page.getByRole("group", { name: "Revenue" }).getByText("$2,260.50", { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
@@ -67,7 +70,6 @@ for (const [engine, config, html] of [
 
 // A default dashboard must not depend on Haybarn or on its extension CDN.
 test("a default build makes no request to Haybarn", async ({ page }) => {
-  build("fixtures/hand/dashboard.yaml");
   const blocked = [];
   await page.route(target => /haybarn|query\.farm/i.test(target.href), route => {
     blocked.push(route.request().url());
@@ -80,7 +82,6 @@ test("a default build makes no request to Haybarn", async ({ page }) => {
 });
 
 test("the theme toggle switches between light and dark", async ({ page }) => {
-  build("fixtures/hand/dashboard.yaml");
   await open(page, "fixtures/hand/dist/hand.html");
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const light = await background();
@@ -91,7 +92,6 @@ test("the theme toggle switches between light and dark", async ({ page }) => {
 });
 
 test("selects narrow the KPI, chips appear and clear, Reset restores totals and the default range", async ({ page }) => {
-  build("fixtures/hand/dashboard.yaml");
   const errors = await open(page, "fixtures/hand/dist/hand.html");
   const revenue = amount => expect(page.getByRole("group", { name: "Revenue" }).getByText(amount, { exact: true })).toBeVisible();
   const chips = page.getByLabel("Active filters");
@@ -119,7 +119,6 @@ test("selects narrow the KPI, chips appear and clear, Reset restores totals and 
 });
 
 test("latest state wins: EU then US before the first result paints only US; the hash mirrors the filters; a bad hash is ignored", async ({ page, context }) => {
-  build("fixtures/hand/dashboard.yaml");
   const url = pathToFileURL(root + "fixtures/hand/dist/hand.html").href;
   // Raise the engine's latency after load: every message to the query worker is delayed (order is kept).
   await page.addInitScript(() => {
@@ -172,7 +171,6 @@ test("latest state wins: EU then US before the first result paints only US; the 
 
 // Spec 0001 acceptance 1 and 3, in full, on fixtures/hand/acceptance.yaml. Every value is from fixtures/hand/README.md.
 test("acceptance 1 and 3: every tile renders; EU click, channel Online and Reset give the README values", { tag: "@firefox" }, async ({ page }) => {
-  build("fixtures/hand/acceptance.yaml");
   const errors = await open(page, "fixtures/hand/dist/hand-acceptance.html");
   const kpi = amount => expect(tile(page, "Revenue").getByText(amount, { exact: true })).toBeVisible();
   const bars = tile(page, "Revenue vs target by region").getByRole("img");
@@ -216,7 +214,6 @@ test("acceptance 1 and 3: every tile renders; EU click, channel Online and Reset
 
 // Spec 0005 acceptance 2 on fixtures/hand/acceptance.yaml. Values: fixtures/hand/README.md (cells: the column's DECIMAL(…,2) scale, spec 0005 §2).
 test("SQL table: region totals in SQL order, channel Online narrows them, a click on the EU row filters region and a second click clears it", async ({ page }) => {
-  build("fixtures/hand/acceptance.yaml");
   const errors = await open(page, "fixtures/hand/dist/hand-acceptance.html");
   const table = page.getByRole("group", { name: "Revenue by region (SQL)" }); // the title also carries the row count
   const kpi = amount => expect(tile(page, "Revenue").getByText(amount, { exact: true })).toBeVisible();
@@ -368,7 +365,6 @@ test("SQL table: a click on a DATE row sets the day it shows; BIGINT identifiers
 
 // Spec 0001 acceptance 8a on every tile: EU then US while the engine lags; no tile ever paints an EU-only value, all end on US.
 test("latest state wins on every tile: EU then US before the first result paints only US values in all tiles", { tag: "@firefox" }, async ({ page }) => {
-  build("fixtures/hand/acceptance.yaml");
   await page.addInitScript(() => {
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (...args) {

@@ -69,24 +69,43 @@ test("navigation while a filter shrinks the count never paints an invalid page",
     const { engine } = JSON.parse(document.getElementById("dashboard").textContent);
     const { AsyncPreparedStatement } = await import(engine.module.url);
     const original = AsyncPreparedStatement.prototype.query;
-    window.filterGate = { entered: false };
+    window.filterGate = { entered: 0, release: [] };
     AsyncPreparedStatement.prototype.query = async function (...args) {
       const result = await original.apply(this, args);
-      if (!window.filterGate.entered && result.numRows === 6 && result.schema.fields.some(field => field.name === "region")) {
-        window.filterGate.entered = true;
-        await new Promise(resolve => { window.filterGate.release = resolve; });
+      if (window.filterGate.entered < 2 && result.numRows === 6 && result.schema.fields.some(field => field.name === "region")) {
+        const index = window.filterGate.entered++;
+        await new Promise(resolve => { window.filterGate.release[index] = resolve; });
       }
       return result;
     };
   });
   await setFilter(page, "region", "EU");
-  await page.waitForFunction(() => window.filterGate.entered);
+  await page.waitForFunction(() => window.filterGate.entered === 1);
   const next = table(page).getByRole("button", { name: /next/i });
-  if (await next.isEnabled()) await next.click();
-  await page.evaluate(() => window.filterGate.release());
+  const navigated = await next.isEnabled();
+  console.log(`Next during recount enabled: ${navigated}`);
+  await table(page).evaluate(group => {
+    window.invalidPages = [];
+    new MutationObserver(() => {
+      const range = group.querySelector('[aria-live="polite"]')?.textContent ?? "";
+      if (!group.querySelector("tbody tr") || /11\s*[–-]\s*6\s+of\s+6/.test(range)) window.invalidPages.push(range);
+    }).observe(group, { childList: true, subtree: true, characterData: true });
+  });
+  if (navigated) await next.click();
+  await page.evaluate(() => window.filterGate.release[0]());
+  if (navigated) {
+    await page.waitForFunction(() => window.filterGate.entered === 2);
+    const enabled = await next.isEnabled();
+    console.log(`Corrective result held; Next enabled: ${enabled}`);
+    if (enabled) await next.click();
+    await page.evaluate(() => window.filterGate.release[1]());
+  }
   await expect(rows).toHaveCount(6, { timeout: 10000 });
   await expect(table(page)).toContainText(/1\s*[–-]\s*6\s+of\s+6/);
+  await expect(table(page)).toContainText(/page\s+1\s*\/\s*1/i);
+  await expect(next).toBeDisabled();
   await expect(table(page).locator("table")).not.toHaveAttribute("aria-busy", "true");
+  expect(await page.evaluate(() => window.invalidPages)).toEqual([]);
 }));
 
 test("using an available pager before opening data does not throw", async ({ page }) => {
@@ -147,5 +166,32 @@ test("wrapped pager at doubled text leaves a body value reachable", async ({ pag
       return false;
     });
     expect(reachable).toBe(true);
+  });
+  await dashboard(page, `title: Tables
+design: market-desk
+locale: de-DE
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - {type: table, title: Large, sql: "SELECT id FROM range(1500) t(id)", page_size: 10}
+`, async () => {
+    const large = page.getByRole("group", { name: /^Large( ·|$)/ });
+    await expect(large.locator("tbody tr")).toHaveCount(10);
+    const jump = large.getByRole("spinbutton", { name: "Seitenzahl" });
+    await jump.fill("150");
+    await jump.press("Enter");
+    const cell = large.locator("tbody tr").last().getByRole("cell").first();
+    await expect(cell).toHaveText(/1[.\s]?499/);
+    await cell.scrollIntoViewIfNeeded();
+    const line = await cell.evaluate(node => {
+      const text = document.createRange();
+      text.selectNodeContents(node.querySelector("div"));
+      const r = text.getBoundingClientRect();
+      const view = node.closest(".fb-table-view").getBoundingClientRect();
+      const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+      return { readable: r.height > 0 && r.top >= Math.max(0, view.top) && r.bottom <= Math.min(innerHeight, view.bottom) && r.left >= Math.max(0, view.left) && r.right <= Math.min(innerWidth, view.right) && node.contains(hit), height: r.height, viewportHeight: view.height };
+    });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    expect(line.readable, `a whole body text line must be visible and unobscured: ${JSON.stringify(line)}`).toBe(true);
   });
 });

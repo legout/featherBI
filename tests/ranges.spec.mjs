@@ -40,6 +40,33 @@ tiles:
   - { type: kpi, title: Actuals, sql: "SELECT COUNT(*) AS value FROM actuals WHERE {{filters:actuals}}" }
   - { type: kpi, title: Limits, sql: "SELECT COUNT(*) AS value FROM limits WHERE {{filters:limits}}" }
 `);
+  fs.writeFileSync(path.join(tmp, "float-integers.yaml"), `title: Float integers
+name: float-integers
+sources:
+  big: {read: "(VALUES (9007199254740992::BIGINT), (9007199254740993::BIGINT)) v(tick)"}
+  positive: {read: "(VALUES (9007199254740992::FLOAT, 'low'), (18014398509481984::FLOAT, 'high')) v(tick, label)"}
+  negative: {read: "(VALUES (-9007199254740992::FLOAT, 'near'), (-18014398509481984::FLOAT, 'far')) v(tick, label)"}
+  small: {read: "(VALUES (100000000::FLOAT, 'below'), (100000008::FLOAT, 'above')) v(tick, label)"}
+ranges:
+  ticks: {col: tick}
+tiles:
+  - {type: table, title: Positive, source: positive, columns: [tick, label]}
+  - {type: table, title: Negative, source: negative, columns: [tick, label]}
+  - {type: table, title: Small, source: small, columns: [tick, label]}
+  - {type: table, title: Big, source: big, columns: [tick]}
+`);
+  fs.writeFileSync(path.join(tmp, "float-scores.yaml"), `title: Float scores
+name: float-scores
+sources:
+  scores: {read: "(VALUES (1.2::FLOAT), (2.3::FLOAT)) v(score)"}
+ranges:
+  scores: {col: score}
+tiles:
+  - {type: table, title: Scores, source: scores, columns: [score]}
+  - {type: kpi, title: Count, sql: "SELECT COUNT(*) AS value FROM scores WHERE {{filters:scores}}"}
+  - {type: kpi, title: Count again, sql: "SELECT COUNT(*) AS value FROM scores WHERE {{filters:scores}}"}
+  - {type: kpi, title: Count third, sql: "SELECT COUNT(*) AS value FROM scores WHERE {{filters:scores}}"}
+`);
   // Two counters a double cannot tell apart; step also exercises a range named like an object member.
   fs.writeFileSync(path.join(tmp, "counters.yaml"), `title: Counters
 name: counters
@@ -68,6 +95,7 @@ function watch(page) {
   return errors;
 }
 const tile = (page, title) => page.getByRole("group", { name: title, exact: true });
+const tableTile = (page, title) => page.getByRole("group", { name: new RegExp(`^${title}(?: ·|$)`) });
 const shows = (page, title, text) => expect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
 const chips = page => page.getByLabel("Active filters").locator(":scope > *");
 const hash = page => new URL(page.url()).hash;
@@ -275,6 +303,53 @@ test("mixed fixed-point table types share overall range bounds", async ({ page }
   await page.goto(`${url}#amount=${high}..`);
   await shows(page, "Actuals", "0");
   await shows(page, "Limits", "1");
+});
+
+// Exact integer endpoints compare against stored FLOAT values, not rounded FLOAT endpoints.
+for (const [title, bound, expected] of [
+  ["Positive", "9007199254740993..", "high"],
+  ["Negative", "..-9007199254740993", "far"],
+  ["Small", "100000001..", "above"],
+]) {
+  test(`FLOAT shared range exact integer ${title.toLowerCase()} endpoint`, async ({ page }) => {
+    await page.goto(`${built("float-integers")}#ticks=${bound}`);
+    const group = tableTile(page, title);
+    await expect(group.locator("tbody tr").first()).toBeVisible({ timeout: 10000 });
+    await expect.soft(group.locator("tbody tr")).toHaveCount(1, { timeout: 10000 });
+    await expect.soft(group.locator("tbody tr")).toContainText([expected], { timeout: 10000 });
+    if (title === "Positive") {
+      const download = page.waitForEvent("download", { timeout: 10000 });
+      await group.getByRole("combobox", { name: /download positive/i }).selectOption("csv");
+      const target = path.join(tmp, "positive.csv");
+      await (await download).saveAs(target);
+      const csv = fs.readFileSync(target, "utf8");
+      expect.soft(csv).toContain("high");
+      expect.soft(csv).not.toContain("low");
+    }
+  });
+}
+
+test("finite out-of-domain FLOAT link keeps all tiles and active range", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(`${built("float-scores")}#scores=..1e40`);
+  await precisionExpect(chips(page)).toHaveText([`scores: ≤ ${"1" + "0".repeat(40)}×`]);
+  await expect(tableTile(page, "Scores").locator("tbody tr")).toHaveCount(2, { timeout: 10000 });
+  for (const name of ["Count", "Count again", "Count third"]) await shows(page, name, "2");
+  expect(hash(page)).toBe(`#scores=..${"1" + "0".repeat(40)}`);
+  expect(errors).toEqual([]);
+});
+
+test("local FLOAT integer bound compares exact value", async ({ page }) => {
+  await page.goto(built("float-integers"));
+  const group = tableTile(page, "Small");
+  await expect(group.locator("tbody tr")).toHaveCount(2);
+  await group.getByRole("button", { name: /\+\s*filter|add filter/i }).click();
+  await group.getByLabel(/column/i).selectOption({ label: "tick" });
+  await group.getByLabel(/operator/i).selectOption({ label: ">=" });
+  await group.getByLabel(/^value$/i).fill("100000001");
+  await group.getByRole("button", { name: /^(add|apply)( filter)?$/i }).click();
+  await expect(group.locator("tbody tr")).toHaveCount(1, { timeout: 10000 });
+  await expect(group.locator("tbody tr")).toContainText(["above"]);
 });
 
 // Spec 0008 revision 3, acceptance 12: only an empty field opens an endpoint.

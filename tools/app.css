@@ -4,6 +4,7 @@
   themes: winter --default, night;
 }
 @source "../src/featherbi/assets/renderer.js";
+@source "../src/featherbi/assets/tables.mjs";
 @source "../src/featherbi/assets/shell.js";
 
 ::selection {

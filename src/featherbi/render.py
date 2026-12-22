@@ -181,8 +181,11 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
         "importmap": to_json(importmap),
         # Only tile SQL and snapshot data reach the page; source SQL stays on the author's machine.
         "data": to_json(data),
-        # The page keeps the browser filter model unchanged: filters.mjs inlined with its exports dropped.
-        "renderer": re.sub(r"^export ", "", read("assets/filters.mjs"), flags=re.MULTILINE) + read("assets/renderer.js"),
+        # Drop module exports when inlining helpers before the renderer.
+        "renderer": "".join(
+            re.sub(r"^export ", "", read(f"assets/{module}.mjs"), flags=re.MULTILINE)
+            for module in ("filters", "table-sql", "tables")
+        ) + read("assets/renderer.js"),
     }
     # One pass over the template, so "{{…}}" inside inserted content is never substituted.
     html = re.sub(r"\{\{(\w+)\}\}", lambda m: parts[m.group(1)], read("templates/dashboard.html"))

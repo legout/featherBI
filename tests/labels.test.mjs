@@ -17,7 +17,7 @@ test("no English page text stays a literal in the renderer or the default shell"
   // Code, not comments: a comment may quote a text.
   const code = file => read(file).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
   const found = [];
-  for (const file of ["renderer.js", "shell.js"]) {
+  for (const file of ["renderer.js", "tables.mjs", "shell.js"]) {
     const source = code(file);
     for (const text of Object.values(tables.en)) {
       // The fixed part of a text: the longest run without a slot, at least two words, so a lone word such as "Table" or

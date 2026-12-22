@@ -45,13 +45,17 @@ test("semantic table pages and sorts the entire hand dataset", async ({ page }) 
     const sales = page.getByRole("group", { name: /^Sales( ·|$)/ });
     const rows = sales.locator("table tbody tr");
     await expect(rows).toHaveCount(5);
+    const revenues = () => rows.locator("td:last-child").allTextContents().then(xs => xs.map(x => Number(x.replaceAll(",", ""))));
+    await expect.poll(revenues).toEqual(expected.slice(0, 5));
     await expect(sales).toContainText(/1\s*[–-]\s*5\s+of\s+12/);
     const sizes = sales.getByRole("combobox").filter({ has: page.locator('option[value="10"]') });
     await expect.poll(async () => (await sizes.locator("option").allTextContents()).map(s => s.trim()).sort()).toEqual(["10", "100", "25", "5", "50"]);
     await sales.getByRole("button", { name: /next/i }).click();
     await expect(sales).toContainText(/6\s*[–-]\s*10\s+of\s+12/);
+    await expect.poll(revenues).toEqual(expected.slice(5, 10));
     await sales.getByRole("button", { name: /next/i }).click();
     await expect(rows).toHaveCount(2);
+    await expect.poll(revenues).toEqual(expected.slice(10));
     await sales.getByRole("button", { name: /previous/i }).click();
     await expect(sales).toContainText(/6\s*[–-]\s*10\s+of\s+12/);
     const salesJump = sales.getByRole("spinbutton");
@@ -80,8 +84,8 @@ test("semantic table pages and sorts the entire hand dataset", async ({ page }) 
     await jump.press("Enter");
     const largeRows = large.locator("table tbody tr");
     await expect(largeRows).toHaveCount(50);
-    await expect(largeRows.first()).toHaveText("1450");
-    await expect(largeRows.last()).toHaveText("1499");
+    await expect(largeRows.first()).toHaveText("1,450");
+    await expect(largeRows.last()).toHaveText("1,499");
     expect(errors).toEqual([]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -104,84 +108,82 @@ test("pivot renders SQL totals and clicking a data row filters the dashboard", a
   expect(errors).toEqual([]);
 });
 
-test("table discards a pending Reset page when sorted", async ({ page }) => {
-  await page.addInitScript(() => {
-    let Tabulator, armed = false, tailReady = false, releaseTail, staleSeen;
-    const tailGate = new Promise(resolve => { releaseTail = resolve; });
-    const staleDelivered = new Promise(resolve => { staleSeen = resolve; });
-    window.tableDelivery = { arm: () => { armed = true; }, ready: () => tailReady, rowsAtStale: null };
-    Object.defineProperty(window, "Tabulator", {
-      configurable: true,
-      get: () => Tabulator,
-      set: constructor => {
-        Tabulator = new Proxy(constructor, {
-          construct(target, [element, options]) {
-            const request = options.ajaxRequestFunc, response = options.ajaxResponse;
-            // The old Reset page reaching the grid's response handler is the causal acknowledgement that it was delivered.
-            // Without an original handler the data passes through unchanged.
-            options.ajaxResponse = function (url, params, data) {
-              const result = response ? response.call(this, url, params, data) : data;
-              if (armed && !params.sort?.length && params.page === 3) staleSeen();
-              return result;
-            };
-            if (request) options.ajaxRequestFunc = async function (url, config, params) {
-              const sorted = params.sort?.some(sort => sort.field === "order_date" && sort.dir === "asc");
-              if (armed && sorted && params.page === 1) releaseTail();
-              const result = await request.call(this, url, config, params);
-              if (armed && !params.sort?.length && params.page === 3) {
-                tailReady = true;
-                await tailGate;
-              }
-              // Hold the current sorted reply until the old Reset page has been delivered and the grid has had two frames to show it.
-              if (armed && sorted && params.page === 1) {
-                await staleDelivered;
-                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                window.tableDelivery.rowsAtStale = element.querySelectorAll(".tabulator-row").length;
-              }
-              return result;
-            };
-            return Reflect.construct(target, [element, options]);
-          },
-        });
-      },
+test("table drops a delayed page after a newer sort intent", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "table-stale-"));
+  try {
+    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Tables\nsources:\n  sales: {read: "read_parquet('sales.parquet')"}\ntiles:\n  - {type: table, title: Sales, source: sales, columns: [order_date, region, channel, revenue], page_size: 5}\n`);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", "page.html"]), { cwd: dir, stdio: "pipe" });
+    const errors = [];
+    page.on("pageerror", e => errors.push(String(e)));
+    page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await page.goto(pathToFileURL(path.join(dir, "page.html")).href);
+    const sales = page.getByRole("group", { name: /^Sales( ·|$)/ });
+    const rows = sales.locator("table tbody tr");
+    const values = () => rows.locator("td:last-child").allTextContents().then(xs => xs.map(x => Number(x.replaceAll(",", ""))));
+    await expect(rows).toHaveCount(5);
+    await sales.getByRole("button", { name: /next/i }).click();
+    await expect.poll(values).toEqual([220, 180, 270, 140, 240]);
+
+    // Patch the cached engine module only in this page, after initial rendering.
+    await page.evaluate(async () => {
+      const { engine } = JSON.parse(document.getElementById("dashboard").textContent);
+      const { AsyncPreparedStatement } = await import(engine.module.url);
+      const original = AsyncPreparedStatement.prototype.query;
+      const gates = [];
+      window.tableDelivery = { gates };
+      AsyncPreparedStatement.prototype.query = async function (...args) {
+        const result = await original.apply(this, args);
+        const names = result.schema.fields.map(field => field.name);
+        if (result.numRows === 5 && ["order_date", "region", "channel", "revenue"].every(name => names.includes(name)) && gates.length < 2) {
+          let release;
+          const revenues = result.toArray().map(row => Number(row.revenue) / 100); // fixture DECIMAL(10,2)
+          const gate = { released: new Promise(resolve => { release = resolve; }), release, closed: false, revenues };
+          gates.push(gate);
+          const close = this.close;
+          this.close = async function (...closeArgs) {
+            const value = await close.apply(this, closeArgs);
+            gate.closed = true;
+            return value;
+          };
+          await gate.released;
+        }
+        return result;
+      };
     });
-  });
-  const errors = await open(page);
-  const table = tile(page, "Sales rows");
-  const rows = table.locator(".tabulator-row");
-  await expect(rows).toHaveCount(12);
-  await tile(page, "Region × month").getByRole("button", { name: "EU", exact: true }).click();
-  await expect(table).toContainText("6 rows (filtered)");
-  await expect(rows).toHaveCount(6);
-  await page.evaluate(() => window.tableDelivery.arm());
-  await page.getByRole("button", { name: "Reset", exact: true }).click();
-  await expect(table).toContainText("12 rows (filtered)");
-  await page.waitForFunction(() => window.tableDelivery.ready());
-  const header = table.getByRole("columnheader", { name: "order_date", exact: true });
-  // Rendered rows each frame from the click until the sorted first page draws: the released Reset page must not empty the grid.
-  await table.evaluate(node => {
-    const counts = (window.shownRows = []);
-    const sample = () => {
-      const count = node.querySelectorAll(".tabulator-row").length;
-      counts.push(count);
-      if (!(count === 12 && node.querySelector("[aria-sort=ascending]"))) requestAnimationFrame(sample);
-    };
-    sample();
-  });
-  await header.click();
-  await expect(header).toHaveAttribute("aria-sort", "ascending");
-  // The stale page was delivered while the 10 rows already shown stayed put; wait for that sample to be recorded.
-  await page.waitForFunction(() => window.tableDelivery.rowsAtStale !== null);
-  expect(await page.evaluate(() => window.tableDelivery.rowsAtStale)).toBe(10);
-  expect(Math.min(...(await page.evaluate(() => window.shownRows)))).toBeGreaterThan(0);
-  await expect(rows.first().getByRole("gridcell").first()).toHaveText("2025-01-05", { timeout: 5000 });
-  await expect(rows).toHaveCount(12);
-  const revenues = [];
-  for (let index = 0; index < expected.length; index++) {
-    revenues.push(Number(await rows.nth(index).getByRole("gridcell").last().textContent()));
-  }
-  expect(revenues).toEqual(expected);
-  expect(errors).toEqual([]);
+    await sales.evaluate(node => {
+      const samples = window.tableSamples = [];
+      const sample = () => samples.push([...node.querySelectorAll("table tbody tr")].map(row => Number(row.lastElementChild.textContent.replaceAll(",", ""))));
+      window.tableObserver = new MutationObserver(sample);
+      window.tableObserver.observe(node, { childList: true, characterData: true, subtree: true });
+      window.tableSampling = true;
+      const frame = () => { if (window.tableSampling) { sample(); requestAnimationFrame(frame); } };
+      frame();
+    });
+    await sales.getByRole("button", { name: /previous/i }).click();
+    await page.waitForFunction(() => window.tableDelivery.gates.length >= 1);
+    expect(await page.evaluate(() => window.tableDelivery.gates[0].revenues)).toEqual([100, 200, 150, 250, 120]);
+    const header = sales.getByRole("columnheader", { name: /revenue/i });
+    await header.click();
+    await page.evaluate(() => window.tableDelivery.gates[0].release());
+    await page.waitForFunction(() => window.tableDelivery.gates[0].closed);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect.poll(values).toEqual([220, 180, 270, 140, 240]);
+    expect(await page.evaluate(() => window.tableSamples.every(row => JSON.stringify(row) === JSON.stringify([220, 180, 270, 140, 240])))).toBe(true);
+    await page.waitForFunction(() => window.tableDelivery.gates.length >= 2);
+    expect(await page.evaluate(() => window.tableDelivery.gates[1].revenues)).toEqual([100, 120, 140, 150, 160]);
+    await page.evaluate(() => window.tableDelivery.gates[1].release());
+    await page.waitForFunction(() => window.tableDelivery.gates[1].closed);
+    await expect(header).toHaveAttribute("aria-sort", "ascending");
+    await expect.poll(values).toEqual([100, 120, 140, 150, 160]);
+    const samples = await page.evaluate(() => {
+      window.tableSampling = false;
+      window.tableObserver.disconnect();
+      return window.tableSamples;
+    });
+    expect(samples.every(row => [[220, 180, 270, 140, 240], [100, 120, 140, 150, 160]].some(valid => JSON.stringify(row) === JSON.stringify(valid)))).toBe(true);
+    expect(errors).toEqual([]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("table counts filters, pages tied dates without gaps and follows the theme", async ({ page }) => {

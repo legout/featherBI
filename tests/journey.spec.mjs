@@ -217,7 +217,7 @@ test("SQL table: region totals in SQL order, channel Online narrows them, a clic
   const errors = await open(page, "fixtures/hand/dist/hand-acceptance.html");
   const table = page.getByRole("group", { name: "Revenue by region (SQL)" }); // the title also carries the row count
   const kpi = amount => expect(tile(page, "Revenue").getByText(amount, { exact: true })).toBeVisible();
-  const cells = n => table.locator(".tabulator-row").nth(n - 1).getByRole("gridcell");
+  const cells = n => table.locator("table tbody tr").nth(n - 1).getByRole("cell");
   const shows = async (...rows) => {
     await expect(table.getByRole("heading")).toHaveText(`Revenue by region (SQL) · ${rows.length} rows`);
     for (const [i, row] of rows.entries()) await expect(cells(i + 1)).toHaveText(row);
@@ -257,22 +257,20 @@ async function generated(page, config, check) {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
-const firstRow = table => table.locator(".tabulator-row").nth(0).getByRole("gridcell");
+const firstRow = table => table.locator("table tbody tr").nth(0).getByRole("cell");
 
-// Spec 0005 acceptance 3: `n` descends so the kept rows show the SQL's own order.
-for (const [size, title, first] of [
-  [1001, "Numbers · first 1 000 rows", "1,000"],
-  [1000, "Numbers · 1000 rows", "999"],
-]) {
-  test(`SQL table row cap: a ${size}-row result shows 1 000 rows ${size > 1000 ? "and the note" : "without a note"}`, async ({ page }) => {
+// Spec 0021 removes the old 1,000-row cap while preserving the SQL's descending order.
+for (const [size, first] of [[1001, "1,000"], [1000, "999"]]) {
+  test(`SQL table pages all ${size} rows in SQL order`, async ({ page }) => {
     const tiles = [{ type: "table", title: "Numbers", sql: `SELECT range AS n FROM range(${size}) ORDER BY 1 DESC` }];
     await generated(page, { title: "Cap", tiles }, async () => {
       const table = page.getByRole("group", { name: "Numbers" });
-      await expect(table.getByRole("heading")).toHaveText(title);
+      await expect(table).toContainText(new RegExp(`1[,\\s]?${String(size).slice(1)}\\s+rows`));
       await expect(firstRow(table)).toHaveText([first]);
-      // The grid draws what is in view: scrolled to the end, its last row is the cap, not the 1 001st the query fetched.
-      await table.locator(".tabulator-tableholder").evaluate(node => (node.scrollTop = node.scrollHeight));
-      await expect(table.locator(".tabulator-row").last().getByRole("gridcell")).toHaveText([size > 1000 ? "1" : "0"]);
+      const jump = table.getByRole("spinbutton");
+      await jump.fill(String(Math.ceil(size / 25)));
+      await jump.press("Enter");
+      await expect(table.locator("table tbody tr").last().getByRole("cell")).toHaveText(["0"]);
     });
   });
 }
@@ -300,7 +298,7 @@ test("SQL table: a click on a DATE row sets the day it shows; BIGINT identifiers
   await generated(page, config, async () => {
     const kpi = amount => expect(tile(page, "Revenue").getByText(amount, { exact: true })).toBeVisible();
     const days = page.getByRole("group", { name: "Days" });
-    const second = days.locator(".tabulator-row").nth(1).getByRole("gridcell");
+    const second = days.locator("table tbody tr").nth(1).getByRole("cell");
     await kpi("$2,260.50");
     await expect(second).toHaveText(["2025-01-15", "150.00"]); // README: the one order of that day
     await second.first().click();
@@ -313,7 +311,7 @@ test("SQL table: a click on a DATE row sets the day it shows; BIGINT identifiers
     await second.first().click(); // the same day again clears it
     await kpi("$2,260.50");
 
-    const orders = page.getByRole("group", { name: "Orders" }).getByRole("gridcell");
+    const orders = page.getByRole("group", { name: "Orders" }).getByRole("cell");
     await expect(orders).toHaveText(["9,007,199,254,740,992", "10", "9,007,199,254,740,993", "20", "9,007,199,254,740,995", "100", "9,007,199,254,740,996", "200", "1,152,921,504,606,846,976", "40"]);
     // The second id is a filter value of its own: the select lists both, a click on its row leaves its amount (20, not 10
     // or the total 370), and the copied URL opens the same selection.
@@ -402,7 +400,7 @@ test("latest state wins on every tile: EU then US before the first result paints
   await expect(pivot.getByRole("row", { name: /^EU/ })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Sales rows" })).toContainText("6 rows (filtered)");
   // By content: the first US row of the README (2025-01-05, US), not just six rows.
-  const firstRow = page.getByRole("group", { name: "Sales rows" }).locator(".tabulator-row").nth(0).getByRole("gridcell");
+  const firstRow = page.getByRole("group", { name: "Sales rows" }).locator("table tbody tr").nth(0).getByRole("cell");
   await expect(firstRow.nth(0)).toHaveText("2025-01-05");
   await expect(firstRow.nth(1)).toHaveText("US");
   await expect(tile(page, "Revenue by channel").getByRole("img")).toHaveAttribute("aria-label", /for Online is 0, 660,.*for Retail is 1, 750\.5\./s);
@@ -428,7 +426,7 @@ test("latest state wins on every tile: EU then US before the first result paints
   await expect(tile(fresh, "Revenue vs target by region").getByRole("img")).toHaveAttribute("aria-label", /representing revenue\..*for EU is 0, 850.*representing target\..*for EU is 0, 800/s);
   await expect(tile(fresh, "Region × month").getByRole("row", { name: /^EU/ }).getByRole("cell").nth(1)).toHaveText("$300.00");
   await expect(fresh.getByRole("group", { name: "Sales rows" })).toContainText("6 rows (filtered)");
-  const freshRow = fresh.getByRole("group", { name: "Sales rows" }).locator(".tabulator-row").nth(0).getByRole("gridcell");
+  const freshRow = fresh.getByRole("group", { name: "Sales rows" }).locator("table tbody tr").nth(0).getByRole("cell");
   await expect(freshRow.nth(0)).toHaveText("2025-01-05");
   await expect(freshRow.nth(1)).toHaveText("EU");
   expect(errors).toEqual([]);

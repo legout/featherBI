@@ -73,7 +73,7 @@ export function mountTable(tile, handle) {
   for (const n of [...new Set([...PAGE_SIZES, defaultSize])].sort((a, b) => a - b)) sizeSelect.append(new Option(String(n), String(n)));
   const nav = pager.appendChild(el("div", "flex min-w-0 flex-wrap items-center gap-1"));
   const previous = nav.appendChild(pagerButton(say("tablePrevious"), "previous"));
-  const pageText = nav.appendChild(el("span", "tabular-nums whitespace-nowrap"));
+  const pageText = nav.appendChild(el("span", "tabular-nums"));
   const next = nav.appendChild(pagerButton(say("tableNext"), "next"));
   const jumpLabel = pager.appendChild(el("label", "flex min-w-0 flex-wrap items-center gap-1 print:hidden"));
   jumpLabel.append(el("span", "", say("tableJump")));

@@ -278,6 +278,7 @@ test("a valid config with filters, an alias and a join builds", () => {
         click: "region",
         sql: "SELECT s.region AS x, SUM(s.revenue) AS y, 'revenue' AS series FROM sales s WHERE {{filters:sales AS s}} GROUP BY 1 UNION ALL SELECT region_code, target, 'target' FROM targets WHERE {{filters:targets}}",
       },
+      { id: "trend", type: "echarts", preset: "line", title: "Trend", select: { x: "date" }, sql: "SELECT order_date AS x, revenue AS y FROM sales WHERE {{filters:sales}}" },
       { id: "tbl", type: "table", title: "Rows", source: "sales", columns: ["order_date", "region", "revenue"],
         page_size: 5, search: false, filters: true, summaries: "stats", selection: "multi", click: "region",
         fields: { revenue: { label: "Rev", format: "currency", align: "right", bar: true }, region: { link: true, wrap: false, freeze: "left", hidden: true } },

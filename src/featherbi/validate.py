@@ -404,8 +404,8 @@ def check_ranges(config, columns, types):
                 raise ValueError(f'ranges: `{name}`: column "{c}" of source "{t}" is {types[t][c]}, not numeric; a range filter needs a number column')
 
 
-def _check_tiles(config, tiles, presets, columns, types, con):
-    model, period = build_model(config, columns, lambda sql: rows(con, sql), types)
+def _check_tiles(config, tiles, presets, columns, source_types, con):
+    model, period = build_model(config, columns, lambda sql: rows(con, sql), source_types)
     parameters = {"params": config.get("params") or {}, "values": {}}  # spec 0018 §1: each at its default
     noop = {"dims": {}, "from": None, "to": None}
     sample = {"dims": {k: [v[0]] for k, v in model["options"].items() if v}, **model["range"], "ranges": model.get("limits", {})}
@@ -733,7 +733,7 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     column = col_of(dims[click], tile["source"])
                     if column not in tile["columns"]:
                         fail(f'click on "{click}" requires "{column}" in `columns`')
-                check_table({c: types[tile["source"]][c] for c in tile["columns"]})
+                check_table({c: source_types[tile["source"]][c] for c in tile["columns"]})
                 continue
         if typ == "text":
             # Spec 0018 §3: each `{{value:<name>}}` has a `values` entry and each entry is used; a query returns one `value` column.

@@ -11,7 +11,7 @@ from typing import Any, NoReturn
 import duckdb
 
 from .config import preset_key
-from .filters import DATA_KEYS, build_model, default_range, excluded, expand
+from .filters import DATA_KEYS, build_model, col_of, default_range, excluded, expand
 from .sources import ident, quote, rows, stage_live
 
 MAPS = ["world", "europe", "germany"]
@@ -44,7 +44,10 @@ def check(value, schema, at, errors, root=None):
             schema = schema[key]
     types = schema.get("type", [])
     types = types if isinstance(types, list) else [types]
-    if types and kind(value) not in types:
+    if "integer" in types and type(value) is int:
+        if not schema["minimum"] <= value <= schema["maximum"]:
+            errors.append(f"{at}: must be between {schema['minimum']} and {schema['maximum']}")
+    elif types and kind(value) not in types:
         return errors.append(f"{at}: must be {' or '.join(types)}")
     if "enum" in schema and not any(value == v and type(value) is type(v) for v in schema["enum"]):  # 0 == False in Python
         errors.append(f"{at}: must be one of {', '.join(str(v).lower() if isinstance(v, bool) else str(v) for v in schema['enum'])}")
@@ -401,8 +404,8 @@ def check_ranges(config, columns, types):
                 raise ValueError(f'ranges: `{name}`: column "{c}" of source "{t}" is {types[t][c]}, not numeric; a range filter needs a number column')
 
 
-def _check_tiles(config, tiles, presets, columns, types, con):
-    model, period = build_model(config, columns, lambda sql: rows(con, sql), types)
+def _check_tiles(config, tiles, presets, columns, source_types, con):
+    model, period = build_model(config, columns, lambda sql: rows(con, sql), source_types)
     parameters = {"params": config.get("params") or {}, "values": {}}  # spec 0018 §1: each at its default
     noop = {"dims": {}, "from": None, "to": None}
     sample = {"dims": {k: [v[0]] for k, v in model["options"].items() if v}, **model["range"], "ranges": model.get("limits", {})}
@@ -692,27 +695,45 @@ def _check_tiles(config, tiles, presets, columns, types, con):
                     tile["zoomParam"] = owned["name"]
                 zooms.setdefault(key, []).append(kinds[axis]) if kinds[axis] not in zooms.get(key, []) else None
 
-        # A table shows either a source (paged by the renderer) or a tile SQL result (spec 0005 §1).
+        def check_table(result, tile=tile):
+            for column, field in tile.get("fields", {}).items():
+                where = f'fields: "{column}": '
+                if column not in result:
+                    fail(where + "not a table column")
+                check_format(field.get("format"), where)
+                if field.get("bar") and field.get("heatmap"):
+                    fail(where + "cannot combine bar and heatmap")
+                if (field.get("bar") or field.get("heatmap")) and not NUMERIC.fullmatch(result[column]):
+                    fail(where + "bar and heatmap require a numeric column")
+            for column, agg in tile.get("footer", {}).items():
+                if column not in result:
+                    fail(f'footer: "{column}" is not a table column')
+                if agg in ("sum", "avg") and not NUMERIC.fullmatch(result[column]):
+                    fail(f'footer: "{column}": {agg} requires a numeric column')
+
         if typ == "table":
             if "source" in tile and "sql" in tile:
                 fail("a table takes `source` or `sql`, not both")
             if "source" not in tile and "sql" not in tile:
                 fail("a table needs `source` or `sql`")
+            if click is not None and not isinstance(click, str):
+                fail("`click` on a table names one dimension")
             if "sql" in tile:
                 if "columns" in tile:
                     fail("`columns` is not allowed with `sql`: the columns are the result's columns")
-                if click is not None and not isinstance(click, str):
-                    fail("`click` on a table names one dimension")
             else:
                 if tile["source"] not in columns:
                     fail(f'source "{tile["source"]}" is not a source')
-                if "live" in config["sources"][tile["source"]]:
-                    fail(f'live source "{tile["source"]}" has no snapshot row numbers; use a table with `sql`')
                 if not isinstance(tile.get("columns"), list) or not tile["columns"]:
                     fail("a table needs `columns`")
                 for c in tile["columns"]:
                     if c not in columns[tile["source"]]:
                         fail(f'column "{c}" is not in source "{tile["source"]}"')
+                if click is not None:
+                    column = col_of(dims[click], tile["source"])
+                    if column not in tile["columns"]:
+                        fail(f'click on "{click}" requires "{column}" in `columns`')
+                check_table({c: source_types[tile["source"]][c] for c in tile["columns"]})
                 continue
         if typ == "text":
             # Spec 0018 §3: each `{{value:<name>}}` has a `values` entry and each entry is used; a query returns one `value` column.
@@ -773,6 +794,8 @@ def _check_tiles(config, tiles, presets, columns, types, con):
         for sql, need in queries:
             for _, description in described(sql, excluded(tile), name):
                 have = [d[0] for d in description]
+                if typ == "table" and sql == tile["sql"]:
+                    check_table({d[0]: str(d[1]) for d in description})
                 missing = [c for c in need if c not in have]
                 if missing:
                     fail(f"missing result column{'s' if len(missing) > 1 else ''} {', '.join(f'\"{c}\"' for c in missing)} (got {', '.join(have) or 'none'})")

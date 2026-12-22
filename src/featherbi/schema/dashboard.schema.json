@@ -108,6 +108,31 @@
           "queries": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" } },
           "controls": { "type": "array", "items": { "type": "string" } },
           "show_sql": { "type": "boolean" },
+          "page_size": { "type": "integer", "minimum": 1, "maximum": 200 },
+          "summaries": { "enum": [true, false, "stats", "charts"] },
+          "search": { "type": "boolean" },
+          "filters": { "type": "boolean" },
+          "selection": { "enum": ["none", "single", "multi"] },
+          "heatmap": { "type": "boolean" },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": { "type": "string" },
+                "format": { "$ref": "#/properties/tiles/items/properties/format" },
+                "align": { "enum": ["left", "center", "right"] },
+                "bar": { "type": "boolean" },
+                "heatmap": { "type": "boolean" },
+                "link": { "type": "boolean" },
+                "wrap": { "type": "boolean" },
+                "freeze": { "enum": ["left", "right"] },
+                "hidden": { "type": "boolean" }
+              }
+            }
+          },
+          "footer": { "type": "object", "additionalProperties": { "enum": ["sum", "avg", "min", "max", "count"] } },
           "values": { "type": "object", "additionalProperties": { "type": "object", "required": ["sql"], "additionalProperties": false, "properties": { "sql": { "type": "string" }, "format": { "type": ["string", "object"] } } } },
           "spec": { "type": "object" },
           "size": { "enum": ["small", "medium", "large", "wide"] },

@@ -143,3 +143,57 @@ test("multi-value IN binds values separately", async () => {
   assert.ok(r.params.includes("EU") && r.params.includes("O'Reilly"));
   assert.doesNotMatch(r.sql, /O'Reilly/);
 });
+
+// Column summaries: hand-derived values over four rows and twelve consecutive integers.
+const executeRows = result => JSON.parse(execFileSync("uv", ["run", "--locked", "python", "-c", [
+  "import sys,json,duckdb",
+  "q=json.load(sys.stdin)",
+  "print(json.dumps(duckdb.connect().execute(q['sql'],q['params']).fetchall()))",
+].join(";")], { input: JSON.stringify(result), encoding: "utf8", timeout: 30000 }));
+
+test("summary statistics execute with independent numeric, text and boolean expectations", async () => {
+  const { buildSummaryQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = "SELECT * FROM (VALUES (1, 'EU', true), (2, 'EU', false), (3, 'US', NULL), (4, NULL, NULL)) t(n, label, flag)";
+  assert.deepEqual(executeRows(buildSummaryQuery({ sql, column: "n", kind: "numeric", count: 4 })), [[4, 4, 0, 4, 1, 4, 2.5]]);
+  assert.deepEqual(executeRows(buildSummaryQuery({ sql, column: "label", kind: "text", count: 4 })), [[4, 3, 1, 2]]);
+  assert.deepEqual(executeRows(buildSummaryQuery({ sql, column: "flag", kind: "boolean", count: 4 })), [[4, 2, 2, 2, 1, 1]]);
+});
+
+test("summary source reuses bound base and local predicates", async () => {
+  const { buildSummaryQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const result = buildSummaryQuery({
+    sql: 'SELECT * FROM range(12) t(id) WHERE id >= $1', params: [2], count: 6,
+    column: 'id"local', kind: "numeric", filters: [{ column: "id", type: "numeric", op: ">=", value: 6 }],
+  });
+  // The deliberately unknown quoted name proves identifier quoting without executing this shape.
+  assert.match(result.sql, /"id""local"/);
+  assert.deepEqual(result.params, [2, 6]);
+  const executed = buildSummaryQuery({ sql: "SELECT * FROM range(12) t(id)", count: 6, column: "id", kind: "numeric", filters: [{ column: "id", type: "numeric", op: ">=", value: 6 }] });
+  assert.deepEqual(executeRows(executed), [[6, 6, 0, 6, 6, 11, 8.5]]);
+});
+
+test("summary sampling starts only above 100,000 filtered rows", async () => {
+  const { buildSummaryQuery, buildSummaryHistogramQuery, buildSummaryValuesQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  for (const build of [buildSummaryQuery, buildSummaryHistogramQuery, buildSummaryValuesQuery]) {
+    for (const [count, sampled] of [[100000, false], [100001, true]]) {
+      const result = build({ sql: "SELECT id FROM range(100001) t(id)", column: "id", kind: "numeric", count });
+      assert.equal(result.sql.includes("USING SAMPLE 50000 ROWS (reservoir, 42)"), sampled);
+      assert.match(result.sql, /__fb_filtered[\s\S]*__fb_summary/);
+    }
+  }
+});
+
+test("summary histogram has twelve hand-derived singleton bins", async () => {
+  const { buildSummaryHistogramQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const result = buildSummaryHistogramQuery({ sql: "SELECT id FROM range(12) t(id)", column: "id", kind: "numeric", count: 12 });
+  assert.deepEqual(executeRows(result), Array.from({ length: 12 }, (_, i) => [i, 1, i, i]));
+});
+
+test("summary text values bind their limit and quote identifiers", async () => {
+  const { buildSummaryValuesQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const quoted = buildSummaryValuesQuery({ sql: "SELECT 'EU' AS \"a\"\"b\"", column: 'a"b', kind: "text", count: 1 });
+  assert.match(quoted.sql, /CAST\("a""b" AS VARCHAR\)/);
+  assert.equal(quoted.params.at(-1), 7);
+  const result = buildSummaryValuesQuery({ sql: "SELECT * FROM (VALUES ('EU'), ('EU'), ('US'), (NULL)) t(label)", column: "label", kind: "text", count: 4 });
+  assert.deepEqual(executeRows(result), [["EU", 2], ["US", 1]]);
+});

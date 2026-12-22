@@ -115,3 +115,54 @@ export function buildValuesQuery({ sql, params = [], column, search = "", limit 
   const like = search ? ` AND ${text} ILIKE $${all.push(`%${tableLike(search)}%`)} ${TABLE_ESCAPE}` : "";
   return { sql: `${tableBase(sql)} SELECT ${text} AS value, COUNT(*) AS n FROM __fb_base WHERE ${tableIdent(column)} IS NOT NULL${like} GROUP BY 1 ORDER BY n DESC, value ASC LIMIT $${all.push(limit)}`, params: all };
 }
+
+// Column summaries use the same global + local predicates as the page and its count. Sampling is a separate CTE so a
+// filtered result over 100,000 rows contributes exactly 50,000 deterministic rows, rather than filtering a sample again.
+function tableSummarySource({ sql, params = [], search, filters, count = 0 }) {
+  const all = [...params];
+  const where = tableWhere({ search, filters }, all);
+  const sample = count > 100000 ? " USING SAMPLE 50000 ROWS (reservoir, 42)" : "";
+  return {
+    sql: `${tableBase(sql)}, __fb_filtered AS (SELECT * FROM __fb_base${where ? ` WHERE ${where}` : ""}), __fb_summary AS (SELECT * FROM __fb_filtered${sample})`,
+    params: all,
+  };
+}
+
+// One column's compact statistics. `kind` is numeric/date/timestamp/time/text/boolean/nested, from the Arrow column type.
+export function buildSummaryQuery(options) {
+  const { column, kind } = options;
+  const source = tableSummarySource(options);
+  const col = tableIdent(column);
+  // COUNT(boolean) counts TRUE, not every non-null value, so use an explicit validity predicate for every type.
+  const fields = [`COUNT(*) AS total`, `COUNT(*) FILTER (WHERE ${col} IS NOT NULL) AS non_null`, `COUNT(*) FILTER (WHERE ${col} IS NULL) AS null_count`];
+  if (kind !== "nested") fields.push(`COUNT(DISTINCT ${col}) AS distinct_count`);
+  if (["numeric", "date", "timestamp", "time"].includes(kind)) fields.push(`MIN(${col}) AS min`, `MAX(${col}) AS max`);
+  if (kind === "numeric") fields.push(`AVG(CAST(${col} AS DOUBLE)) AS avg`);
+  if (kind === "date" || kind === "timestamp") fields.push(`AVG(CAST(epoch_ms(${col}) AS DOUBLE)) AS avg`);
+  if (kind === "boolean") fields.push(`COUNT(*) FILTER (WHERE ${col} IS TRUE) AS true_count`, `COUNT(*) FILTER (WHERE ${col} IS FALSE) AS false_count`);
+  return { sql: `${source.sql} SELECT ${fields.join(", ")} FROM __fb_summary`, params: source.params };
+}
+
+// A 12-bin histogram, returning only occupied bins and their actual endpoints: an inclusive local between pill made from
+// those endpoints selects exactly the rows in the bin, including decimal and large-integer columns. Equal extrema use bin 0.
+export function buildSummaryHistogramQuery(options) {
+  const { column, kind } = options;
+  const source = tableSummarySource(options);
+  const col = tableIdent(column);
+  const at = kind === "numeric" ? `CAST(${col} AS DOUBLE)` : `CAST(epoch_ms(${col}) AS DOUBLE)`;
+  return {
+    sql: `${source.sql}, __fb_values AS (SELECT ${col} AS value, ${at} AS axis_value FROM __fb_summary WHERE ${col} IS NOT NULL), __fb_bounds AS (SELECT MIN(axis_value) AS lo, MAX(axis_value) AS hi FROM __fb_values), __fb_bins AS (SELECT value, CASE WHEN hi = lo THEN 0 ELSE LEAST(11, CAST(FLOOR((axis_value - lo) / (hi - lo) * 12) AS INTEGER)) END AS bin FROM __fb_values CROSS JOIN __fb_bounds) SELECT bin, COUNT(*) AS n, MIN(value) AS lo, MAX(value) AS hi FROM __fb_bins GROUP BY bin ORDER BY bin`,
+    params: source.params,
+  };
+}
+
+// Text summaries need at most seven values: six clickable bars and whether an "other" remainder exists.
+export function buildSummaryValuesQuery(options) {
+  const source = tableSummarySource(options);
+  const col = tableIdent(options.column);
+  const all = [...source.params];
+  return {
+    sql: `${source.sql} SELECT CAST(${col} AS VARCHAR) AS value, COUNT(*) AS n FROM __fb_summary WHERE ${col} IS NOT NULL GROUP BY 1 ORDER BY n DESC, value ASC LIMIT $${all.push(7)}`,
+    params: all,
+  };
+}

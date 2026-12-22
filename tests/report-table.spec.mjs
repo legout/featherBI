@@ -151,6 +151,66 @@ tiles:
   expect(clipped).toBe(false);
 }));
 
+for (const { design, size, lastPage } of [
+  { design: "classic-bi", size: 10, lastPage: 100000 },
+  { design: "market-desk", size: 1, lastPage: 1000000 },
+]) {
+  test(`long page indicator reflows at doubled text: ${design}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => { document.documentElement.style.fontSize = "32px"; }));
+    await dashboard(page, `title: Tables
+design: ${design}
+locale: de-DE
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - {type: table, title: Large, sql: "SELECT id FROM range(1000000) t(id)", page_size: ${size}}
+`, async () => {
+      const large = page.getByRole("group", { name: /^Large( ·|$)/ });
+      const rows = large.locator("tbody tr");
+      await expect(rows).toHaveCount(size);
+      const jump = large.getByRole("spinbutton", { name: "Seitenzahl" });
+      await jump.fill(String(lastPage));
+      await jump.press("Enter");
+      const cell = rows.last().getByRole("cell").first();
+      await expect(cell).toHaveText(/^999[.\s]?999$/);
+      const indicator = large.getByText(new RegExp(`^Seite\\s+${lastPage}\\s*/\\s*${lastPage}$`));
+      await expect(indicator).toBeVisible();
+      const next = large.getByRole("button", { name: "Nächste Seite" });
+      const previous = large.getByRole("button", { name: "Vorherige Seite" });
+      await expect(next).toBeDisabled();
+      await indicator.scrollIntoViewIfNeeded();
+      const indicatorVisible = await indicator.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()].every(rect => {
+          if (!rect.width || !rect.height || rect.left < 0 || rect.right > innerWidth || rect.top < 0 || rect.bottom > innerHeight) return false;
+          for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+            const style = getComputedStyle(parent), box = parent.getBoundingClientRect();
+            if (["hidden", "clip", "auto", "scroll"].includes(style.overflowX) && (rect.left < box.left || rect.right > box.right)) return false;
+            if (["hidden", "clip", "auto", "scroll"].includes(style.overflowY) && (rect.top < box.top || rect.bottom > box.bottom)) return false;
+          }
+          return true;
+        });
+      });
+      await cell.scrollIntoViewIfNeeded();
+      const bodyVisible = await cell.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const rect = range.getBoundingClientRect(), view = node.closest(".fb-table-view").getBoundingClientRect();
+        const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+        return rect.width > 0 && rect.height > 0 && rect.left >= Math.max(0, view.left) && rect.right <= Math.min(innerWidth, view.right) && rect.top >= Math.max(0, view.top) && rect.bottom <= Math.min(innerHeight, view.bottom) && node.contains(hit);
+      });
+      const width = await page.evaluate(() => document.documentElement.scrollWidth);
+      await previous.click();
+      await expect(jump).toHaveValue(String(lastPage - 1));
+      expect.soft(indicatorVisible, "the whole page indicator must be visible").toBe(true);
+      expect.soft(bodyVisible, "a whole body value must be visible and unobscured").toBe(true);
+      expect.soft(width, "document must not scroll horizontally").toBeLessThanOrEqual(320);
+    });
+  });
+}
+
 test("wrapped pager at doubled text leaves a body value reachable", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => { document.documentElement.style.fontSize = "32px"; }));

@@ -19,20 +19,23 @@ const CROSS = ["M6 6l12 12", "M18 6L6 18"];
 // A filter control's boundary: 3:1 against the surface it stands on (WCAG 1.4.11), which DaisyUI's 20 % line is not.
 const EDGE = "border-base-content/70";
 
+// DuckDB folds U+0130 directly to i; JavaScript expands it to i + U+0307.
+const tableFold = text => [...text].map(letter => letter === "\u0130" ? "i" : letter.toLowerCase()).join("");
+
 // A cell's text with every match of the search term in a <mark>, built from text nodes only: cell data is never markup.
 function tableMarks(text, term) {
-  const needle = term.toLowerCase();
+  const needle = tableFold(term);
   if (!needle) return [text];
-  let hay = text.toLowerCase();
-  // A letter whose lower case has another length (`İ`) moves the offsets: such a text is lower-cased letter by letter,
-  // `from` keeping where in the text each unit came from. A match is marked with the whole letters it touches.
+  let hay = tableFold(text);
+  // A letter whose folded form has another length moves the offsets: such a text is folded letter by letter, `from`
+  // keeping where in the text each unit came from. A match is marked with the whole letters it touches.
   let from = null;
   if (hay.length !== text.length) {
     hay = "";
     from = [];
     let start = 0;
     for (const letter of text) {
-      const low = letter.toLowerCase();
+      const low = tableFold(letter);
       for (let k = 0; k < low.length; k++) from.push(start);
       hay += low;
       start += letter.length;
@@ -578,7 +581,7 @@ export function mountTable(tile, handle) {
     let beyond = false;
     try {
       // pi-lens-ignore: no-sql-in-code-js
-      const [rows, total] = await Promise.all([engine.query(q.sql, q.params, !isSource), counting ? engine.query(...Object.values(buildCountQuery({ ...x, ...lq }))) : null]);
+      const [rows, total] = await Promise.all([engine.query(q.sql, q.params, true), counting ? engine.query(...Object.values(buildCountQuery({ ...x, ...lq }))) : null]);
       if (mine !== seq || !current()) return;
       if (counting) {
         count = Number(total[0].n);

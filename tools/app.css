@@ -184,3 +184,8 @@
 /* DaisyUI paints a placeholder at half strength, 2.5:1 on the default theme: the search word reads at 4.5:1 or more. */
 .fb-table-search::placeholder { color: color-mix(in oklab, var(--color-base-content) 80%, transparent); opacity: 1; }
 .fb-table mark { background-color: color-mix(in oklab, var(--color-warning) 35%, transparent); color: inherit; border-radius: 2px; text-decoration: underline; text-underline-offset: 2px; }
+/* Column summaries (spec 0021 §3): native bar buttons keep a keyboard ring above their inline SVG, without motion. */
+.fb-table-summary button.fb-summary-bar { cursor: pointer; }
+.fb-table-summary button.fb-summary-bar:hover svg { opacity: 0.82; }
+.fb-table-summary button.fb-summary-bar:active svg { opacity: 0.68; }
+.fb-table-summary button.fb-summary-bar:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; z-index: 1; }

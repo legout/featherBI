@@ -1,0 +1,362 @@
+// Spec 0021 §3 and acceptance 4. Sales expectations are hand-derived in fixtures/hand/README.md;
+// synthetic statistics below come from the rows written in each SQL fixture, not from implementation output.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { expect, test } from "@playwright/test";
+import { cliArgs, cliCommand } from "./cli.mjs";
+import { setFilter } from "./filter-control.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+let dir;
+const EXPLORER = `title: Summary explorer
+name: summary-explorer
+design: explorer
+query: false
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+dims:
+  region: {col: region}
+tiles:
+  - {type: table, title: Sales, source: sales, columns: [order_date, region, channel, revenue]}
+`;
+const CLASSIC = EXPLORER.replace("design: explorer", "design: classic-bi");
+const MODES = `title: Summary modes
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - {type: table, title: Alias, source: sales, columns: [region, revenue], summaries: true}
+  - {type: table, title: Stats, source: sales, columns: [region, revenue], summaries: stats}
+  - {type: table, title: Quiet, source: sales, columns: [region, revenue], summaries: false, search: false, filters: false}
+`;
+const TYPES = `title: Summary types
+design: explorer
+query: false
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - type: table
+    title: Types
+    summaries: charts
+    sql: >-
+      SELECT 1::TINYINT AS tiny, 100.00::DECIMAL(10,2) AS amount, 1.5::DOUBLE AS floating,
+        'EU'::VARCHAR AS label, DATE '2025-01-01' AS day, TIMESTAMP '2025-01-01 12:00:00' AS moment,
+        true AS flag, [1, 2] AS items
+      UNION ALL SELECT 2, 200.00, 2.5, 'EU', DATE '2025-01-01', TIMESTAMP '2025-01-01 13:00:00', true, [3]
+      UNION ALL SELECT 3, 100.00, NULL, 'US', DATE '2025-01-02', TIMESTAMP '2025-01-02 12:00:00', false, NULL
+      UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+  - type: table
+    title: Highcard
+    summaries: charts
+    sql: "SELECT 'K' || lpad(i::VARCHAR, 2, '0') AS label FROM range(20) t(i)"
+`;
+const wideColumns = Array.from({ length: 20 }, (_, i) => `id AS c${String(i + 1).padStart(2, "0")}`).join(", ");
+const WIDE = `title: Lazy summaries
+design: explorer
+query: false
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - {type: table, title: Wide, summaries: charts, page_size: 1, sql: "SELECT id, ${wideColumns} FROM range(3) t(id)"}
+`;
+const SAMPLING = `title: Sampled summaries
+query: false
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - {type: table, title: Sampling, summaries: stats, sql: "SELECT id FROM range(150000) t(id)"}
+  - {type: table, title: Boundary, summaries: stats, sql: "SELECT id FROM range(100000) t(id)"}
+`;
+
+function build(name, yaml) {
+  fs.writeFileSync(path.join(dir, `${name}.yaml`), yaml);
+  execFileSync(cliCommand, cliArgs(["build", `${name}.yaml`, "--out", `${name}.html`]), { cwd: dir, stdio: "pipe" });
+}
+
+test.beforeAll(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "table-summaries-"));
+  fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+  build("explorer", EXPLORER);
+  build("classic", CLASSIC);
+  build("modes", MODES);
+  build("types", TYPES);
+  build("wide", WIDE);
+  build("sampling", SAMPLING);
+  build("german", `locale: de-DE\n${CLASSIC.replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}")}`);
+  build("report", CLASSIC.replace("design: classic-bi", "design: report").replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}"));
+});
+test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const open = (page, name) => page.goto(pathToFileURL(path.join(dir, `${name}.html`)).href);
+const tile = (page, title) => page.getByRole("group", { name: new RegExp(`^${title}(?: ·|$)`) });
+const header = (table, column) => table.getByRole("columnheader", { name: new RegExp(`^${column}(?:\\s|$)`, "i") });
+const summary = (table, column) => header(table, column).getByRole("group", { name: `Summary for ${column}`, exact: true });
+const rows = table => table.locator("tbody tr");
+const pills = table => table.getByRole("list", { name: "Table filters", exact: true });
+const toggle = table => table.getByRole("button", { name: "Summaries", exact: true });
+function watch(page) {
+  const errors = [];
+  page.on("console", message => message.type() === "error" && errors.push(message.text()));
+  page.on("pageerror", error => errors.push(String(error)));
+  return errors;
+}
+
+test("explorer acceptance: badges, exact stats, equal region bars and EU click filter", async ({ page }) => {
+  const errors = watch(page);
+  await open(page, "explorer");
+  const table = tile(page, "Sales");
+  await expect(rows(table)).toHaveCount(12);
+  const revenue = summary(table, "revenue");
+  await expect(revenue).toContainText("DEC");
+  await expect(revenue).toContainText("100.00 – 270.00");
+  await expect(revenue).not.toContainText("% null");
+  await expect(revenue.locator("svg").first()).toBeVisible();
+  await expect(revenue.getByTitle(/Avg:/)).toHaveAttribute("title", /Avg: 188\.38/);
+  await expect(revenue.getByTitle(/Avg:/)).toHaveAttribute("title", /Distinct: 12/);
+  await expect(revenue.getByTitle(/Avg:/)).toHaveAttribute("title", /Nulls: 0 \(0%\)/);
+  const region = summary(table, "region");
+  await expect(region).toContainText("TEXT");
+  await expect(region).toContainText("2 unique");
+  const eu = region.getByRole("button", { name: "EU: 6 rows", exact: true });
+  const us = region.getByRole("button", { name: "US: 6 rows", exact: true });
+  await expect(eu).toBeVisible();
+  await expect(us).toBeVisible();
+  const heights = await Promise.all([eu, us].map(bar => bar.locator("rect").nth(1).evaluate(rect => rect.getBoundingClientRect().height)));
+  expect(heights[0]).toBeGreaterThan(0);
+  expect(heights[0]).toBe(heights[1]);
+  expect(await header(table, "region").getAttribute("aria-sort")).toBeNull();
+  await eu.click();
+  await expect(pills(table)).toContainText("region equals EU");
+  await expect(rows(table)).toHaveCount(6);
+  await expect(summary(table, "region")).toContainText("1 unique");
+  await expect(summary(table, "revenue")).toContainText("100.00 – 180.00");
+  const download = page.waitForEvent("download");
+  await table.getByRole("combobox", { name: /Download Sales/i }).selectOption("csv");
+  await (await download).saveAs(path.join(dir, "summary-eu.csv"));
+  const csv = fs.readFileSync(path.join(dir, "summary-eu.csv"), "utf8").trim().split(/\r?\n/);
+  expect(csv[0]).toBe("order_date,region,channel,revenue");
+  expect(csv.slice(1)).toHaveLength(6);
+  for (const line of csv.slice(1)) expect(line).toMatch(/^[^,]+,EU,/);
+  expect(await header(table, "region").getAttribute("aria-sort")).toBeNull();
+  expect(errors).toEqual([]);
+});
+
+test("mode defaults, true alias, stats-only, disabled controls and print toggle", async ({ page }) => {
+  const errors = watch(page);
+  await open(page, "classic");
+  const classic = tile(page, "Sales");
+  await expect(rows(classic)).toHaveCount(12);
+  await expect(toggle(classic)).toHaveAttribute("aria-pressed", "false");
+  await expect(summary(classic, "revenue")).toHaveCount(0);
+  await toggle(classic).click();
+  await expect(toggle(classic)).toHaveAttribute("aria-pressed", "true");
+  await expect(summary(classic, "revenue")).toContainText("100.00 – 270.00");
+  await toggle(classic).click();
+  await expect(summary(classic, "revenue")).toHaveCount(0);
+
+  await open(page, "modes");
+  const alias = tile(page, "Alias");
+  await expect(toggle(alias)).toHaveAttribute("aria-pressed", "true");
+  await expect(summary(alias, "region").locator("svg").first()).toBeVisible();
+  const stats = tile(page, "Stats");
+  await expect(summary(stats, "revenue")).toContainText("100.00 – 270.00");
+  await expect(summary(stats, "revenue").locator("svg")).toHaveCount(0);
+  const quiet = tile(page, "Quiet");
+  await expect(toggle(quiet)).toHaveAttribute("aria-pressed", "false");
+  await expect(quiet.getByRole("searchbox")).toHaveCount(0);
+  await expect(quiet.getByRole("button", { name: "+ Filter", exact: true })).toHaveCount(0);
+  await toggle(quiet).click();
+  await expect(summary(quiet, "region")).toContainText("2 unique");
+  await summary(quiet, "region").getByRole("button", { name: "EU: 6 rows", exact: true }).click();
+  await expect(rows(quiet)).toHaveCount(6);
+  await expect(pills(quiet)).toContainText("region equals EU");
+
+  await open(page, "report");
+  const report = tile(page, "Sales");
+  await expect(summary(report, "region")).toContainText("2 unique");
+  await page.emulateMedia({ media: "print" });
+  await expect(toggle(report)).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test("all eight type badges, nulls, tooltips, high-cardinality and boolean activation", async ({ page }) => {
+  const errors = watch(page);
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await open(page, "types");
+  const table = tile(page, "Types");
+  await expect(rows(table)).toHaveCount(4);
+  for (const [column, code] of [["tiny", "INT"], ["amount", "DEC"], ["floating", "NUM"], ["label", "TEXT"], ["day", "DATE"], ["moment", "TIME"], ["flag", "BOOL"], ["items", "LIST/STRUCT"]]) {
+    await expect(summary(table, column)).toContainText(code);
+  }
+  const amount = summary(table, "amount");
+  await expect(amount).toContainText("100.00 – 200.00");
+  await expect(amount).toContainText("25% null");
+  await expect(amount.getByTitle(/Avg:/)).toHaveAttribute("title", /Avg: 133\.33/);
+  await expect(amount.getByTitle(/Avg:/)).toHaveAttribute("title", /Distinct: 2/);
+  await expect(amount.getByTitle(/Avg:/)).toHaveAttribute("title", /Nulls: 1 \(25%\)/);
+  const label = summary(table, "label");
+  await expect(label).toContainText("2 unique");
+  await expect(label).toContainText("25% null");
+  await expect(label.getByTitle(/Distinct:/)).toHaveAttribute("title", /Distinct: 2/);
+  await expect(label.getByTitle(/Distinct:/)).toHaveAttribute("title", /Nulls: 1 \(25%\)/);
+  const flag = summary(table, "flag");
+  await expect(flag).toContainText("66.67% true");
+  await expect(flag).toContainText("25% null");
+  await expect(flag.getByTitle(/Distinct:/)).toHaveAttribute("title", /True: 2 rows/);
+  await expect(flag.getByTitle(/Distinct:/)).toHaveAttribute("title", /False: 1 rows/);
+  const day = summary(table, "day");
+  await day.getByRole("button", { name: "2025-01-01 – 2025-01-01: 2 rows", exact: true }).click();
+  await expect(rows(table)).toHaveCount(2);
+  await expect(pills(table)).toContainText("day between 2025-01-01 – 2025-01-01");
+  await table.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await expect(rows(table)).toHaveCount(4);
+  const nested = summary(table, "items");
+  await expect(nested).toContainText("50% non-null");
+  await expect(nested).toContainText("50% null");
+  await expect(nested.getByRole("img", { name: "Non-null: 2 rows", exact: true })).toBeVisible();
+  await expect(nested.getByRole("img", { name: "Null: 2 rows", exact: true })).toBeVisible();
+  await expect(nested.getByRole("button")).toHaveCount(0);
+  await flag.getByRole("button", { name: "True: 2 rows", exact: true }).click();
+  await expect(rows(table)).toHaveCount(2);
+  await expect(pills(table)).toContainText("flag is true");
+  const falseBar = summary(table, "flag").getByRole("button", { name: "False: 0 rows", exact: true });
+  await falseBar.focus();
+  await page.keyboard.press("Space");
+  await expect(rows(table)).toHaveCount(1);
+  await expect(pills(table)).toContainText("flag is false");
+  await expect(pills(table)).not.toContainText("flag is true");
+
+  const high = summary(tile(page, "Highcard"), "label");
+  await expect(high).toContainText("20 unique");
+  await expect(high.getByRole("img", { name: /Top value K00: 5% of non-null rows/ })).toBeVisible();
+  await expect(high.getByRole("button")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("horizontal IntersectionObserver loads only nearby columns, including after paging", async ({ page }) => {
+  const errors = watch(page);
+  await page.setViewportSize({ width: 900, height: 800 });
+  await open(page, "wide");
+  const table = tile(page, "Wide");
+  await expect(rows(table)).toHaveCount(1);
+  await expect(summary(table, "c01")).toContainText("0 – 2");
+  await expect(summary(table, "c20").getByTitle(/Avg:/)).toHaveCount(0);
+  await table.getByRole("table").evaluate(node => { node.parentElement.scrollLeft = node.parentElement.scrollWidth; });
+  await expect(summary(table, "c20")).toContainText("0 – 2", { timeout: 10000 });
+  await table.getByRole("table").evaluate(node => { node.parentElement.scrollLeft = 0; });
+  await table.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(rows(table).first()).toHaveText(/1/);
+  await expect(summary(table, "c01")).toContainText("0 – 2");
+  await expect(summary(table, "c20").getByTitle(/Avg:/)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("sampling is deterministic above 100,000 rows and absent at the boundary", async ({ page }) => {
+  const errors = watch(page);
+  await open(page, "sampling");
+  const sampled = summary(tile(page, "Sampling"), "id");
+  const boundary = summary(tile(page, "Boundary"), "id");
+  const sampledTip = sampled.getByTitle(/Sampled/);
+  await expect(sampledTip).toHaveAttribute("title", /Sampled \(50,000 rows\)/);
+  await expect(sampledTip).toHaveAttribute("title", /Distinct: 50,000/);
+  await expect(boundary.getByTitle(/Avg:/)).toHaveAttribute("title", /Nulls: 0 \(0%\)/);
+  await expect(boundary.getByTitle(/Avg:/)).not.toHaveAttribute("title", /Sampled/);
+  const before = await sampledTip.getAttribute("title");
+  const range = await sampled.textContent();
+  await page.reload();
+  const reloaded = summary(tile(page, "Sampling"), "id").getByTitle(/Sampled/);
+  await expect(reloaded).toHaveAttribute("title", before);
+  await expect(summary(tile(page, "Sampling"), "id")).toHaveText(range);
+  expect(errors).toEqual([]);
+});
+
+test("numeric keyboard bins, global filter updates and page Reset preserve the shared pipeline", async ({ page }) => {
+  const errors = watch(page);
+  await open(page, "explorer");
+  const table = tile(page, "Sales");
+  const bin = summary(table, "revenue").getByRole("button", { name: "100.00 – 100.00: 1 rows", exact: true });
+  await expect(bin).toBeVisible();
+  await bin.focus();
+  await page.keyboard.press("Space");
+  await expect(rows(table)).toHaveCount(1);
+  await expect(pills(table)).toContainText("revenue between 100 – 100");
+  await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
+  expect(await header(table, "revenue").getAttribute("aria-sort")).toBeNull();
+  // The 120 bin now has zero matching rows, but remains a keyboard/pointer control and replaces the 100 pill.
+  const secondBin = summary(table, "revenue").getByRole("button", { name: "120.00 – 120.00: 0 rows", exact: true });
+  await secondBin.click();
+  await expect(rows(table)).toHaveCount(1);
+  await expect(pills(table)).toContainText("revenue between 120 – 120");
+  await expect(pills(table)).not.toContainText("revenue between 100 – 100");
+  await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
+  await table.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await expect(rows(table)).toHaveCount(12);
+
+  await setFilter(page, "region", "EU");
+  await expect(rows(table)).toHaveCount(6);
+  await expect(summary(table, "revenue")).toContainText("100.00 – 180.00");
+  await expect(summary(table, "region")).toContainText("1 unique");
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(rows(table)).toHaveCount(12);
+  await expect(summary(table, "revenue")).toContainText("100.00 – 270.00");
+  await expect(summary(table, "region")).toContainText("2 unique");
+
+  await summary(table, "region").getByRole("button", { name: "EU: 6 rows", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(rows(table)).toHaveCount(6);
+  await expect(pills(table)).toContainText("region equals EU");
+  await summary(table, "region").getByRole("button", { name: "US: 0 rows", exact: true }).click();
+  await expect(rows(table)).toHaveCount(6);
+  await expect(pills(table)).toContainText("region equals US");
+  await expect(pills(table)).not.toContainText("region equals EU");
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(rows(table)).toHaveCount(12);
+  await expect(pills(table)).toBeHidden();
+  await expect(summary(table, "region")).toContainText("2 unique");
+  expect(errors).toEqual([]);
+});
+
+test("320 px, doubled text, visible focus, accessible bars and German labels meet the floor", async ({ page }) => {
+  const errors = watch(page);
+  for (const name of ["classic", "explorer"]) {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await open(page, name);
+    const table = tile(page, "Sales");
+    await expect(rows(table)).toHaveCount(12);
+    const button = toggle(table);
+    await button.focus();
+    expect(await button.evaluate(node => {
+      const style = getComputedStyle(node);
+      return style.outlineStyle !== "none" || style.boxShadow !== "none";
+    })).toBe(true);
+    if (name === "classic") {
+      await page.keyboard.press("Enter");
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+    }
+    await expect(summary(table, "region")).toContainText("2 unique");
+    const bars = summary(table, "region").getByRole("button");
+    for (let i = 0; i < await bars.count(); i++) await expect(bars.nth(i)).toHaveAttribute("aria-label", /.+/);
+    await bars.first().focus();
+    expect(await bars.first().evaluate(node => {
+      const style = getComputedStyle(node);
+      return style.outlineStyle !== "none" || style.boxShadow !== "none";
+    })).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    if (name === "explorer") {
+      await button.click();
+      await button.click();
+    }
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  }
+  await open(page, "german");
+  const german = tile(page, "Sales");
+  const button = german.getByRole("button", { name: "Spaltenübersichten", exact: true });
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  const region = header(german, "region").getByRole("group", { name: "Spaltenübersicht für region", exact: true });
+  await expect(region).toContainText("2 eindeutige Werte");
+  await expect(region.getByRole("button", { name: "EU: 6 Zeilen", exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});

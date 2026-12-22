@@ -73,7 +73,7 @@ function pagerButton(label, direction) {
 // Arrow's type names, rather than SQL text, stay available even when a page has no rows. The eight badges are stable,
 // language-neutral codes; the kind selects statistics and the local filter operator family.
 function tableSummaryType(type) {
-  if (/^(U?Int|UHugeInt|HugeInt)/.test(type)) return { code: "INT", kind: "numeric" };
+  if (/^(Int|Uint|UHugeInt|HugeInt)/.test(type)) return { code: "INT", kind: "numeric" };
   if (/^Decimal/.test(type)) return { code: "DEC", kind: "numeric" };
   if (/^Float/.test(type)) return { code: "NUM", kind: "numeric" };
   if (/^Date/.test(type)) return { code: "DATE", kind: "date" };
@@ -103,7 +103,7 @@ function tableSummaryFilterValue(kind, value) {
 // One native button (or a display-only span) with its own inline SVG. Theme tokens paint both track and value; there is
 // no animation, and the text/accessible name carries the value and count independently of colour or bar geometry.
 function tableSummaryVisual({ label, ratio, horizontal = false, text, key, activate }) {
-  const node = el(activate ? "button" : "span", "fb-summary-bar relative block h-7 min-w-0 flex-1 overflow-hidden rounded-sm");
+  const node = el(activate ? "button" : "span", `fb-summary-bar relative block ${activate ? "min-h-6 min-w-6" : "min-w-0"} flex-1 rounded-sm`);
   if (activate) node.type = "button";
   else node.setAttribute("role", "img");
   node.setAttribute("aria-label", label);
@@ -115,7 +115,7 @@ function tableSummaryVisual({ label, ratio, horizontal = false, text, key, activ
   svg.setAttribute("class", text ? "block h-5 w-full" : "block h-7 w-full");
   svg.setAttribute("aria-hidden", "true");
   const track = svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "rect"));
-  Object.entries({ x: 0, y: 0, width: 100, height: 100, fill: "var(--color-base-300)" }).forEach(([k, v]) => track.setAttribute(k, v));
+  Object.entries({ x: 0, y: 0, width: 100, height: 100, fill: "var(--color-base-200)" }).forEach(([k, v]) => track.setAttribute(k, v));
   const share = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
   const bar = svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "rect"));
   const attrs = horizontal ? { x: 0, y: 0, width: share * 100, height: 100 } : { x: 0, y: 100 - share * 100, width: 100, height: share * 100 };
@@ -153,18 +153,6 @@ function tableSummaryDrawStats(node, { rows, column, kind, stats, sampled }) {
   node.title = tooltip.join("\n");
 }
 
-function tableSummaryMergeBins(previous = [], current = []) {
-  const occupied = new Set(current.map(bin => Number(bin.bin)));
-  const merged = [...current];
-  for (const bin of previous) {
-    if (occupied.has(Number(bin.bin))) continue;
-    // A degenerate filtered histogram moves its only value to bin 0; do not duplicate the same remembered range elsewhere.
-    if (current.some(other => String(other.lo) === String(bin.lo) && String(other.hi) === String(bin.hi))) continue;
-    merged.push({ ...bin, n: 0 });
-  }
-  return merged.sort((a, b) => Number(a.bin) - Number(b.bin));
-}
-
 function tableSummaryMergeValues(previous = [], current = []) {
   const active = new Set(current.map(value => value.value));
   const merged = [...current];
@@ -174,7 +162,7 @@ function tableSummaryMergeValues(previous = [], current = []) {
 
 function tableSummaryDrawChart(host, { rows, column, kind, stats, bins, values, onFilter }) {
   host._chart?.remove();
-  const chart = el("div", "fb-table-summary-chart mt-1 flex min-w-0 items-end gap-px");
+  const chart = el("div", `fb-table-summary-chart mt-1 flex min-w-0 items-end gap-px ${["numeric", "date", "timestamp"].includes(kind) ? "min-w-[19rem]" : ""}`);
   chart.setAttribute("role", "group");
   chart.setAttribute("aria-label", say("tableSummaryChartFor", { column }));
   host._chart = chart;
@@ -235,7 +223,6 @@ export function mountTable(tile, handle) {
   let summaryObserver = null;
   let summaryEpoch = 0;
   let summaryRefocus = null;
-  const summaryBinMemory = new Map();
   const summaryValueMemory = new Map();
 
   // The scroll viewport is a tab stop; its ring is drawn by the frame over the sticky header (tools/app.css).
@@ -336,10 +323,7 @@ export function mountTable(tile, handle) {
 
   // A change of the local filters: the first page and a new count, for this table alone.
   const localChanged = ({ preserveSummaries = false } = {}) => {
-    if (!preserveSummaries) {
-      summaryBinMemory.clear();
-      summaryValueMemory.clear();
-    }
+    if (!preserveSummaries) summaryValueMemory.clear();
     if (!core || !columnIds) return; // before a `sql:` table's first page, which then asks again under the search
     countPending = true;
     return intend({ pagination: { ...want.pagination, pageIndex: 0 } });
@@ -667,16 +651,12 @@ export function mountTable(tile, handle) {
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
       const stats = summaryRows[0];
       tableSummaryDrawStats(statsNode, { rows: shown.rows, column, kind, stats, sampled: count > 100000 });
-      let bins = chartQuery && kind !== "text" ? chartRows : [];
-      if (chartQuery && kind !== "text") {
-        bins = tableSummaryMergeBins(summaryBinMemory.get(column), bins);
-        summaryBinMemory.set(column, bins);
-      }
-      let values = kind === "text" ? chartRows : [];
-      if (kind === "text" && Number(stats.distinct_count) <= 12) {
+      const bins = chartQuery && kind !== "text" ? chartRows : [];
+      let values = chartQuery && kind === "text" ? chartRows : [];
+      if (chartQuery && kind === "text" && Number(stats.distinct_count) <= 12) {
         values = tableSummaryMergeValues(summaryValueMemory.get(column), values);
         summaryValueMemory.set(column, values);
-      } else if (kind === "text") summaryValueMemory.delete(column);
+      } else if (chartQuery && kind === "text") summaryValueMemory.delete(column);
       if (summaryKind === "charts" && kind !== "time") {
         tableSummaryDrawChart(host, {
           rows: shown.rows, column, kind, stats, bins, values,
@@ -897,7 +877,6 @@ export function mountTable(tile, handle) {
       live = { engine, current: () => mine === generation };
       // The statement shown is the one the table pages through (spec 0018 §4).
       noteSql(tile, "", filtered(base, excluded(tile)));
-      summaryBinMemory.clear();
       summaryValueMemory.clear();
       countPending = true;
       want = { ...want, pagination: { ...want.pagination, pageIndex: 0 } };

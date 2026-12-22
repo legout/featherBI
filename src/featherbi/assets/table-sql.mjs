@@ -57,8 +57,8 @@ function tablePredicate({ column, type, op, value, float }, bind) {
     return `${text} ${op === "not contains" ? "NOT " : ""}ILIKE ${bind(`${op === "starts with" ? "" : "%"}${tableLike(value)}%`)} ${TABLE_ESCAPE}`;
   }
   if (op === "between") {
-    // Whole days, as the dashboard's date range compares them, so a promoted filter keeps its rows.
-    const [left, end] = type === "numeric" ? [col, number] : [`CAST(${col} AS DATE)`, v => `CAST(${bind(v)}::TIMESTAMP AS DATE)`];
+    // Dates keep whole-day semantics; timestamp bins compare the exact instants their endpoints name.
+    const [left, end] = type === "numeric" ? [col, number] : type === "timestamp" ? [col, v => `${bind(v)}::TIMESTAMP`] : [`CAST(${col} AS DATE)`, v => `CAST(${bind(v)}::TIMESTAMP AS DATE)`];
     const [min, max] = value;
     // Two comparisons, not BETWEEN: that would bring an exact integer endpoint and a double one to one type, a double.
     return [min != null && `${left} >= ${end(min, true)}`, max != null && `${left} <= ${end(max, false)}`].filter(Boolean).join(" AND ") || "TRUE";

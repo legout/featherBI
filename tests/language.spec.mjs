@@ -33,6 +33,7 @@ tiles:
 `;
 const configs = {
   ...Object.fromEntries(DESIGNS.map(design => [`de-${design}`, `title: Umsatz\nname: umsatz\ndesign: ${design}\nlocale: de-DE\n${body}`])),
+  "de-pages": `title: Seiten\nname: seiten\nlocale: de-DE\nsources:\n  numbers: {read: "range(60) t(id)"}\ntiles:\n  - {type: table, title: Zahlen, source: numbers, columns: [id]}\n`,
   "de-AT": `title: Umsatz\nname: umsatz\nlocale: de-AT\n${body}`,
   "fr-FR": `title: Ventes\nname: ventes\nlocale: fr-FR\n${body}`,
   labels: `title: Umsatz\nname: umsatz\nlocale: de-DE\nlabels: {reset: "Alles zurücksetzen"}\n${body}`,
@@ -73,6 +74,23 @@ async function open(page, name) {
   return errors;
 }
 const tile = (page, title) => page.getByRole("group", { name: new RegExp(`^${title}( ·|$)`) });
+
+test("de-DE: default pagination and its controls speak German", async ({ page }) => {
+  const errors = await open(page, "de-pages");
+  const table = tile(page, "Zahlen");
+  const rows = table.locator("table tbody tr");
+  await expect(rows).toHaveCount(25);
+  await expect(table).toContainText(/1\s*[–-]\s*25\s+von\s+60/i);
+  await expect(table).toContainText(/Seite\s+1\s*\/\s*3/i);
+  const previous = table.getByRole("button", { name: /vorherige|zurück/i });
+  const next = table.getByRole("button", { name: /nächste|weiter/i });
+  await expect(previous).toBeDisabled();
+  await next.click();
+  await expect(table).toContainText(/26\s*[–-]\s*50\s+von\s+60/i);
+  await previous.click();
+  await expect(table).toContainText(/1\s*[–-]\s*25\s+von\s+60/i);
+  expect(errors).toEqual([]);
+});
 
 test("de-DE: the filter panel, header status, chart toolbar, Download and a filter round speak German; numbers are German", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

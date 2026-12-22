@@ -398,7 +398,8 @@ test(`${design} design: 320 px with doubled text has no horizontal scroll, also 
   await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
   await noOverflow();
   // Every table header stays readable after the text grew: it wraps instead of ending in an ellipsis (#340).
-  expect(await page.evaluate(() => [...document.querySelectorAll("main .tabulator-col-title")].filter(n => n.getClientRects().length && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)).map(n => n.textContent))).toEqual([]);
+  await expect(page.locator("main table thead th").first()).toBeVisible();
+  expect(await page.evaluate(() => [...document.querySelectorAll("main table thead th")].filter(n => n.getClientRects().length && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)).map(n => n.textContent))).toEqual([]);
   await page.getByRole("button", { name: /^Filters/ }).click();
   await noOverflow();
   await setFilter(page, "region", "EU");

@@ -254,7 +254,8 @@ test("report: 320 px with doubled text has no horizontal scroll, also with the f
   await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
   await noOverflow();
   // Every table header stays readable after the text grew: it wraps instead of ending in an ellipsis (#340).
-  expect(await page.evaluate(() => [...document.querySelectorAll("main .tabulator-col-title")].filter(n => n.getClientRects().length && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)).map(n => n.textContent))).toEqual([]);
+  await expect(page.locator("main table thead th").first()).toBeVisible();
+  expect(await page.evaluate(() => [...document.querySelectorAll("main table thead th")].filter(n => n.getClientRects().length && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)).map(n => n.textContent))).toEqual([]);
   await page.getByRole("button", { name: /^Filters/ }).click();
   await noOverflow();
   await setFilter(page, "region", "EU");
@@ -266,7 +267,10 @@ test("report --offline: the EU journey with every non-file: request blocked", { 
   const errors = watch(page);
   await page.route(url => !/^(file|data|blob):/.test(url.toString()), route => route.abort());
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(built("report.yaml", "--offline"));
+  const href = built("report.yaml", "--offline");
+  expect(fs.readFileSync(fileURLToPath(href), "utf8").toLowerCase().includes("tabulator")).toBe(false);
+  await page.goto(href);
+  await expect(tile(page, "Sales rows").locator("table tbody tr")).toHaveCount(12);
   await euJourney(page);
   expect(errors).toEqual([]);
 });

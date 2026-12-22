@@ -46,11 +46,17 @@ test("semantic table pages and sorts the entire hand dataset", async ({ page }) 
     const rows = sales.locator("table tbody tr");
     await expect(rows).toHaveCount(5);
     await expect(sales).toContainText(/1\s*[–-]\s*5\s+of\s+12/);
-    const sizes = sales.getByRole("combobox");
+    const sizes = sales.getByRole("combobox").filter({ has: page.locator('option[value="10"]') });
     await expect.poll(async () => (await sizes.locator("option").allTextContents()).map(s => s.trim()).sort()).toEqual(["10", "100", "25", "5", "50"]);
     await sales.getByRole("button", { name: /next/i }).click();
     await expect(sales).toContainText(/6\s*[–-]\s*10\s+of\s+12/);
     await sales.getByRole("button", { name: /next/i }).click();
+    await expect(rows).toHaveCount(2);
+    await sales.getByRole("button", { name: /previous/i }).click();
+    await expect(sales).toContainText(/6\s*[–-]\s*10\s+of\s+12/);
+    const salesJump = sales.getByRole("spinbutton");
+    await salesJump.fill("3");
+    await salesJump.press("Enter");
     await expect(rows).toHaveCount(2);
     await sizes.selectOption("25");
     await expect(rows).toHaveCount(12);
@@ -192,24 +198,24 @@ test("table counts filters, pages tied dates without gaps and follows the theme"
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(table).toContainText("12 rows (filtered)");
 
-  await table.getByRole("columnheader", { name: "order_date", exact: true }).click();
-  const dataRow = index => table.locator(".tabulator-row").nth(index);
-  await expect(dataRow(0)).toBeVisible();
-  await expect(dataRow(0).getByRole("gridcell").first()).toHaveText("2025-01-05");
-  const height = await dataRow(0).evaluate(node => node.getBoundingClientRect().height);
-  const viewport = table.locator(".tabulator-tableholder");
-  for (let start = 0; start < expected.length; start += 5) {
-    await viewport.evaluate((node, top) => (node.scrollTop = top), start * height);
-    const actual = [];
-    for (let index = start; index < Math.min(start + 5, expected.length); index++) {
-      await expect(dataRow(index)).toBeVisible();
-      actual.push(Number(await dataRow(index).getByRole("gridcell").last().textContent()));
-    }
-    expect(actual).toEqual(expected.slice(start, start + 5));
-  }
+  await table.getByRole("combobox").filter({ has: page.locator('option[value="10"]') }).selectOption("10");
+  await table.getByRole("columnheader", { name: /order_date/i }).click();
+  const rows = table.locator("table tbody tr");
+  await expect(rows).toHaveCount(10);
+  await expect(rows.first().getByRole("cell").first()).toHaveText("2025-01-05");
+  const revenues = async () => Promise.all((await rows.all()).map(async row => Number(await row.getByRole("cell").last().textContent())));
+  expect(await revenues()).toEqual(expected.slice(0, 10));
+  await table.getByRole("button", { name: /next/i }).click();
+  await expect(rows).toHaveCount(2);
+  expect(await revenues()).toEqual(expected.slice(10));
 
-  const grid = table.locator(".tabulator");
-  const background = () => grid.evaluate(node => getComputedStyle(node).backgroundColor);
+  const grid = table.locator("table");
+  const background = () => grid.evaluate(node => {
+    for (let current = node; current; current = current.parentElement) {
+      const color = getComputedStyle(current).backgroundColor;
+      if (color !== "rgba(0, 0, 0, 0)" && color !== "transparent") return color;
+    }
+  });
   const dark = page.getByRole("checkbox", { name: "Dark theme" });
   await dark.uncheck();
   const light = await background();

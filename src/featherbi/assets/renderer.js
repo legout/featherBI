@@ -1524,10 +1524,6 @@ function mountFreeChart(tile, handle) {
   };
 }
 
-// A table column's narrowest width: 100 px at a 16 px root, more with larger text, so a header or a day stays readable
-// at 200 % text (#340); the rows scroll sideways inside the table when the columns are wider than the tile.
-const columnMin = () => Math.round(6.25 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16));
-
 // How far from a line point a click still picks it, in px: the size of a drawn symbol's hit area and a little more.
 const LINE_REACH = 12;
 
@@ -1952,176 +1948,6 @@ function mountPivot(tile, handle) {
         }
       }
       body.append(table);
-    } finally {
-      if (current()) handle.update({ busy: false });
-    }
-  };
-}
-
-let Tab;
-
-// A table tile's grid node.
-function gridBody(handle) {
-  return handle.host.appendChild(el("div", "size-full"));
-}
-
-// Tabulator and its stylesheet, each with its hash.
-function loadGrid({ js, css }) {
-  const tag = (node, { integrity }, attrs) => {
-    Object.assign(node, attrs, integrity ? { integrity, crossOrigin: "anonymous" } : {});
-    return node;
-  };
-  const link = tag(el("link", ""), css, { rel: "stylesheet", href: css.url });
-  document.head.append(link);
-  return new Promise((resolve, reject) => {
-    const script = tag(el("script", ""), js, { src: js.url, onload: () => resolve(window.Tabulator), onerror: () => reject(new Error("Tabulator failed to load")) });
-    document.head.append(script);
-  });
-}
-
-// A cell is text: the formatter returns a node built from text, never markup.
-const textCell = (cell, text) => {
-  cell.getElement().title = String(text); // the browser's own tooltip, so a cut-off value stays readable
-  return el("span", "", String(text));
-};
-
-// Rows take focus; Enter picks the row where a row can be clicked.
-function rowKeys(body, pickAt) {
-  body.addEventListener("keydown", event => {
-    if (event.key !== "Enter") return;
-    const row = event.target.closest?.(".tabulator-row");
-    if (row) pickAt(row, event);
-  });
-}
-
-// Tabulator owns scrolling; every block is a filtered SQL page asked for by sort and position, with __row as its stable tie-breaker.
-function mountTable(tile, handle) {
-  if (tile.sql) return mountSqlTable(tile, handle);
-  downloadButton(handle, { ...tile, sql: `SELECT ${tile.columns.map(ident).join(", ")} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}` });
-
-  const body = gridBody(handle);
-  let table;
-  let latest = { dates: [], numbers: {} }; // the newest page: its column types format the cells
-  let live = { engine: null, current: null }; // the engine and generation the page requests ask
-  let head = 0; // counts first-page requests: a later one (sort, filter) makes every earlier page obsolete
-  const issued = new WeakMap(); // request params -> the head it was asked under
-  const page = async (_url, _config, params) => {
-    const { engine, current } = live;
-    const mine = params.page === 1 ? ++head : head;
-    issued.set(params, mine);
-    const size = params.size, start = (params.page - 1) * size;
-    try {
-      const selected = ["__row", ...tile.columns].map(ident).join(", ");
-      const sql = `SELECT ${selected} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
-      const x = filtered(sql, excluded(tile));
-      const sort = (params.sort ?? []).map(({ field, dir }) => `${ident(field)} ${dir === "desc" ? "DESC" : "ASC"}`);
-      sort.push(ident("__row"));
-      // pi-lens-ignore: no-sql-in-code-js
-      const rows = await engine.query(`${x.sql} ORDER BY ${sort.join(", ")} LIMIT ? OFFSET ?`, [...x.params, size, start]);
-      if (!current() || mine !== head) return { last_page: 1, data: [] }; // an obsolete page is dropped, never applied
-      latest = rows;
-      handle.update({ error: null });
-      return { last_page: Math.max(1, Math.ceil(live.count / size)), data: rows.map(r => ({ ...r })) };
-    } catch (error) {
-      if (current()) tileFailed(tile, handle, error);
-      return { last_page: params.page, data: [] };
-    }
-  };
-  return async (engine, current) => {
-    try {
-      if (!engine || !Tab) return;
-      const countSql = `SELECT COUNT(*) AS n FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`;
-      // The statement shown is the one the grid pages through, not its row count (spec 0018 §4).
-      noteSql(tile, "", filtered(`SELECT ${["__row", ...tile.columns].map(ident).join(", ")} FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}`, excluded(tile)));
-      const [row] = await run(engine, tile, countSql, null);
-      if (!current()) return;
-      live = { engine, current, count: Number(row.n) };
-      handle.update({ title: `${tile.title} · ${say("rowsFiltered", { n: live.count })}` });
-      const dateColumn = filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
-      // The same grid asks the new filter's first page. A request it replaces ends in a rejection without a reason; the new one draws.
-      if (table) return void (await table.setData().catch(() => {}));
-      table = new Tab(body, {
-        height: "100%",
-        layout: "fitColumns",
-        index: "__row",
-        columns: tile.columns.map(field => ({
-          title: field,
-          field,
-          headerTooltip: false,
-          formatter: cell => textCell(cell, cellText(latest, field, cell.getValue(), field === dateColumn || undefined)),
-          minWidth: columnMin(),
-          headerWordWrap: true, // a header wraps instead of an ellipsis, readable at any text size (#340)
-        })),
-        ajaxURL: "featherbi:rows",
-        ajaxRequestFunc: page,
-        // Tabulator parses a response (moving the pager and asking the next page) before its own order check. An obsolete one is answered without `data`, which its parser returns on before touching rows or pager; the order guard then drops it with a warning.
-        ajaxResponse: (_url, params, response) => (issued.get(params) === head ? response : { last_page: table.getPageMax() }),
-        progressiveLoad: "scroll",
-        paginationSize: 5,
-        sortMode: "remote",
-        paginationMode: "remote",
-        headerSortElement: "<span aria-hidden='true'></span>",
-      });
-    } finally {
-      if (current()) handle.update({ busy: false });
-    }
-  };
-}
-
-// A `sql` table (spec 0005 §1): the result's columns in SQL order, at most 1 000 rows, sorted by the grid in the browser.
-function mountSqlTable(tile, handle) {
-  const body = gridBody(handle);
-  downloadButton(handle, tile);
-  let table;
-  let shown = null; // the rows the grid shows, for a click
-  return async (engine, current) => {
-    try {
-      if (!engine || !Tab) return;
-      const x = filtered(tile.sql, excluded(tile));
-      noteSql(tile, "", x);
-      // pi-lens-ignore: no-sql-in-code-js
-      const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
-      if (!current()) return;
-      handle.update({ title: `${tile.title} · ${rows.length > 1000 ? say("rowsFirst") : say("rows", { n: rows.length })}` });
-      const rowData = rows.slice(0, 1000).map((r, i) => ({ ...r, _rowIndex_fb: i })); // a row key of its own: a result column may be named __row
-      shown = rows;
-      if (table) return void (await table.setData(rowData).catch(() => {}));
-      // A row sets the dimension to its value in the first column; the same value again clears it.
-      const pickRow = (row, event) => {
-        let value = row?.[rows.columns[0]];
-        if (value == null) return;
-        // The form the filter options have: a DATE as the day the cell shows.
-        if (rows.dates.includes(rows.columns[0])) value = new Date(value).toISOString().slice(0, 10);
-        else value = asOption(tile.click, value);
-        pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
-      };
-      table = new Tab(body, {
-        height: "100%",
-        layout: "fitColumns",
-        index: "_rowIndex_fb",
-        selectableRows: false, // a click filters; it does not select
-        data: rowData,
-        columns: rows.columns.map(field => ({
-          title: field,
-          field,
-          formatter: cell => textCell(cell, cellText(shown, field, cell.getValue())),
-          minWidth: columnMin(),
-          headerWordWrap: true, // a header wraps instead of an ellipsis, readable at any text size (#340)
-        })),
-        ...(tile.click && {
-          rowFormatter: row => {
-            const node = row.getElement();
-            node.tabIndex = 0;
-            node.classList.add("cursor-pointer");
-          },
-        }),
-      });
-      if (tile.click) {
-        // A click and Enter on a focused row pick the same way; the row's data is the one drawn into it.
-        const rowOf = node => table.getRows().find(r => r.getElement() === node)?.getData();
-        body.addEventListener("click", event => pickRow(rowOf(event.target.closest(".tabulator-row")), event), true); // capture: Tabulator handles clicks itself
-        rowKeys(body, (node, event) => pickRow(rowOf(node), event));
-      }
     } finally {
       if (current()) handle.update({ busy: false });
     }
@@ -2970,10 +2796,10 @@ addEventListener("hashchange", () => {
   refresh();
 });
 const library = config.tiles.some(t => t.type === "echarts") ? import(config.charts.url) : null; // integrity: the page's import map
-const gridLibrary = config.tiles.some(t => t.type === "table") ? loadGrid(config.grid) : null;
+const tableLibrary = config.tiles.some(t => t.type === "table") ? loadTableCore() : null;
 const vegaLibrary = config.vega ? loadVega(config.vega) : null;
 library?.catch(() => {}); // reported below, once the engine has had its turn
-gridLibrary?.catch(() => {});
+tableLibrary?.catch(() => {});
 vegaLibrary?.catch(() => {});
 // A remote page past its expiry (the viewer's clock) loads nothing; otherwise its download runs while the engine starts.
 const EXPIRED = say("expired");
@@ -3010,7 +2836,7 @@ try {
   fail(say("chartsFailed"), error);
 }
 try {
-  Tab = await gridLibrary;
+  tableCore = await tableLibrary;
 } catch (error) {
   fail(say("tablesFailed"), error);
 }

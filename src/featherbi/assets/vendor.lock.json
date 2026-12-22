@@ -133,15 +133,6 @@
       "integrity": "sha384-i8iPOOXHyYKlqvjJjbORq7m/VrfUhgupTg3IZvtXz8M7c0CiTPUUhM5gdjiQiGbv"
     }
   },
-  "tabulator": {
-    "version": "6.7.1",
-    "url": "https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/js/tabulator.min.js",
-    "integrity": "sha384-1M1aGyKpzLZTYIWClgDVwtSkPjR2lvQIkbhZvQ3A3VPKhU2H6EjeXeCBEmyXluer",
-    "css": {
-      "url": "https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/css/tabulator.min.css",
-      "integrity": "sha384-xnEc77Tm0GtDMa5SK6wMci55eU0E+KodAqTli8SS1h1yHo/bRbtEZ+gTgwCEs3d6"
-    }
-  },
   "vega": {
     "version": "6.4.0",
     "note": "The vega tile's three UMD files (spec 0012 \u00a74), loaded only when a dashboard has a vega tile, in this order: vega, vega-lite, vega-embed (each needs the ones before it on window).",

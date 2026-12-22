@@ -52,6 +52,26 @@ test("live views from file:// filter on the lake and supply Query @firefox", asy
   expect(errors).toEqual([]);
 });
 
+test("a live Parquet source table pages the twelve sales rows", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+  const { dir, url } = server;
+  const config = {
+    title: "Live table", sources: { sales: { live: { parquet: `${url}/sales.parquet` } } },
+    tiles: [{ type: "table", title: "Sales rows", source: "sales", columns: ["order_date", "region", "channel", "revenue"], page_size: 5 }],
+  };
+  await page.goto(await buildPage(dir, config));
+  const table = page.getByRole("group", { name: /^Sales rows( ·|$)/ });
+  await expect(table.locator("table tbody tr")).toHaveCount(5);
+  await expect(table).toContainText(/1\s*[–-]\s*5\s+of\s+12/);
+  await table.getByRole("button", { name: /next/i }).click();
+  await expect(table).toContainText(/6\s*[–-]\s*10\s+of\s+12/);
+  await table.getByRole("button", { name: /next/i }).click();
+  await expect(table.locator("table tbody tr")).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+
 test("Delta applies the delete after the checkpoint, then isolates protocol and log failures", async ({ page }) => {
   const { url, sql, failures } = server;
   const { checkpoint, commit, first } = delta(server);

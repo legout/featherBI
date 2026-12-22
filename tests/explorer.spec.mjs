@@ -262,12 +262,24 @@ test("explorer: 320 px with doubled text has no horizontal scroll, also with the
   await noOverflow();
 });
 
+test("explorer defaults to 50 rows per page", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("long.yaml"));
+  const table = tile(page, "Long rows");
+  await expect(table.locator("table tbody tr")).toHaveCount(50);
+  await expect(table).toContainText(/1\s*[–-]\s*50\s+of\s+300/);
+  expect(errors).toEqual([]);
+});
+
 test("explorer --offline: Query open on load and the EU journey with every non-file: request blocked", { tag: "@firefox" }, async ({ page }) => {
   const errors = watch(page);
   await page.route(url => !/^(file|data|blob):/.test(url.toString()), route => route.abort());
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(built("explorer.yaml", "--offline"));
+  const href = built("explorer.yaml", "--offline");
+  expect(fs.readFileSync(fileURLToPath(href), "utf8").toLowerCase().includes("tabulator")).toBe(false);
+  await page.goto(href);
   await settled(page);
+  await expect(tile(page, "Sales rows").locator("table tbody tr")).toHaveCount(12);
   await expect(editor(page)).toBeVisible();
   await setFilter(page, "region", "EU");
   await revenueIs(page, "$850.00");

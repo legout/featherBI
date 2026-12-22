@@ -3,6 +3,9 @@
 import { execFileSync } from "node:child_process";
 import { cliArgs, cliCommand } from "./cli.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -27,6 +30,55 @@ async function open(page) {
 }
 
 const tile = (page, title) => page.getByRole("group", { name: title });
+
+// Spec 0021 acceptance 1: the expected values come from the hand fixture, not the renderer.
+test("semantic table pages and sorts the entire hand dataset", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "table-pages-"));
+  try {
+    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Tables\nsources:\n  sales: {read: "read_parquet('sales.parquet')"}\ntiles:\n  - {type: table, title: Sales, source: sales, columns: [order_date, region, channel, revenue], page_size: 5}\n  - {type: table, title: Large, sql: "SELECT id FROM range(1500) t(id)", page_size: 50}\n`);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", "page.html"]), { cwd: dir, stdio: "pipe" });
+    const errors = [];
+    page.on("pageerror", e => errors.push(String(e)));
+    page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await page.goto(pathToFileURL(path.join(dir, "page.html")).href);
+    const sales = page.getByRole("group", { name: /^Sales( ·|$)/ });
+    const rows = sales.locator("table tbody tr");
+    await expect(rows).toHaveCount(5);
+    await expect(sales).toContainText(/1\s*[–-]\s*5\s+of\s+12/);
+    const sizes = sales.getByRole("combobox");
+    await expect.poll(async () => (await sizes.locator("option").allTextContents()).map(s => s.trim()).sort()).toEqual(["10", "100", "25", "5", "50"]);
+    await sales.getByRole("button", { name: /next/i }).click();
+    await expect(sales).toContainText(/6\s*[–-]\s*10\s+of\s+12/);
+    await sales.getByRole("button", { name: /next/i }).click();
+    await expect(rows).toHaveCount(2);
+    await sizes.selectOption("25");
+    await expect(rows).toHaveCount(12);
+    const region = sales.getByRole("columnheader", { name: /region/i });
+    const revenue = sales.getByRole("columnheader", { name: /revenue/i });
+    await region.click();
+    await revenue.click({ modifiers: ["Shift"] });
+    await revenue.click({ modifiers: ["Shift"] });
+    await expect(region).toHaveAttribute("aria-sort", "ascending");
+    await expect(revenue).toHaveAttribute("aria-sort", "descending");
+    await expect(region).toContainText("1");
+    await expect(revenue).toContainText("2");
+    for (const [index, values] of [[0, ["2025-02-15", "EU", "Retail", "180"]], [5, ["2025-01-05", "EU", "Online", "100"]], [6, ["2025-02-25", "US", "Retail", "270"]]]) {
+      const cells = rows.nth(index).getByRole("cell");
+      for (const [i, value] of values.entries()) await expect(cells.nth(i)).toContainText(value);
+    }
+    const large = page.getByRole("group", { name: /^Large( ·|$)/ });
+    await expect(large).toContainText(/1[,\s]?500/);
+    const jump = large.getByRole("spinbutton");
+    await jump.fill("30");
+    await jump.press("Enter");
+    const largeRows = large.locator("table tbody tr");
+    await expect(largeRows).toHaveCount(50);
+    await expect(largeRows.first()).toHaveText("1450");
+    await expect(largeRows.last()).toHaveText("1499");
+    expect(errors).toEqual([]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("pivot renders SQL totals and clicking a data row filters the dashboard", async ({ page }) => {
   const errors = await open(page);

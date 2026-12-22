@@ -14,10 +14,13 @@ let dir;
 test.beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "table-filter-"));
   fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+  // K01 occurs once through K51 occurring 51 times: 1 + ... + 51 = 1326.
+  execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT 'K' || lpad(i::VARCHAR, 2, '0') AS category, i AS number, DATE '2025-01-01' AS day, TIMESTAMP '2025-01-01 12:00:00' AS moment, i % 2 = 0 AS flag FROM range(1, 52) t(i), LATERAL range(i) r(j)) TO 'many.parquet' (FORMAT PARQUET)"], { cwd: dir, timeout: 30000 });
   const yaml = `title: Table filters
 name: table-filters
 sources:
   sales: {read: "read_parquet('sales.parquet')"}
+  many: {read: "read_parquet('many.parquet')"}
 dims:
   region: {col: region}
 ranges:
@@ -30,8 +33,9 @@ tiles:
   - {type: table, title: Other, source: sales, columns: [region, channel], page_size: 25}
   - {type: table, title: Disabled, source: sales, columns: [region], search: false, filters: false}
   - {type: table, title: NoSearch, source: sales, columns: [region], search: false}
-  - {type: table, title: NoFilters, source: sales, columns: [region], filters: false}
+  - {type: table, title: WithoutPills, source: sales, columns: [region], filters: false}
   - {type: table, title: Markup, sql: "SELECT '<img src=x onerror=alert(1)>' AS content"}
+  - {type: table, title: Many, source: many, columns: [category, number, day, moment, flag], page_size: 5}
 `;
   for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
     fs.writeFileSync(path.join(dir, `${name}.yaml`), prefix + yaml);
@@ -40,7 +44,7 @@ tiles:
 });
 test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 const open = (page, lang = "en") => page.goto(pathToFileURL(path.join(dir, `${lang}.html`)).href);
-const table = (page, title = "Sales") => page.getByRole("group", { name: new RegExp(`^${title}( ·|$)`) });
+const table = (page, title = "Sales") => page.getByRole("group", { name: new RegExp(`^${title}(?: ·|$)`) });
 const search = tile => tile.getByRole("searchbox").or(tile.getByRole("textbox", { name: /search|such/i }));
 const rows = tile => tile.locator("tbody tr");
 const revenue = page => page.getByRole("group", { name: "Revenue", exact: true });
@@ -61,7 +65,7 @@ async function addFilter(tile, column, operator, values) {
   await add.click();
   await choose(tile, /column/i, column);
   await choose(tile, /operator/i, operator);
-  const inputs = tile.getByLabel(/value|minimum|maximum|from|to/i);
+  const inputs = tile.getByLabel(/^(value|minimum|maximum|from|to)$/i);
   for (let i = 0; i < values.length; i++) await inputs.nth(i).fill(values[i]);
   await tile.getByRole("button", { name: /^(add|apply)( filter)?$/i }).click();
 }
@@ -69,6 +73,7 @@ async function addFilter(tile, column, operator, values) {
 test("search is local, safely highlighted, literal and Escape clears", async ({ page }) => {
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
   await open(page);
   const sales = table(page), field = search(sales);
   await expect(rows(sales)).toHaveCount(5);
@@ -132,6 +137,7 @@ test("range and dimension pills promote to the dashboard and Reset clears local 
   const initialHash = new URL(page.url()).hash;
   await addFilter(sales, "revenue", "between", ["150", "220"]);
   await expect(sales).toContainText(/5 rows/i);
+  expect((await rows(sales).locator("td:last-child").allTextContents()).map(Number).sort((a, b) => a - b)).toEqual([150, 160, 180, 200, 220]);
   await expect(revenue(page)).toContainText("$2,260.50");
   expect(new URL(page.url()).hash).toBe(initialHash);
   await sales.getByRole("button", { name: /apply to dashboard/i }).click();
@@ -139,6 +145,7 @@ test("range and dimension pills promote to the dashboard and Reset clears local 
   await expect(page.getByLabel("Active filters")).toContainText(/amount.*150.*220/i);
   await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("amount=150..220");
   await expect(sales.getByRole("button", { name: /apply to dashboard/i })).toHaveCount(0);
+  await expect(sales.getByRole("list", { name: "Table filters" })).toBeHidden();
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await addFilter(sales, "region", "equals", ["EU"]);
   await expect(sales).toContainText(/6 rows/i);
@@ -213,6 +220,82 @@ test("filtered sorted Excel exports every matching row", async ({ page }) => {
   expect(result.map(row => row.revenue)).toEqual([160, 180]);
 });
 
+test("Top 50 counts, picker search and multi-select stay local", async ({ page }) => {
+  await open(page);
+  const many = table(page, "Many");
+  await expect(many).toContainText(/1,326 rows/i);
+  const hash = new URL(page.url()).hash;
+  await many.getByRole("button", { name: "+ Filter" }).click();
+  await choose(many, /column/i, "category");
+  await choose(many, /operator/i, "is one of");
+  const choices = many.getByRole("group", { name: "Values", exact: true });
+  await expect(choices.getByRole("checkbox")).toHaveCount(50);
+  for (let count = 2; count <= 51; count++) {
+    const value = `K${String(count).padStart(2, "0")}`;
+    await expect(choices.getByRole("checkbox", { name: new RegExp(`^${value}\\s+${count}$`) })).toHaveCount(1);
+  }
+  const find = many.getByLabel("Find values", { exact: true });
+  await find.fill("K51");
+  await expect(choices.getByRole("checkbox")).toHaveCount(1);
+  await choices.getByRole("checkbox", { name: /K51/ }).check();
+  await find.fill("K02");
+  await expect(choices.getByRole("checkbox")).toHaveCount(1);
+  await expect(choices.getByRole("checkbox", { name: /K02/ })).toBeVisible();
+  await choices.getByRole("checkbox", { name: /K02/ }).check();
+  await many.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(many).toContainText(/53 rows/i);
+  const download = page.waitForEvent("download");
+  await many.getByRole("combobox", { name: /download many/i }).selectOption("csv");
+  const target = path.join(dir, "many-filtered.csv");
+  await (await download).saveAs(target);
+  const categories = fs.readFileSync(target, "utf8").trim().split(/\r?\n/).slice(1).map(line => line.split(",")[0].replaceAll('"', ""));
+  expect(categories.filter(value => value === "K02")).toHaveLength(2);
+  expect(categories.filter(value => value === "K51")).toHaveLength(51);
+  expect(categories).toHaveLength(53);
+  await expect(revenue(page)).toContainText("$2,260.50");
+  await expect(rows(table(page, "Other"))).toHaveCount(12);
+  expect(new URL(page.url()).hash).toBe(hash);
+  await many.getByRole("button", { name: /remove category/i }).click();
+  await expect(many).toContainText(/1,326 rows/i);
+  expect(new URL(page.url()).hash).toBe(hash);
+});
+
+for (const [lang, words] of Object.entries({
+  en: { column: "Column", add: "Add", picker: "is one of", find: "Find values", values: "Values", clear: "Clear filters", remove: /remove category/i, searchClear: "Clear search", promote: "Apply to dashboard", ops: [["contains", "equals", "starts with", "does not contain", "is one of", "is null", "is not null"], ["between", "=", ">", ">=", "<", "<=", "is null", "is not null"], ["between", "before", "after", "is null", "is not null"], ["is true", "is false", "is null"]] },
+  de: { column: "Spalte", add: "Hinzufügen", picker: "ist eines von", find: "Werte finden", values: "Werte", clear: "Filter löschen", remove: /category.*entfernen/i, searchClear: "Suche leeren", promote: "Als Dashboard-Filter übernehmen", ops: [["enthält", "ist gleich", "beginnt mit", "enthält nicht", "ist eines von", "ist NULL", "ist nicht NULL"], ["zwischen", "=", ">", ">=", "<", "<=", "ist NULL", "ist nicht NULL"], ["zwischen", "vor", "nach", "ist NULL", "ist nicht NULL"], ["ist wahr", "ist falsch", "ist NULL"]] },
+})) {
+  test(`${lang}: typed choices and localized controls`, async ({ page }) => {
+    await open(page, lang);
+    const many = table(page, "Many");
+    await expect(rows(many)).toHaveCount(5);
+    await search(many).fill("K51");
+    await expect(many.getByRole("button", { name: words.searchClear, exact: true })).toBeVisible();
+    await many.getByRole("button", { name: words.searchClear, exact: true }).click();
+    await expect(search(many)).toHaveValue("");
+    await many.getByRole("button", { name: "+ Filter" }).click();
+    for (const [column, index] of [["category", 0], ["number", 1], ["day", 2], ["moment", 2], ["flag", 3]]) {
+      await choose(many, new RegExp(words.column), column);
+      await expect(many.getByLabel(/Operator/).getByRole("option")).toHaveText(words.ops[index]);
+    }
+    await choose(many, new RegExp(words.column), "category");
+    await choose(many, /Operator/, words.picker);
+    await many.getByLabel(words.find, { exact: true }).fill("K51");
+    await many.getByRole("group", { name: words.values, exact: true }).getByRole("checkbox", { name: /K51/ }).check();
+    await many.getByRole("button", { name: words.add, exact: true }).click();
+    await expect(many.getByRole("button", { name: words.remove })).toBeVisible();
+    await expect(many.getByRole("button", { name: words.clear, exact: true })).toBeVisible();
+    await many.getByRole("button", { name: words.clear, exact: true }).click();
+    await expect(many.getByRole("button", { name: words.remove })).toHaveCount(0);
+    const sales = table(page);
+    await sales.getByRole("button", { name: "+ Filter" }).click();
+    await choose(sales, new RegExp(words.column), "region");
+    await choose(sales, /Operator/, words.ops[0][1]);
+    await sales.getByLabel(lang === "en" ? "Value" : "Wert", { exact: true }).fill("EU");
+    await sales.getByRole("button", { name: words.add, exact: true }).click();
+    await expect(sales.getByRole("button", { name: new RegExp(`^${words.promote}:`) })).toBeVisible();
+  });
+}
+
 test("disabled flags and German controls", async ({ page }) => {
   await open(page, "de");
   const disabled = table(page, "Disabled"), sales = table(page);
@@ -221,8 +304,8 @@ test("disabled flags and German controls", async ({ page }) => {
   await expect(disabled.getByRole("button", { name: /filter/i })).toHaveCount(0);
   await expect(search(table(page, "NoSearch"))).toHaveCount(0);
   await expect(table(page, "NoSearch").getByRole("button", { name: /filter/i })).toBeVisible({ timeout: 5000 });
-  await expect(search(table(page, "NoFilters"))).toBeVisible();
-  await expect(table(page, "NoFilters").getByRole("button", { name: /filter/i })).toHaveCount(0);
+  await expect(search(table(page, "WithoutPills"))).toBeVisible();
+  await expect(table(page, "WithoutPills").getByRole("button", { name: /filter/i })).toHaveCount(0);
   await expect(sales.getByRole("button", { name: /filter/i })).toBeVisible({ timeout: 5000 });
   await expect(search(sales)).toBeVisible();
 });

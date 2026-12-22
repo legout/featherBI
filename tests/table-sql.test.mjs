@@ -1,6 +1,7 @@
 // Spec 0021 T2: Tabulator must not be shipped after table tiles are unified.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 
 const read = file => fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
@@ -68,6 +69,55 @@ for (const { type, op, value, pattern, bound } of [
     assert.match(r.sql, pattern);
     if (bound !== undefined) assert.ok(r.params.includes(bound), JSON.stringify(r.params));
     if (typeof value === "string") assert.ok(!r.sql.includes(value));
+  });
+}
+
+// Execute the generated query with DuckDB's actual parameter binding. The fixture
+// includes nulls, literal wildcard characters, and adjacent unsafe BIGINTs.
+const semanticBase = `SELECT * FROM (VALUES
+  (1, 'Alpha', 10::BIGINT, DATE '2025-01-01', TIMESTAMP '2025-01-01 12:00:00', true),
+  (2, 'a%_x', 20::BIGINT, DATE '2025-02-01', TIMESTAMP '2025-02-01 12:00:00', false),
+  (3, 'Beta', 9007199254740992::BIGINT, DATE '2025-03-01', TIMESTAMP '2025-03-01 12:00:00', NULL),
+  (4, NULL, 9007199254740993::BIGINT, NULL, NULL, true)
+) AS t(id, txt, num, day, moment, flag)`;
+const execute = result => JSON.parse(execFileSync("uv", ["run", "--locked", "python", "-c", [
+  "import sys,json,duckdb",
+  "q=json.load(sys.stdin)",
+  "print(json.dumps([r[0] for r in duckdb.connect().execute(q['sql'],q['params']).fetchall()]))",
+].join(";")], { input: JSON.stringify(result), encoding: "utf8", timeout: 30000 }));
+
+for (const [type, column, op, value, expected] of [
+  ["text", "txt", "contains", "%_", [2]],
+  ["text", "txt", "not contains", "a", []],
+  ["text", "txt", "starts with", "Al", [1]],
+  ["text", "txt", "equals", "Beta", [3]],
+  ["text", "txt", "in", ["Alpha", "Beta"], [1, 3]],
+  ["numeric", "num", "=", 20, [2]],
+  ["numeric", "num", ">", 20, [3, 4]],
+  ["numeric", "num", ">=", 20, [2, 3, 4]],
+  ["numeric", "num", "<", 20, [1]],
+  ["numeric", "num", "<=", 20, [1, 2]],
+  ["numeric", "num", "between", [10, 20], [1, 2]],
+  ["numeric", "num", "between", [null, 10], [1]],
+  ["numeric", "num", "between", ["9007199254740993", null], [4]],
+  ["date", "day", "before", "2025-02-01", [1]],
+  ["date", "day", "after", "2025-02-01", [3]],
+  ["date", "day", "between", ["2025-01-01", "2025-02-01"], [1, 2]],
+  ["date", "day", "is null", undefined, [4]],
+  ["date", "day", "is not null", undefined, [1, 2, 3]],
+  ["timestamp", "moment", "before", "2025-02-01", [1]],
+  ["timestamp", "moment", "after", "2025-02-02", [3]],
+  ["timestamp", "moment", "between", ["2025-01-01", "2025-02-02"], [1, 2]],
+  ["timestamp", "moment", "is null", undefined, [4]],
+  ["timestamp", "moment", "is not null", undefined, [1, 2, 3]],
+  ["boolean", "flag", "is true", true, [1, 4]],
+  ["boolean", "flag", "is false", false, [2]],
+  ["boolean", "flag", "is null", undefined, [3]],
+]) {
+  test(`DuckDB semantics ${type} ${op} ${JSON.stringify(value)}`, async () => {
+    const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+    const result = buildTableQuery({ sql: semanticBase, filters: [{ column, type, op, value }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 });
+    assert.deepEqual(execute(result), expected);
   });
 }
 

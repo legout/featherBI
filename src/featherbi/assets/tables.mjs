@@ -54,11 +54,17 @@ export function mountTable(tile, handle) {
   empty.hidden = true;
   // A pinned header taller than half the viewport (a wrapped pager at large text) would cover every row: it scrolls then.
   const pin = () => table.classList.toggle("table-pin-rows", view.clientHeight >= 2 * thead.offsetHeight);
-  new ResizeObserver(pin).observe(view);
 
   // Hidden until the first page paints: before data is open there is nothing to page. The printed page has no pager.
   const pager = root.appendChild(el("div", "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm print:hidden"));
   pager.hidden = true;
+  // On screen the tile grows past its design height when the pager wraps (narrow tile, large text), keeping 8rem of rows.
+  handle.host.classList.add("not-print:min-h-(--fb-table-min)");
+  const resized = new ResizeObserver(() => {
+    handle.host.style.setProperty("--fb-table-min", `calc(${pager.offsetHeight}px + 8.5rem)`);
+    pin();
+  });
+  resized.observe(view);
   const range = pager.appendChild(el("span", "tabular-nums"));
   range.setAttribute("aria-live", "polite");
   const sizeLabel = pager.appendChild(el("label", "flex min-w-0 flex-wrap items-center gap-1"));
@@ -74,6 +80,7 @@ export function mountTable(tile, handle) {
   const jump = jumpLabel.appendChild(el("input", "input input-xs w-16 tabular-nums"));
   jump.type = "number";
   jump.min = "1";
+  resized.observe(pager);
 
   // `want`: the newest intent; `shown`: what the DOM shows. Only the newest request's result is ever painted (latest wins).
   let want = { sorting: [], pagination: { pageIndex: 0, pageSize: defaultSize } };
@@ -133,6 +140,11 @@ export function mountTable(tile, handle) {
     pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
   };
   const clickable = !isSource && tile.click != null;
+
+  const bounds = () => {
+    previous.disabled = !core.getCanPreviousPage();
+    next.disabled = !core.getCanNextPage();
+  };
 
   function paint() {
     const rows = shown.rows;
@@ -206,8 +218,7 @@ export function mountTable(tile, handle) {
     const from = count ? pageIndex * pageSize + 1 : 0;
     range.textContent = say("tableRange", { from: PLAIN.format(from), to: PLAIN.format(Math.min(count, (pageIndex + 1) * pageSize)), n: PLAIN.format(count) });
     pageText.textContent = say("tablePage", { page: pageIndex + 1, pages: pages() });
-    previous.disabled = !core.getCanPreviousPage();
-    next.disabled = !core.getCanNextPage();
+    bounds();
     sizeSelect.value = String(pageSize);
     jump.max = String(pages());
     jump.value = String(pageIndex + 1);
@@ -251,6 +262,9 @@ export function mountTable(tile, handle) {
     }
     if (beyond) {
       want = { ...want, pagination: { ...want.pagination, pageIndex: pages() - 1 } };
+      // Paging bounds follow the new count now, so a Next before the corrected page paints cannot ask past it.
+      syncCore();
+      bounds();
       return request(engine, current);
     }
   }

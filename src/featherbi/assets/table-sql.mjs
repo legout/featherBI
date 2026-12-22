@@ -5,17 +5,113 @@ const tableIdent = s => `"${String(s).replaceAll('"', '""')}"`;
 // The base statement without its trailing semicolon, on its own lines so a trailing `--` comment cannot swallow the `)`.
 const tableBase = sql => `WITH __fb_base AS (\n${String(sql).trim().replace(/;\s*$/, "")}\n)`;
 
-// One page: `sorting` is TanStack's [{id, desc}]; a snapshot `source:` table breaks ties by its hidden "__row".
-// `params` are the base statement's bound values; LIMIT and OFFSET bind after them.
-export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, limit, offset }) {
+// Table filters (spec 0021 §2): a local search and typed column filters, every value bound and every column quoted.
+// The operators each column type offers; `in` is the multi-value picker.
+const NULL_OPS = ["is null", "is not null"];
+export const TABLE_OPS = {
+  text: ["contains", "equals", "starts with", "not contains", "in", ...NULL_OPS],
+  numeric: ["between", "=", ">", ">=", "<", "<=", ...NULL_OPS],
+  date: ["between", "before", "after", ...NULL_OPS],
+  timestamp: ["between", "before", "after", ...NULL_OPS],
+  boolean: ["is true", "is false", "is null"],
+};
+// An operator's label key; a comparison sign is its own text in every language.
+export const TABLE_OP_LABELS = { contains: "tableOpContains", equals: "tableOpEquals", "starts with": "tableOpStartsWith", "not contains": "tableOpNotContains", in: "tableOpIn", between: "tableOpBetween", before: "tableOpBefore", after: "tableOpAfter", "is true": "tableOpTrue", "is false": "tableOpFalse", "is null": "tableOpNull", "is not null": "tableOpNotNull" };
+// What an operator asks of the viewer: no value, one, two endpoints (either may be open) or a set of picked values.
+export const tableOpInput = op => (op === "between" ? "range" : op === "in" ? "set" : /^is /.test(op) ? "none" : "one");
+
+// A text as a LIKE pattern that matches it literally.
+const tableLike = text => String(text).replace(/[\\%_]/g, "\\$&");
+const TABLE_ESCAPE = "ESCAPE '\\'";
+
+// The next double towards +infinity (up) or -infinity; d is a nonzero finite double.
+const tableNextDouble = (d, up) => {
+  const b = new DataView(new ArrayBuffer(8));
+  b.setFloat64(0, d);
+  b.setBigUint64(0, b.getBigUint64(0) + (d > 0 === up ? 1n : -1n));
+  return b.getFloat64(0);
+};
+// An exact integer endpoint on a FLOAT column: the nearest double, moved one step inwards when it rounded outwards.
+const tableToDouble = (v, lower) => {
+  const d = Number(v);
+  const off = BigInt(d) - BigInt(v);
+  return (lower ? off < 0n : off > 0n) ? tableNextDouble(d, lower) : d;
+};
+
+function tablePredicate({ column, type, op, value, float }, bind) {
+  if (!TABLE_OPS[type]?.includes(op)) throw new Error(`unknown table filter: ${type} ${op}`);
+  const col = tableIdent(column);
+  const text = `CAST(${col} AS VARCHAR)`;
+  // An integer beyond a double arrives as its exact digits (spec 0008 revision 3). FLOAT uses an inward double, as global ranges do.
+  // Only a fractional FLOAT value is cast: integer bounds compare exactly and finite values beyond FLOAT's range stay valid.
+  const number = (v, lower) => {
+    const n = float && typeof v === "string" ? tableToDouble(v, lower) : v;
+    const bound = float && Number.isInteger(n) && !Number.isSafeInteger(n) ? `CAST(${bind(String(BigInt(n)))} AS DOUBLE)` : bind(n);
+    return `${bound}${typeof n === "string" ? "::HUGEINT" : float && !Number.isInteger(n) ? "::FLOAT" : ""}`;
+  };
+  if (op === "is null" || op === "is not null") return `${col} ${op.toUpperCase()}`;
+  if (type === "boolean") return `${col} ${op.toUpperCase()}`;
+  if (type === "text") {
+    if (op === "equals") return `${text} = ${bind(String(value))}`;
+    if (op === "in") return value.length ? `${text} IN (${value.map(v => bind(String(v))).join(", ")})` : "FALSE";
+    return `${text} ${op === "not contains" ? "NOT " : ""}ILIKE ${bind(`${op === "starts with" ? "" : "%"}${tableLike(value)}%`)} ${TABLE_ESCAPE}`;
+  }
+  if (op === "between") {
+    // Whole days, as the dashboard's date range compares them, so a promoted filter keeps its rows.
+    const [left, end] = type === "numeric" ? [col, number] : [`CAST(${col} AS DATE)`, v => `CAST(${bind(v)}::TIMESTAMP AS DATE)`];
+    const [min, max] = value;
+    // Two comparisons, not BETWEEN: that would bring an exact integer endpoint and a double one to one type, a double.
+    return [min != null && `${left} >= ${end(min, true)}`, max != null && `${left} <= ${end(max, false)}`].filter(Boolean).join(" AND ") || "TRUE";
+  }
+  if (type === "numeric") {
+    // Two inward endpoints keep equality exact: an integer between doubles gives an empty range, not a rounded FLOAT match.
+    if (float && typeof value === "string" && op === "=") return `${col} BETWEEN ${number(value, true)} AND ${number(value, false)}`;
+    return `${col} ${op} ${number(value, op === "<" || op === ">=")}`;
+  }
+  return `${col} ${op === "before" ? "<" : ">"} ${bind(value)}::TIMESTAMP`;
+}
+
+// The local predicates over the base statement, bound after its own parameters: `search` is {text, columns} (any of the
+// visible columns matches, whatever its type), `filters` a list of {column, type, op, value}.
+function tableWhere({ search, filters = [] }, all) {
+  const bind = v => `$${all.push(v)}`;
+  const preds = filters.map(filter => tablePredicate(filter, bind));
+  if (search?.text && search.columns?.length) {
+    const p = bind(`%${tableLike(search.text)}%`);
+    preds.unshift(`(${search.columns.map(c => `CAST(${tableIdent(c)} AS VARCHAR) ILIKE ${p} ${TABLE_ESCAPE}`).join(" OR ")})`);
+  }
+  return preds.join(" AND ");
+}
+const tableOrder = (sorting, snapshot) => {
   const order = sorting.map(({ id, desc }) => `${tableIdent(id)} ${desc ? "DESC" : "ASC"} NULLS LAST`);
   if (snapshot) order.push(`${tableIdent("__row")} ASC`);
-  const all = [...params, limit, offset];
+  return order.length ? ` ORDER BY ${order.join(", ")}` : "";
+};
+
+// One page: `sorting` is TanStack's [{id, desc}]; a snapshot `source:` table breaks ties by its hidden "__row".
+// `params` are the base statement's bound values; the local filters bind after them, then LIMIT and OFFSET.
+// Without `limit` it is every matching row of `columns` in that order: the tile's download (spec 0021 §5).
+export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset }) {
+  const all = [...params];
+  const where = tableWhere({ search, filters }, all);
+  const paged = limit === undefined ? "" : ` LIMIT $${all.push(limit)} OFFSET $${all.push(offset)}`;
   return {
-    sql: `${tableBase(sql)} SELECT * FROM __fb_base${order.length ? ` ORDER BY ${order.join(", ")}` : ""} LIMIT $${all.length - 1} OFFSET $${all.length}`,
+    sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"} FROM __fb_base${where ? ` WHERE ${where}` : ""}${tableOrder(sorting, snapshot)}${paged}`,
     params: all,
   };
 }
 
-// The row count of the same base statement.
-export const buildCountQuery = ({ sql, params = [] }) => ({ sql: `${tableBase(sql)} SELECT COUNT(*) AS n FROM __fb_base`, params });
+// The row counts of the same base statement: `n` under the local filters, `total` without them.
+export function buildCountQuery({ sql, params = [], search, filters }) {
+  const all = [...params];
+  const where = tableWhere({ search, filters }, all);
+  return { sql: `${tableBase(sql)} SELECT COUNT(*)${where ? ` FILTER (WHERE ${where})` : ""} AS n, COUNT(*) AS total FROM __fb_base`, params: all };
+}
+
+// The multi-value picker's choices: a column's most frequent values as text with their row counts, narrowed by `search`.
+export function buildValuesQuery({ sql, params = [], column, search = "", limit = 50 }) {
+  const all = [...params];
+  const text = `CAST(${tableIdent(column)} AS VARCHAR)`;
+  const like = search ? ` AND ${text} ILIKE $${all.push(`%${tableLike(search)}%`)} ${TABLE_ESCAPE}` : "";
+  return { sql: `${tableBase(sql)} SELECT ${text} AS value, COUNT(*) AS n FROM __fb_base WHERE ${tableIdent(column)} IS NOT NULL${like} GROUP BY 1 ORDER BY n DESC, value ASC LIMIT $${all.push(limit)}`, params: all };
+}

@@ -169,7 +169,7 @@ test(`control: EU and US checked, their chips, the US chip removed`, async ({ pa
     await expect(region).toHaveAttribute("aria-expanded", "true");
     const list = page.getByRole("listbox", { name: "region", exact: true });
     await expect(list.getByRole("option")).toHaveText(["EU", "US"]);
-    await expect(page.getByRole("searchbox")).toHaveCount(0); // two options: no search field
+    await expect(page.getByRole("searchbox", { name: "Search region" })).toHaveCount(0); // two options: no search field (a table has its own)
     await list.getByRole("option", { name: "EU" }).click();
     await revenueIs(page, "$850.00");
     await expect(status(page)).toHaveText("Filters applied: region EU.");

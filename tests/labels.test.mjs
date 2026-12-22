@@ -13,6 +13,12 @@ test("en and de have the same keys, and each German text keeps its English slots
   for (const [key, en] of Object.entries(tables.en)) assert.deepEqual(slots(tables.de[key]), slots(en), key);
 });
 
+test("table filter promotion has localized text in both languages", () => {
+  const key = Object.keys(tables.en).find(key => tables.en[key] === "Apply to dashboard");
+  assert.ok(key, "the table filter promotion action must have a label");
+  assert.equal(tables.de[key], "Als Dashboard-Filter übernehmen");
+});
+
 test("no English page text stays a literal in the renderer or the default shell", () => {
   // Code, not comments: a comment may quote a text.
   const code = file => read(file).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");

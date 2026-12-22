@@ -200,7 +200,7 @@ test("explorer: 390 px, then 320 px, then doubled text keep the order, the filte
 // Issue #394: the keyboard focus of a populated, scrollable table viewport is painted at the table's edge, over the rows.
 // Pixels, not computed style: an outline on the inner viewport is hidden behind its rows.
 for (const [name, size, rootFont, reducedMotion] of [["desktop", { width: 1440, height: 900 }, "", "no-preference"], ["320 px, doubled text, reduced motion", { width: 320, height: 700 }, "32px", "reduce"]]) {
-  test(`explorer: Tab from Download paints a focus ring on a populated table viewport, not on a mouse click (${name})`, { tag: "@firefox" }, async ({ page }) => {
+  test(`explorer: Tab from Download to the table paints a focus ring on a populated table viewport, not on a mouse click (${name})`, { tag: "@firefox" }, async ({ page }) => {
     await page.setViewportSize(size);
     await page.emulateMedia({ reducedMotion });
     await page.goto(built("long.yaml"));
@@ -235,7 +235,8 @@ for (const [name, size, rootFont, reducedMotion] of [["desktop", { width: 1440, 
     await download.focus();
     await page.mouse.move(0, 0);
     const blurred = await shot();
-    await page.keyboard.press("Tab");
+    // The table's own controls (search, + Filter: spec 0021 §2) lie between Download and the viewport: a few real Tab presses.
+    for (let presses = 0; presses < 6 && !(await viewport.evaluate(n => n === document.activeElement)); presses++) await page.keyboard.press("Tab");
     await expect(viewport).toBeFocused();
     // Every side of the table shows the ring (about 1 changed pixel per edge pixel, 3 px band of a 2 px ring).
     for (const covered of await edgeDiff(blurred, await shot())) expect(covered).toBeGreaterThan(0.9);

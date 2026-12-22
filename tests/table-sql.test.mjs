@@ -57,6 +57,8 @@ for (const { type, op, value, pattern, bound } of [
   { type: "text", op: "equals", value: "O'Reilly", pattern: /=\s*\$\d+/, bound: "O'Reilly" },
   ...["=", ">", ">=", "<", "<="].map(op => ({ type: "numeric", op, value: 150, pattern: new RegExp(op.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\$\\d+"), bound: 150 })),
   { type: "date", op: "before", value: "2025-02-01", pattern: /<\s*\$\d+/, bound: "2025-02-01" },
+  { type: "date", op: "after", value: "2025-02-01", pattern: />\s*\$\d+/, bound: "2025-02-01" },
+  { type: "timestamp", op: "before", value: "2025-02-01T12:00:00", pattern: /<\s*\$\d+/, bound: "2025-02-01T12:00:00" },
   { type: "timestamp", op: "after", value: "2025-02-01T12:00:00", pattern: />\s*\$\d+/, bound: "2025-02-01T12:00:00" },
   { type: "boolean", op: "is true", value: true, pattern: /(?:=\s*\$\d+|IS\s+TRUE)/i },
   { type: "boolean", op: "is false", value: false, pattern: /(?:=\s*\$\d+|IS\s+FALSE)/i },
@@ -121,17 +123,21 @@ for (const [type, column, op, value, expected] of [
   });
 }
 
-test("between preserves exact bigint digits; open endpoints and multi-value IN bind separately", async () => {
-  for (const [type, value] of [["numeric", ["9007199254740992", "9007199254740993"]], ["date", ["2025-01-01", "2025-02-01"]], ["timestamp", ["2025-01-01T00:00:00", "2025-02-01T00:00:00"]]]) {
+for (const [type, value] of [["numeric", ["9007199254740992", "9007199254740993"]], ["date", ["2025-01-01", "2025-02-01"]], ["timestamp", ["2025-01-01T00:00:00", "2025-02-01T00:00:00"]]]) {
+  test(`${type} between binds both endpoints`, async () => {
     const r = await localQuery({ filters: [{ column: "n", type, op: "between", value }] });
     for (const endpoint of value) assert.ok(r.params.includes(endpoint));
     assert.match(r.sql, /BETWEEN|>=/i);
-  }
-  for (const [value, pattern] of [[[150, null], />=\s*\$\d+/], [[null, 220], /<=\s*\$\d+/]]) {
+  });
+}
+for (const [value, pattern] of [[[150, null], />=\s*\$\d+/], [[null, 220], /<=\s*\$\d+/]]) {
+  test(`open numeric bound ${JSON.stringify(value)} binds its endpoint`, async () => {
     const r = await localQuery({ filters: [{ column: "n", type: "numeric", op: "between", value }] });
     assert.match(r.sql, pattern);
     assert.ok(r.params.includes(value.find(x => x !== null)));
-  }
+  });
+}
+test("multi-value IN binds values separately", async () => {
   const r = await localQuery({ filters: [{ column: 'a"b', type: "text", op: "in", value: ["EU", "O'Reilly"] }] });
   assert.match(r.sql, /IN\s*\(\s*\$\d+\s*,\s*\$\d+\s*\)/i);
   assert.ok(r.params.includes("EU") && r.params.includes("O'Reilly"));

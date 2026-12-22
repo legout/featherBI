@@ -41,7 +41,7 @@ tiles:
 test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 const open = (page, lang = "en") => page.goto(pathToFileURL(path.join(dir, `${lang}.html`)).href);
 const table = (page, title = "Sales") => page.getByRole("group", { name: new RegExp(`^${title}( ·|$)`) });
-const search = tile => tile.getByRole("searchbox").or(tile.getByRole("textbox", { name: /search/i }));
+const search = tile => tile.getByRole("searchbox").or(tile.getByRole("textbox", { name: /search|such/i }));
 const rows = tile => tile.locator("tbody tr");
 const revenue = page => page.getByRole("group", { name: "Revenue", exact: true });
 
@@ -83,6 +83,8 @@ test("search is local, safely highlighted, literal and Escape clears", async ({ 
   await expect(rows(table(page, "Other"))).toHaveCount(12);
   expect(new URL(page.url()).hash).toBe(before);
   for (const term of ["' OR 1=1 --", "%", "_"]) {
+    await field.fill("Retail");
+    await expect(sales).toContainText(/6 rows/i);
     await field.fill(term);
     await expect(sales).toContainText(/0 rows/i);
   }
@@ -94,6 +96,22 @@ test("search is local, safely highlighted, literal and Escape clears", async ({ 
   await expect(sales).toContainText(/12 rows/i);
   await expect(revenue(page)).toContainText("$2,260.50");
   expect(errors).toEqual([]);
+});
+
+test("search debounce cancels an earlier term", async ({ page }) => {
+  await open(page);
+  const sales = table(page), field = search(sales);
+  await expect(rows(sales)).toHaveCount(5);
+  await expect(field).toBeVisible({ timeout: 5000 });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now());
+  await field.fill("no matching sale");
+  await page.clock.fastForward(150);
+  await field.fill("rEtAiL");
+  await page.clock.fastForward(125);
+  await expect(sales).toContainText(/12 rows/i);
+  await page.clock.fastForward(200);
+  await expect(sales).toContainText(/6 rows/i);
 });
 
 test("highlighting treats markup-shaped cell data as text", async ({ page }) => {
@@ -199,12 +217,12 @@ test("disabled flags and German controls", async ({ page }) => {
   await open(page, "de");
   const disabled = table(page, "Disabled"), sales = table(page);
   await expect(rows(sales)).toHaveCount(5);
-  await expect(disabled.getByRole("searchbox")).toHaveCount(0);
+  await expect(search(disabled)).toHaveCount(0);
   await expect(disabled.getByRole("button", { name: /filter/i })).toHaveCount(0);
-  await expect(table(page, "NoSearch").getByRole("searchbox")).toHaveCount(0);
+  await expect(search(table(page, "NoSearch"))).toHaveCount(0);
   await expect(table(page, "NoSearch").getByRole("button", { name: /filter/i })).toBeVisible({ timeout: 5000 });
-  await expect(table(page, "NoFilters").getByRole("searchbox")).toBeVisible();
+  await expect(search(table(page, "NoFilters"))).toBeVisible();
   await expect(table(page, "NoFilters").getByRole("button", { name: /filter/i })).toHaveCount(0);
   await expect(sales.getByRole("button", { name: /filter/i })).toBeVisible({ timeout: 5000 });
-  await expect(sales.getByRole("searchbox")).toBeVisible();
+  await expect(search(sales)).toBeVisible();
 });

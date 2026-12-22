@@ -66,7 +66,7 @@ function tablePredicate({ column, type, op, value, float }, bind) {
   if (type === "numeric") {
     // Two inward endpoints keep equality exact: an integer between doubles gives an empty range, not a rounded FLOAT match.
     if (float && typeof value === "string" && op === "=") return `${col} BETWEEN ${number(value, true)} AND ${number(value, false)}`;
-    return `${col} ${op} ${number(value, op === ">" || op === ">=")}`;
+    return `${col} ${op} ${number(value, op === "<" || op === ">=")}`;
   }
   return `${col} ${op === "before" ? "<" : ">"} ${bind(value)}::TIMESTAMP`;
 }

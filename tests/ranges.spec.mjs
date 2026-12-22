@@ -387,6 +387,43 @@ test("local FLOAT integer bound compares exact value", async ({ page }) => {
   expect.soft(after.slice(1).join("\n")).toContain("high");
   expect.soft(after.slice(1).join("\n")).not.toContain("low");
   expect.soft(after.slice(1)).toEqual(before.slice(1));
+
+  // Both integer bounds lie strictly between the two stored FLOAT values.
+  for (const bound of ["9007199254740993", "18014398509481983"]) {
+    const observed = {};
+    for (const [operator, expected] of [["<", ["low"]], ["<=", ["low"]], [">", ["high"]], [">=", ["high"]]]) {
+      await page.goto(built("float-integers"));
+      await expect(positive.locator("tbody tr")).toHaveCount(2, { timeout: 5000 });
+      await positive.getByRole("button", { name: /\+\s*filter|add filter/i }).click();
+      await positive.getByLabel(/column/i).selectOption({ label: "tick" });
+      const selector = positive.getByLabel(/operator/i);
+      await selector.selectOption({ label: operator });
+      await expect(selector).toHaveValue(operator, { timeout: 5000 });
+      await positive.getByLabel(/^value$/i).fill(bound);
+      await positive.getByRole("button", { name: /^(add|apply)( filter)?$/i }).click();
+      const rows = positive.locator("tbody tr");
+      await expect.soft(rows, `${operator} ${bound} row count`).toHaveCount(expected.length, { timeout: 5000 });
+      const labels = await rows.locator("td:last-child").allTextContents();
+      observed[operator] = labels;
+      console.log(`FLOAT ${operator} ${bound}: ${JSON.stringify(labels)}`);
+      expect.soft(labels, `${operator} ${bound} labels`).toEqual(expected);
+      if (operator === "<" || operator === ">") {
+        const lines = await csvLines(`positive-${operator === "<" ? "lt" : "gt"}-${bound}.csv`);
+        const data = lines.slice(1);
+        expect.soft(lines, `${operator} ${bound} CSV line count`).toHaveLength(1 + expected.length);
+        for (const label of expected) expect.soft(data.join("\n")).toContain(label);
+        for (const label of ["low", "high"].filter(label => !expected.includes(label))) expect.soft(data.join("\n")).not.toContain(label);
+        const csvLabels = data.flatMap(line => ["low", "high"].filter(label => line.split(",").includes(label)));
+        expect.soft(csvLabels, `${operator} ${bound} CSV matches rows`).toEqual(labels);
+      }
+    }
+    for (const [left, right] of [["<", ">="], [">", "<="]]) {
+      const combined = [...observed[left], ...observed[right]];
+      expect.soft(combined, `${left} / ${right} ${bound} count`).toHaveLength(2);
+      expect.soft(new Set(combined).size, `${left} / ${right} ${bound} no overlap`).toBe(2);
+      expect.soft(combined.sort(), `${left} / ${right} ${bound} partition`).toEqual(["high", "low"]);
+    }
+  }
 });
 
 // Spec 0008 revision 3, acceptance 12: only an empty field opens an endpoint.

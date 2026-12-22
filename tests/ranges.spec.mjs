@@ -350,6 +350,43 @@ test("local FLOAT integer bound compares exact value", async ({ page }) => {
   await group.getByRole("button", { name: /^(add|apply)( filter)?$/i }).click();
   await expect(group.locator("tbody tr")).toHaveCount(1, { timeout: 10000 });
   await expect(group.locator("tbody tr")).toContainText(["above"]);
+
+  // 2^53 < 2^53 + 1 < 2^54; promotion must keep that exact bound.
+  const positive = tableTile(page, "Positive");
+  await expect(positive.locator("tbody tr")).toHaveCount(2);
+  await positive.getByRole("button", { name: /\+\s*filter|add filter/i }).click();
+  await positive.getByLabel(/column/i).selectOption({ label: "tick" });
+  await positive.getByLabel(/operator/i).selectOption({ label: ">=" });
+  const value = positive.getByLabel(/^value$/i);
+  await expect(value).toHaveAttribute("inputmode", "decimal");
+  await value.pressSequentially("9007199254740993");
+  await positive.getByRole("button", { name: /^(add|apply)( filter)?$/i }).click();
+  await expect(positive.getByRole("button", { name: /apply to dashboard/i })).toBeVisible();
+  await expect.soft(positive.locator("tbody tr")).toHaveCount(1, { timeout: 3000 });
+  await expect.soft(positive.locator("tbody tr")).toContainText(["high"], { timeout: 3000 });
+  const csvLines = async name => {
+    const download = page.waitForEvent("download", { timeout: 10000 });
+    await positive.getByRole("combobox", { name: /download positive/i }).selectOption("csv");
+    const target = path.join(tmp, name);
+    await (await download).saveAs(target);
+    return fs.readFileSync(target, "utf8").trim().split(/\r?\n/);
+  };
+  const before = await csvLines("positive-local.csv");
+  expect.soft(before).toHaveLength(2);
+  expect.soft(before.slice(1).join("\n")).toContain("high");
+  expect.soft(before.slice(1).join("\n")).not.toContain("low");
+
+  await positive.getByRole("button", { name: /apply to dashboard/i }).click();
+  await expect.poll(() => hash(page)).toBe("#ticks=9007199254740993..");
+  await expect(positive.getByRole("button", { name: /apply to dashboard/i })).toHaveCount(0);
+  await expect(positive.getByRole("list", { name: "Table filters" })).toBeHidden();
+  await expect.soft(positive.locator("tbody tr")).toHaveCount(1, { timeout: 10000 });
+  await expect.soft(positive.locator("tbody tr")).toContainText(["high"]);
+  const after = await csvLines("positive-promoted.csv");
+  expect.soft(after).toHaveLength(2);
+  expect.soft(after.slice(1).join("\n")).toContain("high");
+  expect.soft(after.slice(1).join("\n")).not.toContain("low");
+  expect.soft(after.slice(1)).toEqual(before.slice(1));
 });
 
 // Spec 0008 revision 3, acceptance 12: only an empty field opens an endpoint.

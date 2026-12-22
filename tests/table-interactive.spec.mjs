@@ -16,15 +16,18 @@ test.beforeAll(() => {
   fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
   // K01 occurs once through K51 occurring 51 times: 1 + ... + 51 = 1326.
   execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT 'K' || lpad(i::VARCHAR, 2, '0') AS category, i AS number, DATE '2025-01-01' AS day, TIMESTAMP '2025-01-01 12:00:00' AS moment, i % 2 = 0 AS flag FROM range(1, 52) t(i), LATERAL range(i) r(j)) TO 'many.parquet' (FORMAT PARQUET)"], { cwd: dir, timeout: 30000 });
+  execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT tick, CASE WHEN tick = 1 THEN 2.3::FLOAT ELSE 1.2::FLOAT END AS score FROM (VALUES (1::BIGINT), (9007199254740992::BIGINT), (9007199254740993::BIGINT)) t(tick)) TO 'ticks.parquet' (FORMAT PARQUET)"], { cwd: dir, timeout: 30000 });
   const yaml = `title: Table filters
 name: table-filters
 sources:
   sales: {read: "read_parquet('sales.parquet')"}
   many: {read: "read_parquet('many.parquet')"}
+  ticks: {read: "read_parquet('ticks.parquet')"}
 dims:
   region: {col: region}
 ranges:
   amount: {col: revenue}
+  ticks: {col: tick}
 date: {col: order_date, default: all}
 tiles:
   - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"}
@@ -36,6 +39,9 @@ tiles:
   - {type: table, title: WithoutPills, source: sales, columns: [region], filters: false}
   - {type: table, title: Markup, sql: "SELECT '<img src=x onerror=alert(1)>' AS content"}
   - {type: table, title: Many, source: many, columns: [category, number, day, moment, flag], page_size: 5}
+  - {type: table, title: Ticks, source: ticks, columns: [tick, score], page_size: 5}
+  - {type: table, title: FloatSQL, sql: "SELECT 1.2::FLOAT AS score UNION ALL SELECT 2.3::FLOAT AS score"}
+  - {type: table, title: Unicode, sql: "SELECT 'İstanbul' AS city"}
 `;
   for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
     fs.writeFileSync(path.join(dir, `${name}.yaml`), prefix + yaml);
@@ -69,6 +75,74 @@ async function addFilter(tile, column, operator, values) {
   for (let i = 0; i < values.length; i++) await inputs.nth(i).fill(values[i]);
   await tile.getByRole("button", { name: /^(add|apply)( filter)?$/i }).click();
 }
+
+test("regression: exact BIGINT mixed bounds survive CSV and promotion", async ({ page }) => {
+  await open(page);
+  const ticks = table(page, "Ticks");
+  await expect(rows(ticks)).toHaveCount(3);
+  await addFilter(ticks, "tick", "between", ["1", "9007199254740992"]);
+  await expect(ticks).toContainText(/2 rows/i);
+  const download = page.waitForEvent("download");
+  await ticks.getByRole("combobox", { name: /download ticks/i }).selectOption("csv");
+  const target = path.join(dir, "ticks-filtered.csv");
+  await (await download).saveAs(target);
+  const csv = fs.readFileSync(target, "utf8");
+  const values = csv.trim().split(/\r?\n/).slice(1).map(line => line.split(",")[0].replaceAll('"', ""));
+  expect(values).toEqual(["1", "9007199254740992"]);
+  await ticks.getByRole("button", { name: /apply to dashboard/i }).click();
+  await expect(ticks).toContainText(/2 rows/i);
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("ticks=1..9007199254740992");
+});
+
+test("regression: integer-valued decimal input keeps exact BIGINT digits", async ({ page }) => {
+  await open(page);
+  const ticks = table(page, "Ticks");
+  await expect(rows(ticks)).toHaveCount(3);
+  await addFilter(ticks, "tick", ">=", ["9007199254740993.0"]);
+  await expect(ticks).toContainText(/1 row\b/i);
+  await expect(ticks.getByRole("list", { name: "Table filters" })).toContainText("9007199254740993");
+  await ticks.getByRole("button", { name: /apply to dashboard/i }).click();
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("ticks=9007199254740993..");
+  await expect(ticks).toContainText(/1 row\b/i);
+});
+
+for (const title of ["Ticks", "FloatSQL"]) {
+  test(`regression: FLOAT equality matches displayed 1.2 in ${title}`, async ({ page }) => {
+    await open(page);
+    const tile = table(page, title);
+    await expect(rows(tile)).toHaveCount(title === "Ticks" ? 3 : 2);
+    await addFilter(tile, "score", "=", ["1.2"]);
+    await expect(rows(tile)).toHaveCount(title === "Ticks" ? 2 : 1, { timeout: 10000 });
+  });
+}
+
+test("regression: open picker reflects changed global region", async ({ page }) => {
+  await open(page);
+  const sales = table(page);
+  await expect(rows(sales)).toHaveCount(5);
+  await addFilter(sales, "region", "equals", ["EU"]);
+  await expect(sales).toContainText(/6 rows/i);
+  await sales.getByRole("button", { name: "+ Filter" }).click();
+  await choose(sales, /column/i, "region");
+  await choose(sales, /operator/i, "is one of");
+  const choices = sales.getByRole("group", { name: "Values", exact: true });
+  await expect(choices.getByRole("checkbox", { name: /US\s+6/ })).toHaveCount(1);
+  // Removing the local pill by promotion changes the global base while the picker is open.
+  await sales.getByRole("button", { name: /apply to dashboard/i }).click();
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("region=EU");
+  await expect.poll(async () => !(await choices.isVisible()) || await choices.getByRole("checkbox", { name: /US/ }).count() === 0, { timeout: 10000 }).toBe(true);
+});
+
+test("regression: highlight survives expanding Unicode case mapping", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Unicode");
+  await expect(rows(tile)).toHaveCount(1);
+  await search(tile).fill("stan");
+  await expect(tile).toContainText(/1 row.*filtered/i, { timeout: 10000 });
+  await expect(rows(tile)).toHaveCount(1);
+  await expect(tile.locator("tbody mark")).toHaveText("stan", { timeout: 10000 });
+  await expect(tile.locator("tbody td")).toHaveText("İstanbul");
+});
 
 test("search is local, safely highlighted, literal and Escape clears", async ({ page }) => {
   const errors = [];

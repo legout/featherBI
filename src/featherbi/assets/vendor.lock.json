@@ -118,6 +118,11 @@
       }
     }
   },
+  "@tanstack/table-core": {
+    "version": "8.21.3",
+    "url": "https://cdn.jsdelivr.net/npm/@tanstack/table-core@8.21.3/build/lib/index.mjs",
+    "integrity": "sha384-Oeyk4Vy5JibRgD5ZDBROMna6z5cNEBh0cp/UmLxitQdY/fIzg4AqHmo5e/UbTMEs"
+  },
   "gridjs": {
     "version": "6.2.0",
     "note": "The query panel's result table, loaded when the panel first opens.",

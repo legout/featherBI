@@ -56,7 +56,9 @@ test("live sources carry contracts, not snapshots or build-time filter values", 
     await invalid({ live: { parquet } }, /live.parquet/);
   }
   await invalid(raw, /--remote/, undefined, "--remote", "s3://bucket/data");
-  await invalid(raw, /source.*live|live.*source/i, { type: "table", source: "sales", columns: ["region"] });
+  await build({ sales: raw }, { type: "table", source: "sales", columns: ["region"], click: "region" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(out, "utf8").match(/id="dashboard">([^<]+)</)[1]).snapshots, {});
+  fs.unlinkSync(out);
   await invalid(raw, /absent/, { sql: "SELECT sum(absent) AS value FROM sales" });
   await invalid({ live: { parquet: `${url}/missing.parquet` } }, /404/);
 });

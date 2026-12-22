@@ -29,6 +29,19 @@ const sections = (...list) => c => {
 
 // [name, config change, CLI args, expected message]
 const cases = [
+  ...[
+    { page_size: 0 }, { page_size: 500 }, { page_size: 1.5 },
+    { fields: { channel: {} } }, { fields: { revenue: { bar: true, heatmap: true } } },
+    { fields: { region: { bar: true } } }, { fields: { region: { heatmap: true } } },
+    { footer: { region: "sum" } }, { footer: { region: "avg" } },
+    { click: "channel" },
+  ].map(options => [
+    "invalid source table " + JSON.stringify(options),
+    tile({ type: "table", source: "sales", columns: ["region", "revenue"], ...options }),
+    [], new RegExp('tile "t1".*' + Object.keys(options)[0], "is"),
+  ]),
+  ["unknown SQL field", tile({ type: "table", sql: "SELECT region FROM sales", fields: { revenue: {} } }), [], /tile "t1".*fields.*revenue/is],
+  ["SQL text footer", tile({ type: "table", sql: "SELECT region AS area FROM sales", footer: { area: "avg" } }), [], /tile "t1".*footer.*area/is],
   ["unknown query placement", c => (c.query = "floating"), [], /^(?=[\s\S]*query)(?=[\s\S]*dock)(?=[\s\S]*tab)(?=[\s\S]*false)/i],
   ["unknown header title size", c => (c.header = { title: "huge" }), [], /header\.title/],
   ["numeric query placement 0 (YAML 0 and 0.0 both load as 0)", c => (c.query = 0), [], /^(?=[\s\S]*query)(?=[\s\S]*dock)(?=[\s\S]*tab)(?=[\s\S]*false)/i],
@@ -265,7 +278,12 @@ test("a valid config with filters, an alias and a join builds", () => {
         click: "region",
         sql: "SELECT s.region AS x, SUM(s.revenue) AS y, 'revenue' AS series FROM sales s WHERE {{filters:sales AS s}} GROUP BY 1 UNION ALL SELECT region_code, target, 'target' FROM targets WHERE {{filters:targets}}",
       },
-      { id: "tbl", type: "table", title: "Rows", source: "sales", columns: ["order_date", "region", "revenue"] },
+      { id: "tbl", type: "table", title: "Rows", source: "sales", columns: ["order_date", "region", "revenue"],
+        page_size: 5, search: false, filters: true, summaries: "stats", selection: "multi", click: "region",
+        fields: { revenue: { label: "Rev", format: "currency", align: "right", bar: true }, region: { link: true, wrap: false, freeze: "left", hidden: true } },
+        footer: { revenue: "sum", region: "count" } },
+      { id: "ids", type: "table", page_size: 50, sql: "SELECT id FROM range(1500) t(id)", fields: { id: { heatmap: true } }, footer: { id: "avg" } },
+      { id: "heat", type: "pivot", heatmap: true, sql: "SELECT region AS r, channel AS c, revenue AS v FROM sales" },
       { id: "sqltbl", type: "table", title: "By region", click: "region", sql: "SELECT region, SUM(revenue) AS revenue FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
       // Spec 0008 §2: every brush target kind on its presets.
       { id: "days", type: "echarts", preset: "line", title: "Days", brush: "date", sql: "SELECT order_date AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },

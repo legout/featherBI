@@ -111,6 +111,10 @@ def offline_assets(config, lock):
     query = config.get("query") is not False
     if "echarts" in types or query:  # the query panel draws its chart with ECharts
         module(lock["echarts"]["url"])
+    if "table" in types or query:
+        core = lock["@tanstack/table-core"]["url"]
+        module(core)
+        imports["@tanstack/table-core"] = imports.pop(core)
     while pending:
         module(pending.pop(0))  # the dependencies of the +esm bundles
 

@@ -103,6 +103,9 @@ def render(config, theme, snapshots, model, period, shell, mode="default", remot
     importmap = {"imports": {"apache-arrow": (off["imports"].get(lock["apache-arrow"]["url"]) if off else None) or lock["apache-arrow"]["url"], **(off["imports"] if off else {}), **modules}}
     if not off:
         importmap["integrity"] = {engine["module"]["url"]: engine["module"]["integrity"], lock["echarts"]["url"]: lock["echarts"]["integrity"]}
+        core = lock["@tanstack/table-core"]
+        importmap["imports"]["@tanstack/table-core"] = core["url"]
+        importmap["integrity"][core["url"]] = core["integrity"]
     # Parquet is loaded at the start; the excel extension at the first Excel download only (spec 0012 §1).
     start = {n: e for n, e in engine["extensions"].items() if n != "excel"}
     later = {n: e for n, e in engine["extensions"].items() if n == "excel"}

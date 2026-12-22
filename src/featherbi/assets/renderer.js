@@ -165,7 +165,8 @@ function downloadButton(handle, tile) {
 function exportTile(engine, tile, name) {
   return async format => {
     // The tile's SQL with the page's filters expanded and bound, as the tile itself runs it.
-    const x = filtered(tile.sql, excluded(tile));
+    // A table tile hands over its own statement: its rows under its local filters, in its sort (spec 0021 §5).
+    const x = tile.statement?.() ?? filtered(tile.sql, excluded(tile));
     let statement = x.sql.replace(/;\s*$/, "");
     const params = x.params;
     const types = {};
@@ -2325,6 +2326,7 @@ const actions = Object.freeze({
     state.params = {};
     Object.assign(state, filters.range);
     zoomResets.forEach(reset => reset());
+    tableResets.forEach(reset => reset()); // local table filters are not filter state either (spec 0021 §2)
     state.zoom = {};
     changed();
   },

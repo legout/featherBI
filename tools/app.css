@@ -179,3 +179,6 @@
 /* `explorer` (spec 0017 §3): compact table rows, so a screen shows more of them. */
 [data-design="explorer"] .fb-table .table { font-size: 0.8125rem; line-height: 1.25; }
 [data-design="explorer"] .fb-table .table :where(th, td) { padding: 0.25rem 0.5rem; }
+/* Table filters (spec 0021 §2): the search has one clear button, the table's own; a match is tinted and underlined, never by colour alone. */
+.fb-table-search::-webkit-search-cancel-button { display: none; }
+.fb-table mark { background-color: color-mix(in oklab, var(--color-warning) 35%, transparent); color: inherit; border-radius: 2px; text-decoration: underline; text-underline-offset: 2px; }

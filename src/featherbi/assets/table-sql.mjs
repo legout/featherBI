@@ -29,8 +29,8 @@ function tablePredicate({ column, type, op, value, float }, bind) {
   const col = tableIdent(column);
   const text = `CAST(${col} AS VARCHAR)`;
   // An integer beyond a double arrives as its exact digits (spec 0008 revision 3) and is compared as that integer.
-  // A FLOAT column (`float`) is compared as FLOAT: as a double its 1.2 is not the 1.2 the viewer typed.
-  const number = v => `${bind(v)}${typeof v === "string" ? "::HUGEINT" : ""}${typeof v !== "string" && float ? "::FLOAT" : ""}`;
+  // Only a fractional FLOAT value is cast: integer bounds compare exactly and finite values beyond FLOAT's range stay valid.
+  const number = v => `${bind(v)}${typeof v === "string" ? "::HUGEINT" : ""}${typeof v !== "string" && float && !Number.isInteger(v) ? "::FLOAT" : ""}`;
   if (op === "is null" || op === "is not null") return `${col} ${op.toUpperCase()}`;
   if (type === "boolean") return `${col} ${op.toUpperCase()}`;
   if (type === "text") {

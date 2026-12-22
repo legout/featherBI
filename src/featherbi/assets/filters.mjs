@@ -166,10 +166,11 @@ export function expand(sql, state, dims, date, tableColumns, exclude = [], range
         return negative === lower ? `COALESCE(${b}, ${col})` : b;
       };
       // A double beyond 2^53 is bound as its exact digits and cast: as a JSON number Firefox's engine rejects some of them.
-      // A FLOAT column also needs a FLOAT endpoint: its stored 1.2 is not the DOUBLE 1.2 the viewer typed.
+      // Only a fractional FLOAT endpoint is cast: its stored 1.2 is not the DOUBLE 1.2 the viewer typed. Integer endpoints
+      // stay DOUBLE, where every binary32 value is exact, including finite endpoints beyond FLOAT's range.
       const float = d => {
         const bound = Number.isSafeInteger(d) || !Number.isInteger(d) ? bind(d) : `CAST(${bind(String(BigInt(d)))} AS DOUBLE)`;
-        return type === "FLOAT" ? `CAST(${bound} AS FLOAT)` : bound;
+        return type === "FLOAT" && !Number.isInteger(d) ? `CAST(${bound} AS FLOAT)` : bound;
       };
       const end = (v, lower) => (fixed ? grid(v, lower) : type ? float(toDouble(v, lower)) : typeof v === "string" ? `CAST(${bind(v)} AS HUGEINT)` : bind(v));
       preds.push(min != null && max != null ? `${col} BETWEEN ${end(min, true)} AND ${end(max, false)}` : min != null ? `${col} >= ${end(min, true)}` : `${col} <= ${end(max, false)}`);

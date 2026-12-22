@@ -146,6 +146,8 @@ The detector's behaviour, read from its source at `4832897`: `detect` accepts se
 
 ## Appendix A: review contract for a `ui` issue
 
+The owner approved an update to this active contract on 2026-12-22 to align pre-existing HIGH-on-sight reporting with the guardrails; the research findings above remain historical. See [ADR 0007 revision 3](../../adr/0007-ui-craft-rules.md).
+
 Pasted by the foreman into every fresh reviewer's brief, with the placeholders filled:
 
 ```text
@@ -175,9 +177,12 @@ fix. Unwritten taste never blocks. Security: n/a unless the change touches an
 untrusted input, a credential or a dependency; then name asset, attacker and path.
 Format: | Severity HIGH/MEDIUM/LOW | Domain | Status Introduced/Regression/
 Pre-existing (by git blame of the range) | Location | Before | After | Why |,
-at most 15 rows. A Pre-existing row is a note that never sets the verdict,
-unless it is a HIGH-on-sight trigger. These are HIGH on sight and exempt from
-the cap: an interactive
+at most 15 change findings. A pre-existing issue not caused or worsened by the
+change does not set the change verdict. Report a pre-existing HIGH-on-sight
+trigger separately and escalate it to the foreman and owner; do not waive written
+safety requirements or suppress a real danger. If the approved task requires the
+whole affected surface to meet a criterion, assess that obligation as part of the
+task. These are HIGH on sight and exempt from the cap: an interactive
 control with no accessible name; no visible focus; a pointer-only path; motion
 that ignores reduced motion; content clipped at 320 px or 200 %; a failing
 contrast pair; state by colour alone; a truncated value with no way back; an

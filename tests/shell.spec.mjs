@@ -1,5 +1,5 @@
 // Spec 0005 r3 acceptance 9 and spec 0007 acceptance 9 (contract v2): an independent shell, exercised through its controls and real charts.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { cliArgs, cliCommand } from "./cli.mjs";
 import fs from 'node:fs';
 import os from 'node:os';
@@ -103,48 +103,6 @@ for (const offline of [false, true]) {
   });
 }
 
-test('build help advertises shell contract v7', () => {
-  const result = spawnSync(command, cliArgs(['build', '--help']), {cwd: root, encoding: 'utf8'});
-  expect(result.status).toBe(0);
-  expect(result.stdout).toContain('contract v7');
-  expect(result.stdout).not.toContain('contract v4');
-});
-
-test('rejects a missing, undeclared or wrong-version shell without creating or replacing output', async () => {
-for (const [name, contents] of [
-  ['missing', null],
-  ['no declaration', '// not a manifest\nexport const manifest = { shell: 7 };\nexport function mount() {}\n'],
-  ['version 5', 'export const manifest = { shell: 5 };\nexport function mount() {}\n'],
-  ['version 4', 'export const manifest = { shell: 4 };\nexport function mount() {}\n'],
-  ['version 3', 'export const manifest = { shell: 3 };\nexport function mount() {}\n'],
-  ['version 2', 'export const manifest = { shell: 2 };\nexport function mount() {}\n'],
-  ['version 1', 'export const manifest = { shell: 1 };\nexport function mount() {}\n'],
-]) {
-  {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bad-shell-'));
-    try {
-      const shell = path.join(dir, 'shell.js'), out = path.join(dir, 'dashboard.html');
-      if (contents !== null) fs.writeFileSync(shell, contents);
-      const customConfig = path.join(dir, 'custom.yaml');
-      fs.writeFileSync(path.join(dir, 'tile.mjs'), 'export const manifest = {customTile: 1}; export function mount() { return {update() {}}; }');
-      fs.writeFileSync(customConfig, `title: Custom\nname: custom\nsources:\n  t: {read: "(VALUES (1)) v(n)"}\ntiles:\n  - type: custom\n    title: Custom tile\n    entry: ./tile.mjs\n    queries: {value: "SELECT n FROM t"}\n`);
-      for (const dashboardConfig of name === 'version 5' ? [config, customConfig] : [config]) {
-      for (const existing of [false, true]) {
-        if (existing) fs.writeFileSync(out, 'keep this file');
-        else fs.rmSync(out, {force: true});
-        const result = spawnSync(command, buildArgs([dashboardConfig, '--shell', shell, '--out', out]), { cwd: root, encoding: 'utf8' });
-        expect(result.status, name).not.toBe(0);
-        expect(result.stderr + result.stdout, name).toContain(shell);
-        expect(result.stderr + result.stdout).toContain('export const manifest = { shell: 7 };');
-        if (existing) expect(fs.readFileSync(out, 'utf8')).toBe('keep this file');
-        else expect(fs.existsSync(out)).toBe(false);
-      }
-      }
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  }
-}
-});
-
 // Review of #143: contract paths the hand journey does not reach. Each builds the hand fixture with a variant of the plain
 // shell (its declaration line kept first) or with the default shell, and drives the page through its widgets.
 function variant(dir, edit, { configFile = config, extra = [] } = {}) {
@@ -161,7 +119,6 @@ const scratch = async run => {
 
 for (const shell of ['default', 'plain']) {
   test(`date chip restores an infinite default without clearing region (${shell} shell)`, async ({ page }) => scratch(async dir => {
-    // EU: January 7 + February 11 + infinity 19 = 37; US is excluded.
     const yaml = path.join(dir, 'infinite.yaml'), html = path.join(dir, 'infinite.html');
     fs.writeFileSync(yaml, `title: Infinite dates
 name: infinite

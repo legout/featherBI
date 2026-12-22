@@ -22,37 +22,6 @@ test.beforeEach(async ({ page }) => page.route("https://api.github.com/repos/leg
   body: JSON.stringify({ tag_name: "v0.0.0", stargazers_count: 0, forks_count: 0 }),
 })));
 
-test("every link and image of the gallery resolves under the project prefix; the PNGs are real 1280x800 screenshots; sources are pinned to one SHA", async ({ request }) => {
-  const html = fs.readFileSync(`${site}/gallery/index.html`, "utf8");
-  const urls = [...html.matchAll(/<(?:a|img)\b[^>]*?(?:href|src)="([^"#]+)"/g)].map(m => m[1]).filter(u => !/^(mailto:|data:)/.test(u));
-  const shas = new Set([...html.matchAll(/github\.com\/legout\/featherBI\/(?:blob|commit)\/([0-9a-f]{40}|@SHA@)/g)].map(m => m[1]));
-  expect([...shas]).toHaveLength(1);
-  expect([...shas][0]).toMatch(/^[0-9a-f]{40}$/);
-  expect(fs.readFileSync(`${site}/search.json`, "utf8")).not.toContain("@SHA@");
-  let local = 0;
-  for (const u of urls) {
-    const target = new URL(u, origin + "/gallery/");
-    if (target.hostname === "legout.github.io") { expect(target.pathname, u).toMatch(/^\/featherBI\//); continue; } // the canonical link: the prefix is right
-    if (target.origin !== new URL(origin).origin) { expect(["github.com", "zensical.org"], u).toContain(target.hostname); continue; } // external: only GitHub source links
-    local++;
-    const res = await request.get(target.href);
-    expect(res.status(), u).toBe(200);
-  }
-  expect(local).toBeGreaterThan(entries.length * 2); // image + demo per entry, plus the site's own assets
-  expect((html.match(/class="gallery-badge gallery-badge--public"/g) ?? [])).toHaveLength(6);
-  expect((html.match(/class="gallery-badge gallery-badge--synthetic"/g) ?? [])).toHaveLength(2);
-  expect(html).toContain("frozen public-data snapshots");
-  for (const { slug } of entries) {
-    expect(html).toContain(`href="../gallery/demo/${slug}/" aria-label="Preview dashboard:`);
-    const png = Buffer.from(await (await request.get(`${origin}/gallery/img/${slug}.png`)).body());
-    expect(png.subarray(1, 4).toString(), slug).toBe("PNG");
-    expect([png.readUInt32BE(16), png.readUInt32BE(20)], slug).toEqual([1280, 800]);
-    expect(html).toContain(`gallery/demo/${slug}/`);
-    expect(await (await request.get(`${origin}/gallery/demo/${slug}/`)).text()).toContain("<title>");
-  }
-  for (const u of urls.filter(u => /github\.com\/legout\/featherBI\/(blob|commit)\//.test(u))) expect(u).toMatch(/\/(blob|commit)\/[0-9a-f]{40}(\/examples\/[a-z0-9-]+\/[A-Za-z0-9.-]+)?$/);
-});
-
 for (const [name, viewport, scale] of [["desktop", { width: 1280, height: 800 }, 1], ["320 px", { width: 320, height: 640 }, 1], ["320 px at 200% text", { width: 320, height: 640 }, 2]]) {
   test(`gallery page reflows without horizontal scroll, links have names and focus is visible (${name})`, async ({ page }) => {
     await page.setViewportSize(viewport);

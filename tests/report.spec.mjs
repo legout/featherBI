@@ -104,6 +104,22 @@ async function euJourney(page) {
   await revenueIs(page, "$2,260.50");
 }
 
+for (const key of ["Enter", "Space"]) test(`@firefox Shift+${key} adds a secondary sort exactly once`, { tag: "@firefox" }, async ({ page }) => {
+  await page.goto(built("report.yaml"));
+  await settled(page);
+  const sales = tile(page, "Sales rows");
+  const region = sales.getByRole("columnheader", { name: /region/i });
+  const revenue = sales.getByRole("columnheader", { name: /revenue/i });
+  await region.getByRole("button").click();
+  await expect(region).toHaveAttribute("aria-sort", "ascending");
+  await revenue.getByRole("button").focus();
+  await page.keyboard.press(`Shift+${key}`);
+  await expect(region).toContainText("1", { timeout: 10000 });
+  await expect(revenue).toContainText("2");
+  await expect(region).toHaveAttribute("aria-sort", "ascending");
+  await expect(revenue).toHaveAttribute("aria-sort", "ascending");
+});
+
 test.describe("desktop 1440×900", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 

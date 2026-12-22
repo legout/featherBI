@@ -1,0 +1,151 @@
+// Regression journeys for issue 415, on built file:// dashboards.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { expect, test } from "@playwright/test";
+import { cliArgs, cliCommand } from "./cli.mjs";
+import { setFilter } from "./filter-control.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+async function dashboard(page, yaml, use) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "table-review-"));
+  try {
+    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), yaml);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", "page.html"]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(path.join(dir, "page.html")).href);
+    await use(dir);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+const sales = `title: Tables
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - {type: table, title: Sales, source: sales, columns: [order_date, region, channel, revenue], page_size: 10}
+`;
+const table = page => page.getByRole("group", { name: /^Sales( ·|$)/ });
+
+test("sort activation preserves keyboard focus", async ({ page }) => dashboard(page, sales, async () => {
+  const header = table(page).getByRole("columnheader", { name: /region/i });
+  const button = header.getByRole("button");
+  await expect(table(page).locator("tbody tr")).toHaveCount(10);
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  await expect(header.getByRole("button")).toBeFocused();
+  const focusStyle = await header.getByRole("button").evaluate(el => {
+    const style = getComputedStyle(el);
+    return style.outlineStyle !== "none" || style.boxShadow !== "none";
+  });
+  expect(focusStyle).toBe(true);
+}));
+
+test("independent table can page after an unrelated parameter change", async ({ page }) => dashboard(page, `title: Parameters
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+params:
+  growth: {type: number, label: Growth, default: 10, min: 0, max: 50, step: 5}
+tiles:
+  - {type: kpi, title: Grown, sql: "SELECT {{param:growth}} AS value"}
+  - {type: table, title: Large, sql: "SELECT id FROM range(1500) t(id)", page_size: 50}
+`, async () => {
+  const large = page.getByRole("group", { name: /^Large( ·|$)/ });
+  const rows = large.locator("tbody tr");
+  await expect(rows.first()).toHaveText("0");
+  await page.getByRole("spinbutton", { name: "Growth" }).fill("20");
+  await page.getByRole("spinbutton", { name: "Growth" }).press("Tab");
+  await expect(page.getByRole("group", { name: "Grown" })).toContainText("20");
+  await large.getByRole("button", { name: /next/i }).click();
+  await expect(rows.first()).toHaveText("50", { timeout: 10000 });
+  await expect(large.locator("table")).not.toHaveAttribute("aria-busy", "true");
+}));
+
+test("navigation while a filter shrinks the count never paints an invalid page", async ({ page }) => dashboard(page, sales.replace("tiles:\n", "dims:\n  region: {col: region}\ntiles:\n"), async () => {
+  const rows = table(page).locator("tbody tr");
+  await expect(rows).toHaveCount(10);
+  await page.evaluate(async () => {
+    const { engine } = JSON.parse(document.getElementById("dashboard").textContent);
+    const { AsyncPreparedStatement } = await import(engine.module.url);
+    const original = AsyncPreparedStatement.prototype.query;
+    window.filterGate = { entered: false };
+    AsyncPreparedStatement.prototype.query = async function (...args) {
+      const result = await original.apply(this, args);
+      if (!window.filterGate.entered && result.numRows === 6 && result.schema.fields.some(field => field.name === "region")) {
+        window.filterGate.entered = true;
+        await new Promise(resolve => { window.filterGate.release = resolve; });
+      }
+      return result;
+    };
+  });
+  await setFilter(page, "region", "EU");
+  await page.waitForFunction(() => window.filterGate.entered);
+  const next = table(page).getByRole("button", { name: /next/i });
+  if (await next.isEnabled()) await next.click();
+  await page.evaluate(() => window.filterGate.release());
+  await expect(rows).toHaveCount(6, { timeout: 10000 });
+  await expect(table(page)).toContainText(/1\s*[–-]\s*6\s+of\s+6/);
+  await expect(table(page).locator("table")).not.toHaveAttribute("aria-busy", "true");
+}));
+
+test("using an available pager before opening data does not throw", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await dashboard(page, `title: Empty
+sources:
+  sales:
+    open: {sample: sales.parquet, start: empty}
+    read: "read_parquet({{file}})"
+tiles:
+  - {type: table, title: Sales, source: sales, columns: [region, revenue], page_size: 10}
+`, async () => {
+    await expect(table(page)).toContainText("Open data to see this tile");
+    const size = table(page).getByRole("combobox", { name: /rows per page/i });
+    if (await size.isVisible() && await size.isEnabled()) await size.selectOption("25");
+    await expect.poll(() => errors).toEqual([]);
+  });
+});
+
+test("report print retains headings and current page rows without pager", async ({ page }) => dashboard(page, `title: Print
+design: report
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - {type: table, title: Numbers, sql: "SELECT id FROM range(50) t(id)", page_size: 50}
+`, async () => {
+  const numbers = page.getByRole("group", { name: /^Numbers( ·|$)/ });
+  await expect(numbers.locator("tbody tr")).toHaveCount(50);
+  await page.emulateMedia({ media: "print" });
+  await expect(numbers.getByRole("columnheader", { name: "id" }).getByText("id")).toBeVisible();
+  await expect(numbers.getByText(/rows per page/i)).toBeHidden();
+  const clipped = await numbers.locator("tbody tr").last().evaluate(node => {
+    const row = node.getBoundingClientRect();
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent), box = parent.getBoundingClientRect();
+      if (["hidden", "clip", "auto", "scroll"].includes(style.overflowY) && row.bottom > box.bottom + 1) return true;
+    }
+    return false;
+  });
+  expect(clipped).toBe(false);
+}));
+
+test("wrapped pager at doubled text leaves a body value reachable", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => { document.documentElement.style.fontSize = "32px"; }));
+  await dashboard(page, sales.replace("title: Tables", "title: Tables\ndesign: market-desk\nlocale: de-DE"), async () => {
+    const cell = table(page).locator("tbody tr").last().getByRole("cell").first();
+    await expect(cell).toHaveText("05.03.2025");
+    await cell.scrollIntoViewIfNeeded();
+    const reachable = await cell.evaluate(node => {
+      const r = node.getBoundingClientRect();
+      for (let y = Math.max(0, Math.ceil(r.top)); y < Math.min(innerHeight, r.bottom); y += 2)
+        for (let x = Math.max(0, Math.ceil(r.left)); x < Math.min(innerWidth, r.right); x += 2) {
+          const hit = document.elementFromPoint(x, y);
+          if (hit && (node === hit || node.contains(hit))) return true;
+        }
+      return false;
+    });
+    expect(reachable).toBe(true);
+  });
+});

@@ -52,8 +52,13 @@ export function mountTable(tile, handle) {
   const tbody = table.appendChild(el("tbody", ""));
   const empty = view.appendChild(el("p", "p-3 text-sm text-base-content/80", say("noRows")));
   empty.hidden = true;
+  // A pinned header taller than half the viewport (a wrapped pager at large text) would cover every row: it scrolls then.
+  const pin = () => table.classList.toggle("table-pin-rows", view.clientHeight >= 2 * thead.offsetHeight);
+  new ResizeObserver(pin).observe(view);
 
-  const pager = root.appendChild(el("div", "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm"));
+  // Hidden until the first page paints: before data is open there is nothing to page. The printed page has no pager.
+  const pager = root.appendChild(el("div", "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm print:hidden"));
+  pager.hidden = true;
   const range = pager.appendChild(el("span", "tabular-nums"));
   range.setAttribute("aria-live", "polite");
   const sizeLabel = pager.appendChild(el("label", "flex min-w-0 flex-wrap items-center gap-1"));
@@ -77,6 +82,7 @@ export function mountTable(tile, handle) {
   let countPending = true; // a filter change asks for a new count with its first page
   let seq = 0;
   let live = { engine: null, current: () => false };
+  let generation = 0; // bumped when a pass that includes this table starts or its tab closes; a pass of other tiles leaves it
   let core = null;
   let columnIds = isSource ? [...tile.columns] : null;
 
@@ -132,12 +138,16 @@ export function mountTable(tile, handle) {
     const rows = shown.rows;
     syncCore();
     const sorted = want.sorting.length;
+    // A header button that held focus keeps it in its new row (the old row is replaced below).
+    const focused = thead.contains(document.activeElement) ? document.activeElement.closest("th")?.dataset.column : undefined;
+    let refocus = null;
     const headers = core.getHeaderGroups()[0]?.headers ?? [];
     const headRow = el("tr", "");
     for (const header of headers) {
       const column = header.column;
       const th = el("th", "align-bottom whitespace-normal");
       th.scope = "col";
+      th.dataset.column = column.id;
       th.style.minWidth = `${columnMin()}px`;
       const numeric = Object.hasOwn(rows.numbers, column.id);
       if (numeric) th.classList.add("text-right");
@@ -152,12 +162,22 @@ export function mountTable(tile, handle) {
         const n = column.getSortIndex() + 1;
         button.append(Object.assign(el("span", "badge badge-ghost badge-xs tabular-nums", String(n)), { ariaHidden: "true" }), el("span", "sr-only", say("tableSortOrder", { n })));
       }
-      // The whole header cell is the pointer target; the button is the keyboard one, and its click bubbles here.
+      // The whole header cell is the pointer target; the button is the keyboard one, and its click bubbles here. Firefox
+      // drops Shift from the click a key generates (detail 0), so Shift on that key adds the column too.
+      let keyShift = false;
+      button.onkeydown = event => { keyShift = event.shiftKey; };
       th.classList.add("cursor-pointer");
-      th.onclick = column.getToggleSortingHandler();
+      const toggle = column.getToggleSortingHandler();
+      th.onclick = event => {
+        const shiftKey = event.shiftKey || (event.detail === 0 && keyShift);
+        keyShift = false;
+        toggle({ shiftKey });
+      };
+      if (column.id === focused) refocus = button;
       headRow.append(th);
     }
     thead.replaceChildren(headRow);
+    refocus?.focus({ preventScroll: true });
     const body = [];
     for (const row of core.getRowModel().rows) {
       const tr = el("tr", "");
@@ -192,6 +212,8 @@ export function mountTable(tile, handle) {
     jump.max = String(pages());
     jump.value = String(pageIndex + 1);
     view.scrollTop = 0;
+    pager.hidden = false;
+    pin();
   }
 
   // One page (and with a filter change the count) for the newest intent; an older answer is dropped unpainted.
@@ -203,6 +225,7 @@ export function mountTable(tile, handle) {
     const { pageIndex, pageSize } = want.pagination;
     const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, limit: pageSize, offset: pageIndex * pageSize });
     table.setAttribute("aria-busy", "true");
+    let beyond = false;
     try {
       // pi-lens-ignore: no-sql-in-code-js
       const [rows, total] = await Promise.all([engine.query(q.sql, q.params, !isSource), counting ? engine.query(...Object.values(buildCountQuery(x))) : null]);
@@ -211,22 +234,30 @@ export function mountTable(tile, handle) {
         count = Number(total[0].n);
         countPending = false;
         handle.update({ title: `${tile.title} · ${isSource ? say("rowsFiltered", { n: count }) : say("rows", { n: count })}` });
+        // A page asked for under the old count may lie past the new one: fetch the last page instead of painting none.
+        beyond = want.pagination.pageIndex >= pages();
       }
-      if (!isSource) columnIds = rows.columns;
-      shown = { rows };
-      paint();
-      table.removeAttribute("aria-busy");
-      handle.update({ error: null });
+      if (!beyond) {
+        if (!isSource) columnIds = rows.columns;
+        shown = { rows };
+        paint();
+        table.removeAttribute("aria-busy");
+        handle.update({ error: null });
+      }
     } catch (error) {
       if (mine !== seq || !current()) return;
       table.removeAttribute("aria-busy");
       throw error;
     }
+    if (beyond) {
+      want = { ...want, pagination: { ...want.pagination, pageIndex: pages() - 1 } };
+      return request(engine, current);
+    }
   }
 
   previous.onclick = () => core?.previousPage();
   next.onclick = () => core?.nextPage();
-  sizeSelect.onchange = () => intend({ pagination: { pageIndex: 0, pageSize: Number(sizeSelect.value) } });
+  sizeSelect.onchange = () => core && intend({ pagination: { pageIndex: 0, pageSize: Number(sizeSelect.value) } });
   const go = () => {
     const page = Math.trunc(Number(jump.value));
     if (!core || !Number.isFinite(page) || page < 1 || page > pages()) return void (jump.value = String(want.pagination.pageIndex + 1));
@@ -243,7 +274,9 @@ export function mountTable(tile, handle) {
     try {
       if (!engine || !tableCore) return;
       ensureCore();
-      live = { engine, current };
+      const mine = generation;
+      // A later page or sort runs under this pass's filters until a pass of this table or a tab change replaces it.
+      live = { engine, current: () => mine === generation };
       // The statement shown is the one the table pages through (spec 0018 §4).
       noteSql(tile, "", filtered(base, excluded(tile)));
       countPending = true;
@@ -253,5 +286,6 @@ export function mountTable(tile, handle) {
       if (current()) handle.update({ busy: false });
     }
   };
+  fill.invalidate = fill.hide = () => void generation++;
   return fill;
 }

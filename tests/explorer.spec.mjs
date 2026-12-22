@@ -93,7 +93,11 @@ test.describe("desktop 1440×900", () => {
     expect(Math.abs(table.width - grid.width)).toBeLessThanOrEqual(1);
     expect(table.y).toBeLessThan(900);
     expect(table.height).toBeGreaterThanOrEqual(28 * 16);
-    expect(await tile(page, "Sales rows").locator(".tabulator-tableholder").evaluate(n => getComputedStyle(n).overflowY)).toBe("auto");
+    await expect(tile(page, "Sales rows").locator("table tbody tr").first()).toBeVisible();
+    expect(await tile(page, "Sales rows").locator("table").evaluate(node => {
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) if (getComputedStyle(parent).overflowY === "auto") return true;
+      return false;
+    })).toBe(true);
     expect(kpi.y + kpi.height).toBeLessThanOrEqual(table.y);
     expect(chart.y).toBeGreaterThanOrEqual(table.y + table.height);
     expect(note.y).toBeGreaterThanOrEqual(table.y + table.height);
@@ -118,7 +122,7 @@ test.describe("desktop 1440×900", () => {
   test("explorer: denser table rows than classic-bi", async ({ page }) => {
     await page.goto(built("explorer.yaml"));
     await settled(page);
-    const row = () => tile(page, "Sales rows").locator(".tabulator-row").first().evaluate(n => n.getBoundingClientRect().height);
+    const row = () => tile(page, "Sales rows").locator("table tbody tr").first().evaluate(n => n.getBoundingClientRect().height);
     const explorer = await row();
     fs.writeFileSync(path.join(tmp, "classic.yaml"), EXPLORER.replace("design: explorer", "design: classic-bi"));
     await page.goto(built("classic.yaml"));
@@ -201,16 +205,24 @@ for (const [name, size, rootFont, reducedMotion] of [["desktop", { width: 1440, 
     await page.emulateMedia({ reducedMotion });
     await page.goto(built("long.yaml"));
     const long = tile(page, "Long rows");
-    await expect(long.locator(".tabulator-row").first()).toBeVisible();
+    await expect(long.locator("table tbody tr").first()).toBeVisible();
     if (rootFont) await page.evaluate(f => { document.documentElement.style.fontSize = f; }, rootFont);
-    const grid = long.locator(".tabulator");
-    const viewport = long.locator(".tabulator-tableholder");
+    await long.locator("table").evaluate(node => {
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (["auto", "scroll"].includes(getComputedStyle(parent).overflowY)) {
+          parent.setAttribute("data-test-table-viewport", "");
+          break;
+        }
+      }
+    });
+    const viewport = long.locator("[data-test-table-viewport]");
+    const grid = viewport;
     await grid.scrollIntoViewIfNeeded();
     // Pixels of the grid's four edge bands (3 px) that differ between two screenshots, read back through a canvas.
     const edgeDiff = async (a, b) => page.evaluate(async ([x, y]) => {
       const draw = async data => { const img = new Image(); img.src = `data:image/png;base64,${data}`; await img.decode(); const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0); return g.getImageData(0, 0, c.width, c.height); };
       const [p, q] = [await draw(x), await draw(y)];
-      let sides = [0, 0, 0, 0];
+      const sides = [0, 0, 0, 0];
       for (let j = 0; j < p.height; j++) for (let i = 0; i < p.width; i++) {
         const k = (j * p.width + i) * 4;
         if (p.data[k] === q.data[k] && p.data[k + 1] === q.data[k + 1] && p.data[k + 2] === q.data[k + 2]) continue;
@@ -219,7 +231,7 @@ for (const [name, size, rootFont, reducedMotion] of [["desktop", { width: 1440, 
       return sides.map((n, s) => n / (s < 2 ? p.width : p.height));
     }, [a, b]);
     const shot = async () => (await grid.screenshot({ animations: "disabled" })).toString("base64");
-    const download = long.getByRole("combobox");
+    const download = long.getByRole("combobox", { name: "Download Long rows" });
     await download.focus();
     await page.mouse.move(0, 0);
     const blurred = await shot();
@@ -238,7 +250,7 @@ for (const [name, size, rootFont, reducedMotion] of [["desktop", { width: 1440, 
     await download.focus();
     await page.mouse.move(0, 0);
     const before = await shot();
-    await long.locator(".tabulator-cell").first().click();
+    await long.locator("table tbody td").first().click();
     await page.mouse.move(0, 0);
     // (A clicked row may tint a few edge pixels; a ring would change nearly all of them.)
     for (const covered of await edgeDiff(before, await shot())) expect(covered).toBeLessThan(0.3);
@@ -254,7 +266,8 @@ test("explorer: 320 px with doubled text has no horizontal scroll, also with the
   await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
   await noOverflow();
   // Every table header stays readable after the text grew: it wraps instead of ending in an ellipsis (#340).
-  expect(await page.evaluate(() => [...document.querySelectorAll("main .tabulator-col-title")].filter(n => n.getClientRects().length && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)).map(n => n.textContent))).toEqual([]);
+  await expect(page.locator("main table thead th").first()).toBeVisible();
+  expect(await page.evaluate(() => [...document.querySelectorAll("main table thead th")].filter(n => n.getClientRects().length && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)).map(n => n.textContent))).toEqual([]);
   await page.getByRole("button", { name: /^Filters/ }).click();
   await noOverflow();
   await setFilter(page, "region", "EU");
@@ -262,12 +275,24 @@ test("explorer: 320 px with doubled text has no horizontal scroll, also with the
   await noOverflow();
 });
 
+test("explorer defaults to 50 rows per page", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto(built("long.yaml"));
+  const table = tile(page, "Long rows");
+  await expect(table.locator("table tbody tr")).toHaveCount(50);
+  await expect(table).toContainText(/1\s*[–-]\s*50\s+of\s+300/);
+  expect(errors).toEqual([]);
+});
+
 test("explorer --offline: Query open on load and the EU journey with every non-file: request blocked", { tag: "@firefox" }, async ({ page }) => {
   const errors = watch(page);
   await page.route(url => !/^(file|data|blob):/.test(url.toString()), route => route.abort());
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(built("explorer.yaml", "--offline"));
+  const href = built("explorer.yaml", "--offline");
+  expect(fs.readFileSync(fileURLToPath(href), "utf8").toLowerCase().includes("tabulator")).toBe(false);
+  await page.goto(href);
   await settled(page);
+  await expect(tile(page, "Sales rows").locator("table tbody tr")).toHaveCount(12);
   await expect(editor(page)).toBeVisible();
   await setFilter(page, "region", "EU");
   await revenueIs(page, "$850.00");

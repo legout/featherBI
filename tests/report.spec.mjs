@@ -104,6 +104,22 @@ async function euJourney(page) {
   await revenueIs(page, "$2,260.50");
 }
 
+for (const key of ["Enter", "Space"]) test(`@firefox Shift+${key} adds a secondary sort exactly once`, { tag: "@firefox" }, async ({ page }) => {
+  await page.goto(built("report.yaml"));
+  await settled(page);
+  const sales = tile(page, "Sales rows");
+  const region = sales.getByRole("columnheader", { name: /region/i });
+  const revenue = sales.getByRole("columnheader", { name: /revenue/i });
+  await region.getByRole("button").click();
+  await expect(region).toHaveAttribute("aria-sort", "ascending");
+  await revenue.getByRole("button").focus();
+  await page.keyboard.press(`Shift+${key}`);
+  await expect(region).toContainText("1", { timeout: 10000 });
+  await expect(revenue).toContainText("2");
+  await expect(region).toHaveAttribute("aria-sort", "ascending");
+  await expect(revenue).toHaveAttribute("aria-sort", "ascending");
+});
+
 test.describe("desktop 1440×900", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -254,7 +270,8 @@ test("report: 320 px with doubled text has no horizontal scroll, also with the f
   await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
   await noOverflow();
   // Every table header stays readable after the text grew: it wraps instead of ending in an ellipsis (#340).
-  expect(await page.evaluate(() => [...document.querySelectorAll("main .tabulator-col-title")].filter(n => n.getClientRects().length && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)).map(n => n.textContent))).toEqual([]);
+  await expect(page.locator("main table thead th").first()).toBeVisible();
+  expect(await page.evaluate(() => [...document.querySelectorAll("main table thead th")].filter(n => n.getClientRects().length && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1)).map(n => n.textContent))).toEqual([]);
   await page.getByRole("button", { name: /^Filters/ }).click();
   await noOverflow();
   await setFilter(page, "region", "EU");
@@ -266,7 +283,10 @@ test("report --offline: the EU journey with every non-file: request blocked", { 
   const errors = watch(page);
   await page.route(url => !/^(file|data|blob):/.test(url.toString()), route => route.abort());
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(built("report.yaml", "--offline"));
+  const href = built("report.yaml", "--offline");
+  expect(fs.readFileSync(fileURLToPath(href), "utf8").toLowerCase().includes("tabulator")).toBe(false);
+  await page.goto(href);
+  await expect(tile(page, "Sales rows").locator("table tbody tr")).toHaveCount(12);
   await euJourney(page);
   expect(errors).toEqual([]);
 });

@@ -197,7 +197,7 @@ tiles:
     await page.goto(pathToFileURL(file).href);
 
     await expect(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$2,260.50")).toBeVisible();
-    await expect(page.getByRole("group", { name: /^Orders/ }).locator(".tabulator-row")).toHaveCount(12);
+    await expect(page.getByRole("group", { name: /^Orders/ }).locator("table tbody tr")).toHaveCount(12);
     await expect(page.getByRole("group", { name: "Revenue by channel", exact: true }).locator("svg rect, svg path").first()).toBeVisible();
     await expect(page.getByRole("group", { name: "Revenue by state", exact: true }).getByRole("img")).toHaveAttribute("aria-label", /Bayern is 120/);
     await page.getByRole("button", { name: "Query" }).click();

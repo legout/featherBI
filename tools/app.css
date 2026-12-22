@@ -160,40 +160,22 @@
   [data-print="document"] .fb-noprint-controls #filters { display: flex !important; }
   [data-print="document"] .fb-noprint-controls #filters > :not([aria-label="Active filters"]) { display: none !important; }
   [data-print="document"] .fb-noprint-controls:not(:has([aria-label="Active filters"] > *)) { display: none !important; }
-  [data-print="document"] :is(.fb-noprint-controls button, header button, header label:has(input), nav[aria-label="Sections"], [role="tablist"], main [role="group"] :is(button, select, [popover]), section[aria-label="Query"]) { display: none !important; }
+  [data-print="document"] :is(.fb-noprint-controls button, header button, header label:has(input), nav[aria-label="Sections"], [role="tablist"], main [role="group"] :is(button:not(th > button), select, [popover]), section[aria-label="Query"]) { display: none !important; }
   [data-print="document"] .fb-keep { break-inside: avoid; }
+  /* A table prints its current page in full: its tile and viewport grow to the rows instead of scrolling them. */
+  [data-print="document"] :is(:has(> * > .fb-table), :has(> .fb-table), .fb-table, .fb-table-view) { height: auto; overflow: visible; }
 }
 
-/* The tables of Tabulator stand on the design's surface with the design's corners; its stylesheet loads after this one, so the selectors are one level more specific. */
-[data-theme] .tabulator {
-  background-color: var(--color-base-100);
-  color: var(--color-base-content);
-  border: 1px solid var(--color-base-300);
-  border-radius: var(--radius-box);
-  font-family: inherit;
-  font-size: inherit;
+/* Table tiles (tables.mjs): a semantic table on the design's surface and corners. The scrollable viewport is a tab stop
+   (#394); its ring is drawn over the frame, above the sticky header and the rows, which would cover an outline of its own. */
+.fb-table:has(> .fb-table-view:focus-visible)::after {
+  content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  border-radius: inherit; box-shadow: inset 0 0 0 3px var(--color-primary);
 }
-[data-theme] .tabulator .tabulator-header,
-[data-theme] .tabulator .tabulator-header .tabulator-col {
-  background-color: var(--color-base-100);
-  color: var(--color-base-content);
-  border-color: var(--color-base-300);
-}
-[data-theme] .tabulator .tabulator-row {
-  background-color: var(--color-base-100);
-  color: var(--color-base-content);
-  border-color: var(--color-base-300);
-}
-[data-theme] .tabulator .tabulator-row .tabulator-cell { border-color: var(--color-base-300); }
-/* With `headerWordWrap` (renderer.js) a header wraps at spaces; a long identifier such as order_date wraps too (#340). */
-[data-theme] .tabulator .tabulator-header .tabulator-col .tabulator-col-title { overflow-wrap: anywhere; }
-/* The scrollable viewport is a tab stop (#394): its own outline lies behind its rows, so the ring is drawn on the grid around it. */
-[data-theme] .tabulator:has(.tabulator-tableholder:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: -2px; }
-[data-theme] .tabulator .tabulator-row:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
-[data-theme] .tabulator .tabulator-row.tabulator-selectable:hover { background-color: var(--color-base-200); }
-
-/* `explorer` (spec 0017 §3): compact table rows, so a screen shows more of them. After the rules above and one level more
-   specific, as Tabulator's own sizes are. */
-[data-design="explorer"][data-theme] .tabulator { font-size: 0.8125rem; line-height: 1.25; }
-[data-design="explorer"][data-theme] .tabulator .tabulator-row .tabulator-cell,
-[data-design="explorer"][data-theme] .tabulator .tabulator-header .tabulator-col .tabulator-col-content { padding: 0.25rem 0.5rem; }
+.fb-table-view:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.fb-table thead tr { background-color: var(--color-base-100); }
+.fb-table :where(thead th) { color: var(--color-base-content); }
+.fb-table tbody tr:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+/* `explorer` (spec 0017 §3): compact table rows, so a screen shows more of them. */
+[data-design="explorer"] .fb-table .table { font-size: 0.8125rem; line-height: 1.25; }
+[data-design="explorer"] .fb-table .table :where(th, td) { padding: 0.25rem 0.5rem; }

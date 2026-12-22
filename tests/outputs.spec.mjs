@@ -48,7 +48,7 @@ async function shown(page) {
   };
 }
 
-// Every tile type on the hand data, so the offline file has to run the engine, ECharts and Tabulator; twice over two sources, as fixture 1.
+// Every tile type on the hand data, so the offline file has to run the engine, ECharts and semantic tables; twice over two sources, as fixture 1.
 const ALL_TILES = `
 title: Offline hand
 name: offline-hand
@@ -147,7 +147,7 @@ test("--offline: with every non-file: request blocked, every tile renders; on th
     await expect(tile(page, "Revenue by channel").getByRole("img")).toHaveAttribute("aria-label", /for Online is 0, 1020,.*for Retail is 1, 1240\.5\./s);
     const table = tile(page, "Sales rows");
     await expect(table).toContainText("12 rows (filtered)");
-    await expect(table.locator(".tabulator-row").nth(0).getByRole("gridcell").first()).toHaveText("2025-01-05");
+    await expect(table.locator("table tbody tr").nth(0).getByRole("cell").first()).toHaveText("2025-01-05");
     await expect(tile(page, "Note").locator("strong")).toHaveText("rows");
 
     // Filters still run in the inlined engine.

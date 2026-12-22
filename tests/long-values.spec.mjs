@@ -113,10 +113,10 @@ for (const design of DESIGNS) {
 
         const table = tile(page, "One unbreakable row");
         await expect(table).not.toHaveAttribute("aria-busy", "true");
-        const cell = table.getByRole("gridcell", { name: LONG, exact: true });
+        const cell = table.getByRole("cell", { name: LONG, exact: true });
         await expect(cell).toHaveText(LONG);
         await cell.scrollIntoViewIfNeeded();
-        // The grid sizes its columns after its first layout; measure the cell once two frames have passed.
+        // Measure the cell after layout has settled.
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         const truncated = await cell.evaluate(node => node.scrollWidth > node.clientWidth || [...node.children].some(child => child.scrollWidth > child.clientWidth));
         if (truncated) {

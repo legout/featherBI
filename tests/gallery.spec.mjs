@@ -153,7 +153,7 @@ test("gallery analysis controls use valid keys and chronological axes @firefox",
   });
   await page.mouse.click(point.x, point.y);
   await expect(page.getByLabel("Active filters")).toContainText(`station: ${point.station}`);
-  await expect(page.getByRole("group", { name: /^Highest station-days/ }).locator(".tabulator-row").first())
+  await expect(page.getByRole("group", { name: /^Highest station-days/ }).locator("table tbody tr").first())
     .toContainText(point.station);
 
   await page.getByRole("tab", { name: "Overview", exact: true }).click();

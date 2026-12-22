@@ -58,8 +58,8 @@ test("accounting report with corporate: Plan 204,000, Actual 210,800, Variance 6
   for (const [t, v] of [["Plan", "204,000"], ["Actual", "210,800"], ["Variance", "6,800"]]) await expect(tile(p, t).getByText(v, { exact: true })).toBeVisible();
   await chart(p, "Actual by department and account");
   const table = grid(p, "Actual by department and account (table)");
-  await expect(table.locator(".tabulator-row")).toHaveCount(12);
-  await expect(table.locator(".tabulator-row", { hasText: "Sales Payroll" })).toContainText("12,400"); // 4 months x 1 200 + 8 x 950
+  await expect(table.locator("table tbody tr")).toHaveCount(12);
+  await expect(table.locator("table tbody tr", { hasText: "Sales Payroll" })).toContainText("12,400"); // 4 months x 1 200 + 8 x 950
   // reading order is config order
   const boxes = await Promise.all([tile(p, "Variance by account"), tile(p, "Actual by department and account"), grid(p, "Actual by department and account (table)")].map(t => t.boundingBox()));
   expect(boxes[0].y).toBeLessThan(boxes[1].y); // one column, config order
@@ -75,8 +75,8 @@ test("sales visible-grid: Orders 1,000, Revenue 65,000, stacked bar and treemap 
   await chart(p, "Revenue by channel and category");
   await chart(p, "Revenue by category and channel");
   const table = grid(p, "Revenue by category and channel (table)");
-  await expect(table.locator(".tabulator-row")).toHaveCount(20);
-  await expect(table.locator(".tabulator-row", { hasText: "Books Web" })).toContainText("1,000"); // i mod 20 = 0: 50 orders of 20
+  await expect(table.locator("table tbody tr")).toHaveCount(20);
+  await expect(table.locator("table tbody tr", { hasText: "Books Web" })).toContainText("1,000"); // i mod 20 = 0: 50 orders of 20
   expect(errors).toEqual([]);
 });
 
@@ -86,11 +86,11 @@ test("support explorer with high-contrast: Tickets 800, Open tickets 80, lookup 
   expect(await primary(p)).toBe(PRIMARY["high-contrast"]);
   await expect(tile(p, "Tickets").getByText("800", { exact: true })).toBeVisible();
   await expect(tile(p, "Open tickets").getByText("80", { exact: true })).toBeVisible();
-  await expect(grid(p, "Ticket lookup").locator(".tabulator-row").first()).toBeVisible();
-  const holder = grid(p, "Ticket lookup").locator(".tabulator-tableholder");
+  await expect(grid(p, "Ticket lookup").locator("table tbody tr").first()).toBeVisible();
+  const holder = grid(p, "Ticket lookup").locator('[tabindex="0"]').filter({ has: p.locator("table") });
   await holder.focus();
   await expect(holder).toBeFocused();
-  expect(await grid(p, "Ticket lookup").locator(".tabulator").evaluate(n => getComputedStyle(n).outlineStyle)).not.toBe("none");
+  expect(await holder.evaluate(n => getComputedStyle(n).outlineStyle)).not.toBe("none");
   await chart(p, "Tickets by priority");
   expect(errors).toEqual([]);
 });
@@ -131,7 +131,7 @@ test("logistics sankey: 12 carrier-to-region links of 100 shipments, same rows i
   const errors = await open(p, "logistics", "dashboard.yaml");
   await chart(p, "Shipments allocated from carrier to region");
   const table = grid(p, "Shipments by carrier and region (table)");
-  await expect(table.locator(".tabulator-row")).toHaveCount(12); // 3 carriers x 4 regions: i mod 12 is unique, 1 200 / 12
-  await expect(table.locator(".tabulator-row", { hasText: "Alpha" }).first()).toContainText("100");
+  await expect(table.locator("table tbody tr")).toHaveCount(12); // 3 carriers x 4 regions: i mod 12 is unique, 1 200 / 12
+  await expect(table.locator("table tbody tr", { hasText: "Alpha" }).first()).toContainText("100");
   expect(errors).toEqual([]);
 });

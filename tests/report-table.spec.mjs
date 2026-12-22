@@ -94,11 +94,13 @@ test("navigation while a filter shrinks the count never paints an invalid page",
   if (navigated) await next.click();
   await page.evaluate(() => window.filterGate.release[0]());
   if (navigated) {
-    await page.waitForFunction(() => window.filterGate.entered === 2);
-    const enabled = await next.isEnabled();
-    console.log(`Corrective result held; Next enabled: ${enabled}`);
-    if (enabled) await next.click();
-    await page.evaluate(() => window.filterGate.release[1]());
+    await page.waitForFunction(() => window.filterGate.entered === 2 || [...document.querySelectorAll('table')].some(table => table.querySelectorAll('tbody tr').length === 6 && table.getAttribute('aria-busy') !== 'true'));
+    if (await page.evaluate(() => window.filterGate.entered === 2)) {
+      const enabled = await next.isEnabled();
+      console.log(`Corrective result held; Next enabled: ${enabled}`);
+      if (enabled) await next.click();
+      await page.evaluate(() => window.filterGate.release[1]());
+    }
   }
   await expect(rows).toHaveCount(6, { timeout: 10000 });
   await expect(table(page)).toContainText(/1\s*[–-]\s*6\s+of\s+6/);

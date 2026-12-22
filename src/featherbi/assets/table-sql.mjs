@@ -24,13 +24,31 @@ export const tableOpInput = op => (op === "between" ? "range" : op === "in" ? "s
 const tableLike = text => String(text).replace(/[\\%_]/g, "\\$&");
 const TABLE_ESCAPE = "ESCAPE '\\'";
 
+// The next double towards +infinity (up) or -infinity; d is a nonzero finite double.
+const tableNextDouble = (d, up) => {
+  const b = new DataView(new ArrayBuffer(8));
+  b.setFloat64(0, d);
+  b.setBigUint64(0, b.getBigUint64(0) + (d > 0 === up ? 1n : -1n));
+  return b.getFloat64(0);
+};
+// An exact integer endpoint on a FLOAT column: the nearest double, moved one step inwards when it rounded outwards.
+const tableToDouble = (v, lower) => {
+  const d = Number(v);
+  const off = BigInt(d) - BigInt(v);
+  return (lower ? off < 0n : off > 0n) ? tableNextDouble(d, lower) : d;
+};
+
 function tablePredicate({ column, type, op, value, float }, bind) {
   if (!TABLE_OPS[type]?.includes(op)) throw new Error(`unknown table filter: ${type} ${op}`);
   const col = tableIdent(column);
   const text = `CAST(${col} AS VARCHAR)`;
-  // An integer beyond a double arrives as its exact digits (spec 0008 revision 3) and is compared as that integer.
+  // An integer beyond a double arrives as its exact digits (spec 0008 revision 3). FLOAT uses an inward double, as global ranges do.
   // Only a fractional FLOAT value is cast: integer bounds compare exactly and finite values beyond FLOAT's range stay valid.
-  const number = v => `${bind(v)}${typeof v === "string" ? "::HUGEINT" : ""}${typeof v !== "string" && float && !Number.isInteger(v) ? "::FLOAT" : ""}`;
+  const number = (v, lower) => {
+    const n = float && typeof v === "string" ? tableToDouble(v, lower) : v;
+    const bound = float && Number.isInteger(n) && !Number.isSafeInteger(n) ? `CAST(${bind(String(BigInt(n)))} AS DOUBLE)` : bind(n);
+    return `${bound}${typeof n === "string" ? "::HUGEINT" : float && !Number.isInteger(n) ? "::FLOAT" : ""}`;
+  };
   if (op === "is null" || op === "is not null") return `${col} ${op.toUpperCase()}`;
   if (type === "boolean") return `${col} ${op.toUpperCase()}`;
   if (type === "text") {
@@ -43,9 +61,13 @@ function tablePredicate({ column, type, op, value, float }, bind) {
     const [left, end] = type === "numeric" ? [col, number] : [`CAST(${col} AS DATE)`, v => `CAST(${bind(v)}::TIMESTAMP AS DATE)`];
     const [min, max] = value;
     // Two comparisons, not BETWEEN: that would bring an exact integer endpoint and a double one to one type, a double.
-    return [min != null && `${left} >= ${end(min)}`, max != null && `${left} <= ${end(max)}`].filter(Boolean).join(" AND ") || "TRUE";
+    return [min != null && `${left} >= ${end(min, true)}`, max != null && `${left} <= ${end(max, false)}`].filter(Boolean).join(" AND ") || "TRUE";
   }
-  if (type === "numeric") return `${col} ${op} ${number(value)}`;
+  if (type === "numeric") {
+    // Two inward endpoints keep equality exact: an integer between doubles gives an empty range, not a rounded FLOAT match.
+    if (float && typeof value === "string" && op === "=") return `${col} BETWEEN ${number(value, true)} AND ${number(value, false)}`;
+    return `${col} ${op} ${number(value, op === ">" || op === ">=")}`;
+  }
   return `${col} ${op === "before" ? "<" : ">"} ${bind(value)}::TIMESTAMP`;
 }
 

@@ -48,6 +48,10 @@ tiles:
       UNION ALL SELECT 3, 100.00, NULL, 'US', DATE '2025-01-02', TIMESTAMP '2025-01-02 12:00:00', false, NULL
       UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
   - type: table
+    title: Unsigned
+    summaries: charts
+    sql: "SELECT i::UINTEGER AS quantity FROM range(3) t(i)"
+  - type: table
     title: Highcard
     summaries: charts
     sql: "SELECT 'K' || lpad(i::VARCHAR, 2, '0') AS label FROM range(20) t(i)"
@@ -69,6 +73,19 @@ tiles:
   - {type: table, title: Sampling, summaries: stats, sql: "SELECT id FROM range(150000) t(id)"}
   - {type: table, title: Boundary, summaries: stats, sql: "SELECT id FROM range(100000) t(id)"}
 `;
+const INSTANTS = `title: Timestamp summaries
+query: false
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - type: table
+    title: Instants
+    summaries: charts
+    sql: >-
+      SELECT TIMESTAMP '2025-01-05 09:00:00' AS moment
+      UNION ALL SELECT TIMESTAMP '2025-01-05 10:00:00'
+      UNION ALL SELECT TIMESTAMP '2025-01-05 11:00:00'
+`;
 
 function build(name, yaml) {
   fs.writeFileSync(path.join(dir, `${name}.yaml`), yaml);
@@ -84,6 +101,9 @@ test.beforeAll(() => {
   build("types", TYPES);
   build("wide", WIDE);
   build("sampling", SAMPLING);
+  build("instants", INSTANTS);
+  for (const design of ["market-desk", "timetable-board"]) build(design, EXPLORER.replace("design: explorer", `design: ${design}`).replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}"));
+  build("visible-grid", EXPLORER.replace("design: explorer", "design: visible-grid").replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true, search: false, filters: false}"));
   build("german", `locale: de-DE\n${CLASSIC.replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}")}`);
   build("report", CLASSIC.replace("design: classic-bi", "design: report").replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}"));
 });
@@ -101,6 +121,72 @@ function watch(page) {
   page.on("console", message => message.type() === "error" && errors.push(message.text()));
   page.on("pageerror", error => errors.push(String(error)));
   return errors;
+}
+
+async function expectCaptionsContained(table, column, labels) {
+  for (const label of labels) {
+    const control = summary(table, column).getByRole("button", { name: new RegExp(`^${label}:`) });
+    const caption = control.getByText(label, { exact: true });
+    await expect(caption).toBeVisible();
+    const [controlBox, captionBox] = await Promise.all([control.boundingBox(), caption.boundingBox()]);
+    if (!controlBox || !captionBox) throw new Error(`${column} ${label} has no rendered geometry`);
+    expect(controlBox.y + controlBox.height).toBeGreaterThanOrEqual(captionBox.y + captionBox.height - 1);
+    expect(await control.evaluate(node => node.scrollHeight <= node.clientHeight + 2)).toBe(true);
+  }
+}
+
+async function expectActionableTargets(table) {
+  for (const column of ["region", "revenue"]) {
+    const group = summary(table, column);
+    await group.scrollIntoViewIfNeeded();
+    const controls = group.getByRole("button");
+    await expect(controls.first()).toBeVisible();
+    const boxes = await controls.evaluateAll(nodes => nodes.map(node => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height };
+    }));
+    for (const box of boxes) {
+      expect(box.width).toBeGreaterThanOrEqual(24);
+      expect(box.height).toBeGreaterThanOrEqual(24);
+    }
+    boxes.sort((a, b) => a.x - b.x);
+    for (let i = 1; i < boxes.length; i++) {
+      const [a, b] = [boxes[i - 1], boxes[i]];
+      expect(Math.hypot((b.x + b.width / 2) - (a.x + a.width / 2), (b.y + b.height / 2) - (a.y + a.height / 2))).toBeGreaterThanOrEqual(24);
+    }
+  }
+}
+
+async function barTrackContrast(table) {
+  const group = summary(table, "revenue");
+  await group.scrollIntoViewIfNeeded();
+  const control = group.getByRole("button").first();
+  await expect(control).toBeVisible();
+  return control.evaluate(node => {
+    const rgba = color => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d");
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data];
+    };
+    const surface = rgba(getComputedStyle(node.closest("tr")).backgroundColor);
+    const resolved = rect => {
+      const color = rgba(getComputedStyle(rect).fill);
+      const alpha = color[3] / 255;
+      return color.slice(0, 3).map((channel, i) => channel * alpha + surface[i] * (1 - alpha));
+    };
+    const luminance = rgb => {
+      const [r, g, b] = rgb.map(channel => {
+        const srgb = channel / 255;
+        return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const [track, value] = [...node.querySelectorAll("rect")].map(rect => luminance(resolved(rect)));
+    return (Math.max(track, value) + 0.05) / (Math.min(track, value) + 0.05);
+  });
 }
 
 test("explorer acceptance: badges, exact stats, equal region bars and EU click filter", async ({ page }) => {
@@ -163,6 +249,12 @@ test("mode defaults, true alias, stats-only, disabled controls and print toggle"
   const stats = tile(page, "Stats");
   await expect(summary(stats, "revenue")).toContainText("100.00 – 270.00");
   await expect(summary(stats, "revenue").locator("svg")).toHaveCount(0);
+  const regionStats = summary(stats, "region");
+  await expect(regionStats).toContainText("2 unique");
+  await expect(regionStats).not.toContainText("Cannot read properties of null");
+  await expect(regionStats.getByTitle(/Distinct:/)).toHaveAttribute("title", /Distinct: 2/);
+  await expect(regionStats.getByTitle(/Distinct:/)).toHaveAttribute("title", /Nulls: 0 \(0%\)/);
+  await expect(regionStats.locator("svg")).toHaveCount(0);
   const quiet = tile(page, "Quiet");
   await expect(toggle(quiet)).toHaveAttribute("aria-pressed", "false");
   await expect(quiet.getByRole("searchbox")).toHaveCount(0);
@@ -206,6 +298,14 @@ test("all eight type badges, nulls, tooltips, high-cardinality and boolean activ
   await expect(flag).toContainText("25% null");
   await expect(flag.getByTitle(/Distinct:/)).toHaveAttribute("title", /True: 2 rows/);
   await expect(flag.getByTitle(/Distinct:/)).toHaveAttribute("title", /False: 1 rows/);
+  await expectCaptionsContained(table, "label", ["EU", "US"]);
+  await expectCaptionsContained(table, "flag", ["True", "False"]);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await expectCaptionsContained(table, "label", ["EU", "US"]);
+  await expectCaptionsContained(table, "flag", ["True", "False"]);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "16px"; });
+  await page.setViewportSize({ width: 1800, height: 1000 });
   const day = summary(table, "day");
   await day.getByRole("button", { name: "2025-01-01 – 2025-01-01: 2 rows", exact: true }).click();
   await expect(rows(table)).toHaveCount(2);
@@ -228,10 +328,33 @@ test("all eight type badges, nulls, tooltips, high-cardinality and boolean activ
   await expect(pills(table)).toContainText("flag is false");
   await expect(pills(table)).not.toContainText("flag is true");
 
+  const unsignedTable = tile(page, "Unsigned");
+  const unsigned = summary(unsignedTable, "quantity");
+  await expect(unsigned).toContainText("INT");
+  await expect(unsigned).toContainText("0 – 2");
+  await expect(unsigned).not.toContainText("3 unique");
+  await unsigned.getByRole("button", { name: "0 – 0: 1 rows", exact: true }).click();
+  await expect(rows(unsignedTable)).toHaveCount(1);
+  await expect(pills(unsignedTable)).toContainText("quantity between 0 – 0");
+
   const high = summary(tile(page, "Highcard"), "label");
   await expect(high).toContainText("20 unique");
   await expect(high.getByRole("img", { name: /Top value K00: 5% of non-null rows/ })).toBeVisible();
   await expect(high.getByRole("button")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a timestamp bin filters its exact instant and writes a legible between pill", async ({ page }) => {
+  const errors = watch(page);
+  await open(page, "instants");
+  const table = tile(page, "Instants");
+  await expect(rows(table)).toHaveCount(3);
+  const moment = summary(table, "moment");
+  await expect(moment).toContainText("TIME");
+  await moment.getByRole("button", { name: "2025-01-05 09:00:00.000 – 2025-01-05 09:00:00.000: 1 rows", exact: true }).click();
+  await expect(rows(table)).toHaveCount(1);
+  await expect(pills(table)).toContainText("moment between 2025-01-05T09:00:00 – 2025-01-05T09:00:00");
+  await expect(table).toContainText("1 rows (filtered)");
   expect(errors).toEqual([]);
 });
 
@@ -276,21 +399,29 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   const errors = watch(page);
   await open(page, "explorer");
   const table = tile(page, "Sales");
-  const bin = summary(table, "revenue").getByRole("button", { name: "100.00 – 100.00: 1 rows", exact: true });
+  const bin = summary(table, "revenue").getByRole("button", { name: "230.50 – 240.00: 2 rows", exact: true });
   await expect(bin).toBeVisible();
   await bin.focus();
   await page.keyboard.press("Space");
-  await expect(rows(table)).toHaveCount(1);
-  await expect(pills(table)).toContainText("revenue between 100 – 100");
+  await expect(rows(table)).toHaveCount(2);
+  await expect(pills(table)).toContainText("revenue between 230.5 – 240");
   await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
   expect(await header(table, "revenue").getAttribute("aria-sort")).toBeNull();
-  // The 120 bin now has zero matching rows, but remains a keyboard/pointer control and replaces the 100 pill.
-  const secondBin = summary(table, "revenue").getByRole("button", { name: "120.00 – 120.00: 0 rows", exact: true });
+  // Re-scaled filtered bins come only from the filtered rows: no remembered range or zero count contradicts them.
+  const currentBins = summary(table, "revenue").getByRole("button");
+  await expect(currentBins).toHaveCount(2);
+  expect(await currentBins.evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")))).toEqual([
+    "230.50 – 230.50: 1 rows",
+    "240.00 – 240.00: 1 rows",
+  ]);
+  const secondBin = summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true });
   await secondBin.click();
   await expect(rows(table)).toHaveCount(1);
-  await expect(pills(table)).toContainText("revenue between 120 – 120");
-  await expect(pills(table)).not.toContainText("revenue between 100 – 100");
+  await expect(pills(table)).toContainText("revenue between 240 – 240");
+  await expect(pills(table)).not.toContainText("revenue between 230.5 – 240");
   await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
+  await expect(summary(table, "revenue").getByRole("button")).toHaveCount(1);
+  await expect(summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true })).toBeVisible();
   await table.getByRole("button", { name: "Clear filters", exact: true }).click();
   await expect(rows(table)).toHaveCount(12);
 
@@ -318,9 +449,26 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   expect(errors).toEqual([]);
 });
 
+test("summary value and track keep 3:1 contrast in every built-in design and theme", async ({ page }) => {
+  const errors = watch(page);
+  for (const name of ["classic", "explorer", "visible-grid", "market-desk", "timetable-board", "report"]) {
+    await open(page, name);
+    const table = tile(page, "Sales");
+    if (name === "classic") await toggle(table).click();
+    await expect(summary(table, "revenue")).toContainText("100.00 – 270.00");
+    const dark = page.getByRole("checkbox", { name: "Dark theme", exact: true });
+    if (await dark.isChecked()) await dark.uncheck();
+    expect(await barTrackContrast(table), `${name} light`).toBeGreaterThanOrEqual(3.05);
+    await dark.check();
+    await expect.poll(() => page.locator("html").getAttribute("data-theme")).toBe("night");
+    expect(await barTrackContrast(table), `${name} dark`).toBeGreaterThanOrEqual(3.05);
+  }
+  expect(errors).toEqual([]);
+});
+
 test("320 px, doubled text, visible focus, accessible bars and German labels meet the floor", async ({ page }) => {
   const errors = watch(page);
-  for (const name of ["classic", "explorer"]) {
+  for (const name of ["classic", "explorer", "visible-grid"]) {
     await page.setViewportSize({ width: 320, height: 800 });
     await open(page, name);
     const table = tile(page, "Sales");
@@ -336,6 +484,11 @@ test("320 px, doubled text, visible focus, accessible bars and German labels mee
       await expect(button).toHaveAttribute("aria-pressed", "true");
     }
     await expect(summary(table, "region")).toContainText("2 unique");
+    if (name === "visible-grid") {
+      await expect(table.getByRole("searchbox")).toHaveCount(0);
+      await expect(table.getByRole("button", { name: "+ Filter", exact: true })).toHaveCount(0);
+    }
+    await expectActionableTargets(table);
     const bars = summary(table, "region").getByRole("button");
     for (let i = 0; i < await bars.count(); i++) await expect(bars.nth(i)).toHaveAttribute("aria-label", /.+/);
     await bars.first().focus();
@@ -349,6 +502,7 @@ test("320 px, doubled text, visible focus, accessible bars and German labels mee
       await button.click();
       await button.click();
     }
+    await expectActionableTargets(table);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   }
   await open(page, "german");

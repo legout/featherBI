@@ -130,6 +130,13 @@ for (const [type, value] of [["numeric", ["9007199254740992", "9007199254740993"
     assert.match(r.sql, /BETWEEN|>=/i);
   });
 }
+test("timestamp between compares exact instants without casting the column to a day", async () => {
+  const value = ["2025-01-05T09:00:00", "2025-01-05T09:00:00"];
+  const r = await localQuery({ filters: [{ column: "moment", type: "timestamp", op: "between", value }] });
+  assert.match(r.sql, /"moment"\s*>=\s*\$1::TIMESTAMP\s+AND\s+"moment"\s*<=\s*\$2::TIMESTAMP/i);
+  assert.doesNotMatch(r.sql, /CAST\s*\(\s*"moment"\s+AS\s+DATE\s*\)/i);
+  assert.deepEqual(r.params.slice(0, 2), value);
+});
 for (const [value, pattern] of [[[150, null], />=\s*\$\d+/], [[null, 220], /<=\s*\$\d+/]]) {
   test(`open numeric bound ${JSON.stringify(value)} binds its endpoint`, async () => {
     const r = await localQuery({ filters: [{ column: "n", type: "numeric", op: "between", value }] });

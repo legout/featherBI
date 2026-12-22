@@ -28,6 +28,7 @@ dims:
 ranges:
   amount: {col: revenue}
   ticks: {col: tick}
+  scores: {col: score}
 date: {col: order_date, default: all}
 tiles:
   - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"}
@@ -41,6 +42,7 @@ tiles:
   - {type: table, title: Many, source: many, columns: [category, number, day, moment, flag], page_size: 5}
   - {type: table, title: Ticks, source: ticks, columns: [tick, score], page_size: 5}
   - {type: table, title: FloatSQL, sql: "SELECT 1.2::FLOAT AS score UNION ALL SELECT 2.3::FLOAT AS score"}
+  - {type: table, title: BigintSQL, sql: "SELECT tick FROM ticks WHERE tick > 1"}
   - {type: table, title: Unicode, sql: "SELECT 'İstanbul' AS city"}
 `;
   for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
@@ -128,6 +130,65 @@ for (const title of ["Ticks", "FloatSQL"]) {
   });
 }
 
+test("regression: FLOAT range promotion preserves matching rows and CSV", async ({ page }) => {
+  await open(page);
+  const ticks = table(page, "Ticks");
+  await expect(rows(ticks)).toHaveCount(3);
+  await addFilter(ticks, "score", "<=", ["1.2"]);
+  await expect(ticks).toContainText(/2 rows.*filtered/i);
+  await expect(rows(ticks)).toHaveCount(2);
+  const csv = async () => {
+    const download = page.waitForEvent("download");
+    await ticks.getByRole("combobox", { name: /download ticks/i }).selectOption("csv");
+    const target = path.join(dir, "float-range.csv");
+    await (await download).saveAs(target);
+    return fs.readFileSync(target, "utf8").trim().replaceAll('"', "").replaceAll("\r", "");
+  };
+  const expected = "tick,score\n9007199254740992,1.2\n9007199254740993,1.2";
+  expect(await csv()).toBe(expected);
+  await ticks.getByRole("button", { name: /apply to dashboard/i }).click();
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("scores=..1.2");
+  expect(await csv()).toBe(expected);
+  await expect(ticks.locator("table")).not.toHaveAttribute("aria-busy", "true");
+  await expect(rows(ticks)).toHaveCount(2);
+});
+
+test("regression: BIGINT source and SQL cells show exact distinct values", async ({ page }) => {
+  await open(page);
+  for (const title of ["BigintSQL", "Ticks"]) {
+    const tile = table(page, title);
+    await expect(rows(tile)).toHaveCount(title === "Ticks" ? 3 : 2);
+    for (const [index, value] of [[title === "Ticks" ? 1 : 0, "9,007,199,254,740,992"], [title === "Ticks" ? 2 : 1, "9,007,199,254,740,993"]]) {
+      const cell = rows(tile).nth(index).locator("td").first();
+      await expect.soft(cell).toHaveText(value, { timeout: 5000 });
+      await expect.soft(cell).toHaveAttribute("title", value, { timeout: 5000 });
+    }
+  }
+});
+
+test("regression: BIGINT decimal promotion keeps exact visible value", async ({ page }) => {
+  await open(page);
+  const ticks = table(page, "Ticks");
+  await expect(rows(ticks)).toHaveCount(3);
+  await addFilter(ticks, "tick", ">=", ["9007199254740993.0"]);
+  await expect(ticks).toContainText(/1 rows? \(filtered\)/i);
+  await expect(rows(ticks)).toHaveCount(1);
+  await expect(ticks.getByRole("list", { name: "Table filters" })).toContainText("9007199254740993");
+  const cell = rows(ticks).first().locator("td").first();
+  await expect.soft(cell).toHaveText("9,007,199,254,740,993", { timeout: 5000 });
+  await expect.soft(cell).toHaveAttribute("title", "9,007,199,254,740,993", { timeout: 5000 });
+  await ticks.getByRole("button", { name: /apply to dashboard/i }).click();
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("ticks=9007199254740993..");
+  await expect(rows(ticks)).toHaveCount(1);
+  await expect.soft(cell).toHaveText("9,007,199,254,740,993", { timeout: 5000 });
+  await expect.soft(cell).toHaveAttribute("title", "9,007,199,254,740,993", { timeout: 5000 });
+  const download = page.waitForEvent("download");
+  await ticks.getByRole("combobox", { name: /download ticks/i }).selectOption("csv");
+  const target = path.join(dir, "bigint-visible.csv");
+  await (await download).saveAs(target);
+  expect(fs.readFileSync(target, "utf8").trim().replaceAll('"', "").replaceAll("\r", "")).toBe("tick,score\n9007199254740993,1.2");
+});
+
 test("regression: open picker reflects changed global region", async ({ page }) => {
   await open(page);
   const sales = table(page);
@@ -153,6 +214,11 @@ test("regression: highlight survives expanding Unicode case mapping", async ({ p
   await expect(tile).toContainText(/1 row.*filtered/i, { timeout: 10000 });
   await expect(rows(tile)).toHaveCount(1);
   await expect(tile.locator("tbody mark")).toHaveText("stan", { timeout: 10000 });
+  await expect(tile.locator("tbody td")).toHaveText("İstanbul");
+  await search(tile).fill("ist");
+  await expect(tile).toContainText(/1 row.*filtered/i);
+  await expect(rows(tile)).toHaveCount(1);
+  await expect(tile.locator("tbody mark")).toHaveText("İst", { timeout: 10000 });
   await expect(tile.locator("tbody td")).toHaveText("İstanbul");
 });
 

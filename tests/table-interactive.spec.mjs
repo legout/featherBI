@@ -99,11 +99,23 @@ test("regression: integer-valued decimal input keeps exact BIGINT digits", async
   const ticks = table(page, "Ticks");
   await expect(rows(ticks)).toHaveCount(3);
   await addFilter(ticks, "tick", ">=", ["9007199254740993.0"]);
-  await expect(ticks).toContainText(/1 row\b/i);
+  // The one row's exact tick, read from the tile's CSV: a `source:` table's cell shows a BIGINT as a double.
+  const exactTicks = async () => {
+    const download = page.waitForEvent("download");
+    await ticks.getByRole("combobox", { name: /download ticks/i }).selectOption("csv");
+    const target = path.join(dir, "ticks-decimal.csv");
+    await (await download).saveAs(target);
+    return fs.readFileSync(target, "utf8").trim().split(/\r?\n/).slice(1).map(line => line.split(",")[0].replaceAll('"', ""));
+  };
+  await expect(ticks).toContainText(/1 rows? \(filtered\)/i); // the label has no singular form
+  await expect(rows(ticks)).toHaveCount(1);
+  expect(await exactTicks()).toEqual(["9007199254740993"]);
   await expect(ticks.getByRole("list", { name: "Table filters" })).toContainText("9007199254740993");
   await ticks.getByRole("button", { name: /apply to dashboard/i }).click();
   await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("ticks=9007199254740993..");
-  await expect(ticks).toContainText(/1 row\b/i);
+  await expect(ticks).toContainText(/1 rows? \(filtered\)/i);
+  await expect(rows(ticks)).toHaveCount(1);
+  expect(await exactTicks()).toEqual(["9007199254740993"]);
 });
 
 for (const title of ["Ticks", "FloatSQL"]) {
@@ -142,6 +154,65 @@ test("regression: highlight survives expanding Unicode case mapping", async ({ p
   await expect(rows(tile)).toHaveCount(1);
   await expect(tile.locator("tbody mark")).toHaveText("stan", { timeout: 10000 });
   await expect(tile.locator("tbody td")).toHaveText("İstanbul");
+});
+
+test("regression: a search typed during a slow first sql: page is honored", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  // Its own page: the 12 million rows keep the first query busy past the search's debounce, and would slow every other test.
+  fs.writeFileSync(path.join(dir, "slow.yaml"), `title: Slow\nname: slow\nsources:\n  sales: {read: "read_parquet('sales.parquet')"}\ntiles:\n  - {type: table, title: Slow, sql: "SELECT IF(i % 2 = 0, 'Retail', 'Online') AS channel, sum(sin(i)) AS total FROM range(12000000) t(i) GROUP BY 1"}\n`);
+  execFileSync(cliCommand, cliArgs(["build", "slow.yaml", "--out", "slow.html"]), { cwd: dir, stdio: "pipe" });
+  await open(page, "slow");
+  const slow = table(page, "Slow");
+  await slow.locator("table[aria-busy=true]").waitFor({ state: "attached", timeout: 60000 });
+  await search(slow).fill("Retail");
+  await page.waitForTimeout(400); // past the debounce
+  test.skip(await rows(slow).count() > 0, "the first page arrived before the search was applied: this host cannot show the race");
+  await expect(rows(slow)).toHaveCount(1, { timeout: 60000 });
+  await expect(rows(slow)).toContainText("Retail");
+  await expect(slow.locator("tbody mark")).toHaveText("Retail");
+  await expect(search(slow)).toHaveValue("Retail");
+  expect(errors).toEqual([]);
+});
+
+// WCAG contrast of a colour painted over white (the default theme's card), as the browser composites it.
+const onWhite = (page, layers) => page.evaluate(layers => {
+  const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+  for (const [color, alpha] of [["#fff", 1], ...layers]) Object.assign(c, { globalAlpha: alpha, fillStyle: color }).fillRect(0, 0, 1, 1);
+  const lum = [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  return 1.05 / (lum + 0.05);
+}, layers);
+
+test("regression: search placeholder and picker boundaries meet WCAG contrast", async ({ page }) => {
+  await open(page);
+  const sales = table(page);
+  await expect(rows(sales)).toHaveCount(5);
+  const placeholder = await search(sales).evaluate(node => { const s = getComputedStyle(node, "::placeholder"); return [[s.color, Number(s.opacity)]]; });
+  expect(await onWhite(page, placeholder)).toBeGreaterThanOrEqual(4.5); // WCAG 1.4.3
+  await sales.getByRole("button", { name: "+ Filter" }).click();
+  await choose(sales, /column/i, "region");
+  await choose(sales, /operator/i, "is one of");
+  const box = sales.getByRole("group", { name: "Values", exact: true }).getByRole("checkbox").first();
+  for (const control of [box, sales.getByLabel("Find values")]) {
+    await control.blur();
+    expect(await onWhite(page, [[await control.evaluate(node => getComputedStyle(node).borderLeftColor), 1]])).toBeGreaterThanOrEqual(3); // WCAG 1.4.11
+  }
+});
+
+test("regression: date fields show whole years at 320 px and doubled text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await open(page, "de");
+  const sales = table(page);
+  await expect(rows(sales)).toHaveCount(5);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await sales.getByRole("button", { name: "+ Filter" }).click();
+  await choose(sales, /spalte/i, "order_date");
+  const dates = sales.locator("input[type=date]");
+  await dates.nth(0).fill("2025-02-01");
+  await dates.nth(1).fill("2025-02-28");
+  // Chromium paints its calendar button over what does not fit: the field's content must not be wider than the field.
+  for (const [client, scroll] of await dates.evaluateAll(nodes => nodes.map(node => [node.clientWidth, node.scrollWidth]))) expect(scroll).toBeLessThanOrEqual(client);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
 test("search is local, safely highlighted, literal and Escape clears", async ({ page }) => {

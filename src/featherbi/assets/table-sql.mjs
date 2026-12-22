@@ -24,12 +24,13 @@ export const tableOpInput = op => (op === "between" ? "range" : op === "in" ? "s
 const tableLike = text => String(text).replace(/[\\%_]/g, "\\$&");
 const TABLE_ESCAPE = "ESCAPE '\\'";
 
-function tablePredicate({ column, type, op, value }, bind) {
+function tablePredicate({ column, type, op, value, float }, bind) {
   if (!TABLE_OPS[type]?.includes(op)) throw new Error(`unknown table filter: ${type} ${op}`);
   const col = tableIdent(column);
   const text = `CAST(${col} AS VARCHAR)`;
   // An integer beyond a double arrives as its exact digits (spec 0008 revision 3) and is compared as that integer.
-  const number = v => (typeof v === "string" ? `${bind(v)}::HUGEINT` : bind(v));
+  // A FLOAT column (`float`) is compared as FLOAT: as a double its 1.2 is not the 1.2 the viewer typed.
+  const number = v => `${bind(v)}${typeof v === "string" ? "::HUGEINT" : ""}${typeof v !== "string" && float ? "::FLOAT" : ""}`;
   if (op === "is null" || op === "is not null") return `${col} ${op.toUpperCase()}`;
   if (type === "boolean") return `${col} ${op.toUpperCase()}`;
   if (type === "text") {
@@ -41,7 +42,8 @@ function tablePredicate({ column, type, op, value }, bind) {
     // Whole days, as the dashboard's date range compares them, so a promoted filter keeps its rows.
     const [left, end] = type === "numeric" ? [col, number] : [`CAST(${col} AS DATE)`, v => `CAST(${bind(v)}::TIMESTAMP AS DATE)`];
     const [min, max] = value;
-    return min != null && max != null ? `${left} BETWEEN ${end(min)} AND ${end(max)}` : min != null ? `${left} >= ${end(min)}` : max != null ? `${left} <= ${end(max)}` : "TRUE";
+    // Two comparisons, not BETWEEN: that would bring an exact integer endpoint and a double one to one type, a double.
+    return [min != null && `${left} >= ${end(min)}`, max != null && `${left} <= ${end(max)}`].filter(Boolean).join(" AND ") || "TRUE";
   }
   if (type === "numeric") return `${col} ${op} ${number(value)}`;
   return `${col} ${op === "before" ? "<" : ">"} ${bind(value)}::TIMESTAMP`;

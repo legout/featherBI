@@ -16,20 +16,39 @@ const columnMin = () => Math.round(6.25 * (parseFloat(getComputedStyle(document.
 const PAGE_SIZES = [10, 25, 50, 100];
 const tableResets = []; // each table's local search and filter pills, cleared by page Reset (spec 0021 §2)
 const CROSS = ["M6 6l12 12", "M18 6L6 18"];
+// A filter control's boundary: 3:1 against the surface it stands on (WCAG 1.4.11), which DaisyUI's 20 % line is not.
+const EDGE = "border-base-content/70";
 
 // A cell's text with every match of the search term in a <mark>, built from text nodes only: cell data is never markup.
 function tableMarks(text, term) {
-  const hay = text.toLowerCase();
   const needle = term.toLowerCase();
-  // A letter whose lower case has another length would move the offsets: such a text stays unmarked.
-  if (!needle || hay.length !== text.length) return [text];
+  if (!needle) return [text];
+  let hay = text.toLowerCase();
+  // A letter whose lower case has another length (`İ`) moves the offsets: such a text is lower-cased letter by letter,
+  // `from` keeping where in the text each unit came from. A match is marked with the whole letters it touches.
+  let from = null;
+  if (hay.length !== text.length) {
+    hay = "";
+    from = [];
+    let start = 0;
+    for (const letter of text) {
+      const low = letter.toLowerCase();
+      for (let k = 0; k < low.length; k++) from.push(start);
+      hay += low;
+      start += letter.length;
+    }
+    from.push(start);
+  }
+  const source = i => (from ? from[i] : i);
   const parts = [];
   let at = 0;
   for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, at)) {
-    parts.push(text.slice(at, i), el("mark", "", text.slice(i, i + needle.length)));
-    at = i + needle.length;
+    let end = i + needle.length;
+    while (from && from[end] === from[end - 1]) end++;
+    parts.push(text.slice(source(at), source(i)), el("mark", "", text.slice(source(i), source(end))));
+    at = end;
   }
-  return [...parts, text.slice(at)];
+  return [...parts, text.slice(source(at))];
 }
 const CHEVRON = { previous: "M15 6l-6 6 6 6", next: "M9 6l6 6-6 6" };
 
@@ -65,7 +84,7 @@ export function mountTable(tile, handle) {
   // Table filters (spec 0021 §2): a search and typed column filters over this table only, until a pill is promoted.
   let local = { search: "", pills: [] };
   const localQuery = () => ({ search: { text: local.search, columns: columnIds ?? [] }, filters: local.pills });
-  const top = tile.search !== false || tile.filters !== false ? root.appendChild(el("div", "flex min-w-0 shrink-0 flex-col gap-2 text-sm")) : null;
+  const top = tile.search !== false || tile.filters !== false ? root.appendChild(el("div", "@container flex min-w-0 shrink-0 flex-col gap-2 text-sm")) : null;
   const bar = top?.appendChild(el("div", "flex min-w-0 flex-wrap items-center gap-2 print:hidden"));
   const frame = root.appendChild(el("div", "fb-table relative min-h-0 min-w-0 flex-1 rounded-box border border-base-300 bg-base-100"));
   const view = frame.appendChild(el("div", "fb-table-view @container size-full overflow-auto rounded-box"));
@@ -157,7 +176,7 @@ export function mountTable(tile, handle) {
 
   // A change of the local filters: the first page and a new count, for this table alone.
   const localChanged = () => {
-    if (!core) return;
+    if (!core || !columnIds) return; // before a `sql:` table's first page, which then asks again under the search
     countPending = true;
     return intend({ pagination: { ...want.pagination, pageIndex: 0 } });
   };
@@ -174,7 +193,7 @@ export function mountTable(tile, handle) {
   let searchTimer;
   let clearSearch = () => {};
   if (tile.search !== false) {
-    const box = bar.appendChild(el("div", "input input-sm w-56 max-w-full min-w-0"));
+    const box = bar.appendChild(el("div", `input input-sm w-56 max-w-full min-w-0 ${EDGE}`));
     box.append(toolIcon("M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z", "M20 20l-4-4"));
     const input = box.appendChild(el("input", "fb-table-search min-w-0 grow"));
     input.type = "search";
@@ -236,6 +255,7 @@ export function mountTable(tile, handle) {
   const addButton = tile.filters === false ? null : bar.appendChild(el("button", "btn btn-sm", say("tableAddFilter")));
   const pillList = addButton && top.appendChild(el("ul", "flex min-w-0 flex-wrap items-center gap-1"));
   let form = null;
+  let reload = null; // asks the open value picker's choices again: a pass changed the rows they are counted over
   // `focus`: where the focus goes when the control that held it is gone: an element, or the index of the removed pill.
   function drawPills(focus) {
     if (!pillList) return;
@@ -287,6 +307,7 @@ export function mountTable(tile, handle) {
     if (!form) return;
     form.remove();
     form = null;
+    reload = null;
     addButton.setAttribute("aria-expanded", "false");
     if (focus) addButton.focus();
   }
@@ -294,16 +315,17 @@ export function mountTable(tile, handle) {
   function openForm() {
     const rows = shown.rows;
     const typeOf = id => (Object.hasOwn(rows.numbers, id) ? "numeric" : rows.dates.includes(id) ? "date" : Object.hasOwn(rows.stamps, id) ? "timestamp" : rows.types[id] === "Bool" ? "boolean" : "text");
-    form = el("form", "flex min-w-0 flex-wrap items-end gap-2 rounded-box border border-base-300 bg-base-100 p-2 print:hidden");
+    // In a tile narrower than 16rem (320 px at doubled text) the frame and the paddings give their room to the fields: a date shows its year.
+    form = el("form", "flex min-w-0 flex-wrap items-end gap-2 rounded-box border-base-300 bg-base-100 @3xs:border @3xs:p-2 print:hidden");
     form.setAttribute("aria-label", say("tableNewFilter"));
     const field = (label, control) => {
       const wrap = el("label", "flex max-w-full min-w-0 flex-col gap-0.5 text-xs");
       wrap.append(el("span", "", label), control);
       return wrap;
     };
-    const columnSelect = el("select", "select select-sm w-auto max-w-full");
+    const columnSelect = el("select", `select select-sm w-auto max-w-full ${EDGE}`);
     for (const id of columnIds) columnSelect.append(new Option(id, id));
-    const opSelect = el("select", "select select-sm w-auto max-w-full");
+    const opSelect = el("select", `select select-sm w-auto max-w-full ${EDGE}`);
     const values = el("div", "flex max-w-full min-w-0 flex-wrap items-end gap-2");
     const submit = el("button", "btn btn-sm btn-primary", say("tableAdd"));
     const cancel = el("button", "btn btn-sm btn-ghost", say("tableCancel"));
@@ -315,7 +337,7 @@ export function mountTable(tile, handle) {
     let check = () => {}; // says at a field what is missing, in the page's language
     const NUMBER = /^-?\d+(?:[.,]\d+)?$/;
     const input = (label, type) => {
-      const node = el("input", "input input-sm w-36 max-w-full");
+      const node = el("input", `input input-sm w-36 max-w-full px-0.5 @3xs:px-3 ${EDGE}`);
       node.type = type === "date" || type === "timestamp" ? "date" : "text";
       if (type === "numeric") node.inputMode = "decimal";
       values.append(field(label, node));
@@ -325,15 +347,14 @@ export function mountTable(tile, handle) {
     const parse = (type, text) => {
       if (text === "") return null;
       if (type !== "numeric") return text;
-      const plain = text.replace(",", ".");
-      return /^-?\d+$/.test(plain) && !Number.isSafeInteger(Number(plain)) ? String(BigInt(plain)) : Number(plain);
+      return numeral(text.replace(",", ".")); // from the text, as written: `9007199254740993.0` keeps its digits
     };
-    const wrong = (type, node, needed) => (node.value === "" ? (needed ? say("tableNeedsValue") : "") : type === "numeric" && !NUMBER.test(node.value) ? say("tableNeedsNumber") : "");
+    const wrong = (type, node, needed) => (node.value === "" ? (needed ? say("tableNeedsValue") : "") : type === "numeric" && (!NUMBER.test(node.value) || Number.isNaN(parse(type, node.value))) ? say("tableNeedsNumber") : "");
     // The multi-value picker: the column's 50 most frequent values with their row counts, from DuckDB; the search asks again.
     const picker = () => {
       const chosen = new Set();
       const find = input(say("tableFindValues"), "text");
-      const list = values.appendChild(el("div", "flex max-h-40 w-56 max-w-full flex-col gap-1 overflow-auto rounded-field border border-base-300 p-2 text-sm"));
+      const list = values.appendChild(el("div", `flex max-h-40 w-56 max-w-full flex-col gap-1 overflow-auto rounded-field border ${EDGE} p-2 text-sm`));
       list.setAttribute("role", "group");
       list.setAttribute("aria-label", say("tableValues"));
       let asked = 0;
@@ -351,7 +372,7 @@ export function mountTable(tile, handle) {
         if (!Array.isArray(found) || !found.length) return list.replaceChildren(el("p", "text-base-content/80", Array.isArray(found) ? say("tableNoValues") : firstLine(found)));
         list.replaceChildren(...found.map(({ value, n }) => {
           const row = el("label", "flex min-w-0 cursor-pointer items-center gap-2");
-          const box = row.appendChild(el("input", "checkbox checkbox-sm"));
+          const box = row.appendChild(el("input", `checkbox checkbox-sm ${EDGE}`));
           box.type = "checkbox";
           box.checked = chosen.has(value);
           box.onchange = () => (box.checked ? chosen.add(value) : chosen.delete(value));
@@ -372,12 +393,14 @@ export function mountTable(tile, handle) {
       };
       check = () => find.setCustomValidity(chosen.size ? "" : say("tableNeedsValue"));
       read = () => [...chosen];
+      reload = load;
       load();
     };
     const drawValues = () => {
       const type = typeOf(columnSelect.value);
       const kind = tableOpInput(opSelect.value);
       values.replaceChildren();
+      reload = null;
       read = () => undefined;
       check = () => {};
       if (kind === "one") {
@@ -414,7 +437,8 @@ export function mountTable(tile, handle) {
       event.preventDefault();
       const column = columnSelect.value;
       const value = read();
-      local.pills = [...local.pills, { column, type: typeOf(column), op: opSelect.value, ...(value === undefined ? {} : { value }) }];
+      // A FLOAT column compares as FLOAT: as a double the 1.2 it shows is no 1.2.
+      local.pills = [...local.pills, { column, type: typeOf(column), op: opSelect.value, ...(value === undefined ? {} : { value }), ...(rows.types[column] === "Float32" ? { float: true } : {}) }];
       closeForm();
       drawPills();
       localChanged();
@@ -548,8 +572,7 @@ export function mountTable(tile, handle) {
     const { pageIndex, pageSize } = want.pagination;
     const lq = localQuery();
     const narrowed = Boolean((lq.search.text && lq.search.columns.length) || lq.filters.length);
-    // A `sql:` table learns its columns from its first page: a search typed before that runs once they are known.
-    const unsearched = columnIds == null && Boolean(lq.search.text);
+    const first = columnIds == null; // a `sql:` table learns its columns from its first page
     const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize });
     table.setAttribute("aria-busy", "true");
     let beyond = false;
@@ -567,7 +590,8 @@ export function mountTable(tile, handle) {
       }
       if (!beyond) {
         if (!isSource) columnIds = rows.columns;
-        if (unsearched) {
+        // A search typed before the columns were known, also while this page was on its way, runs now.
+        if (first && local.search) {
           countPending = true;
           return request(engine, current);
         }
@@ -616,6 +640,7 @@ export function mountTable(tile, handle) {
       noteSql(tile, "", filtered(base, excluded(tile)));
       countPending = true;
       want = { ...want, pagination: { ...want.pagination, pageIndex: 0 } };
+      reload?.();
       await request(engine, current);
     } finally {
       if (current()) handle.update({ busy: false });

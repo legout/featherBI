@@ -181,4 +181,6 @@
 [data-design="explorer"] .fb-table .table :where(th, td) { padding: 0.25rem 0.5rem; }
 /* Table filters (spec 0021 §2): the search has one clear button, the table's own; a match is tinted and underlined, never by colour alone. */
 .fb-table-search::-webkit-search-cancel-button { display: none; }
+/* DaisyUI paints a placeholder at half strength, 2.5:1 on the default theme: the search word reads at 4.5:1 or more. */
+.fb-table-search::placeholder { color: color-mix(in oklab, var(--color-base-content) 80%, transparent); opacity: 1; }
 .fb-table mark { background-color: color-mix(in oklab, var(--color-warning) 35%, transparent); color: inherit; border-radius: 2px; text-decoration: underline; text-underline-offset: 2px; }

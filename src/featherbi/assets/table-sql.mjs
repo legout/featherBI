@@ -7,18 +7,23 @@ const tableBase = sql => `WITH __fb_base AS (\n${String(sql).trim().replace(/;\s
 
 // A typed statement as another statement can wrap it: without the comments, blanks and semicolons after its last token.
 // Strings, quoted identifiers, dollar-quoted text and comments are skipped as the engine reads them.
+// A text with anything left open (a block comment, a string, a quoted name, a dollar quote) is returned whole: the scanner
+// decides nothing about it, the engine reports it (#447).
 // shortcut: an E'...' string's backslash-escaped quote is read as the string's end, teach the scanner when one is reported.
+// Harmless meanwhile: what is cut is a comment to the engine as well, or the cut lies inside that string, which the engine rejects.
 export function statementBody(text) {
   const sql = String(text);
   let end = 0; // after the last token
   let i = 0;
+  let open = false;
   const skipTo = (close, from) => {
     const at = sql.indexOf(close, from);
+    if (at < 0) open = true;
     return at < 0 ? sql.length : at + close.length;
   };
-  while (i < sql.length) {
+  while (i < sql.length && !open) {
     const two = sql.slice(i, i + 2);
-    if (two === "--") i = skipTo("\n", i);
+    if (two === "--") i = sql.indexOf("\n", i) < 0 ? sql.length : sql.indexOf("\n", i) + 1; // the text's end closes a line comment
     else if (two === "/*") {
       // Block comments nest.
       let depth = 1;
@@ -28,6 +33,7 @@ export function statementBody(text) {
         depth += pair === "/*" ? 1 : pair === "*/" ? -1 : 0;
         i += pair === "/*" || pair === "*/" ? 2 : 1;
       }
+      open = depth > 0;
     } else if (/[;\s]/.test(sql[i])) i++; // a semicolon between statements stays: only a token moves the end
     else {
       const quote = sql[i] === "'" || sql[i] === '"' ? sql[i] : /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i, i + 66))?.[0];
@@ -40,7 +46,7 @@ export function statementBody(text) {
       end = i;
     }
   }
-  return sql.slice(0, end);
+  return open ? sql : sql.slice(0, end);
 }
 
 // Table filters (spec 0021 §2): a local search and typed column filters, every value bound and every column quoted.
@@ -131,22 +137,42 @@ function tableWhere({ search, filters = [] }, all) {
   }
   return preds.join(" AND ");
 }
-// A selected row's key (spec 0021 §5): its place among the rows under the filters, in the base statement's own order,
-// with the whole row as the engine's text. The place tells rows apart that are equal in every column and is the same in
-// every sort and on every page, as far as the statement returns its rows in one order (which paging it needs as well).
-// The text keeps a key from naming another row when a live source's rows changed under it: it then names none.
-// Never a named column: a result may hold any name, so a page carries the key as its last column, read by position.
-const TABLE_ROW_KEY = "(CAST(row_number() OVER () AS VARCHAR) || ':' || CAST(__fb_base AS VARCHAR))";
-// The rows a `click:` table shows as checked: those whose column holds one of the dimension's selected values, bound as
-// filters.mjs binds them (uncast, so the engine's text of a TIMESTAMP or TIME compares as the column's type; a list of
-// exact digits and plain numbers as text throughout).
-const tableChosen = ({ column, values }, bind) => {
-  const text = values.some(v => typeof v === "string") && values.some(v => typeof v === "number");
-  return values.length ? `${tableIdent(column)} IN (${values.map(v => bind(text ? String(v) : v)).join(", ")})` : "FALSE";
+// A row's place among the rows under the filters, in the base statement's own order: the same in every sort and on every
+// page, as far as the statement returns its rows in one order (which paging without a sort needs as well). No name
+// stands for it: it is written out wherever it is read, so no column of the result can be taken for it (#447).
+const TABLE_ROW_PLACE = "row_number() OVER ()";
+// A selected row's key (spec 0021 §5): its place with the whole row as the engine's text. The place tells rows apart that
+// are equal in every column. The text keeps a key from naming another row when a live source's rows changed under it: it
+// then names none. Never a named column: a result may hold any name, so a page carries the key as its last column, read
+// by position. The row is its columns, never the statement's name, which a column of that name would answer for (#447):
+// all of them by `*` in a page's SELECT list, and by `names` in QUALIFY, where the engine takes no `*`.
+const tableRowKey = names => {
+  if (names && new Set(names.map(name => String(name).toLowerCase())).size !== names.length) throw new Error("rows cannot be selected in a result with two columns of one name");
+  return `(CAST(${TABLE_ROW_PLACE} AS VARCHAR) || ':' || CAST(row(${names ? names.map(tableIdent).join(", ") : "*COLUMNS(*)"}) AS VARCHAR))`;
 };
+// The rows a `click:` table shows as checked: those whose column holds one of the dimension's selected values. One
+// predicate answers for the checkbox, the count and the copy (#447), and it follows the page's own rule for a row's
+// option, which is the same print: the column's text is one of the options' texts, never a value brought to the
+// column's type ('01' is not 1, and a text that is no number or date is no error). `as` names the two kinds of column
+// whose print the page does not take from the engine's text: "number" (FLOAT, DOUBLE: the double the page shows, so only
+// an option that prints as a double; "decimal" for a DECIMAL, whose double is the one nearest to its digits) and
+// "instant" (TIMESTAMP WITH TIME ZONE: the same instant, whatever offset the option is written with).
+const TABLE_OFFSET = /[+-]\d\d(?::\d\d){0,2}$/;
+const tableChosen = ({ column, values, as }, bind) => {
+  const col = tableIdent(column);
+  const [left, kept, right] =
+    as === "number" || as === "decimal" ? [`CAST(${as === "decimal" ? `CAST(${col} AS VARCHAR)` : col} AS DOUBLE)`, values.filter(v => String(Number(v)) === String(v)).map(Number), p => p]
+    : as === "instant" ? [col, values.filter(v => TABLE_OFFSET.test(String(v))).map(String), p => `TRY_CAST(${p} AS TIMESTAMPTZ)`]
+    : [`CAST(${col} AS VARCHAR)`, values.map(String), p => p];
+  return kept.length ? `${left} IN (${kept.map(v => right(bind(v))).join(", ")})` : "FALSE";
+};
+// One total order for a table's pages, its download and its copy (#447): the reader's sort, then for equal values a
+// snapshot's hidden "__row", else the row's place. Without a sort a table without "__row" keeps the statement's own
+// order unsorted: LIMIT takes the rows as they arrive, which is their place, and need not read them all to sort them.
 const tableOrder = (sorting, snapshot) => {
   const order = sorting.map(({ id, desc }) => `${tableIdent(id)} ${desc ? "DESC" : "ASC"} NULLS LAST`);
   if (snapshot) order.push(`${tableIdent("__row")} ASC`);
+  else if (order.length) order.push(TABLE_ROW_PLACE);
   return order.length ? ` ORDER BY ${order.join(", ")}` : "";
 };
 
@@ -154,16 +180,19 @@ const tableOrder = (sorting, snapshot) => {
 // `params` are the base statement's bound values; the local filters bind after them, then LIMIT and OFFSET.
 // Without `limit` it is every matching row of `columns` in that order: the tile's download (spec 0021 §5).
 // Row selection (spec 0021 §5): `key` adds each row's key as the last column, `keys` keeps the rows with those keys (taken
-// under the same search and filters), `chosen` ({column, values}) the rows of a dimension's selected values.
-export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset, key = false, keys, chosen }) {
+// under the same search and filters; `names` are then all the statement's columns, in its order), `chosen` ({column,
+// values, as}) the rows of a dimension's selected values, and `mark` (the same) adds whether a row is one as the last column.
+export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset, key = false, keys, names, chosen, mark }) {
   const all = [...params];
   const bind = v => `$${all.push(v)}`;
   const where = [tableWhere({ search, filters }, all), chosen && tableChosen(chosen, bind), keys?.length === 0 && "FALSE"].filter(Boolean).join(" AND ");
+  if (keys?.length && !names) throw new Error("selected rows need the statement's column names");
   // QUALIFY, not WHERE: a key counts the rows that WHERE leaves.
-  const keyed = keys?.length ? ` QUALIFY ${TABLE_ROW_KEY} IN (${keys.map(bind).join(", ")})` : "";
+  const keyed = keys?.length ? ` QUALIFY ${tableRowKey(names)} IN (${keys.map(bind).join(", ")})` : "";
+  const last = key ? `, ${tableRowKey()}` : mark ? `, COALESCE(${tableChosen(mark, bind)}, FALSE)` : "";
   const paged = limit === undefined ? "" : ` LIMIT ${bind(limit)} OFFSET ${bind(offset)}`;
   return {
-    sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"}${key ? `, ${TABLE_ROW_KEY}` : ""} FROM __fb_base${where ? ` WHERE ${where}` : ""}${keyed}${tableOrder(sorting, snapshot)}${paged}`,
+    sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"}${last} FROM __fb_base${where ? ` WHERE ${where}` : ""}${keyed}${tableOrder(sorting, snapshot)}${paged}`,
     params: all,
   };
 }
@@ -213,7 +242,7 @@ export function buildValuesQuery({ sql, params = [], column, search = "", limit 
   const all = [...params];
   const text = `CAST(${tableIdent(column)} AS VARCHAR)`;
   const like = search ? ` AND ${text} ILIKE $${all.push(`%${tableLike(search)}%`)} ${TABLE_ESCAPE}` : "";
-  return { sql: `${tableBase(sql)} SELECT ${text} AS value, COUNT(*) AS n FROM __fb_base WHERE ${tableIdent(column)} IS NOT NULL${like} GROUP BY 1 ORDER BY n DESC, value ASC LIMIT $${all.push(limit)}`, params: all };
+  return { sql: `${tableBase(sql)} SELECT ${text} AS value, COUNT(*) AS n FROM __fb_base WHERE ${tableIdent(column)} IS NOT NULL${like} GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT $${all.push(limit)}`, params: all };
 }
 
 // Column summaries use the same global + local predicates as the page and its count. Sampling is a separate CTE so a
@@ -270,7 +299,7 @@ export function buildSummaryValuesQuery(options) {
   const col = tableIdent(options.column);
   const all = [...source.params];
   return {
-    sql: `${source.sql} SELECT CAST(${col} AS VARCHAR) AS value, COUNT(*) AS n FROM __fb_summary WHERE ${col} IS NOT NULL GROUP BY 1 ORDER BY n DESC, value ASC LIMIT $${all.push(7)}`,
+    sql: `${source.sql} SELECT CAST(${col} AS VARCHAR) AS value, COUNT(*) AS n FROM __fb_summary WHERE ${col} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT $${all.push(7)}`,
     params: all,
   };
 }

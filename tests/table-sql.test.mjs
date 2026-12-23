@@ -321,13 +321,14 @@ test("selected rows are found again by their keys: equal rows apart, under the f
   assert.deepEqual(resorted.map(row => row[1]), ["b y", "b z"]);
   assert.equal(resorted[1].at(-1), keyed[0].at(-1));
   assert.ok([keyed[1].at(-1), keyed[2].at(-1)].includes(resorted[0].at(-1)));
-  const one = buildTableQuery({ sql, search, sorting: [{ id: "__fb_key", desc: false }], columns: ["label", "__fb_key"], keys: [keyed[1].at(-1)] });
+  const names = ["__fb_key", "label"]; // the statement's columns
+  const one = buildTableQuery({ sql, search, sorting: [{ id: "__fb_key", desc: false }], columns: ["label", "__fb_key"], keys: [keyed[1].at(-1)], names });
   assert.deepEqual(one.params.slice(-1), [keyed[1].at(-1)]); // bound, never spliced into the statement
   assert.deepEqual(executeRows(one), [["b y", 2]]); // one of the two equal rows, not both
-  const two = buildTableQuery({ sql, search, sorting: [{ id: "__fb_key", desc: true }], columns: ["label", "__fb_key"], keys: [keyed[3].at(-1), keyed[0].at(-1)] });
+  const two = buildTableQuery({ sql, search, sorting: [{ id: "__fb_key", desc: true }], columns: ["label", "__fb_key"], keys: [keyed[3].at(-1), keyed[0].at(-1)], names });
   assert.deepEqual(executeRows(two), [["b w", 4], ["b z", 3]]);
   assert.deepEqual(executeRows(buildTableQuery({ sql, keys: [] })), []);
-  assert.deepEqual(executeRows(buildTableQuery({ sql, keys: ["' OR 1=1 --"] })), []);
+  assert.deepEqual(executeRows(buildTableQuery({ sql, keys: ["' OR 1=1 --"], names })), []);
 });
 
 // #440: the checked rows of a `click:` table are the rows whose column holds one of the dimension's selected values, on
@@ -396,9 +397,212 @@ test("statementBody drops trailing comments and semicolons, never text inside st
     ["SELECT 1 -- first\n, 2 -- second", "SELECT 1 -- first\n, 2"],
     ["SELECT 'it''s -- not; a comment'", "SELECT 'it''s -- not; a comment'"],
     ['SELECT 1 AS "a -- ""b"; --', 'SELECT 1 AS "a -- ""b"'],
-    ["SELECT $$ -- ; $$ AS a, $t$ /* $t$ AS b; /* open", "SELECT $$ -- ; $$ AS a, $t$ /* $t$ AS b"],
-    ["SELECT 'open -- ;", "SELECT 'open -- ;"],
+    ["SELECT $$ -- ; $$ AS a, $t$ /* $t$ AS b; /* done */", "SELECT $$ -- ; $$ AS a, $t$ /* $t$ AS b"],
     ["SELECT 7 - -1;", "SELECT 7 - -1"],
     ["-- only a comment", ""],
   ]) assert.equal(statementBody(typed), body, typed);
+});
+
+// #447: what the scanner cannot close it leaves alone, whole, for the engine to reject. Never a shortened statement: the
+// joint review's `SELECT ... FROM sales /* add adjustment\nWHERE region='EU'` ran without its WHERE.
+test("statementBody returns a text with an open comment, string, quoted name or dollar quote whole, and DuckDB rejects it", async () => {
+  const { statementBody, buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const open = [
+    "SELECT SUM(revenue) AS total FROM sales /* add adjustment\nWHERE region='EU'",
+    "SELECT 1 AS a /* one /* nested */ still open\n, 2 AS b",
+    "SELECT 1 AS a; /* open",
+    "SELECT 'open -- ;",
+    "SELECT 1 AS a, 'it''s open\n; -- x",
+    'SELECT 1 AS "open name -- ;',
+    "SELECT $$ open -- ;",
+    "SELECT $tag$ open $$ ; -- x",
+    "/* only an open comment",
+  ];
+  for (const typed of open) assert.equal(statementBody(typed), typed, typed);
+  // As a table would run them, over a table that exists: an error each, no rows.
+  const errors = JSON.parse(execFileSync("uv", ["run", "--locked", "python", "-c", [
+    "import sys,json,duckdb",
+    "c=duckdb.connect()",
+    "c.execute(\"CREATE TABLE sales AS SELECT 'EU' AS region, 1 AS revenue\")",
+    "out=[]",
+    "for q in json.load(sys.stdin):\n  try:\n    c.execute(q['sql'],q['params']).fetchall(); out.append(None)\n  except Exception as e:\n    out.append(str(e).split(chr(10))[0])",
+    "print(json.dumps(out))",
+  ].join("\n")], { input: JSON.stringify(open.map(typed => buildTableQuery({ sql: statementBody(typed), limit: 25, offset: 0 }))), encoding: "utf8", timeout: 30000 }));
+  for (const [i, error] of errors.entries()) assert.match(String(error), /Parser Error/, open[i]);
+});
+
+// Several statements in one DuckDB process: [{sql, params}] -> their rows. One thread, as the page's engine has: with
+// several an unordered GROUP BY returns its rows in another order from run to run, which no paging can follow.
+const executeAll = queries => JSON.parse(execFileSync("uv", ["run", "--locked", "python", "-c", [
+  "import sys,json,duckdb",
+  "c=duckdb.connect(config={'threads':1})",
+  "print(json.dumps([c.execute(q['sql'],q['params']).fetchall() for q in json.load(sys.stdin)],default=str))",
+].join(";")], { input: JSON.stringify(queries), encoding: "utf8", timeout: 60000, maxBuffer: 64 * 1024 * 1024 }));
+
+// #447 (spec 0021 §1, §5): the pages of a table are its rows, each once, whatever the sort leaves equal; the download is
+// the pages in a row; and the rows found again by the keys their pages carried are those rows. 600 rows with a seven-
+// valued column, a three-valued one with NULLs and a constant: every sort below leaves ties across page boundaries.
+const TIES = "SELECT i AS id, 'g' || (i * 7919 % 7) AS grp, CASE WHEN i % 5 = 0 THEN NULL ELSE i % 3 END AS part, 'same' AS txt FROM range(600) t(i)";
+const GROUPED = `SELECT grp, part, COUNT(*) AS n, MIN(id) AS first FROM (${TIES}) GROUP BY grp, part`;
+const REVIEW = "SELECT * FROM (VALUES (1, 'a'), (2, 'a'), (3, 'z'), (4, 'a')) t(id, txt)";
+const TWINS = "SELECT * FROM (VALUES (1, 'a'), (1, 'a'), (2, 'z'), (1, 'a')) t(id, txt)";
+const SNAPSHOT = `SELECT *, row_number() OVER () AS "__row" FROM (${TIES} ORDER BY ALL)`;
+for (const [name, sql, columns, sorting, size, snapshot] of [
+  ["the review's four rows by txt", REVIEW, ["id", "txt"], [{ id: "txt", desc: false }], 2],
+  ["the review's four rows by txt descending", REVIEW, ["id", "txt"], [{ id: "txt", desc: true }], 2],
+  ["three equal rows of four", TWINS, ["id", "txt"], [{ id: "txt", desc: false }], 2],
+  ["one sort column", TIES, ["id", "grp", "part", "txt"], [{ id: "grp", desc: false }], 50],
+  ["one sort column, descending", TIES, ["id", "grp", "part", "txt"], [{ id: "grp", desc: true }], 25],
+  ["a constant sort column", TIES, ["id", "grp", "part", "txt"], [{ id: "txt", desc: false }], 50],
+  ["two sort columns with NULLs", TIES, ["id", "grp", "part", "txt"], [{ id: "part", desc: true }, { id: "grp", desc: false }], 50],
+  ["no sort at all", TIES, ["id", "grp", "part", "txt"], [], 50],
+  ["a GROUP BY statement", GROUPED, ["grp", "part", "n", "first"], [{ id: "part", desc: false }], 5],
+  ["a GROUP BY statement without a sort", GROUPED, ["grp", "part", "n", "first"], [], 5],
+  ["a snapshot source with __row", SNAPSHOT, ["id", "grp", "part", "txt"], [{ id: "grp", desc: false }], 50, true],
+  ["a snapshot source without a sort", SNAPSHOT, ["id", "grp", "part", "txt"], [], 50, true],
+]) {
+  test(`pages, download and selected rows are the same rows in one order: ${name}`, async () => {
+    const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+    const names = snapshot ? [...columns, "__row"] : columns; // every column of the statement, in its order
+    const [[[total]], whole] = executeAll([{ sql: `SELECT COUNT(*) FROM (${sql})`, params: [] }, { sql: `SELECT ${columns.join(", ")} FROM (${sql})`, params: [] }]);
+    const common = { sql, sorting, snapshot, columns };
+    const pages = executeAll(Array.from({ length: Math.ceil(total / size) }, (_, i) => buildTableQuery({ ...common, key: true, limit: size, offset: i * size })));
+    const paged = pages.flat();
+    const text = rows => rows.map(row => JSON.stringify(row)).sort();
+    assert.equal(paged.length, total);
+    assert.deepEqual(text(paged.map(row => row.slice(0, -1))), text(whole)); // every row once: the same multiset
+    const keys = paged.map(row => row.at(-1));
+    assert.equal(new Set(keys).size, total); // no row twice, also of equal ones
+    // The download, and the rows of every key (select all on every page), in the pages' order.
+    const [download, selected, half] = executeAll([buildTableQuery(common), buildTableQuery({ ...common, keys, names }), buildTableQuery({ ...common, keys: keys.filter((_, i) => i % 2), names })]);
+    assert.deepEqual(download, paged.map(row => row.slice(0, -1)));
+    assert.deepEqual(selected, download);
+    assert.deepEqual(half, download.filter((_, i) => i % 2));
+    // The sort is the reader's: each sort column in its direction, NULLs last.
+    const at = Object.fromEntries(columns.map((column, i) => [column, i]));
+    for (let i = 1; i < download.length; i++) {
+      for (const { id, desc } of sorting) {
+        const [a, b] = [download[i - 1][at[id]], download[i][at[id]]];
+        if (a === b) continue;
+        assert.ok(b === null || (a !== null && (desc ? a > b : a < b)), `${id} at row ${i}: ${a}, ${b}`);
+        break;
+      }
+    }
+  });
+}
+
+// #447: a `click:` table's checkbox, count and copy are one predicate, and it is the page's rule for a row's option: the
+// same print. Expected ids are worked out by hand from that rule. `as` is what the table derives from the column's type.
+for (const [name, rows, as, values, expected] of [
+  ["text column, number options: '01' is not 1, 'Other' is no error", "(1, '1'), (2, '01'), (3, '2'), (4, 'Other'), (5, NULL)", undefined, [1, 2], [1, 3]],
+  ["text column, text options", "(1, 'EU'), (2, 'eu'), (3, 'US'), (4, NULL)", undefined, ["EU", "' OR 1=1 --"], [1]],
+  ["integer column, text options", "(1, 1), (2, 10), (3, 2), (4, NULL)", undefined, ["1", "01", "2.0", "Other"], [1]],
+  ["BIGINT column, exact digits", "(1, 9007199254740993::BIGINT), (2, 9007199254740992::BIGINT), (3, NULL)", undefined, ["9007199254740993"], [1]],
+  ["DOUBLE column, number options", "(1, 1.0::DOUBLE), (2, 1.5::DOUBLE), (3, 2.5::DOUBLE), (4, NULL)", "number", [1, 1.5], [1, 2]],
+  ["DOUBLE column, text options: only the print of a double", "(1, 1.0::DOUBLE), (2, 1.5::DOUBLE), (3, 2.5::DOUBLE), (4, NULL)", "number", ["1", "1.50", "2.5", "Other"], [1, 3]],
+  ["DECIMAL column, number options", "(1, 1.50::DECIMAL(9,2)), (2, 2.00::DECIMAL(9,2)), (3, 2.01::DECIMAL(9,2)), (4, NULL)", "decimal", [1.5, 2], [1, 2]],
+  ["DECIMAL column, text options", "(1, 1.50::DECIMAL(9,2)), (2, 2.00::DECIMAL(9,2)), (3, 2.01::DECIMAL(9,2)), (4, NULL)", "decimal", ["1.5", "2.00", "2.01", "x"], [1, 3]],
+  ["DATE column", "(1, DATE '2025-01-03'), (2, DATE '2025-01-04'), (3, NULL)", undefined, ["2025-01-03", "Other", 20250104], [1]],
+  ["TIMESTAMP column: its exact text, not a day or another writing", "(1, TIMESTAMP '2025-01-03 00:00:00'), (2, TIMESTAMP '2025-01-03 04:05:06.1'), (3, TIMESTAMP '2025-01-03 04:05:06.123456'), (4, NULL)", undefined, ["2025-01-03", "2025-01-03 04:05:06.1", "2025-01-03T04:05:06.123456", "Other"], [2]],
+  ["TIMESTAMP WITH TIME ZONE column: the same instant in any offset", "(1, TIMESTAMPTZ '2025-01-05 12:00:00.5+00'), (2, TIMESTAMPTZ '2025-01-05 13:00:00.5+00'), (3, NULL)", "instant", ["2025-01-05 13:00:00.5+01", "2025-01-05", "Other"], [1]],
+  ["BOOLEAN column", "(1, true), (2, false), (3, NULL)", undefined, [true], [1]],
+  ["BOOLEAN column, text options", "(1, true), (2, false), (3, NULL)", undefined, ["false", "FALSE", "0"], [2]],
+  ["nothing selected", "(1, 'EU'), (2, NULL)", undefined, [], []],
+]) {
+  test(`checked rows, their count and their copy agree: ${name}`, async () => {
+    const { buildTableQuery, buildCountQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+    const sql = `SELECT * FROM (VALUES ${rows}) t(id, v)`;
+    const chosen = { column: "v", values, as };
+    const sorting = [{ id: "id", desc: false }];
+    const [page, copy, [count]] = executeAll([buildTableQuery({ sql, sorting, columns: ["id"], mark: chosen, limit: 25, offset: 0 }), buildTableQuery({ sql, sorting, columns: ["id"], chosen }), buildCountQuery({ sql, chosen })]);
+    assert.deepEqual(page.filter(row => row[1] === true).map(row => row[0]), expected); // the checkboxes
+    assert.ok(page.every(row => typeof row[1] === "boolean")); // a NULL is unchecked, not unknown
+    assert.deepEqual(copy.flat(), expected);
+    assert.equal(count.at(-1), expected.length);
+  });
+}
+
+// #447 (older defect of the joint review): digits typed into a filter on a DECIMAL column compare as exactly those digits.
+// The form hands them over as text (tests/table-interactive.spec.mjs); each expectation is the plain comparison by hand.
+const WIDE = "SELECT * FROM (VALUES (1, 100000000000000.0000::DECIMAL(20,4)), (2, 100000000000000.0001), (3, 100000000000000.0002), (4, -2.5000), (5, 7.0000), (6, NULL)) t(id, amount)";
+for (const [op, value, expected] of [
+  ["=", "100000000000000.0000", [1]],
+  ["=", "100000000000000", [1]],
+  ["=", "100000000000000.00010", [2]],
+  ["=", "100000000000000.00015", []],
+  ["=", "7", [5]],
+  ["=", "7.0", [5]],
+  ["=", "-2.5", [4]],
+  ["<", "100000000000000.0001", [1, 4, 5]],
+  ["<=", "100000000000000.0001", [1, 2, 4, 5]],
+  [">", "100000000000000.0000", [2, 3]],
+  [">=", "100000000000000.00015", [3]],
+  ["<", "-2.5", []],
+  ["<=", "-2.50", [4]],
+  ["between", ["100000000000000.0001", "100000000000000.0002"], [2, 3]],
+  ["between", ["-3", "7"], [4, 5]],
+  ["between", [null, "100000000000000"], [1, 4, 5]],
+  ["between", ["100000000000000.00005", null], [2, 3]],
+]) {
+  test(`typed DECIMAL filter ${op} ${JSON.stringify(value)} matches exactly`, async () => {
+    const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+    assert.deepEqual(execute(buildTableQuery({ sql: WIDE, filters: [{ column: "amount", type: "numeric", op, value }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 })), expected);
+  });
+}
+
+// #447: a result may name its columns as the table's own statements name theirs. Every statement answers as it does over
+// the same rows under plain names.
+test("columns named like the table's internal names change no result", async () => {
+  const sqlOf = await import("../src/featherbi/assets/table-sql.mjs");
+  const data = "(VALUES (1, 'x', 10, 5.5, 'p'), (2, 'y', 20, 6.5, 'q'), (2, 'y', 20, 6.5, 'q'), (3, NULL, 30, NULL, 'q'))";
+  const plain = ["c1", "c2", "c3", "c4", "c5"];
+  const answers = names => {
+    const sql = `SELECT * FROM ${data} t(${names.map(n => `"${n}"`).join(", ")})`;
+    const [a, b, c, d, e] = names;
+    const filters = [{ column: c, type: "numeric", op: ">=", value: 10 }];
+    const search = { text: "q", columns: [e, b] };
+    const sorting = [{ id: b, desc: true }];
+    const queries = [
+      sqlOf.buildTableQuery({ sql, sorting, key: true, limit: 10, offset: 0 }),
+      sqlOf.buildTableQuery({ sql, sorting, search, filters, columns: [e, a], mark: { column: a, values: [2] }, limit: 2, offset: 1 }),
+      sqlOf.buildTableQuery({ sql, sorting, chosen: { column: b, values: ["y"] } }),
+      sqlOf.buildCountQuery({ sql, search, filters, chosen: { column: a, values: [2, 3] } }),
+      sqlOf.buildFooterQuery({ sql, filters, footer: { [c]: "sum", [a]: "max", [d]: "avg" }, spans: [c, d] }),
+      sqlOf.buildValuesQuery({ sql, column: e }),
+      sqlOf.buildValuesQuery({ sql, column: a, search: "2" }),
+      sqlOf.buildSummaryQuery({ sql, column: c, kind: "numeric", count: 4 }),
+      sqlOf.buildSummaryQuery({ sql, column: b, kind: "text", count: 4 }),
+      sqlOf.buildSummaryHistogramQuery({ sql, column: c, kind: "numeric", fixed: "HUGEINT", count: 4 }),
+      sqlOf.buildSummaryHistogramQuery({ sql, column: d, kind: "numeric", count: 4 }),
+      sqlOf.buildSummaryValuesQuery({ sql, column: e, count: 4 }),
+    ];
+    const results = executeAll(queries);
+    // The rows of the first page's keys, found again: every row, also the two equal ones.
+    const keys = results[0].map(row => row.at(-1));
+    return [...results, ...executeAll([sqlOf.buildTableQuery({ sql, sorting, keys, names }), sqlOf.buildTableQuery({ sql, sorting, keys: keys.slice(1, 2), names, columns: [e, a] })])];
+  };
+  const expected = answers(plain);
+  assert.equal(expected.at(-2).length, 4);
+  assert.equal(expected.at(-1).length, 1);
+  for (const names of [
+    ["__fb_base", "__row", "n", "value", "total"],
+    ["n", "value", "bin", "lo", "hi"],
+    ["f0", "f1", "lo0", "hi0", "chosen"],
+    ["total", "non_null", "min", "max", "avg"],
+    ["axis_value", "__fb_filtered", "__fb_summary", "__fb_values", "__fb_bins"],
+    ["__fb_bounds", "null_count", "distinct_count", "lo_text", "__fb_base"].slice(0, 4).concat("row_number"),
+  ]) assert.deepEqual(answers(names), expected, names.join(", "));
+});
+
+// The joint review's two rows: NULL under a column named like the table's own statement.
+test("rows are selected one by one under a column named __fb_base", async () => {
+  const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = "SELECT * FROM (VALUES (NULL, 'A'), (NULL, 'B')) t(__fb_base, txt)";
+  const page = executeRows(buildTableQuery({ sql, key: true, limit: 25, offset: 0 }));
+  const keys = page.map(row => row.at(-1));
+  assert.ok(keys[0] != null && keys[1] != null && keys[0] !== keys[1], JSON.stringify(keys));
+  assert.deepEqual(executeRows(buildTableQuery({ sql, keys: [keys[1]], names: ["__fb_base", "txt"] })), [[null, "B"]]);
+  // Without its columns' names a statement cannot say which rows the keys name, and a name twice names no one column.
+  assert.throws(() => buildTableQuery({ sql, keys }), /column names/);
+  assert.throws(() => buildTableQuery({ sql, keys, names: ["a", "A"] }), /two columns of one name/);
 });

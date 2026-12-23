@@ -64,7 +64,25 @@ test("a config key that looks like a credential is refused", () => {
   }
 });
 
+// #447: the snapshot numbers its rows in a hidden "__row", the tables' last tie-break. A source column of that name
+// would silently take its place.
+test("a source column named __row is refused, in any case", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sources-test-"));
+  try {
+    for (const column of ["__row", "__ROW"]) {
+      fs.writeFileSync(path.join(tmp, "d.yaml"), `title: T\nsources:\n  a: {read: "(SELECT 1 AS ${column}, 'x' AS label)"}\ntiles:\n  - {type: table, title: K, source: a, columns: [label]}\n`);
+      const r = spawnSync(cliCommand, cliArgs(["build", "d.yaml"]), { cwd: tmp, encoding: "utf8" });
+      assert.notEqual(r.status, 0, column);
+      assert.match(r.stderr, /source "a": a column cannot be named __row/);
+      assert.equal(fs.existsSync(path.join(tmp, "dist")), false);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test("profile prints schema, count and 5 samples per column as JSON", () => {
+
   const out = execFileSync(cliCommand, cliArgs(["profile", "items.parquet", "read_csv('items.csv')"]), { cwd: dir, encoding: "utf8" });
   const [a, b] = JSON.parse(out);
   assert.equal(a.source, "items.parquet");

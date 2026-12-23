@@ -35,8 +35,10 @@ sources:
   sales: {read: "read_parquet('sales.parquet')"}
   exact: {read: "read_parquet('exact.parquet')"}
   times: {read: "(${TIMES})"}
+  ids: {read: "(SELECT * FROM (VALUES (1), (2)) t(id))"}
 dims:
   region: {col: region}
+  id: {col: id}
   moment: {col: moment}
   h: {col: h}
 ranges:
@@ -73,6 +75,9 @@ tiles:
   - {type: table, title: Phone, source: sales, columns: [region, channel, order_date, revenue], summaries: charts, fields: {region: {freeze: left}, revenue: {label: Rev}}, page_size: 3, selection: multi, click: region, exclude: [region]}
   - {type: table, title: Pins, source: sales, columns: [order_date, region, channel, revenue], fields: {region: {freeze: left}, channel: {freeze: left}, order_date: {freeze: right}}, footer: {revenue: sum}}
   - {type: table, title: Blank, sql: 'SELECT region, channel AS " ", revenue FROM sales ORDER BY ALL', fields: {region: {label: ""}}}
+  - {type: table, title: Ties, sql: "SELECT * FROM (VALUES (1, 'a'), (2, 'a'), (3, 'z'), (4, 'a')) t(id, txt)", selection: multi, page_size: 2}
+  - {type: table, title: Text ids, sql: "SELECT * FROM (VALUES ('1'), ('01'), ('2'), ('Other')) t(id)", selection: multi, click: id, exclude: [id]}
+  - {type: table, title: Base name, sql: "SELECT * FROM (VALUES (NULL, 'A'), (NULL, 'B')) t(__fb_base, txt)", selection: single}
   - {type: table, title: Rowclick, sql: "SELECT region, channel, '[1, 2]' AS doc FROM sales ORDER BY ALL", click: region, exclude: [region]}
 `;
   for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
@@ -1107,5 +1112,119 @@ test("on a click: table a double click on an inspectable cell opens the row view
   await page.keyboard.press("Enter");
   await expect(drawer.getByRole("button", { name: "Copy doc", exact: true })).toBeFocused();
   await expect(kpi(page)).toContainText("$850.00");
+  expect(errors).toEqual([]);
+});
+
+// #447 (joint review, package 4): paging, selecting and copying never lose, add or change rows.
+test("pages of a sort with equal values show every row once, and selecting every page exports them all", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const errors = await open(page);
+  const tile = table(page, "Ties");
+  await expect(rows(tile)).toHaveCount(2);
+  await menuKey(tile, "txt", "Sort ascending");
+  // Three rows share `a`: they come in the statement's order, then `z`.
+  await expect(rows(tile).nth(1).getByRole("cell")).toHaveText(["2", "a"]);
+  await expect(cells(tile, 0)).toHaveText(["1", "a"]);
+  await tile.getByRole("checkbox", { name: "Select all rows on this page" }).check();
+  await expect(copy(tile)).toContainText("2 selected");
+  await tile.getByRole("button", { name: "Next page" }).click();
+  await expect(cells(tile, 0)).toHaveText(["4", "a"]);
+  await expect(rows(tile).nth(1).getByRole("cell")).toHaveText(["3", "z"]);
+  await expect(tile.locator("tbody").getByRole("checkbox", { checked: true })).toHaveCount(0); // no row of the first page again
+  await tile.getByRole("checkbox", { name: "Select all rows on this page" }).check();
+  await expect(copy(tile)).toContainText("4 selected");
+  await copy(tile).click();
+  await expect(tile.getByText("Copied 4 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("id\ttxt\n1\ta\n2\ta\n4\ta\n3\tz");
+  const saved = page.waitForEvent("download");
+  await tile.getByRole("combobox", { name: "Download Ties" }).selectOption("selected:csv");
+  const target = path.join(dir, "ties.csv");
+  await (await saved).saveAs(target);
+  expect(fs.readFileSync(target, "utf8").trim().split(/\r?\n/)).toEqual(["id,txt", "1,a", "2,a", "4,a", "3,z"]);
+  expect(errors).toEqual([]);
+});
+
+test("a click: table counts and copies exactly its checked rows when the column is text and the dimension a number", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const errors = await open(page);
+  const tile = table(page, "Text ids");
+  await expect(rows(tile)).toHaveCount(4);
+  await expect(check(tile, 2)).toBeDisabled(); // '01' is no option of the dimension, nor is 'Other'
+  await expect(check(tile, 4)).toBeDisabled();
+  await check(tile, 1).check();
+  await expect(check(tile, 1)).toBeChecked();
+  await expect(check(tile, 2)).not.toBeChecked();
+  await expect(copy(tile)).toContainText("1 selected");
+  await copy(tile).click();
+  await expect(tile.getByText("Copied 1 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("id\n1");
+  await check(tile, 3).check();
+  await expect(copy(tile)).toContainText("2 selected");
+  await expect(tile.locator("tbody").getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await copy(tile).click();
+  await expect(tile.getByText("Copied 2 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("id\n1\n2");
+  await expect(tile.getByRole("alert")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("rows are selected one at a time under a column named __fb_base", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Base name");
+  await expect(rows(tile)).toHaveCount(2);
+  await check(tile, 2).check();
+  await expect(check(tile, 1)).not.toBeChecked();
+  await expect(copy(tile)).toContainText("1 selected");
+  const saved = page.waitForEvent("download");
+  await tile.getByRole("combobox", { name: "Download Base name" }).selectOption("selected:csv");
+  const target = path.join(dir, "base-name.csv");
+  await (await saved).saveAs(target);
+  expect(fs.readFileSync(target, "utf8").trim().split(/\r?\n/)).toEqual(["__fb_base,txt", ",B"]);
+  expect(errors).toEqual([]);
+});
+
+// Rowclick: `ORDER BY ALL`, six EU rows then six US rows; its `doc` cell can be inspected, so a click on it waits for a second one.
+test("quick clicks on different rows apply in order; a click that waits is not lost to a page Reset or the next action", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Rowclick");
+  await expect(rows(tile)).toHaveCount(12);
+  const region = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).getAll("region").join(",") || null;
+  // An inspectable cell of EU, then at once a plain cell of US: EU first, then US, which stays.
+  await cells(tile, 0).nth(2).click();
+  await cells(tile, 6).nth(1).click();
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await page.waitForTimeout(500); // longer than the first click may wait
+  await expect(kpi(page)).toContainText("$1,410.50");
+  expect(region()).toBe("US");
+  // Two inspectable cells of different rows, at once: the second is no second click of the first.
+  await cells(tile, 6).nth(1).click(); // US again: no filter
+  await expect(kpi(page)).toContainText("$2,260.50");
+  await page.keyboard.down("ControlOrMeta"); // held: the two clicks follow each other as closely as the plain ones above
+  await cells(tile, 0).nth(2).click();
+  await cells(tile, 6).nth(2).click();
+  await page.keyboard.up("ControlOrMeta");
+  await expect.poll(region).toBe("EU,US");
+  await expect(viewer(tile)).toBeHidden();
+  // A waiting click, then Enter on another row: both, in that order. EU and US are set, so the Ctrl click takes EU out
+  // and Enter on a US row replaces the set by US, the sole value, which clears it; the other order would end on US.
+  await page.keyboard.down("ControlOrMeta");
+  await cells(tile, 0).nth(2).click();
+  await page.keyboard.up("ControlOrMeta");
+  await rows(tile).nth(6).focus();
+  await page.keyboard.press("Enter");
+  await expect(kpi(page)).toContainText("$2,260.50");
+  await page.waitForTimeout(500);
+  expect(region()).toBe(null);
+  // A waiting click, then Reset: nothing is filtered afterwards.
+  await cells(tile, 0).nth(2).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await page.waitForTimeout(500);
+  expect(region()).toBe(null);
+  await expect(kpi(page)).toContainText("$2,260.50");
+  // The double click still opens the viewer and filters nothing.
+  await cells(tile, 6).nth(2).dblclick();
+  await expect(viewer(tile)).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(region()).toBe(null);
   expect(errors).toEqual([]);
 });

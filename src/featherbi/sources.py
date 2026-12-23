@@ -301,6 +301,10 @@ def snapshot(sources, cwd, connections):
             try:
                 # pi-lens-ignore: python-sql-injection
                 with opened(prelude, cwd, connections) as con:
+                    # The snapshot's own row number: a second column of that name would be written as "__row_1", and the
+                    # author's would take its place as the tables' tie-break (#447).
+                    if any(str(column[0]).lower() == "__row" for column in con.execute(f"DESCRIBE {query}").fetchall()):  # pi-lens-ignore: S608, python-sql-injection -- trusted author SQL
+                        raise ValueError(f'source "{name}": a column cannot be named __row, which the snapshot keeps for its row numbers; give it another name')
                     con.execute(sql)  # pi-lens-ignore: S608, python-sql-injection, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query -- trusted author SQL
                     if "open" in spec:
                         # The contract (spec 0015 §2): the prepared table's columns, fixed by the build for the page to check.

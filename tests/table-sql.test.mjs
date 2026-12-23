@@ -254,7 +254,7 @@ for (const column of ["us", "s", "ms", "ns", "tz"]) {
       const result = buildTableQuery({ sql: STAMP_TYPES, filters: [{ column, type: "timestamp", op: "between", value: [lo, hi], exact: true }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 });
       assert.deepEqual(execute(result), [i + 1]);
       assert.deepEqual(result.params.slice(0, 2), [lo, hi]);
-      assert.equal(result.sql.includes(lo), false);
+      assert.match(result.sql.slice(result.sql.lastIndexOf(" WHERE ")), new RegExp(`^ WHERE "${column}" >= \\$1 AND "${column}" <= \\$2 ORDER BY`));
     }
   });
 }

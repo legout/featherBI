@@ -38,7 +38,7 @@ const tableToDouble = (v, lower) => {
   return (lower ? off < 0n : off > 0n) ? tableNextDouble(d, lower) : d;
 };
 
-function tablePredicate({ column, type, op, value, float }, bind) {
+function tablePredicate({ column, type, op, value, float, exact }, bind) {
   if (!TABLE_OPS[type]?.includes(op)) throw new Error(`unknown table filter: ${type} ${op}`);
   const col = tableIdent(column);
   const text = `CAST(${col} AS VARCHAR)`;
@@ -56,6 +56,9 @@ function tablePredicate({ column, type, op, value, float }, bind) {
     if (op === "in") return value.length ? `${text} IN (${value.map(v => bind(String(v))).join(", ")})` : "FALSE";
     return `${text} ${op === "not contains" ? "NOT " : ""}ILIKE ${bind(`${op === "starts with" ? "" : "%"}${tableLike(value)}%`)} ${TABLE_ESCAPE}`;
   }
+  // A histogram bin's endpoints are DuckDB's own text of the column's values. An uncast parameter takes the column's type,
+  // so they compare at its full precision (nanoseconds, a time zone offset) instead of a TIMESTAMP's microseconds.
+  if (op === "between" && type === "timestamp" && exact) return `${col} >= ${bind(value[0])} AND ${col} <= ${bind(value[1])}`;
   // A date-only form maximum includes its whole day; timestamp histogram maxima still compare as exact instants.
   if (op === "between" && type === "timestamp" && /^\d{4}-\d{2}-\d{2}$/.test(value[1])) {
     const [min, max] = value;
@@ -143,7 +146,9 @@ export function buildSummaryQuery(options) {
   if (kind !== "nested") fields.push(`COUNT(DISTINCT ${col}) AS distinct_count`);
   if (["numeric", "date", "timestamp", "time"].includes(kind)) fields.push(`MIN(${col}) AS min`, `MAX(${col}) AS max`);
   if (kind === "numeric") fields.push(`AVG(CAST(${col} AS DOUBLE)) AS avg`);
-  if (kind === "date" || kind === "timestamp") fields.push(`AVG(CAST(epoch_ms(${col}) AS DOUBLE)) AS avg`);
+  if (kind === "date") fields.push(`AVG(CAST(epoch_ms(${col}) AS DOUBLE)) AS avg`);
+  // DuckDB 2.0 has no epoch_ms for TIMESTAMP_S, TIMESTAMP_MS and TIMESTAMP_NS; epoch_us reads every timestamp type.
+  if (kind === "timestamp") fields.push(`AVG(CAST(epoch_us(${col}) AS DOUBLE) / 1000) AS avg`);
   if (kind === "boolean") fields.push(`COUNT(*) FILTER (WHERE ${col} IS TRUE) AS true_count`, `COUNT(*) FILTER (WHERE ${col} IS FALSE) AS false_count`);
   return { sql: `${source.sql} SELECT ${fields.join(", ")} FROM __fb_summary`, params: source.params };
 }
@@ -154,9 +159,11 @@ export function buildSummaryHistogramQuery(options) {
   const { column, kind } = options;
   const source = tableSummarySource(options);
   const col = tableIdent(column);
-  const at = kind === "numeric" ? `CAST(${col} AS DOUBLE)` : `CAST(epoch_ms(${col}) AS DOUBLE)`;
+  const at = kind === "numeric" ? `CAST(${col} AS DOUBLE)` : `CAST(epoch_${kind === "timestamp" ? "us" : "ms"}(${col}) AS DOUBLE)`;
+  // A timestamp bin also returns its endpoints as text: a JavaScript Date keeps milliseconds only, the filter needs every digit.
+  const texts = kind === "timestamp" ? ", CAST(MIN(value) AS VARCHAR) AS lo_text, CAST(MAX(value) AS VARCHAR) AS hi_text" : "";
   return {
-    sql: `${source.sql}, __fb_values AS (SELECT ${col} AS value, ${at} AS axis_value FROM __fb_summary WHERE ${col} IS NOT NULL), __fb_bounds AS (SELECT MIN(axis_value) AS lo, MAX(axis_value) AS hi FROM __fb_values), __fb_bins AS (SELECT value, CASE WHEN hi = lo THEN 0 ELSE LEAST(11, CAST(FLOOR((axis_value - lo) / (hi - lo) * 12) AS INTEGER)) END AS bin FROM __fb_values CROSS JOIN __fb_bounds) SELECT bin, COUNT(*) AS n, MIN(value) AS lo, MAX(value) AS hi FROM __fb_bins GROUP BY bin ORDER BY bin`,
+    sql: `${source.sql}, __fb_values AS (SELECT ${col} AS value, ${at} AS axis_value FROM __fb_summary WHERE ${col} IS NOT NULL), __fb_bounds AS (SELECT MIN(axis_value) AS lo, MAX(axis_value) AS hi FROM __fb_values), __fb_bins AS (SELECT value, CASE WHEN hi = lo THEN 0 ELSE LEAST(11, CAST(FLOOR((axis_value - lo) / (hi - lo) * 12) AS INTEGER)) END AS bin FROM __fb_values CROSS JOIN __fb_bounds) SELECT bin, COUNT(*) AS n, MIN(value) AS lo, MAX(value) AS hi${texts} FROM __fb_bins GROUP BY bin ORDER BY bin`,
     params: source.params,
   };
 }

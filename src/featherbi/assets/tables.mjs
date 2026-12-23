@@ -96,7 +96,6 @@ function tableSummaryValue(rows, column, value) {
 function tableSummaryFilterValue(kind, value) {
   if (typeof value === "bigint") return String(value);
   if (kind === "date") return new Date(value).toISOString().slice(0, 10);
-  if (kind === "timestamp") return new Date(value).toISOString().slice(0, 23);
   return value;
 }
 
@@ -176,7 +175,7 @@ function tableSummaryDrawChart(host, { rows, column, kind, stats, bins, values, 
       const bin = occupied.get(i);
       const n = bin ? Number(bin.n) : 0;
       const label = bin ? say("tableSummaryBin", { min: tableSummaryValue(rows, column, bin.lo), max: tableSummaryValue(rows, column, bin.hi), n: PLAIN.format(n) }) : say("tableSummaryEmptyBin", { bin: i + 1 });
-      chart.append(tableSummaryVisual({ label, ratio: n / peak, key: `${column}:bin:${i}`, activate: bin ? () => onFilter("between", [tableSummaryFilterValue(kind, bin.lo), tableSummaryFilterValue(kind, bin.hi)]) : null }));
+      chart.append(tableSummaryVisual({ label, ratio: n / peak, key: `${column}:bin:${i}`, activate: bin ? () => onFilter("between", kind === "timestamp" ? [bin.lo_text, bin.hi_text] : [tableSummaryFilterValue(kind, bin.lo), tableSummaryFilterValue(kind, bin.hi)]) : null }));
     }
   } else if (kind === "text") {
     const distinct = Number(stats.distinct_count);
@@ -397,6 +396,8 @@ export function mountTable(tile, handle) {
       const range = named(filters.ranges);
       return range !== undefined && isRange(min, max) ? () => put(state.ranges, range, { min, max }) : null;
     }
+    // The dashboard's date range means whole days: a timestamp pill fits it only when both endpoints are plain days.
+    if (pill.type === "timestamp" && ![min, max].every(v => /^\d{4}-\d{2}-\d{2}$/.test(v))) return null;
     return filters.date && colOf(filters.date, tile.source) === pill.column && min && max && min <= max ? () => Object.assign(state, { from: min, to: max }) : null;
   };
 
@@ -630,7 +631,7 @@ export function mountTable(tile, handle) {
     const active = local.pills.filter(pill => pill.column === column && pill.op === op);
     const same = op !== "between" && active.some(pill => op !== "equals" || String(pill.value) === String(value));
     const rest = local.pills.filter(pill => !(pill.column === column && (TABLE_OPS.boolean.includes(op) ? TABLE_OPS.boolean.includes(pill.op) : pill.op === op)));
-    const pill = { column, type: kind, op, ...(value === undefined ? {} : { value }), ...(rows.types[column] === "Float32" ? { float: true } : {}) };
+    const pill = { column, type: kind, op, ...(value === undefined ? {} : { value }), ...(rows.types[column] === "Float32" ? { float: true } : {}), ...(kind === "timestamp" && op === "between" ? { exact: true } : {}) };
     local.pills = same ? rest : [...rest, pill];
     drawPills();
     localChanged({ preserveSummaries: op === "between" || op === "equals" });

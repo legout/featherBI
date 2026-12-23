@@ -267,3 +267,22 @@ test("summary text values bind their limit and quote identifiers", async () => {
   const result = buildSummaryValuesQuery({ sql: "SELECT * FROM (VALUES ('EU'), ('EU'), ('US'), (NULL)) t(label)", column: "label", kind: "text", count: 4 });
   assert.deepEqual(executeRows(result), [["EU", 2], ["US", 1]]);
 });
+
+// Spec 0021 §4 (T5). Hand-worked: under n >= 2 the rows are (2, 20), (3, NULL), (4, -5): sum 15, average n 3, v from -5 to 20.
+test("footer aggregates every declared column in one statement under the local filters", async () => {
+  const { buildFooterQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = "SELECT * FROM (VALUES (1, 10), (2, 20), (3, NULL), (4, -5)) t(n, v)";
+  const filters = [{ column: "n", type: "numeric", op: ">=", value: 2 }];
+  const result = buildFooterQuery({ sql, filters, footer: { v: "sum", n: "avg" }, spans: ["v"] });
+  assert.equal(result.sql.match(/\bSELECT\b/g).length, 2); // the base statement and the one footer statement
+  assert.deepEqual(executeRows(result), [[15, 3, -5, 20]]);
+  assert.deepEqual(executeRows(buildFooterQuery({ sql, footer: { v: "count", n: "max" } })), [[3, 4]]);
+  assert.match(buildFooterQuery({ sql: 'SELECT 1 AS "a""b"', footer: { 'a"b': "min" } }).sql, /MIN\("a""b"\) AS f0/);
+  assert.throws(() => buildFooterQuery({ sql, footer: { v: "median); DROP TABLE t; --" } }), /unknown footer aggregation/);
+});
+
+test("only an absolute http or https URL becomes a link target", async () => {
+  const { tableLink } = await import("../src/featherbi/assets/table-sql.mjs");
+  for (const url of ["https://example.com", "http://example.com/a?b=1#c", "HTTPS://EXAMPLE.COM/Upper"]) assert.equal(tableLink(url), url);
+  for (const text of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "java\tscript:alert(1)", " javascript:alert(1)", "data:text/html,<b>x</b>", "file:///etc/passwd", "//example.com", "/relative", "example.com", " https://example.com", "https://example.com x", "\u0001https://example.com", "https://", "https:example.com", "javascript://example.com/%0aalert(1)", "", null, 5]) assert.equal(tableLink(text), null, String(text));
+});

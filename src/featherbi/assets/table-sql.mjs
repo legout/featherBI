@@ -116,6 +116,33 @@ export function buildCountQuery({ sql, params = [], search, filters }) {
   return { sql: `${tableBase(sql)} SELECT COUNT(*)${where ? ` FILTER (WHERE ${where})` : ""} AS n, COUNT(*) AS total FROM __fb_base`, params: all };
 }
 
+// The footer (spec 0021 §4): every declared aggregation in one statement over all rows under the local filters, as f0, f1, …
+// in the order of `footer` ({column: sum | avg | min | max | count}); `spans` adds each data-bar or heatmap column's
+// extent as lo<i>, hi<i>.
+const TABLE_AGGREGATES = { sum: "SUM", avg: "AVG", min: "MIN", max: "MAX", count: "COUNT" };
+export function buildFooterQuery({ sql, params = [], search, filters, footer = {}, spans = [] }) {
+  const all = [...params];
+  const where = tableWhere({ search, filters }, all);
+  const fields = Object.entries(footer).map(([column, aggregate], i) => {
+    if (!Object.hasOwn(TABLE_AGGREGATES, aggregate)) throw new Error(`unknown footer aggregation: ${aggregate}`);
+    return `${TABLE_AGGREGATES[aggregate]}(${tableIdent(column)}) AS f${i}`;
+  });
+  spans.forEach((column, i) => fields.push(`CAST(MIN(${tableIdent(column)}) AS DOUBLE) AS lo${i}`, `CAST(MAX(${tableIdent(column)}) AS DOUBLE) AS hi${i}`));
+  return { sql: `${tableBase(sql)} SELECT ${fields.join(", ")} FROM __fb_base${where ? ` WHERE ${where}` : ""}`, params: all };
+}
+
+// The one place a cell's text becomes a link target (spec 0021 §4): an absolute http:// or https:// URL, as written.
+// Everything else (javascript:, data:, file:, a relative path, a URL after a space or a control character) is null: plain text.
+export const tableLink = text => {
+  if (typeof text !== "string" || !/^https?:\/\/\S+$/i.test(text)) return null;
+  try {
+    const url = new URL(text);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname ? text : null;
+  } catch {
+    return null;
+  }
+};
+
 // The multi-value picker's choices: a column's most frequent values as text with their row counts, narrowed by `search`.
 export function buildValuesQuery({ sql, params = [], column, search = "", limit = 50 }) {
   const all = [...params];

@@ -224,6 +224,14 @@ export function mountTable(tile, handle) {
   let summaryObserver = null;
   let summaryEpoch = 0;
   const summaryValueMemory = new Map();
+  // The author's column settings (spec 0021 §4): a label, a format, an alignment, a data bar or heatmap, links.
+  const fieldOf = id => (Object.hasOwn(tile.fields ?? {}, id) ? tile.fields[id] : {});
+  const labelOf = id => fieldOf(id).label ?? id;
+  const formats = new Map();
+  const formatOf = id => (fieldOf(id).format == null ? null : formats.get(id) ?? formats.set(id, formatter(fieldOf(id).format)).get(id));
+  const footer = Object.entries(tile.footer ?? {});
+  const spanColumns = Object.keys(tile.fields ?? {}).filter(id => tile.fields[id].bar || tile.fields[id].heatmap);
+  let totals = null; // the footer's values and the bar columns' extents, over every row under the filters
 
   // The scroll viewport is a tab stop; its ring is drawn by the frame over the sticky header (tools/app.css).
   const root = handle.host.appendChild(el("div", "flex h-full min-h-0 min-w-0 flex-col gap-2"));
@@ -239,6 +247,7 @@ export function mountTable(tile, handle) {
   const table = view.appendChild(el("table", "table table-pin-rows"));
   const thead = table.appendChild(el("thead", ""));
   const tbody = table.appendChild(el("tbody", ""));
+  const tfoot = table.appendChild(el("tfoot", ""));
   const empty = view.appendChild(el("p", "p-3 text-sm text-base-content/80", say("noRows")));
   empty.hidden = true;
   // A pinned header taller than half the viewport (a wrapped pager at large text) would cover every row: it scrolls then.
@@ -380,7 +389,7 @@ export function mountTable(tile, handle) {
   }
 
   const opText = op => (TABLE_OP_LABELS[op] ? say(TABLE_OP_LABELS[op]) : op);
-  const pillText = ({ column, op, value }) => [column, opText(op), ...(value === undefined ? [] : [op === "between" ? value.map(v => v ?? "…").join(" – ") : [].concat(value).join(", ")])].join(" ");
+  const pillText = ({ column, op, value }) => [labelOf(column), opText(op), ...(value === undefined ? [] : [op === "between" ? value.map(v => v ?? "…").join(" – ") : [].concat(value).join(", ")])].join(" ");
   // What a pill would set on the dashboard, or null: an equality or a set of a declared dimension's options, endpoints of a
   // declared range, two days of the date range (spec 0021 §2). A `sql:` table matches by column name.
   const promotion = pill => {
@@ -503,7 +512,7 @@ export function mountTable(tile, handle) {
       return wrap;
     };
     const columnSelect = el("select", `select select-sm w-auto max-w-full ${EDGE}`);
-    for (const id of columnIds) columnSelect.append(new Option(id, id));
+    for (const id of columnIds) columnSelect.append(new Option(labelOf(id), id));
     const opSelect = el("select", `select select-sm w-auto max-w-full ${EDGE}`);
     const values = el("div", "flex max-w-full min-w-0 flex-wrap items-end gap-2");
     const submit = el("button", "btn btn-sm btn-primary", say("tableAdd"));
@@ -709,6 +718,37 @@ export function mountTable(tile, handle) {
   };
   const clickable = !isSource && tile.click != null;
 
+  const ALIGN = { left: "text-left", center: "text-center", right: "text-right" };
+  const alignOf = (rows, id) => fieldOf(id).align ?? (Object.hasOwn(rows.numbers, id) ? "right" : "left");
+  // A cell's text: the column's `format`, else the table's own number and date forms. A DECIMAL or an integer the engine
+  // hands over as exact text is formatted from those digits, and a TIMESTAMP is that text: a double or a Date would round them.
+  const cellString = (rows, index, id, value) => {
+    if (value == null) return "";
+    if (Object.hasOwn(rows.stamps, id)) return String(rows.exact(index, id));
+    if (!Object.hasOwn(rows.numbers, id)) return String(cellText(rows, id, value, id === dateColumn || undefined));
+    const exact = rows.exact(index, id);
+    const scale = rows.numbers[id];
+    if (typeof exact !== "string" && !formatOf(id)) return String(cellText(rows, id, value));
+    return (formatOf(id) ?? (scale == null ? PLAIN : number(fixed(scale)))).format(typeof exact === "string" ? exact : value);
+  };
+  const spanOf = id => {
+    const [lo, hi] = [totals[`lo${spanColumns.indexOf(id)}`], totals[`hi${spanColumns.indexOf(id)}`]];
+    return lo == null || hi == null ? null : { lo, hi };
+  };
+  const FOOTER_LABELS = { sum: "tableFooterSum", avg: "tableFooterAvg", min: "tableFooterMin", max: "tableFooterMax", count: "tableFooterCount" };
+  // A footer value in its column's format; exact text from the engine (a DECIMAL sum, a BIGINT beyond a double) is formatted
+  // digit for digit, a count is a plain integer whatever the column shows.
+  const footerText = (rows, id, aggregate, value) => {
+    if (value == null) return "—";
+    if (aggregate === "count") return PLAIN.format(value);
+    if (Object.hasOwn(rows.numbers, id)) {
+      const scale = rows.numbers[id];
+      return (formatOf(id) ?? (scale == null ? PLAIN : number(fixed(scale)))).format(value);
+    }
+    if (rows.dates.includes(id)) return String(cellText(rows, id, value, true));
+    return String(value);
+  };
+
   const bounds = () => {
     previous.disabled = !core.getCanPreviousPage();
     next.disabled = !core.getCanNextPage();
@@ -737,13 +777,13 @@ export function mountTable(tile, handle) {
       th.scope = "col";
       th.dataset.column = column.id;
       th.style.minWidth = `${columnMin()}px`;
-      const numeric = Object.hasOwn(rows.numbers, column.id);
-      if (numeric) th.classList.add("text-right");
+      const align = alignOf(rows, column.id);
+      if (align !== "left") th.classList.add(ALIGN[align]);
       const direction = column.getIsSorted();
       if (direction) th.setAttribute("aria-sort", direction === "asc" ? "ascending" : "descending");
-      const button = th.appendChild(el("button", `inline-flex max-w-full cursor-pointer flex-wrap items-center gap-1 wrap-anywhere ${numeric ? "justify-end text-right" : "text-left"}`));
+      const button = th.appendChild(el("button", `inline-flex max-w-full cursor-pointer flex-wrap items-center gap-1 wrap-anywhere ${align === "right" ? "justify-end text-right" : align === "center" ? "justify-center text-center" : "text-left"}`));
       button.type = "button";
-      button.append(el("span", "", column.id));
+      button.append(el("span", "", labelOf(column.id)));
       // Direction by shape, order by number: never by colour alone.
       button.append(Object.assign(el("span", "text-xs", direction === "asc" ? "▲" : direction === "desc" ? "▼" : ""), { ariaHidden: "true" }));
       if (direction && sorted > 1) {
@@ -768,7 +808,7 @@ export function mountTable(tile, handle) {
         const size = sizes.get(column.id);
         if (size) Object.assign(summary.style, { minWidth: `${size.width}px`, minHeight: `${size.height}px` });
         summary.setAttribute("role", "group");
-        summary.setAttribute("aria-label", say("tableSummaryFor", { column: column.id }));
+        summary.setAttribute("aria-label", say("tableSummaryFor", { column: labelOf(column.id) }));
         summary.append(el("span", "badge badge-ghost badge-xs max-w-full", code));
         const statsNode = summary.appendChild(el("div", "fb-table-summary-stats mt-0.5 min-w-0 whitespace-normal tabular-nums"));
         summary._summary = { column: column.id, kind, statsNode };
@@ -784,11 +824,37 @@ export function mountTable(tile, handle) {
       const tr = el("tr", "");
       for (const cell of row.getVisibleCells()) {
         const id = cell.column.id;
-        const text = String(cellText(rows, id, cell.getValue(), id === dateColumn || undefined));
-        const td = el("td", Object.hasOwn(rows.numbers, id) ? "text-right tabular-nums" : "");
+        const value = cell.getValue();
+        const field = fieldOf(id);
+        const numeric = Object.hasOwn(rows.numbers, id);
+        const align = alignOf(rows, id);
+        const text = cellString(rows, row.index, id, value);
+        const td = el("td", `${align === "left" ? "" : ALIGN[align]} ${numeric ? "tabular-nums" : ""}`);
         td.title = text; // the browser's own tooltip, so a cut-off value stays readable
         // Never wider than the viewport: a long value is cut with its tooltip, not pushed out of reach.
-        td.appendChild(el("div", "max-w-[min(32rem,calc(100cqw-2rem))] truncate")).append(...tableMarks(text, shown.term));
+        const inner = td.appendChild(el("div", "max-w-[min(32rem,calc(100cqw-2rem))] truncate"));
+        const marks = tableMarks(text, shown.term);
+        // A link is an http(s) URL only, and its text is the cell's own text nodes: a value is never markup or script.
+        const href = field.link ? tableLink(text) : null;
+        if (href) {
+          const a = inner.appendChild(el("a", "link"));
+          Object.assign(a, { href, target: "_blank", rel: "noopener noreferrer" });
+          a.append(...marks);
+        } else inner.append(...marks);
+        const span = numeric && value != null && totals ? spanOf(id) : null;
+        if (span && field.bar) {
+          // From zero to the value on the column's scale [min(0, least), max(0, greatest)]; the numeral stays on top.
+          const [low, high] = [Math.min(0, span.lo), Math.max(0, span.hi)];
+          const at = v => (high > low ? (v - low) / (high - low) : 0);
+          const [zero, end] = [at(0), Math.max(0, Math.min(1, at(Number(value))))];
+          const bar = el("span", `fb-cell-bar ${Number(value) < 0 ? "fb-cell-bar-negative" : ""}`);
+          bar.setAttribute("aria-hidden", "true");
+          Object.assign(bar.style, { left: `${Math.min(zero, end) * 100}%`, width: `${Math.abs(end - zero) * 100}%` });
+          inner.classList.add("fb-cell-barred");
+          inner.prepend(bar);
+        }
+        // A solid tint, at most a quarter primary, so the text keeps its contrast and a pinned cell covers what scrolls under it.
+        if (span && field.heatmap) td.style.backgroundColor = `color-mix(in oklab, var(--color-primary) ${Math.round((span.hi > span.lo ? (Number(value) - span.lo) / (span.hi - span.lo) : 1) * 25)}%, var(--color-base-100))`;
         tr.append(td);
       }
       if (clickable) {
@@ -802,6 +868,20 @@ export function mountTable(tile, handle) {
       body.push(tr);
     }
     tbody.replaceChildren(...body);
+    // The footer (spec 0021 §4): each declared aggregation under its column, named, so a sum is not read as an average.
+    const foot = el("tr", "");
+    if (footer.length && totals) {
+      for (const header of headers) {
+        const id = header.column.id;
+        const align = alignOf(rows, id);
+        const td = foot.appendChild(el("td", `align-top font-semibold tabular-nums whitespace-normal ${align === "left" ? "" : ALIGN[align]}`));
+        footer.forEach(([column, aggregate], i) => {
+          if (column !== id) return;
+          td.append(el("span", "block text-xs font-normal text-base-content/80", say(FOOTER_LABELS[aggregate])), el("span", "block wrap-anywhere", footerText(rows, id, aggregate, totals[`f${i}`])));
+        });
+      }
+    }
+    tfoot.replaceChildren(...(foot.childElementCount ? [foot] : []));
     empty.hidden = body.length > 0;
     const { pageIndex, pageSize } = want.pagination;
     const from = count ? pageIndex * pageSize + 1 : 0;
@@ -835,9 +915,11 @@ export function mountTable(tile, handle) {
     let beyond = false;
     try {
       // pi-lens-ignore: no-sql-in-code-js
-      const [rows, total] = await Promise.all([engine.query(q.sql, q.params, true), counting ? engine.query(...Object.values(buildCountQuery({ ...x, ...lq }))) : null]);
+      const fq = counting && (footer.length || spanColumns.length) ? buildFooterQuery({ ...x, ...lq, footer: tile.footer, spans: spanColumns }) : null;
+      const [rows, total, sums] = await Promise.all([engine.query(q.sql, q.params, true), counting ? engine.query(...Object.values(buildCountQuery({ ...x, ...lq }))) : null, fq ? engine.custom(fq.sql, fq.params) : null]);
       if (mine !== seq || !current()) return;
       if (counting) {
+        if (sums) totals = sums.rows[0];
         count = Number(total[0].n);
         baseCount = Number(total[0].total);
         countPending = false;

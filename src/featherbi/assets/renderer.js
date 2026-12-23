@@ -58,7 +58,16 @@ self.fetch = (url, init) => { const b64 = __fbExt[url] ?? __fbLate.get(url); ret
   if (names.length && typeof db.prefetchExtensions === "function" && (await db.prefetchExtensions(names)).length !== names.length) throw new Error("the Parquet extension could not be loaded");
   // Without open()'s cast options BIGINT arrives as BigInt and DECIMAL as an unscaled integer.
   // `exact` (SQL tables) keeps an integer a double cannot hold as a BigInt, so an identifier is shown digit for digit.
-  const plain = (value, type, exact) => (typeof value === "bigint" ? (exact && !Number.isSafeInteger(Number(value)) ? value : Number(value)) : value != null && type.scale != null ? value.valueOf(type.scale) : value);
+  // A DECIMAL whose unscaled integer a double cannot hold makes the library's own conversion throw: the nearest double then,
+  // for sorting and bars; the exact digits are `rows.exact`.
+  const scaled = (value, scale) => {
+    try {
+      return value.valueOf(scale);
+    } catch {
+      return Number(String(value)) / 10 ** scale;
+    }
+  };
+  const plain = (value, type, exact) => (typeof value === "bigint" ? (exact && !Number.isSafeInteger(Number(value)) ? value : Number(value)) : value != null && type.scale != null ? scaled(value, type.scale) : value);
   return {
     // snapshots: { <table>: Uint8Array of Parquet }
     async open(snapshots) {
@@ -79,6 +88,9 @@ self.fetch = (url, init) => { const b64 = __fbExt[url] ?? __fbLate.get(url); ret
       rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
       // Every column's DuckDB type, for a download that writes what Excel would change as text.
       rows.types = Object.fromEntries(result.schema.fields.map(f => [f.name, String(f.type)]));
+      // One value as the engine holds it (spec 0021 §5): a DECIMAL, a TIMESTAMP and an integer beyond a double as exact text,
+      // a list or struct as plain data. For what is copied or inspected, where a rounded number would be a wrong value.
+      rows.exact = (index, name) => customValue(result.getChild(name), index);
       return rows;
     },
     // A file the engine wrote, as bytes, then dropped from its memory.

@@ -417,11 +417,16 @@ export function mountTable(tile, handle) {
     view.scrollTop = scrollTop;
   };
   // A redrawn summary keeps its predecessor's size (see paint) while this table is as wide and its text as large (the
-  // toggle is sized by the text) as when that was drawn; after a change the columns take their natural size again.
+  // toggle is sized by the text) as when that was drawn; after a change the columns take their natural size again,
+  // which the next redraw keeps like any other.
   const summaryFit = () => `${view.offsetWidth} ${summaryToggle.offsetWidth} ${summaryToggle.offsetHeight}`;
   let keptFit = "";
   const refit = new ResizeObserver(() => {
-    if (summaryFit() !== keptFit) for (const host of thead.querySelectorAll("[data-summary-column]")) host.style.minWidth = host.style.minHeight = "";
+    const fit = summaryFit();
+    if (fit === keptFit) return;
+    keptFit = fit;
+    for (const th of thead.querySelectorAll("th[data-column]")) th.style.minWidth = `${columnMin()}px`;
+    for (const host of thead.querySelectorAll("[data-summary-column]")) host.style.minWidth = host.style.minHeight = "";
   });
   refit.observe(view);
   refit.observe(summaryToggle);

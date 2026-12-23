@@ -160,7 +160,7 @@
   [data-print="document"] .fb-noprint-controls #filters { display: flex !important; }
   [data-print="document"] .fb-noprint-controls #filters > :not([aria-label="Active filters"]) { display: none !important; }
   [data-print="document"] .fb-noprint-controls:not(:has([aria-label="Active filters"] > *)) { display: none !important; }
-  [data-print="document"] :is(.fb-noprint-controls button, header button, header label:has(input), nav[aria-label="Sections"], [role="tablist"], main [role="group"] :is(button:not(th > button), select, [popover]), section[aria-label="Query"]) { display: none !important; }
+  [data-print="document"] :is(.fb-noprint-controls button, header button, header label:has(input), nav[aria-label="Sections"], [role="tablist"], main [role="group"] :is(button:not(th > button), select, [popover], .fb-row-tools), section[aria-label="Query"]) { display: none !important; }
   [data-print="document"] .fb-keep { break-inside: avoid; }
   /* A table prints its current page in full: its tile and viewport grow to the rows instead of scrolling them. */
   [data-print="document"] :is(:has(> * > .fb-table), :has(> .fb-table), .fb-table, .fb-table-view) { height: auto; overflow: visible; }
@@ -210,3 +210,7 @@
 /* The drag handle on a header's edge; the column menu's Wider and Narrower are its keyboard and single-pointer path. */
 .fb-col-resize { position: absolute; top: 0; bottom: 0; right: 0; width: 0.375rem; cursor: col-resize; touch-action: none; }
 .fb-col-resize:is(:hover, :active) { background-color: color-mix(in oklab, var(--color-base-content) 30%, transparent); }
+/* Rows (spec 0021 §5): the focused cell is marked, also after a click, since Ctrl/Cmd+C copies it. The row viewer is a
+   drawer at the window's end; the browser's popover box (centred, fit to its content) is replaced. */
+.fb-table tbody td:focus { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.fb-row-viewer { position: fixed; inset: 0 0 0 auto; width: min(26rem, 100vw); height: 100dvh; max-width: none; max-height: none; }

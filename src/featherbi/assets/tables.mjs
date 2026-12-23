@@ -16,6 +16,7 @@ const columnMin = () => Math.round(6.25 * (parseFloat(getComputedStyle(document.
 const PAGE_SIZES = [10, 25, 50, 100];
 const tableResets = []; // each table's local search and filter pills, cleared by page Reset (spec 0021 §2)
 const CROSS = ["M6 6l12 12", "M18 6L6 18"];
+const COPY_ICON = ["M9 9h11v11H9z", "M5 15V5h10"];
 // A filter control's boundary: 3:1 against the surface it stands on (WCAG 1.4.11), which DaisyUI's 20 % line is not.
 const EDGE = "border-base-content/70";
 
@@ -251,7 +252,11 @@ export function mountTable(tile, handle) {
   const empty = view.appendChild(el("p", "p-3 text-sm text-base-content/80", say("noRows")));
   empty.hidden = true;
   // A pinned header and footer taller than half the viewport (a wrapped pager at large text) would cover every row: it scrolls then.
-  const pin = () => table.classList.toggle("table-pin-rows", view.clientHeight >= 2 * (thead.offsetHeight + tfoot.offsetHeight));
+  // A focused cell or row control scrolls clear of the pinned header and footer, never under them.
+  const pin = () => {
+    const pinned = table.classList.toggle("table-pin-rows", view.clientHeight >= 2 * (thead.offsetHeight + tfoot.offsetHeight));
+    Object.assign(view.style, { scrollPaddingTop: pinned ? `${thead.offsetHeight}px` : "", scrollPaddingBottom: pinned ? `${tfoot.offsetHeight}px` : "" });
+  };
 
   // Hidden until the first page paints: before data is open there is nothing to page. The printed page has no pager.
   const pager = root.appendChild(el("div", "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm print:hidden"));
@@ -551,15 +556,17 @@ export function mountTable(tile, handle) {
     if (!core || !pinCells.size) return;
     measured = Object.fromEntries([...heads].map(([id, th]) => [id, th.getBoundingClientRect().width]));
     syncCore();
-    let taken = 0;
+    const taken = { left: 0, right: 0 };
     for (const [id, cells] of pinCells) {
       const column = core.getColumn(id);
       const side = column.getIsPinned();
       const offset = side === "left" ? column.getStart("left") : column.getAfter("right");
-      taken += measured[id];
+      taken[side] += measured[id];
       for (const cell of cells) cell.style[side] = `${offset}px`;
     }
-    table.classList.toggle("fb-pins-off", taken > view.clientWidth * 0.67);
+    const off = table.classList.toggle("fb-pins-off", taken.left + taken.right > view.clientWidth * 0.67);
+    // A focused cell scrolls clear of the pinned columns.
+    Object.assign(view.style, { scrollPaddingLeft: off ? "" : `${taken.left}px`, scrollPaddingRight: off ? "" : `${taken.right}px` });
   };
   const placer = new ResizeObserver(place);
   const pinColumn = (id, side) => {
@@ -675,6 +682,145 @@ export function mountTable(tile, handle) {
     const value = rows.exact(index, id);
     return value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
   };
+
+  // The row viewer (spec 0021 §5): a drawer in the top layer at the window's end, over nothing it changes. Every column
+  // of one row of the page as `label: full value`, hidden columns too; a value is the engine's exact text.
+  const viewer = root.appendChild(el("div", "fb-row-viewer m-0 flex-col gap-3 overflow-auto border-l border-base-300 bg-base-100 p-4 text-sm text-base-content shadow-xl open:flex"));
+  viewer.popover = "manual";
+  viewer.setAttribute("role", "dialog");
+  viewer.setAttribute("aria-label", say("tableRowViewer"));
+  const viewerHead = viewer.appendChild(el("div", "flex min-w-0 flex-wrap items-center gap-1"));
+  const viewerTitle = viewerHead.appendChild(el("h2", "min-w-0 grow font-semibold wrap-anywhere"));
+  const rowStep = (label, direction) => {
+    const button = viewerHead.appendChild(pagerButton(label, direction));
+    // At an end the button stays focusable and says so: a disabled one would drop the focus it holds.
+    button.onclick = () => {
+      if (button.getAttribute("aria-disabled") === "true") return;
+      viewing = { index: viewing.index + (direction === "next" ? 1 : -1) };
+      fillViewer();
+    };
+    return button;
+  };
+  const viewerPrevious = rowStep(say("tablePreviousRow"), "previous");
+  const viewerNext = rowStep(say("tableNextRow"), "next");
+  const viewerClose = viewerHead.appendChild(iconButton(say("close"), CROSS));
+  viewerClose.classList.replace("btn-xs", "btn-sm");
+  const copyJson = viewer.appendChild(el("button", "btn btn-sm shrink-0 self-start", say("tableCopyRowJson")));
+  copyJson.type = "button";
+  const viewerStatus = viewer.appendChild(el("p", "min-h-5 text-base-content/80"));
+  viewerStatus.setAttribute("role", "status");
+  const viewerList = viewer.appendChild(el("dl", "flex min-w-0 flex-col"));
+  let viewing = null; // { index, column? }: the page row shown, and the cell it was opened from
+  const viewerCopy = async (text, done) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      viewerStatus.textContent = done;
+    } catch {
+      viewerStatus.textContent = say("copyFailed");
+    }
+  };
+  // What the viewer shows for a value: JSON text and a list or struct indented, anything else as it is; null for NULL.
+  const viewerText = (rows, index, id) => {
+    const value = rows.exact(index, id);
+    if (value == null) return null;
+    return typeof value === "object" ? JSON.stringify(value, null, 2) : tablePrettyJson(value) ?? String(value);
+  };
+  function fillViewer(focusColumn) {
+    const rows = shown.rows;
+    const { index } = viewing;
+    const { pageIndex, pageSize } = want.pagination;
+    viewerTitle.textContent = say("tableRowOf", { n: PLAIN.format(pageIndex * pageSize + index + 1), total: PLAIN.format(count) });
+    viewerPrevious.setAttribute("aria-disabled", String(index === 0));
+    viewerNext.setAttribute("aria-disabled", String(index >= rows.length - 1));
+    viewerStatus.textContent = "";
+    let focus = null;
+    viewerList.replaceChildren(...columnIds.map(id => {
+      const item = el("div", "flex min-w-0 flex-col gap-1 border-t border-base-300 py-2");
+      const head = item.appendChild(el("dt", "flex min-w-0 items-center gap-2 text-xs text-base-content/80"));
+      head.append(el("span", "min-w-0 grow wrap-anywhere", labelOf(id)));
+      const text = viewerText(rows, index, id);
+      const copy = head.appendChild(iconButton(say("copyLabel", { label: labelOf(id) }), COPY_ICON));
+      copy.onclick = () => viewerCopy(text ?? "", say("tableCopiedField", { label: labelOf(id) }));
+      if (id === focusColumn) focus = copy;
+      const value = item.appendChild(el("dd", "m-0 min-w-0"));
+      // A value is text in a text node, whatever it holds.
+      if (text == null) value.append(el("span", "text-base-content/80", say("emptyValue")));
+      else value.append(el("pre", "m-0 font-mono text-xs whitespace-pre-wrap wrap-anywhere", text));
+      return item;
+    }));
+    return focus;
+  }
+  copyJson.onclick = () => {
+    const rows = shown.rows;
+    const row = Object.fromEntries(columnIds.map(id => [id, rows.exact(viewing.index, id)]));
+    viewerCopy(JSON.stringify(row, (_, value) => (typeof value === "bigint" ? String(value) : value), 2), say("tableCopiedRowJson"));
+  };
+  // Closing returns the focus to where the viewer was opened from, or to the row it moved to.
+  const closeViewer = focus => {
+    if (!viewing) return;
+    const { index, column } = viewing;
+    viewing = null;
+    viewer.hidePopover();
+    if (!focus) return;
+    const tr = tbody.rows[index];
+    ((column !== undefined && [...(tr?.cells ?? [])].find(cell => cell.dataset.column === column)) || tr?.querySelector("[data-inspect]") || view).focus();
+  };
+  const openViewer = (index, column) => {
+    viewing = { index, column };
+    const field = fillViewer(column);
+    viewer.showPopover();
+    (field ?? viewerClose).focus();
+    field?.scrollIntoView({ block: "nearest" });
+  };
+  viewerClose.onclick = () => closeViewer(true);
+  viewer.onkeydown = event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeViewer(true);
+  };
+  // Cells (spec 0021 §5): a clicked cell holds the focus, the arrow keys move it, and the table body is one stop in the Tab
+  // order. Enter or a double click on a cut-off, JSON or nested cell opens the row viewer at that field.
+  const inspectable = (rows, td) => {
+    const inner = td.firstElementChild;
+    if (inner.scrollWidth > inner.clientWidth) return true;
+    const value = rows.exact(td.parentElement.sectionRowIndex, td.dataset.column);
+    return value != null && (typeof value === "object" || tablePrettyJson(value) != null);
+  };
+  const inspectCell = event => {
+    const td = event.target.closest("td");
+    if (!td || (event.type === "keydown" && event.target !== td) || !inspectable(shown.rows, td)) return false;
+    event.preventDefault();
+    event.stopPropagation(); // not also a click on the row
+    openViewer(td.parentElement.sectionRowIndex, td.dataset.column);
+    return true;
+  };
+  tbody.addEventListener("dblclick", inspectCell);
+  tbody.addEventListener("focusin", event => {
+    if (event.target.tagName !== "TD") return;
+    for (const stop of tbody.querySelectorAll('td[tabindex="0"]')) stop.tabIndex = -1;
+    event.target.tabIndex = 0;
+  });
+  tbody.addEventListener("keydown", event => {
+    const td = event.target;
+    if (td.tagName !== "TD") return;
+    if (event.key === "Enter") return void inspectCell(event);
+    const row = td.parentElement;
+    const cellsOf = tr => [...tr.cells].filter(cell => cell.tagName === "TD");
+    const at = cellsOf(row).indexOf(td);
+    const to = { ArrowLeft: () => cellsOf(row)[at - 1], ArrowRight: () => cellsOf(row)[at + 1], ArrowUp: () => row.previousElementSibling && cellsOf(row.previousElementSibling)[at], ArrowDown: () => row.nextElementSibling && cellsOf(row.nextElementSibling)[at] }[event.key]?.();
+    if (!to) return;
+    event.preventDefault();
+    to.focus();
+  });
+  // Ctrl/Cmd+C on a focused cell copies its exact value; a text selection is left to the browser.
+  root.addEventListener("keydown", event => {
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c" || String(getSelection()) || !shown) return;
+    const td = event.target.tagName === "TD" && tbody.contains(event.target) ? event.target : null;
+    if (!td) return;
+    event.preventDefault();
+    copyText(exactText(shown.rows, td.parentElement.sectionRowIndex, td.dataset.column), say("tableCopiedCell"));
+  });
 
   // A redrawn summary keeps its predecessor's size (see paint) while this table is as wide and its text as large (the
   // toggle is sized by the text) as when that was drawn; after a change the columns take their natural size again,
@@ -1013,6 +1159,10 @@ export function mountTable(tile, handle) {
     syncCore();
     const sorted = want.sorting.length;
     summaryObserver?.disconnect();
+    // The rows are replaced: the viewer of one of them closes, and a focus in the rows returns to the same place below.
+    const active = document.activeElement;
+    const bodyFocus = viewing && viewer.contains(active) ? {} : tbody.contains(active) ? { row: active.closest("tr").sectionRowIndex, column: active.closest("td")?.dataset.column, control: active.dataset.rowControl } : null;
+    closeViewer(false);
     // Focus in the header stays in its column's new row (the old row is replaced below), on the title button: a summary
     // control is drawn only after its lazy query, so its focus moves to the title, one Tab before the column's new bars.
     const focused = thead.contains(document.activeElement) ? document.activeElement.closest("th")?.dataset.column : undefined;
@@ -1026,6 +1176,11 @@ export function mountTable(tile, handle) {
     keptFit = fit;
     const headers = core.getHeaderGroups()[0]?.headers ?? [];
     const headRow = el("tr", "");
+    // The row controls' column: row headers, so the data cells stay the row's cells in their order.
+    const corner = headRow.appendChild(el("th", "fb-row-tools w-px px-1 print:hidden"));
+    corner.scope = "row";
+    const cornerBox = corner.appendChild(el("div", "flex items-center gap-1"));
+    cornerBox.append(el("span", "sr-only", say("tableRowActions")));
     heads = new Map();
     inners = new Map(headers.map(header => [header.column.id, []]));
     pinCells = new Map();
@@ -1112,8 +1267,19 @@ export function mountTable(tile, handle) {
     if (focused !== undefined) refocus ??= columnsButton;
     refocus?.focus({ preventScroll: true });
     const body = [];
+    const { pageIndex: page, pageSize: size } = want.pagination;
     for (const row of core.getRowModel().rows) {
       const tr = el("tr", "");
+      const lead = tr.appendChild(el("th", "fb-row-tools w-px px-1 font-normal print:hidden"));
+      lead.scope = "row";
+      const tools = lead.appendChild(el("div", "flex items-center gap-1"));
+      const inspect = tools.appendChild(iconButton(say("tableInspectRow", { n: PLAIN.format(page * size + row.index + 1) }), ["M4 9V4h5", "M20 15v5h-5", "M4 4l6 6", "M20 20l-6-6"]));
+      inspect.dataset.inspect = "";
+      inspect.dataset.rowControl = "inspect";
+      inspect.onclick = event => {
+        event.stopPropagation(); // not also a click on the row
+        openViewer(row.index);
+      };
       for (const cell of row.getVisibleCells()) {
         const id = cell.column.id;
         const value = cell.getValue();
@@ -1123,6 +1289,8 @@ export function mountTable(tile, handle) {
         const text = cellString(rows, row.index, id, value);
         const td = pinned(id, el("td", `${align === "left" ? "" : ALIGN[align]} ${numeric ? "tabular-nums" : ""}`));
         td.title = text; // the browser's own tooltip, so a cut-off value stays readable
+        td.dataset.column = id;
+        td.tabIndex = body.length || tr.cells.length > 1 ? -1 : 0;
         // Never wider than the viewport: a long value is cut with its tooltip, not pushed out of reach.
         const inner = td.appendChild(el("div", `max-w-[min(32rem,calc(100cqw-2rem))] ${wrapped.has(id) ? "whitespace-normal wrap-anywhere" : "truncate"}`));
         inners.get(id).push(inner);
@@ -1155,7 +1323,7 @@ export function mountTable(tile, handle) {
         tr.classList.add("cursor-pointer", "hover:bg-base-200");
         tr.onclick = event => pickRow(rows, row.original, event);
         tr.onkeydown = event => {
-          if (event.key === "Enter") pickRow(rows, row.original, event);
+          if (event.key === "Enter" && event.target === tr) pickRow(rows, row.original, event); // Enter in a cell is the cell's
         };
       }
       body.push(tr);
@@ -1164,6 +1332,7 @@ export function mountTable(tile, handle) {
     // The footer (spec 0021 §4): each declared aggregation under its column, named, so a sum is not read as an average.
     const foot = el("tr", "");
     if (footer.length && totals) {
+      foot.append(Object.assign(el("th", "fb-row-tools w-px px-1 print:hidden"), { scope: "row" }));
       for (const header of headers) {
         const id = header.column.id;
         const align = alignOf(rows, id);
@@ -1175,6 +1344,11 @@ export function mountTable(tile, handle) {
       }
     }
     tfoot.replaceChildren(...(foot.childElementCount ? [foot] : []));
+    if (bodyFocus) {
+      const tr = tbody.rows[Math.min(bodyFocus.row ?? 0, body.length - 1)];
+      const target = (bodyFocus.control && tr?.querySelector(`[data-row-control="${bodyFocus.control}"]`)) || (bodyFocus.column !== undefined && [...(tr?.cells ?? [])].find(cell => cell.dataset.column === bodyFocus.column)) || (bodyFocus.row !== undefined && tr?.tabIndex === 0 && tr) || view;
+      target.focus({ preventScroll: true });
+    }
     table.hidden = !headers.length;
     allHidden.hidden = headers.length > 0;
     empty.hidden = body.length > 0 || !headers.length;
@@ -1198,6 +1372,7 @@ export function mountTable(tile, handle) {
     view.scrollTop = 0;
     pager.hidden = false;
     pin();
+    if (bodyFocus && tbody.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest", inline: "nearest" });
     // The rebuilt columns have other widths: a title that took a summary control's focus is brought back into view.
     if (focusedSummary || focusedMenu) refocus?.scrollIntoView({ block: "nearest", inline: "nearest" });
     observeSummaries();

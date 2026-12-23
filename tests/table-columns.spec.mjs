@@ -389,3 +389,114 @@ test("Floor: at 320 px and doubled text the page does not overflow, menus stay i
   await expect(tile.getByRole("group", { name: "Felder" }).getByRole("button", { name: "Alle anzeigen" })).toBeVisible();
   expect(await fits()).toBe(true);
 });
+
+// Row viewer (spec 0021 §5).
+const viewer = tile => tile.getByRole("dialog", { name: "Row viewer" });
+const clipboard = page => page.evaluate(() => navigator.clipboard.readText());
+
+test("acceptance 6: Inspect row opens the row viewer with every field; Escape closes it and restores the focus", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await tile.getByRole("button", { name: "Inspect row 1", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const drawer = viewer(tile);
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("heading")).toHaveText("Row 1 of 12");
+  await expect(drawer.getByRole("term")).toHaveText(["order_date", "region", "channel", "Rev"]);
+  await expect(drawer.getByRole("definition")).toHaveText(["2025-01-05", "EU", "Online", "100.00"]);
+  expect(await drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  await expect(drawer.getByRole("button", { name: "Previous row" })).toHaveAttribute("aria-disabled", "true");
+  await drawer.getByRole("button", { name: "Next row" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(drawer.getByRole("heading")).toHaveText("Row 2 of 12");
+  await expect(drawer.getByRole("definition")).toHaveText(["2025-01-05", "US", "Online", "200.00"]);
+  await expect(drawer.getByRole("button", { name: "Next row" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(tile.getByRole("button", { name: "Inspect row 2", exact: true })).toBeFocused();
+  await expect(rows(tile)).toHaveCount(12); // nothing changed
+  expect(errors).toEqual([]);
+});
+
+test("row viewer and copies carry exact values: BIGINT, DECIMAL, microseconds, JSON and structs", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const tile = table(page, "Exact");
+  await expect(rows(tile)).toHaveCount(7);
+  const drawer = viewer(tile);
+  // Enter on a short plain cell is nothing; on a JSON cell it opens the viewer at that field.
+  await cells(tile, 0).first().click();
+  await page.keyboard.press("Enter");
+  await expect(drawer).toBeHidden();
+  const doc = cells(tile, 0).nth(5);
+  await doc.click();
+  await expect(doc).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Copy doc", exact: true })).toBeFocused();
+  const value = name => drawer.locator("div").filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }) }).getByRole("definition");
+  expect(await value("big").innerText()).toBe("9007199254740993");
+  expect(await value("dec").innerText()).toBe("12345678901234567890.25");
+  expect(await value("ts").innerText()).toBe("2025-01-05 14:30:00.123456");
+  expect(await value("doc").innerText()).toBe('{\n  "id": 9007199254740993,\n  "tags": [\n    "a",\n    "b"\n  ]\n}');
+  expect(await value("obj").innerText()).toBe('{\n  "k": 1,\n  "v": "x"\n}');
+  expect(await value("note").innerText()).toBe(LONG);
+  await drawer.getByRole("button", { name: "Copy dec", exact: true }).click();
+  await expect(drawer.getByRole("status")).toHaveText("Copied dec");
+  expect(await clipboard(page)).toBe("12345678901234567890.25");
+  await drawer.getByRole("button", { name: "Copy row as JSON" }).click();
+  await expect(drawer.getByRole("status")).toHaveText("Copied the row as JSON");
+  const json = await clipboard(page);
+  expect(json).toContain('"big": "9007199254740993"'); // as text: a JSON number would lose the last digit in most readers
+  expect(JSON.parse(json)).toEqual({ id: 1, big: "9007199254740993", dec: "12345678901234567890.25", ts: "2025-01-05 14:30:00.123456", url: "https://example.com/a?b=1", doc: '{"id":9007199254740993,"tags":["a","b"]}', obj: { k: 1, v: "x" }, note: LONG, delta: -5 });
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(doc).toBeFocused();
+
+  // A cut-off cell opens it by double click; markup-shaped data stays text.
+  await cells(tile, 0).nth(7).dblclick();
+  await expect(drawer.getByRole("button", { name: "Copy note", exact: true })).toBeFocused();
+  await drawer.getByRole("button", { name: "Next row" }).click();
+  await drawer.getByRole("button", { name: "Next row" }).click();
+  expect(await value("url").innerText()).toBe("data:text/html,<b>x</b>");
+  await expect(drawer.locator("b")).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Close" }).click();
+  await expect(tile.getByRole("button", { name: "Inspect row 3", exact: true })).toBeFocused();
+
+  // A focused cell: the arrow keys move, Ctrl+C copies its exact value, not the page's rounding of it.
+  await cells(tile, 1).nth(2).click();
+  await page.keyboard.press("ArrowRight");
+  await expect(cells(tile, 1).nth(3)).toBeFocused();
+  await page.keyboard.press("Control+c");
+  await expect(tile.getByRole("status").last()).toHaveText("Copied the cell's value");
+  expect(await clipboard(page)).toBe("2025-01-05 14:30:00.123457");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(cells(tile, 0).nth(1)).toBeFocused();
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => clipboard(page)).toBe("9007199254740993");
+});
+
+test("Floor: the row viewer fits a 320 px window at doubled text, in German", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, "de");
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  const inspect = tile.getByRole("button", { name: "Zeile 1 ansehen", exact: true });
+  const size = await inspect.boundingBox();
+  expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(24);
+  await inspect.click();
+  const drawer = tile.getByRole("dialog", { name: "Zeilenansicht" });
+  await expect(drawer.getByRole("heading")).toHaveText("Zeile 1 von 12");
+  for (const name of ["Vorherige Zeile", "Nächste Zeile", "Schließen", "Zeile als JSON kopieren", "order_date kopieren"]) await expect(drawer.getByRole("button", { name, exact: true })).toBeVisible();
+  const box = await drawer.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(320);
+  expect(await drawer.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= 320)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(inspect).toBeFocused();
+});

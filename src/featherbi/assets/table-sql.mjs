@@ -205,3 +205,40 @@ export function buildSummaryValuesQuery(options) {
     params: all,
   };
 }
+
+// A JSON object or array as indented text for the row viewer (spec 0021 §5), token by token and never through a parsed
+// value: a number keeps every digit it was written with. Null for any other text.
+export function tablePrettyJson(text) {
+  if (typeof text !== "string" || !/^\s*[[{]/.test(text)) return null;
+  try {
+    JSON.parse(text);
+  } catch {
+    return null;
+  }
+  let out = "";
+  let depth = 0;
+  const line = () => `\n${"  ".repeat(depth)}`;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      const end = /^"(?:[^"\\]|\\.)*"/.exec(text.slice(i))[0].length;
+      out += text.slice(i, i + end);
+      i += end - 1;
+    } else if (c === "{" || c === "[") {
+      const empty = /^\s*[}\]]/.exec(text.slice(i + 1));
+      if (empty) {
+        out += c + empty[0].trim();
+        i += empty[0].length;
+      } else {
+        depth++;
+        out += c + line();
+      }
+    } else if (c === "}" || c === "]") {
+      depth--;
+      out += line() + c;
+    } else if (c === ",") out += c + line();
+    else if (c === ":") out += ": ";
+    else if (!/\s/.test(c)) out += c;
+  }
+  return out;
+}

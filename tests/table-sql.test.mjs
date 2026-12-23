@@ -286,3 +286,21 @@ test("only an absolute http or https URL becomes a link target", async () => {
   for (const url of ["https://example.com", "http://example.com/a?b=1#c", "HTTPS://EXAMPLE.COM/Upper"]) assert.equal(tableLink(url), url);
   for (const text of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "java\tscript:alert(1)", " javascript:alert(1)", "data:text/html,<b>x</b>", "file:///etc/passwd", "//example.com", "/relative", "example.com", " https://example.com", "https://example.com x", "\u0001https://example.com", "https://", "https:example.com", "javascript://example.com/%0aalert(1)", "", null, 5]) assert.equal(tableLink(text), null, String(text));
 });
+
+test("row viewer JSON is indented token by token, so a number keeps its digits", async () => {
+  const { tablePrettyJson } = await import("../src/featherbi/assets/table-sql.mjs");
+  assert.equal(tablePrettyJson('{"id":9007199254740993,"tags":["a","b"],"none":{},"text":"a,b:{c} \\"q\\"","n":1.10}'), [
+    "{",
+    '  "id": 9007199254740993,',
+    '  "tags": [',
+    '    "a",',
+    '    "b"',
+    "  ],",
+    '  "none": {},',
+    '  "text": "a,b:{c} \\"q\\"",',
+    '  "n": 1.10',
+    "}",
+  ].join("\n"));
+  assert.equal(tablePrettyJson(" [ ] "), "[]");
+  for (const text of ["plain", "12", '"text"', "{not json}", "[1,", "", null, 5]) assert.equal(tablePrettyJson(text), null, String(text));
+});

@@ -742,7 +742,7 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   // Focus moves to the column's title in the same paint; that title was visible already, so nothing scrolls.
   await expect(title).toBeFocused({ timeout: 5000 });
   expect(await scrolls(table)).toEqual(before);
-  await expect(pills(table)).toContainText("revenue between 230.5 – 240");
+  await expect(pills(table)).toContainText("revenue between 230.50 – 240.00");
   await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
   expect(await header(table, "revenue").getAttribute("aria-sort")).toBeNull();
   // Re-scaled filtered bins come only from the filtered rows: no remembered range or zero count contradicts them.
@@ -763,8 +763,8 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   await expect(secondBin).toBeFocused({ timeout: 5000 });
   await page.keyboard.press("Space");
   await expect(rows(table)).toHaveCount(1);
-  await expect(pills(table)).toContainText("revenue between 240 – 240");
-  await expect(pills(table)).not.toContainText("revenue between 230.5 – 240");
+  await expect(pills(table)).toContainText("revenue between 240.00 – 240.00");
+  await expect(pills(table)).not.toContainText("revenue between 230.50 – 240.00");
   await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
   await expect(summary(table, "revenue").getByRole("button")).toHaveCount(1);
   const remainingBin = summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true });

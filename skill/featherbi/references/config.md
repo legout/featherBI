@@ -40,7 +40,7 @@ tiles:
 | `header` | Optional. `{title, status}`. `title`: `medium`, `large` (default) or `x-large`, the size of the page title. `status`: `row` (default: the data status as label–value pairs, *Data as of*, *Period*, *Source*, under the subtitle), `line` (one line with middle dots, as before 0.7) or `none`. Any other value stops the build naming the key. |
 | `source_label` | Optional. Plain text, at most 200 characters, shown in the header line as `Source <label>`. It does not hide a `live` URL or an openable source’s `read` expression. Ordinary snapshot source locations and SQL stay out of the page. |
 | `show_sql` | Optional, `true` or `false` (default). On the page or on a tile (the tile's wins): each tile shows a **SQL** entry by its title with the statement it last ran and Copy (spec 0018 §4). See **Shown SQL** below. |
-| `query` | Optional placement of the **Query** panel (SQL over the snapshot tables: CodeMirror editor with completion, `Ctrl+Enter` to run, table or chart result, Download menu; a statement with `{{filters:<table>}}` runs under the page's filters). Omitted or `dock`: a closable side pane beside the dashboard on a desktop-width window, a full-width view with a **Back** action when narrow; neither is modal. The docked pane has **Maximize** (full width, the dashboard hidden; Escape or **Restore** docks it again; reopening starts docked), and while it is docked an open filter panel collapses and comes back on **Close**, unless the viewer collapsed or expanded it by hand. `tab`: a dedicated Query view in the same page (not a dashboard section and not in the `tab=` hash); the **Dashboard** switch returns to the last active section. `false`: no launcher, host or Query assets, also in an `--offline` file. Any other value fails the build naming `query` and the accepted values. The editor and last successful table or chart survive opening, closing and switching views. Custom shells keep their own presentation; `page.query` stays a boolean and placement is only an additive hint. **Keep as tile** works only on a page opened through the local `featherbi serve`, never on a static file, static server or BB gallery. It appends the last successful run as a `table` tile, or as a free `echarts` tile when the chart is shown, titled `Query 1`, `Query 2`. With a top-level `tiles:` list it appends there; with `layout: tabs` it appends to the Dashboard tab that is active when the button is pressed (in `query: tab`, the last active one, including one restored from a link), and the reload keeps that tab and the filters. Stacked `sections` have no active tab, so no automatic destination. A missing or invalid tabbed destination is rejected, not redirected. The candidate must build before the file is replaced; a failure shows the error in Query, keeps the last result and leaves the file unchanged. Comments and indentation stay. |
+| `query` | Optional placement of the **Query** panel (SQL over the snapshot tables, opened sources and live views: CodeMirror editor with completion, `Ctrl+Enter` to run, table or chart result, Download menu; a statement with `{{filters:<table>}}` runs under the page's filters, as they were when it ran). The result table is the page's own interactive table (see *Tables* below) with `summaries: charts`, search, filter pills, the column menu, the row viewer and every row paged; nothing is capped at 1 000 rows, and the chart draws the first 1 001. A **Schema** list in the panel (open from a desktop width, collapsed below it) names every table with its columns and DuckDB types, without a snapshot table's internal `__row`: a table or column name inserts its quoted identifier at the cursor and focuses the editor, the chevron shows or hides a table's columns, and **Preview** fills `SELECT * FROM "<table>" LIMIT 100` and runs it. Omitted or `dock`: a closable side pane beside the dashboard on a desktop-width window, a full-width view with a **Back** action when narrow; neither is modal. The docked pane has **Maximize** (full width, the dashboard hidden; Escape or **Restore** docks it again; reopening starts docked), and while it is docked an open filter panel collapses and comes back on **Close**, unless the viewer collapsed or expanded it by hand. `tab`: a dedicated Query view in the same page (not a dashboard section and not in the `tab=` hash); the **Dashboard** switch returns to the last active section. `false`: no launcher, host or Query assets, also in an `--offline` file. Any other value fails the build naming `query` and the accepted values. The editor and last successful table or chart survive opening, closing and switching views. Custom shells keep their own presentation; `page.query` stays a boolean and placement is only an additive hint. **Keep as tile** works only on a page opened through the local `featherbi serve`, never on a static file, static server or BB gallery. It appends the last successful run as a `table` tile, or as a free `echarts` tile when the chart is shown, titled `Query 1`, `Query 2`. With a top-level `tiles:` list it appends there; with `layout: tabs` it appends to the Dashboard tab that is active when the button is pressed (in `query: tab`, the last active one, including one restored from a link), and the reload keeps that tab and the filters. Stacked `sections` have no active tab, so no automatic destination. A missing or invalid tabbed destination is rejected, not redirected. The candidate must build before the file is replaced; a failure shows the error in Query, keeps the last result and leaves the file unchanged. Comments and indentation stay. |
 | `tiles` | The tiles, at least one; a config has either `tiles` or `sections`. Optional `id` (letters, digits, `_`, `-`) names the tile in error messages. |
 | `sections` | In place of `tiles`: a list of `{ title, tiles }`. `title` is required and unique; every section has at least one tile; tile ids are unique across all sections. Filters, chips, Reset, clicks and the URL hash work across all sections. Errors name the section and the tile: `section "<title>", tile "<id or number>": …`. |
 | `layout` | Only with `sections`. `stack` (default): each section is a titled group in config order, its KPIs in their own row at its top; the section rail jumps to a section. `tabs`: one tab per section in the section rail, the first open on load. Tiles in a closed tab do not query; opening a tab queries them for the current filters. The open tab is in the URL hash as `tab=<n>` (1-based) when it is not the first. |
@@ -72,6 +72,8 @@ tiles:
 | `collapseSections` | Collapse sections | Abschnitte einklappen |
 | `expandSections` | Expand sections | Abschnitte ausklappen |
 | `expandSectionsActive` | Expand sections, {n} active | Abschnitte ausklappen, {n} aktiv |
+| `collapseTile` | Collapse {title} | {title} einklappen |
+| `expandTile` | Expand {title} | {title} ausklappen |
 | `keyFigures` | Key figures | Kennzahlen |
 | `chartsAndNotes` | Charts and notes | Diagramme und Notizen |
 | `mainTable` | Main table | Haupttabelle |
@@ -134,12 +136,130 @@ tiles:
 | `clearSelection` | Clear selection | Auswahl aufheben |
 | `rowsFiltered` | {n} rows (filtered) | {n} Zeilen (gefiltert) |
 | `rowsFirst` | first 1 000 rows | erste 1 000 Zeilen |
+| `tableRange` | {from}–{to} of {n} rows | {from}–{to} von {n} Zeilen |
+| `tablePage` | Page {page} / {pages} | Seite {page} / {pages} |
+| `tablePrevious` | Previous page | Vorherige Seite |
+| `tableNext` | Next page | Nächste Seite |
+| `tablePageSize` | Rows per page | Zeilen pro Seite |
+| `tableJump` | Page number | Seitenzahl |
+| `tableSortOrder` | sort {n} | Sortierung {n} |
+| `tableRangeLocal` | {from}–{to} · {n} of {total} rows (filtered) | {from}–{to} · {n} von {total} Zeilen (gefiltert) |
+| `tableClearSearch` | Clear search | Suche leeren |
+| `tableAddFilter` | + Filter | + Filter |
+| `tableFilters` | Table filters | Tabellenfilter |
+| `tableNewFilter` | New filter | Neuer Filter |
+| `tableColumn` | Column | Spalte |
+| `tableOperator` | Operator | Operator |
+| `tableValue` | Value | Wert |
+| `tableMinimum` | Minimum | Minimum |
+| `tableMaximum` | Maximum | Maximum |
+| `tableFrom` | From | Von |
+| `tableTo` | To | Bis |
+| `tableFindValues` | Find values | Werte finden |
+| `tableValues` | Values | Werte |
+| `tableNoValues` | No values | Keine Werte |
+| `tableAdd` | Add | Hinzufügen |
+| `tableCancel` | Cancel | Abbrechen |
+| `tableClearFilters` | Clear filters | Filter löschen |
+| `tableApplyToDashboard` | Apply to dashboard | Als Dashboard-Filter übernehmen |
+| `tableApplyPill` | Apply to dashboard: {text} | Als Dashboard-Filter übernehmen: {text} |
+| `tableNeedsValue` | Enter a value. | Geben Sie einen Wert ein. |
+| `tableNeedsNumber` | Enter a number, for example 150 or 12.5. | Geben Sie eine Zahl ein, zum Beispiel 150 oder 12,5. |
+| `tableOpContains` | contains | enthält |
+| `tableOpEquals` | equals | ist gleich |
+| `tableOpStartsWith` | starts with | beginnt mit |
+| `tableOpNotContains` | does not contain | enthält nicht |
+| `tableOpIn` | is one of | ist eines von |
+| `tableOpBetween` | between | zwischen |
+| `tableOpBefore` | before | vor |
+| `tableOpAfter` | after | nach |
+| `tableOpTrue` | is true | ist wahr |
+| `tableOpFalse` | is false | ist falsch |
+| `tableOpNull` | is null | ist NULL |
+| `tableOpNotNull` | is not null | ist nicht NULL |
+| `tableSummaries` | Summaries | Spaltenübersichten |
+| `tableSummaryFor` | Summary for {column} | Spaltenübersicht für {column} |
+| `tableSummaryChartFor` | Mini-chart for {column} | Minidiagramm für {column} |
+| `tableSummaryRange` | {min} – {max} | {min} – {max} |
+| `tableSummaryUnique` | {n} unique | {n} eindeutige Werte |
+| `tableSummaryTrue` | {n}% true | {n} % wahr |
+| `tableSummaryNull` | {n}% null | {n} % NULL |
+| `tableSummaryNonNull` | {n}% non-null | {n} % nicht NULL |
+| `tableSummaryAvg` | Avg: {value} | Mittelwert: {value} |
+| `tableSummaryDistinct` | Distinct: {n} | Eindeutig: {n} |
+| `tableSummaryNulls` | Nulls: {n} ({pct}%) | NULL: {n} ({pct} %) |
+| `tableSummarySampled` | Sampled ({n} rows) | Stichprobe ({n} Zeilen) |
+| `tableSummaryBin` | {min} – {max}: {n} rows | {min} – {max}: {n} Zeilen |
+| `tableSummaryEmptyBin` | Bin {bin}: 0 rows | Klasse {bin}: 0 Zeilen |
+| `tableSummaryValue` | {value}: {n} rows | {value}: {n} Zeilen |
+| `tableSummaryOther` | Other | Sonstige |
+| `tableSummaryTrueBar` | True: {n} rows | Wahr: {n} Zeilen |
+| `tableSummaryFalseBar` | False: {n} rows | Falsch: {n} Zeilen |
+| `tableSummaryTrueShort` | True | Wahr |
+| `tableSummaryFalseShort` | False | Falsch |
+| `tableSummaryTopShare` | Top value {value}: {pct}% of non-null rows | Häufigster Wert {value}: {pct} % der Nicht-NULL-Zeilen |
+| `tableSummaryNonNullBar` | Non-null: {n} rows | Nicht NULL: {n} Zeilen |
+| `tableSummaryNullBar` | Null: {n} rows | NULL: {n} Zeilen |
+| `tableSummaryNonNullShort` | Non-null | Nicht NULL |
+| `tableSummaryNullShort` | Null | NULL |
+| `tableSelectRow` | Select row {n} | Zeile {n} auswählen |
+| `tableSelectPage` | Select all rows on this page | Alle Zeilen dieser Seite auswählen |
+| `tableSelected` | {n} selected | {n} ausgewählt |
+| `tableCopyTsv` | Copy selected rows or the focused cell | Ausgewählte Zeilen oder die fokussierte Zelle kopieren |
+| `tableCopiedRows` | Copied {n} rows with headers | {n} Zeilen mit Kopfzeile kopiert |
+| `tableNothingToCopy` | Select rows or a cell to copy | Zeilen oder eine Zelle zum Kopieren auswählen |
+| `downloadSelected` | Download selected | Auswahl herunterladen |
+| `tableRowActions` | Row actions | Zeilenaktionen |
+| `tableInspectRow` | Inspect row {n} | Zeile {n} ansehen |
+| `tableRowViewer` | Row viewer | Zeilenansicht |
+| `tableRowOf` | Row {n} of {total} | Zeile {n} von {total} |
+| `tablePreviousRow` | Previous row | Vorherige Zeile |
+| `tableNextRow` | Next row | Nächste Zeile |
+| `tableCopyRowJson` | Copy row as JSON | Zeile als JSON kopieren |
+| `tableCopiedRowJson` | Copied the row as JSON | Zeile als JSON kopiert |
+| `tableCopiedField` | Copied {label} | {label} kopiert |
+| `tableCopiedCell` | Copied the cell's value | Zellwert kopiert |
+| `tableColumnMenu` | Options for {column} | Optionen für {column} |
+| `tableSortAsc` | Sort ascending | Aufsteigend sortieren |
+| `tableSortDesc` | Sort descending | Absteigend sortieren |
+| `tableSortClear` | Clear sort | Sortierung aufheben |
+| `tableFilterColumn` | Add filter on this column | Filter für diese Spalte hinzufügen |
+| `tablePinLeft` | Pin left | Links anheften |
+| `tablePinRight` | Pin right | Rechts anheften |
+| `tableUnpin` | Unpin | Lösen |
+| `tableWrap` | Wrap text | Text umbrechen |
+| `tableWider` | Wider | Breiter |
+| `tableNarrower` | Narrower | Schmaler |
+| `tableAutoFit` | Auto-fit width | Breite automatisch anpassen |
+| `tableColumnWidth` | {column}: {px} px wide | {column}: {px} px breit |
+| `tableColumnAuto` | {column}: automatic width | {column}: automatische Breite |
+| `tableResizeDrag` | Drag to resize | Zum Ändern der Breite ziehen |
+| `tableCopyColumn` | Copy column values | Spaltenwerte kopieren |
+| `tableCopiedValues` | Copied {n} values of this page | {n} Werte dieser Seite kopiert |
+| `tableHideColumn` | Hide column | Spalte ausblenden |
+| `tableColumns` | Fields | Felder |
+| `tableColumnsHidden` | {n} hidden | {n} ausgeblendet |
+| `tableShowAll` | Show all | Alle anzeigen |
+| `tableAllHidden` | All columns are hidden. | Alle Spalten sind ausgeblendet. |
+| `tableShowAllColumns` | Show all columns | Alle Spalten anzeigen |
+| `tableFooterSum` | Sum | Summe |
+| `tableFooterAvg` | Average | Mittelwert |
+| `tableFooterMin` | Minimum | Minimum |
+| `tableFooterMax` | Maximum | Maximum |
+| `tableFooterCount` | Count | Anzahl |
 | `rows` | {n} rows | {n} Zeilen |
 | `tileFailed` | Tile “{name}” could not be computed. Details are in the browser console. | Kachel „{name}“ konnte nicht berechnet werden. Details stehen in der Browserkonsole. |
 | `tileQueryFailed` | Tile “{name}”, query “{query}” could not be computed. Details are in the browser console. | Kachel „{name}“, Abfrage „{query}“ konnte nicht berechnet werden. Details stehen in der Browserkonsole. |
 | `tileNumber` | tile {n} | Kachel {n} |
 | `tableFailed` | Table “{table}” could not be loaded ({status}). Tiles that use it show an error. | Tabelle „{table}“ konnte nicht geladen werden ({status}). Kacheln, die sie verwenden, zeigen einen Fehler. |
 | `dataAsOf` | Data as of | Stand |
+| `live` | Live | Live |
+| `notRead` | Not read | Nicht gelesen |
+| `liveNetwork` | {name}: network or CORS error. Check access and reload. | {name}: Netzwerk- oder CORS-Fehler. Zugriff prüfen und neu laden. |
+| `liveDenied` | {name}: access denied (403). Check whether the link expired. | {name}: Zugriff verweigert (403). Prüfen, ob der Link abgelaufen ist. |
+| `liveMissing` | {name}: table or file not found (404). Check the source path. | {name}: Tabelle oder Datei nicht gefunden (404). Quellpfad prüfen. |
+| `liveContract` | {name}: {reason}. Rebuild with the current table. | {name}: {reason}. Dashboard mit der aktuellen Tabelle neu bauen. |
+| `liveDelta` | {name}: unsupported Delta feature: {feature}. Use a snapshot instead. | {name}: Delta-Funktion {feature} wird nicht unterstützt. Stattdessen einen Snapshot verwenden. |
 | `period` | Period | Zeitraum |
 | `source` | Source | Quelle |
 | `opened` | Opened | Geöffnet |
@@ -175,6 +295,12 @@ tiles:
 | `keepFailed` | Keep as tile failed: {error} | Als Kachel behalten fehlgeschlagen: {error} |
 | `queryNumber` | Query {n} | Abfrage {n} |
 | `shellContract` | featherBI: this page's shell does not meet shell contract v7 ({reason}). | featherBI: Die Shell dieser Seite erfüllt den Shell-Vertrag v7 nicht ({reason}). |
+| `schema` | Schema | Schema |
+| `schemaColumnsOf` | Columns of {table} | Spalten von {table} |
+| `schemaInsert` | Insert {name} into the statement | {name} in die Anweisung einfügen |
+| `preview` | Preview | Vorschau |
+| `schemaPreviewOf` | Preview {table}: the first 100 rows | Vorschau von {table}: die ersten 100 Zeilen |
+| `pivotRowLabels` | Row labels | Zeilenbeschriftungen |
 
 ## Open data
 
@@ -303,9 +429,9 @@ Worked examples: `examples/selection` (`dashboard.yaml`, `vega.yaml`, its README
 | `kpi` | `sql`, `compare`, `spark`, `format`, `note` (plain text under the value, at most 200 characters) | see `presets.md` |
 | `echarts` | `preset`, `sql`, `select`, `lasso`, `zoom`, `click`, `brush`, `exclude`, `format`, `option` | the preset's columns, see `presets.md` |
 | `echarts` (free) | `option` with `series`, `bind`, `sql`, `select`, `lasso`, `zoom`, `click`, `exclude` — no `preset` | the columns `bind` names; see below |
-| `pivot` | `sql`, `click`, `format` | rows `r, c, v`; optional booleans `r_total, c_total` mark total rows/columns |
-| `table` | `source`, `columns` | none: the renderer pages the source table; every column must exist in it |
-| `table` | `sql`, `click`, `exclude` | any: the columns are the result's columns, in SQL order |
+| `pivot` | `sql`, `click`, `format`, `heatmap` | rows `r, c, v`; optional booleans `r_total, c_total` mark total rows/columns |
+| `table` | `source`, `columns`, plus the table keys below | none: the renderer pages the source table (a snapshot or a `live` source); every column must exist in it |
+| `table` | `sql`, `exclude`, plus the table keys below | any: the columns are the result's columns, in SQL order |
 | `vega` | `spec`, `sql`, `select`, `zoom`, `click`, `exclude`, `size` | any: the rows become the spec's `data.values` |
 | `text` | `markdown`, optional `values`, `exclude` | none; each `values` query one row with one column `value`; see below |
 | `control` | `controls`, `title`, `size` | none: no query; see below |
@@ -465,9 +591,28 @@ tiles:
       sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}" }
 ```
 
-Table cells take no `format`: a number is written in the locale, a `DECIMAL(p,s)` column with exactly `s` fraction digits (`1,410.50`), any other number with at most 2. The date column is ISO (`2025-01-05`) without `locale` and the locale's numeric short date with it (`05.01.2025`).
+### Tables
 
-A `table` takes exactly one of `source` and `sql`. With `sql` it shows a tile-SQL result (anomalies, top or bottom rows, data-quality findings) in the order the SQL returns it; `columns` is not allowed. The result is capped at 1 000 rows: a longer one shows the first 1 000 and the title says `first 1 000 rows`, so put `ORDER BY` in the SQL. Header clicks sort the loaded rows only. `click: <dim>` makes a row set that dimension to its value in the **first** column.
+Without `fields.<column>.format` a table cell is written as follows: a number in the locale, a `DECIMAL(p,s)` column with exactly `s` fraction digits (`1,410.50`), any other number with at most 2. The date column is ISO (`2025-01-05`) without `locale` and the locale's numeric short date with it (`05.01.2025`).
+
+A `table` takes exactly one of `source` and `sql`. With `sql` it shows a tile-SQL result (anomalies, top or bottom rows, data-quality findings); `columns` is not allowed. Either way the viewer's browser pages the rows in DuckDB: there is no row cap, and every sort, search, filter and page is one query over the whole result under the page's filters.
+
+| Key | Meaning |
+|---|---|
+| `page_size` | Rows per page, an integer from `1` to `200`. Default `25`, and `50` in `design: explorer`. The pager offers 10, 25, 50, 100 and this value, **Previous**, **Next** and a page number. |
+| `search` | `false` hides the search field. The search matches any visible column, case-insensitively, and marks the matches. |
+| `filters` | `false` hides **+ Filter**. A filter pill has an operator of the column's type: text (`contains`, `equals`, `starts with`, `not contains`, a value list), number and date (`between`, comparisons), boolean, and `is null` / `is not null`. |
+| `summaries` | `charts` (alias `true`), `stats` or `false`: under each header a type badge, figures (range, distinct count, null share) and with `charts` a clickable mini chart that sets a filter pill. Default `charts` in `explorer`, `false` elsewhere. **Summaries** toggles them at view time whatever the config says. |
+| `fields` | A mapping `<column>: {…}` with `label` (header text), `format` (as on a KPI), `align` (`left`, `center`, `right`; default right for numbers), `bar: true` (a data bar behind the number), `heatmap: true` (a tinted cell; not with `bar`), `wrap`, `freeze` (`left` or `right`), `hidden` (the viewer can show it again) and `link: true` (an `http://` or `https://` value becomes a link; anything else stays text). |
+| `footer` | A mapping `<column>: sum \| avg \| min \| max \| count`: one pinned row over every row under the page's and the table's filters, in the column's `format`. |
+| `selection` | `none` (default), `single` or `multi`: a checkbox column. With `click: <dim>` the checked rows are that dimension's filter set (add `exclude: [<dim>]` to keep the other rows in view); without it the selection is the table's own, for **Copy** (TSV) and **Download selected**. |
+| `click` | A dimension a row click sets. On `source:` it is the dimension's column, which must be in `columns`; on `sql:` the result column named like the dimension or its `col`, else the first column. |
+
+Search and filter pills are **table filters**: they narrow this table and its Download, never the other tiles or the link, and the page's **Reset** clears them. A pill on a column that is a declared dimension, range filter or the `date` offers **Apply to dashboard**, which sets that page filter and removes the pill. Header clicks sort ascending, descending, then not at all; Shift+click adds a column. Each header has a menu (sort, filter, pin, wrap, wider and narrower, copy, hide), the top bar a column list, and each row **Inspect row**, which opens the row viewer with every full value. Download exports every row under the page's and the table's filters in the table's sort.
+
+The build stops, naming the tile and the key, on: a `fields` or `footer` column the table does not have; `bar` with `heatmap`; `bar`, `heatmap`, `sum` or `avg` on a column that is not numeric; an invalid `format`, `align`, `freeze`, `page_size`, `summaries` or `selection`; `click` on a `source:` table whose `columns` lack the dimension's column; `columns` with `sql`.
+
+In `design: report` the printed page keeps a table's current page of rows, its header, its footer and its filter pills as text; the search, the menus, the pager and the row viewer are not printed.
 
 ```yaml
 - type: table
@@ -493,7 +638,7 @@ Pivot totals come from SQL, for example:
     ORDER BY r_total, r, c_total, c
 ```
 
-Without the marker columns no totals are shown. A `click` on a pivot sets that dimension to the row's `r`; total rows and columns are not clickable. A complete working example: `fixtures/hand/dashboard.yaml` and `pivot-table.yaml` in the repository.
+Without the marker columns no totals are shown. A `click` on a pivot sets that dimension to the row's `r`; total rows and columns are not clickable. A click on a column header sorts the rows that are not totals by that column's value: ascending, descending, then the SQL's order again; the corner header sorts by the row label. Total rows stay last and total columns at the right. `heatmap: true` tints each cell that is not a total by its place between the least and the greatest such cell; the formatted value stays readable on it. The tile has the Download menu (CSV, Parquet, Excel) with the pivot's rows as the SQL returns them. A complete working example: `fixtures/hand/dashboard.yaml` and `pivot-table.yaml` in the repository.
 
 ## Build command
 

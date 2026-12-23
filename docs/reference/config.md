@@ -63,8 +63,8 @@ Source names are plain identifiers: letters, digits and `_`. Keys that look like
 |---|---|---|
 | `kpi` | One figure, with optional `compare` and `spark`. | One column named `value`. |
 | `echarts` | A chart from a named `preset`, or a free ECharts `option` with `bind`. | The preset's columns. |
-| `pivot` | A cross-table. | Rows `r, c, v`, optional `r_total`, `c_total`. |
-| `table` | `source` plus `columns`, or `sql`. | Any; `sql` is capped at 1,000 rows. |
+| `pivot` | A cross-table that sorts by its headers, with optional `heatmap`. | Rows `r, c, v`, optional `r_total`, `c_total`. |
+| `table` | `source` plus `columns`, or `sql`: a paged, sortable, searchable table. | Any; every row is paged, with no cap. |
 | `vega` | A Vega-Lite `spec` over the rows. | Any. |
 | `text` | Markdown, with `{{value:<name>}}` figures. | None. |
 | `control` | Page inputs among the tiles. | None. |
@@ -73,6 +73,41 @@ Source names are plain identifiers: letters, digits and `_`. Keys that look like
 Every tile may set `size`: `small`, `medium`, `large` or `wide`. `format` is `number`, `currency`, `percent` or a mapping with `style`, `decimals`, `currency` and `unit`.
 
 Interaction keys: `click`, `select` (click, drag, rectangle or lasso sets a filter), `zoom` and `exclude`.
+
+## Tables
+
+A `table` tile takes `source` plus `columns`, or `sql`. The viewer's browser pages, sorts, searches and filters the rows in DuckDB, so there is no row cap. A header click sorts; Shift+click adds a second sort column.
+
+| Key | Meaning |
+|---|---|
+| `page_size` | Rows per page, `1` to `200`. Default `25`, and `50` in `design: explorer`. |
+| `search`, `filters` | `false` hides the search field or the **+ Filter** button. Both narrow this table and its Download only. |
+| `summaries` | `charts` (or `true`), `stats` or `false`: a type badge, figures and a small chart under each header. Default `charts` in `explorer`, else `false`. The viewer can switch them with **Summaries**. |
+| `fields` | Per column: `label`, `format`, `align` (`left`, `center`, `right`), `bar`, `heatmap`, `wrap`, `freeze` (`left`, `right`), `hidden`, `link`. |
+| `footer` | Per column one of `sum`, `avg`, `min`, `max`, `count`, over every row under the filters. |
+| `selection` | `none` (default), `single` or `multi`: a checkbox per row. With `click: <dim>` the checked rows set that dimension. |
+| `click` | A dimension that a row click sets. |
+
+```yaml
+- type: table
+  title: Orders
+  source: sales
+  columns: [order_date, region, revenue]
+  page_size: 10
+  fields:
+    revenue: { label: Revenue, format: currency, bar: true }
+  footer: { revenue: sum }
+```
+
+A filter pill on a column that is a declared dimension, range or the date offers **Apply to dashboard**, which turns it into that page filter. **Inspect row** opens one row with its full values. The build rejects a `fields` or `footer` column the table does not have, `bar` together with `heatmap`, and `bar`, `heatmap`, `sum` or `avg` on a column that is not numeric.
+
+## Pivots
+
+A `pivot` reads rows `r, c, v`; boolean columns `r_total` and `c_total` mark totals, which the SQL computes. A header click sorts the rows by that column, ascending, then descending, then back to the SQL's order; the corner header sorts by row label. Total rows stay last and total columns stay at the right. `heatmap: true` tints every cell that is not a total by its value. The tile has the same Download menu as the others.
+
+## Query panel
+
+The Query panel runs one SQL statement over the page's tables and shows the result as a table or a chart. The result table is the same table as a `table` tile, with summaries on. Its **Schema** list names every table with its columns and DuckDB types: a click on a name inserts it into the statement as a quoted identifier, and **Preview** runs the table's first 100 rows. `query: tab` gives the panel its own view; `query: false` removes it.
 
 ## Where to look next
 

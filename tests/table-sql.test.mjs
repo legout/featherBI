@@ -1,13 +1,13 @@
-// Spec 0021 T2: Tabulator must not be shipped after table tiles are unified.
+// Spec 0021 T2 and T6: Tabulator and Grid.js must not be shipped after tables are unified.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 
 const read = file => fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-test("table tile assets no longer reference Tabulator", () => {
+test("table assets no longer reference Tabulator or Grid.js", () => {
   for (const file of ["src/featherbi/assets/vendor.lock.json", "src/featherbi/assets.py", "src/featherbi/render.py", "src/featherbi/assets/renderer.js", "tools/app.css", "src/featherbi/assets/app.css"]) {
-    assert.equal(/tabulator/i.test(read(file)), false, file);
+    assert.equal(/tabulator|grid\.?js/i.test(read(file)), false, file);
   }
 });
 

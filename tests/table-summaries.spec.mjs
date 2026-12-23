@@ -146,6 +146,28 @@ tiles:
       ORDER BY id
 `;
 
+// The review's fixture (PR #436): seven columns, four histograms and German labels, wider than a phone. units 51 and 52
+// share a bin; packed holds eight instants a microsecond apart and one outlier, so its first bin keeps eight rows.
+const DESK = `title: Dispatch desk
+locale: de-DE
+query: false
+design: classic-bi
+sources:
+  shipments:
+    read: >-
+      (SELECT i + 41 AS item, TIMESTAMP '2026-03-19 17:03:55.123451' + (i % 3) * INTERVAL 1 MICROSECOND AS scanned,
+        CASE i WHEN 0 THEN 0 WHEN 1 THEN 7 WHEN 2 THEN 21 WHEN 3 THEN 42 WHEN 4 THEN 51 WHEN 5 THEN 52 WHEN 6 THEN 77 WHEN 7 THEN 95 ELSE 120 END AS units,
+        DATE '2026-03-19' + i::INT AS sent, ['A','B','C'][1 + i % 3] AS tier, i%2=0 AS paid,
+        TIMESTAMP '2026-03-20 07:04:03.258001' + (CASE WHEN i=8 THEN 120 ELSE i END) * INTERVAL 1 MICROSECOND AS packed
+      FROM range(9) x(i))
+tiles:
+  - type: table
+    title: Shipments
+    source: shipments
+    columns: [item, scanned, units, sent, tier, paid, packed]
+    summaries: charts
+`;
+
 function build(name, yaml) {
   fs.writeFileSync(path.join(dir, `${name}.yaml`), yaml);
   execFileSync(cliCommand, cliArgs(["build", `${name}.yaml`, "--out", `${name}.html`]), { cwd: dir, stdio: "pipe" });
@@ -164,6 +186,8 @@ test.beforeAll(() => {
   build("fractional-instants", FRACTIONAL_INSTANTS);
   build("stamps", STAMPS);
   build("focus", FOCUS);
+  build("desk", DESK);
+  build("desk-pair", DESK.replace("columns: [item, scanned, units, sent, tier, paid, packed]", "columns: [tier, packed]"));
   for (const design of ["market-desk", "timetable-board"]) build(design, EXPLORER.replace("design: explorer", `design: ${design}`).replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}"));
   build("visible-grid", EXPLORER.replace("design: explorer", "design: visible-grid").replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true, search: false, filters: false}"));
   build("german", `locale: de-DE\n${CLASSIC.replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}")}`);
@@ -198,6 +222,41 @@ const focusPlace = page => page.evaluate(() => {
   return inside ? "visible in the table" : `clipped at x ${Math.round(box.left)}–${Math.round(box.right)}, table x ${Math.round(left)}–${Math.round(left + view.clientWidth)}`;
 });
 const scrolls = table => table.getByRole("table").evaluate(node => [node.parentElement.scrollLeft, node.parentElement.scrollTop, window.scrollX, window.scrollY]);
+
+// Holds back the lazy summary loads on request, so the state between the rebuild and its bars can be observed.
+const holdable = page => page.addInitScript(() => {
+  const Real = window.IntersectionObserver;
+  const held = [];
+  window.IntersectionObserver = class extends Real {
+    constructor(callback, options) {
+      super((entries, observer) => (window.holdSummaries ? held.push(() => callback(entries, observer)) : callback(entries, observer)), options);
+    }
+  };
+  window.releaseSummaries = () => {
+    window.holdSummaries = false;
+    held.splice(0).forEach(run => run());
+  };
+});
+const deskSummary = (table, column) => header(table, column).getByRole("group", { name: `Spaltenübersicht für ${column}`, exact: true });
+// Every summary in or beside the table's scroll area (the ones its lazy loader asks for) has drawn its statistics.
+const summariesLoaded = table => expect.poll(() => table.getByRole("table").evaluate(node => {
+  const frame = node.parentElement.getBoundingClientRect();
+  const near = [...node.querySelectorAll("thead th > [role=group]")].filter(group => {
+    const box = group.getBoundingClientRect();
+    return box.right > frame.left - 190 && box.left < frame.right + 190;
+  });
+  return near.length > 0 && near.every(group => group.children[1]?.textContent.trim());
+}), { timeout: 10000 }).toBe(true);
+// Left edge, width and height of every column header, in CSS pixels.
+const headerBoxes = table => table.getByRole("columnheader").evaluateAll(nodes => nodes.map(node => {
+  const box = node.getBoundingClientRect();
+  return [box.left, box.width, box.height].map(Math.round);
+}));
+const headerShift = (a, b) => Math.max(...a.flatMap((box, i) => box.map((value, j) => Math.abs(value - b[i][j]))));
+const wholeInWindow = locator => locator.evaluate(node => {
+  const box = node.getBoundingClientRect();
+  return box.width > 0 && box.top >= 0 && box.left >= 0 && box.bottom <= window.innerHeight && box.right <= window.innerWidth ? "whole in the window" : `y ${Math.round(box.top)}–${Math.round(box.bottom)} of ${window.innerHeight}`;
+});
 
 // Activates one summary bar and follows the focus: at once on the column's title button, visible, then by Tab on the first new bar.
 async function expectFocusFollowsActivation(page, table, { column, bar, how, kept }) {
@@ -700,20 +759,7 @@ for (const [i, { name, viewport, rootText }] of [{ name: "1440x900", viewport: {
 
 test("focus is on the visible column title while the rebuilt column's bars are not loaded yet", async ({ page }) => {
   const errors = watch(page);
-  // Holds back the lazy summary loads on request, so the state between the rebuild and its bars can be observed.
-  await page.addInitScript(() => {
-    const Real = window.IntersectionObserver;
-    const held = [];
-    window.IntersectionObserver = class extends Real {
-      constructor(callback, options) {
-        super((entries, observer) => (window.holdSummaries ? held.push(() => callback(entries, observer)) : callback(entries, observer)), options);
-      }
-    };
-    window.releaseSummaries = () => {
-      window.holdSummaries = false;
-      held.splice(0).forEach(run => run());
-    };
-  });
+  await holdable(page);
   await page.setViewportSize({ width: 320, height: 844 });
   await open(page, "focus");
   await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
@@ -738,6 +784,92 @@ test("focus is on the visible column title while the rebuilt column's bars are n
   await page.keyboard.press("Tab");
   await expect(first).toBeFocused({ timeout: 5000 });
   expect(await focusPlace(page)).toBe("visible in the table");
+  expect(errors).toEqual([]);
+});
+
+// Issue #417, decision A: a redraw empties the header's summaries; the columns keep their place while those load again.
+test("sorting by keyboard at 390 px keeps every focused title visible, also against the reader's own scrolling", async ({ page }) => {
+  const errors = watch(page);
+  await holdable(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "desk");
+  const table = tile(page, "Shipments");
+  await expect(rows(table)).toHaveCount(9);
+  for (const column of ["item", "scanned", "units", "sent", "tier", "paid", "packed"]) {
+    const title = titleButton(table, column);
+    await title.focus();
+    await summariesLoaded(table);
+    expect(await focusPlace(page), `${column} before`).toBe("visible in the table");
+    const before = await headerBoxes(table);
+    await page.evaluate(() => { window.holdSummaries = true; });
+    await page.keyboard.press("Enter");
+    await expect(header(table, column)).toHaveAttribute("aria-sort", "ascending");
+    // The new header is drawn, its summaries are not.
+    await expect(deskSummary(table, column).getByRole("button")).toHaveCount(0);
+    const drawn = await headerBoxes(table);
+    expect.soft(headerShift(before, drawn), `${column}: pixels a header moved or changed when the sorted header was drawn`).toBe(0);
+    await page.evaluate(() => window.releaseSummaries());
+    await summariesLoaded(table);
+    await expect(title).toBeFocused();
+    expect.soft(await focusPlace(page), `${column} after`).toBe("visible in the table");
+    expect.soft(headerShift(drawn, await headerBoxes(table)), `${column}: pixels a header moved or changed while its summaries loaded`).toBe(0);
+  }
+  // The reader scrolls back to the start while the summaries of a sort are on their way: the table stays there.
+  const view = table.getByRole("table").locator("xpath=..");
+  await titleButton(table, "packed").focus();
+  await summariesLoaded(table);
+  expect(await view.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+  await page.evaluate(() => { window.holdSummaries = true; });
+  await page.keyboard.press("Enter");
+  await expect(header(table, "packed")).toHaveAttribute("aria-sort", "descending");
+  await view.hover();
+  await page.mouse.wheel(-5000, 0);
+  await expect.poll(() => view.evaluate(node => node.scrollLeft)).toBe(0);
+  await page.evaluate(() => window.releaseSummaries());
+  await summariesLoaded(table);
+  expect(await view.evaluate(node => node.scrollLeft)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("activating a bar under a visible title scrolls nothing at 1440 px, and keeps the title in the window at 320 px with doubled text", async ({ page }) => {
+  const errors = watch(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, "desk");
+  let table = tile(page, "Shipments");
+  await expect(rows(table)).toHaveCount(9);
+  await summariesLoaded(table);
+  await deskSummary(table, "units").getByRole("button", { name: "51 – 52: 2 Zeilen", exact: true }).focus();
+  await titleButton(table, "units").evaluate(node => new Promise(done => requestAnimationFrame(() => done(node))));
+  expect(await titleButton(table, "units").evaluate(node => {
+    const [box, frame] = [node.getBoundingClientRect(), node.closest("table").parentElement.getBoundingClientRect()];
+    return box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= frame.bottom;
+  })).toBe(true);
+  const before = await scrolls(table);
+  await page.keyboard.press("Space");
+  await expect(rows(table)).toHaveCount(2);
+  await summariesLoaded(table);
+  await expect(titleButton(table, "units")).toBeFocused();
+  expect(await focusPlace(page)).toBe("visible in the table");
+  expect.soft(await scrolls(table)).toEqual(before);
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(page, "desk-pair");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  table = tile(page, "Shipments");
+  await expect(rows(table)).toHaveCount(9);
+  await summariesLoaded(table);
+  const bin = deskSummary(table, "packed").getByRole("button").first();
+  await bin.focus();
+  // The bar sits at the window's bottom edge: a header that grows after the redraw would push its title below it.
+  await bin.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().bottom - window.innerHeight + 4));
+  expect(await wholeInWindow(bin)).toBe("whole in the window");
+  await page.keyboard.press("Space");
+  await expect(rows(table)).toHaveCount(8);
+  await summariesLoaded(table);
+  await expect(titleButton(table, "packed")).toBeFocused();
+  expect(await focusPlace(page)).toBe("visible in the table");
+  expect(await wholeInWindow(titleButton(table, "packed"))).toBe("whole in the window");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect(errors).toEqual([]);
 });
 

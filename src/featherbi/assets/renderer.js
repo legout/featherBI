@@ -3237,18 +3237,23 @@ async function buildQueryPanel() {
   });
 
   async function run() {
-    const text = statementBody(editor.state.doc.toString()); // another statement wraps it: no trailing comment or semicolon
+    const typed = editor.state.doc.toString();
+    const text = statementBody(typed); // another statement wraps it: no trailing comment or semicolon
     if (!text) return;
     const internalSql = concealRow(text);
     const x = filtered(internalSql, []);
     const mine = ++runs; // only the newest run's result is shown
     let next = null;
     try {
+      // The text as typed, whole and alone: a syntax error names the author's text, and the engine, not the scan above,
+      // says whether it is one finished statement. What is left open fails here and nothing runs (#447).
+      const whole = filtered(concealRow(typed), []);
       // pi-lens-ignore: no-sql-in-code-js
-      await engine.arrow(`EXPLAIN ${x.sql}`, x.params); // the statement alone, so a syntax error names the author's text
+      await engine.arrow(`EXPLAIN ${whole.sql}`, whole.params);
       // The chart's rows and the columns its controls offer; the table pages through the whole result on its own.
+      // On its own lines: a `--` comment the scan left in cannot take the bracket with it.
       // pi-lens-ignore: no-sql-in-code-js
-      const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
+      const rows = await engine.query(`SELECT * FROM (\n${x.sql}\n) LIMIT 1001`, x.params, true);
       if (mine !== runs) return;
       // The table keeps its columns' settings by name in plain objects, where this name is the prototype's.
       if (rows.columns.includes("__proto__")) throw new Error(say("queryColumnName", { name: "__proto__" }));
@@ -3298,7 +3303,7 @@ async function buildQueryPanel() {
     if (!run) return;
     try {
       // pi-lens-ignore: no-sql-in-code-js
-      const [fresh] = await Promise.all([rows ? engine.query(`SELECT * FROM (${run.x.sql}) LIMIT 1001`, run.x.params, true) : run.rows, run.table(engine, () => run === last)]);
+      const [fresh] = await Promise.all([rows ? engine.query(`SELECT * FROM (\n${run.x.sql}\n) LIMIT 1001`, run.x.params, true) : run.rows, run.table(engine, () => run === last)]);
       if (run !== last) return;
       run.rows = fresh;
       if (rows) draw();

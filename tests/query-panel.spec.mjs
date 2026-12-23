@@ -370,6 +370,35 @@ test("a statement ending in a -- comment runs, and a column named __proto__ gets
   }
 });
 
+// #447 (joint review): an unfinished statement never runs shortened. Each of these ran, or would run, as the text before
+// what is left open; the engine rejects them, and the last result stays with its file.
+test("a statement with an open comment, string, quoted name or dollar quote fails with DuckDB's error and keeps the last result", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-open-"));
+  try {
+    const { pane, rows, type, csv, errors } = await openPanel(page, dir);
+    await type("SELECT SUM(revenue) AS eu FROM orders WHERE region='EU'");
+    await expect(rows).toHaveText(["850.00"]);
+    for (const [sql, problem] of [
+      ["SELECT SUM(revenue) AS total FROM orders /* add adjustment\nWHERE region='EU'", /unterminated \/\* comment/i],
+      ["SELECT SUM(revenue) AS total FROM orders /* one /* nested */ open\nWHERE region='EU'", /unterminated \/\* comment/i],
+      ["SELECT SUM(revenue) AS total FROM orders; /* open", /unterminated \/\* comment/i],
+      ["SELECT SUM(revenue) AS total FROM orders WHERE region = 'EU", /unterminated/i],
+      ['SELECT SUM(revenue) AS "total FROM orders', /unterminated/i],
+      ["SELECT SUM(revenue) AS total FROM orders WHERE region = $$EU", /syntax error/i],
+    ]) {
+      await type(sql);
+      await expect(pane.getByRole("alert")).toHaveText(problem);
+      await expect(rows).toHaveText(["850.00"]);
+      await type("SELECT SUM(revenue) AS eu FROM orders WHERE region='EU' -- again");
+      await expect(pane.getByRole("alert")).toBeHidden();
+    }
+    expect(await csv()).toEqual(["eu", "850.00"]);
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Spec 0021 §6 and acceptance 7: the schema browser lists each table with its columns and DuckDB types (never __row),
 // a name goes into the statement as a quoted identifier, and Preview runs the table's first 100 rows.
 test("the schema browser lists tables and columns, inserts quoted identifiers by pointer and keyboard, and previews a table", async ({ page }) => {

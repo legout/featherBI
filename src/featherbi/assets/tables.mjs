@@ -220,7 +220,8 @@ export function mountTable(tile, handle) {
   // The statement under the page's filters now; the Query panel hands over its own, bound as its run had it (`tile.bound`).
   const source = () => tile.bound ?? filtered(base, excluded(tile));
   // The download is every row the table pages through, under its local filters and in its sort (spec 0021 §5).
-  const tableStatement = extra => buildTableQuery({ ...source(), sorting: want.sorting, snapshot, ...localQuery(), columns: columnIds ?? undefined, ...extra });
+  // `names`: every column of the statement, in its order: what a selected row's key is made of.
+  const tableStatement = extra => buildTableQuery({ ...source(), sorting: want.sorting, snapshot, ...localQuery(), columns: columnIds ?? undefined, names: isSource ? [...(snapshot ? ["__row"] : []), ...tile.columns] : columnIds ?? undefined, ...extra });
   const offerSelected = downloadButton(handle, { ...tile, statement: () => tableStatement(), selectedStatement: () => tableStatement({ keys: [...picked] }) });
   // Row selection (spec 0021 §5). With `click` the checked rows are the dimension's filter set, as every tile sees it;
   // without, they are this table's own: keys of rows, kept while the rows under the filters stay the same.
@@ -228,6 +229,7 @@ export function mountTable(tile, handle) {
   const ownKeys = selecting && tile.click == null; // each page then carries its rows' keys as its last column
   let picked = new Set();
   let checkedCount = 0; // a `click:` table's checked rows on every page, as its count query found them
+  let types = null; // the columns' types, from the newest page
   const dateColumn = isSource && filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
   const defaultSize = tile.page_size ?? (boot.design === "explorer" ? 50 : 25);
   const initialSummaries = tile.summaries ?? (boot.design === "explorer" ? "charts" : false);
@@ -437,6 +439,7 @@ export function mountTable(tile, handle) {
     state: { ...core.initialState, sorting: want.sorting, pagination: want.pagination, columnPinning: pinning, columnVisibility: visibility, columnSizing: measured },
   }));
   const intend = patch => {
+    settleClick(true); // a click that waits came before this sort or page change
     want = { ...want, ...patch };
     syncCore();
     const { current } = live;
@@ -548,7 +551,8 @@ export function mountTable(tile, handle) {
     const named = specs => Object.keys(specs ?? {}).find(name => colOf(specs[name], tile.source) === pill.column);
     if (["equals", "=", "in"].includes(pill.op)) {
       const dim = named(filters.dims);
-      const values = [].concat(pill.value).map(v => optionOf(dim, v));
+      // Typed DECIMAL digits are the option they print as a number (`5.0` is 5).
+      const values = [].concat(pill.value).map(v => optionOf(dim, pill.type === "numeric" ? asRangeEnd(v) ?? v : v));
       return dim !== undefined && values.length && !values.includes(undefined) ? () => setDim(dim, values) : null;
     }
     const ends = pill.op === "between" ? pill.value : pill.op === ">=" ? [pill.value, null] : pill.op === "<=" ? [null, pill.value] : null;
@@ -833,7 +837,17 @@ export function mountTable(tile, handle) {
   viewerStatus.setAttribute("aria-live", "polite");
   const viewerList = viewer.appendChild(el("dl", "flex min-w-0 flex-col"));
   let viewing = null; // { index, column? }: the page row shown, and the cell it was opened from
-  let pickTimer; // a row click that waits for its second click (see the rows' onclick)
+  // A row click that waits for its second click (see the rows' onclick): { timer, rows, index, column, apply }. It is
+  // one action in the reader's order (#447): whatever they do next applies it first (`settleClick(true)`), except the
+  // second click of a double click on the same cell and a page Reset, which leave nothing of it.
+  let waiting = null;
+  const settleClick = apply => {
+    const click = waiting;
+    if (!click) return;
+    waiting = null;
+    clearTimeout(click.timer);
+    if (apply) click.apply();
+  };
   const viewerCopy = async (text, done) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -888,8 +902,8 @@ export function mountTable(tile, handle) {
     ((column !== undefined && [...(tr?.cells ?? [])].find(cell => cell.dataset.column === column)) || tr?.querySelector("[data-inspect]") || view).focus();
   };
   const openViewer = (index, column) => {
+    settleClick(true);
     viewing = { index, column };
-    clearTimeout(pickTimer);
     const field = fillViewer(column);
     viewer.showModal();
     (field ?? viewerClose).focus();
@@ -1060,8 +1074,9 @@ export function mountTable(tile, handle) {
       if (type !== "numeric") return text;
       const written = text.replace(",", ".");
       const n = numeral(written); // from the text, as written: `9007199254740993.0` keeps its digits
-      // On a DECIMAL column digits that a double would round stay text, and compare as that DECIMAL.
-      return typeof n === "number" && /^-?\d+\.\d+$/.test(written) && /^Decimal/.test(rows.types[columnSelect.value]) && asRangeEnd(written) === undefined ? written : n;
+      // On a DECIMAL column the digits stay text and compare as exactly that DECIMAL: bound as a double, even one that
+      // holds the typed value, the comparison would round the column's values to doubles too (#447).
+      return !Number.isNaN(n) && /^Decimal/.test(rows.types[columnSelect.value]) ? written : n;
     };
     const wrong = (type, node, needed) => (node.value === "" ? (needed ? say("tableNeedsValue") : "") : type === "numeric" && (!NUMBER.test(node.value) || Number.isNaN(parse(type, node.value))) ? say("tableNeedsNumber") : "");
     // The multi-value picker: the column's 50 most frequent values with their row counts, from DuckDB; the search asks again.
@@ -1170,6 +1185,7 @@ export function mountTable(tile, handle) {
     addButton.onclick = () => (form ? closeForm() : openForm());
   }
   const resetLocal = () => {
+    settleClick(false); // a Reset after the click leaves no filter
     statementStamp = null; // the first page again, whatever the pass that follows changes
     picked = new Set();
     clearSearch();
@@ -1254,7 +1270,9 @@ export function mountTable(tile, handle) {
     const value = row?.[column];
     if (value == null) return undefined;
     // The form the filter options have: a DATE, TIMESTAMP or TIME as the engine's text, which is what the cell shows.
-    return optionOf(tile.click, asOption(tile.click, /^(Date|Time)/.test(rows.types[column]) ? rows.text(rows.indexOf(row), column) : value));
+    // A DECIMAL as the double nearest to its digits, which is what the engine compares for the count and the copy.
+    const type = rows.types[column];
+    return optionOf(tile.click, asOption(tile.click, /^(Date|Time)/.test(type) ? rows.text(rows.indexOf(row), column) : /^Decimal/.test(type) ? Number(rows.text(rows.indexOf(row), column)) : value));
   };
   // A row of a table with `click` and no checkboxes sets the dimension to its value; the same value again clears it.
   const pickRow = (rows, row, event) => {
@@ -1263,7 +1281,8 @@ export function mountTable(tile, handle) {
   };
   const clickable = tile.click != null && !selecting;
   const keyOf = (rows, row) => rows.keys[rows.indexOf(row)];
-  const isChecked = (rows, row) => (tile.click == null ? picked.has(keyOf(rows, row)) : selected(state.dims, tile.click).includes(rowOption(rows, row)));
+  // A `click:` table's row is checked when the engine says so, with the predicate that counts and copies (#447).
+  const isChecked = (rows, row) => (tile.click == null ? picked.has(keyOf(rows, row)) : Boolean(rows.chosen?.[rows.indexOf(row)]));
   // Checking rows: with `click` the dimension's set becomes the checked rows' values and every tile follows; without, the
   // table's own selection changes. `single` keeps one.
   const checkRows = (rows, list, on) => {
@@ -1298,7 +1317,13 @@ export function mountTable(tile, handle) {
     offerSelected?.(tile.click == null && picked.size > 0);
   }
   // The rows a `click:` table shows as checked, for the engine: those of the dimension's selected values.
-  const chosen = () => (selecting && tile.click != null && columnIds ? { column: clickColumn({ columns: columnIds }), values: selected(state.dims, tile.click) } : undefined);
+  // `as`: how the column's values meet the options (see tableChosen), by its type.
+  const chosen = () => {
+    if (!selecting || tile.click == null || !columnIds || !types) return undefined;
+    const column = clickColumn({ columns: columnIds });
+    const type = types[column] ?? "";
+    return { column, values: selected(state.dims, tile.click), as: /^Float/.test(type) ? "number" : /^Decimal/.test(type) ? "decimal" : /^Timestamp<[^>]*,/.test(type) ? "instant" : undefined };
+  };
   // What is checked, on every page, as the statement that finds it again; null for nothing.
   const selection = () => (!selecting || !shown ? null : tile.click == null ? (picked.size ? { keys: [...picked] } : null) : checkedCount ? { chosen: chosen() } : null);
   // The selected rows from the engine, in the table's sort: exact values under the visible columns' names, tab-separated.
@@ -1306,8 +1331,8 @@ export function mountTable(tile, handle) {
     const ids = visibleIds();
     // Without a column there is nothing to write, and no statement: say how to get one.
     if (!ids.length) return announce(say("tableCopyNoColumns"));
-    const q = tableStatement({ columns: ids, ...which });
     try {
+      const q = tableStatement({ columns: ids, ...which });
       const rows = await live.engine.query(q.sql, q.params, true);
       await copyText(tableTsv([ids, ...rows.map((_, index) => ids.map(id => exactText(rows, index, id)))]), say("tableCopiedRows", { n: PLAIN.format(rows.length) }));
     } catch (error) {
@@ -1577,13 +1602,20 @@ export function mountTable(tile, handle) {
         // shortcut: a fixed 350 ms, a slower double click filters first; read the system's interval when a browser offers it.
         tr.onclick = event => {
           const td = event.target.closest("td");
+          const again = event.detail > 1 && waiting?.rows === rows && waiting.index === row.index && waiting.column === td?.dataset.column;
+          // The second click of a double click on the waiting cell: the viewer opens, nothing filters. Any other click is
+          // an action of its own, after the waiting one.
+          settleClick(!again);
+          if (again) return;
           if (!td || !inspectable(rows, td)) return pickRow(rows, row.original, event);
-          clearTimeout(pickTimer);
           const { ctrlKey, metaKey } = event;
-          if (event.detail < 2) pickTimer = setTimeout(() => pickRow(rows, row.original, { ctrlKey, metaKey }), 350);
+          const apply = () => pickRow(rows, row.original, { ctrlKey, metaKey });
+          if (event.detail < 2) waiting = { rows, index: row.index, column: td.dataset.column, apply, timer: setTimeout(() => settleClick(true), 350) };
         };
         tr.onkeydown = event => {
-          if (event.key === "Enter" && event.target === tr) pickRow(rows, row.original, event); // Enter in a cell is the cell's
+          if (event.key !== "Enter" || event.target !== tr) return; // Enter in a cell is the cell's
+          settleClick(true);
+          pickRow(rows, row.original, event);
         };
       }
       body.push(tr);
@@ -1644,7 +1676,8 @@ export function mountTable(tile, handle) {
     const lq = localQuery();
     const narrowed = Boolean((lq.search.text && lq.search.columns.length) || lq.filters.length);
     const first = columnIds == null; // a `sql:` table learns its columns from its first page
-    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize, key: ownKeys });
+    const mark = chosen(); // undefined until a page has named the columns and their types
+    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize, key: ownKeys, mark });
     table.setAttribute("aria-busy", "true");
     let beyond = false;
     try {
@@ -1663,13 +1696,15 @@ export function mountTable(tile, handle) {
         beyond = want.pagination.pageIndex >= pages();
       }
       if (!beyond) {
-        // The key is the page's last column, by position: a result column may have any name.
+        // The key, or whether the row is checked, is the page's last column, by position: a result column may have any name.
         if (ownKeys) rows.keys = rows.map((_, index) => rows.exact(index, rows.columns.length - 1));
-        if (!isSource) columnIds = ownKeys ? rows.columns.slice(0, -1) : rows.columns;
+        if (mark) rows.chosen = rows.map((_, index) => rows.exact(index, rows.columns.length - 1));
+        if (!isSource) columnIds = ownKeys || mark ? rows.columns.slice(0, -1) : rows.columns;
+        types = rows.types;
         initColumns();
-        // A search typed before the columns were known, also while this page was on its way, runs now; so does the count
-        // of the checked rows, which needs the column `click` reads.
-        if (first && (local.search || chosen()?.values.length)) {
+        // A search typed before the columns were known, also while this page was on its way, runs now; so do the checked
+        // rows and their count, which need the column `click` reads and its type.
+        if ((first && local.search) || (!mark && chosen()?.values.length)) {
           countPending = true;
           return request(engine, current);
         }
@@ -1753,7 +1788,7 @@ export function mountTable(tile, handle) {
     removeEventListener("pointerup", released, true);
     removeEventListener("pointercancel", released, true);
     removeEventListener("resize", settle);
-    clearTimeout(pickTimer);
+    settleClick(false);
     tableResets.splice(tableResets.indexOf(resetLocal), 1);
   };
   return fill;

@@ -44,6 +44,7 @@ tiles:
   - {type: table, title: FloatSQL, sql: "SELECT 1.2::FLOAT AS score UNION ALL SELECT 2.3::FLOAT AS score"}
   - {type: table, title: BigintSQL, sql: "SELECT tick FROM ticks WHERE tick > 1"}
   - {type: table, title: Unicode, sql: "SELECT 'İstanbul' AS city"}
+  - {type: table, title: Wide, sql: "SELECT * FROM (VALUES (1, 100000000000000.0000::DECIMAL(20,4)), (2, 100000000000000.0001), (3, 100000000000000.0002), (4, -2.5000), (5, 7.0000)) t(id, amount)"}
 `;
   for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
     fs.writeFileSync(path.join(dir, `${name}.yaml`), prefix + yaml);
@@ -187,6 +188,33 @@ test("regression: BIGINT decimal promotion keeps exact visible value", async ({ 
   const target = path.join(dir, "bigint-visible.csv");
   await (await download).saveAs(target);
   expect(fs.readFileSync(target, "utf8").trim().replaceAll('"', "").replaceAll("\r", "")).toBe("tick,score\n9007199254740993,1.2");
+});
+
+// #447 (older defect of the joint review): a double holds 100000000000000.0000 but none of its neighbours a ten-thousandth
+// apart, so a typed value bound as a double matched them all. Expected rows by plain comparison of the five amounts.
+test("regression: typed DECIMAL filters match exactly the typed value", async ({ page }) => {
+  await open(page);
+  const wide = table(page, "Wide");
+  await expect(rows(wide)).toHaveCount(5);
+  const ids = () => rows(wide).evaluateAll(list => list.map(tr => tr.querySelector("td").textContent));
+  for (const [operator, values, expected] of [
+    ["=", ["100000000000000.0000"], ["1"]],
+    ["=", ["100000000000000"], ["1"]],
+    ["=", ["7"], ["5"]],
+    ["=", ["-2.5"], ["4"]],
+    [">", ["100000000000000"], ["2", "3"]],
+    [">=", ["100000000000000.0001"], ["2", "3"]],
+    ["<", ["100000000000000.0001"], ["1", "4", "5"]],
+    ["<=", ["-2.50"], ["4"]],
+    ["between", ["100000000000000.0001", "100000000000000.0002"], ["2", "3"]],
+    ["between", ["-3", "7,0"], ["4", "5"]],
+  ]) {
+    await addFilter(wide, "amount", operator, values);
+    await expect(wide).toContainText(new RegExp(`${expected.length} rows? \\(filtered\\)`, "i"));
+    await expect.poll(ids).toEqual(expected);
+    await wide.getByRole("button", { name: /clear filters/i }).click();
+    await expect(rows(wide)).toHaveCount(5);
+  }
 });
 
 test("regression: open picker reflects changed global region", async ({ page }) => {

@@ -833,6 +833,33 @@ test("sorting by keyboard at 390 px keeps every focused title visible, also agai
   expect(errors).toEqual([]);
 });
 
+// The first redraw after a size change is as stable as any other: the header was measured at the new size already.
+for (const [from, to] of [[[1440, 900], [390, 844]], [[390, 844], [1440, 900]], [[1440, 900], [700, 844]]]) {
+  test(`the first keyboard sort after resizing from ${from[0]} to ${to[0]} px keeps the focused title visible`, async ({ page }) => {
+    const errors = watch(page);
+    const table = tile(page, "Shipments");
+    for (const column of ["packed", "units", "tier"]) {
+      await page.setViewportSize({ width: from[0], height: from[1] });
+      await open(page, "desk");
+      await expect(rows(table)).toHaveCount(9);
+      await summariesLoaded(table);
+      await page.setViewportSize({ width: to[0], height: to[1] });
+      const title = titleButton(table, column);
+      await title.focus();
+      await summariesLoaded(table);
+      expect(await focusPlace(page), `${column} before`).toBe("visible in the table");
+      const before = await headerBoxes(table);
+      await page.keyboard.press("Enter");
+      await expect(header(table, column)).toHaveAttribute("aria-sort", "ascending");
+      await summariesLoaded(table);
+      await expect(title).toBeFocused();
+      expect.soft(await focusPlace(page), `${column} after`).toBe("visible in the table");
+      expect.soft(headerShift(before, await headerBoxes(table)), `${column}: pixels a header moved or changed through the sort`).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 test("activating a bar under a visible title scrolls nothing at 1440 px, and keeps the title in the window at 320 px with doubled text", async ({ page }) => {
   const errors = watch(page);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -855,23 +882,31 @@ test("activating a bar under a visible title scrolls nothing at 1440 px, and kee
   expect.soft(await scrolls(table)).toEqual(before);
 
   await page.setViewportSize({ width: 320, height: 844 });
-  await open(page, "desk-pair");
-  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
   table = tile(page, "Shipments");
-  await expect(rows(table)).toHaveCount(9);
-  await summariesLoaded(table);
-  const bin = deskSummary(table, "packed").getByRole("button").first();
-  await bin.focus();
-  // The bar sits at the window's bottom edge: a header that grows after the redraw would push its title below it.
-  await bin.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().bottom - window.innerHeight + 4));
-  expect(await wholeInWindow(bin)).toBe("whole in the window");
-  await page.keyboard.press("Space");
-  await expect(rows(table)).toHaveCount(8);
-  await summariesLoaded(table);
-  await expect(titleButton(table, "packed")).toBeFocused();
-  expect(await focusPlace(page)).toBe("visible in the table");
-  expect(await wholeInWindow(titleButton(table, "packed"))).toBe("whole in the window");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  // The text is doubled before the table is drawn, or after it has finished at the normal size.
+  for (const doubled of ["at first", "after loading"]) {
+    const double = () => page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    await open(page, "desk-pair");
+    if (doubled === "at first") await double();
+    await expect(rows(table)).toHaveCount(9);
+    await summariesLoaded(table);
+    if (doubled === "after loading") {
+      await double();
+      await summariesLoaded(table);
+    }
+    const bin = deskSummary(table, "packed").getByRole("button").first();
+    await bin.focus();
+    // The bar sits at the window's bottom edge: a header that grows after the redraw would push its title below it.
+    await bin.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().bottom - window.innerHeight + 4));
+    expect(await wholeInWindow(bin)).toBe("whole in the window");
+    await page.keyboard.press("Space");
+    await expect(rows(table)).toHaveCount(8);
+    await summariesLoaded(table);
+    await expect(titleButton(table, "packed")).toBeFocused();
+    expect(await focusPlace(page), `text doubled ${doubled}`).toBe("visible in the table");
+    expect(await wholeInWindow(titleButton(table, "packed")), `text doubled ${doubled}`).toBe("whole in the window");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  }
   expect(errors).toEqual([]);
 });
 
@@ -906,6 +941,11 @@ test("a kept summary size ends with the window width, the text size or the Summa
   expect((await sizes())[0][0]).toBeGreaterThan(phone[0][0] + 100);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(sizes).toEqual(phone);
+  // The sort after the resize draws the sizes a fresh phone page has.
+  await titleButton(table, "tier").click();
+  await expect(header(table, "tier")).toHaveAttribute("aria-sort", "descending");
+  await summariesLoaded(table);
+  expect(await sizes()).toEqual(phone);
 
   await page.setViewportSize({ width: 320, height: 844 });
   await open(page, "desk-pair");
@@ -916,8 +956,8 @@ test("a kept summary size ends with the window width, the text size or the Summa
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect((await sizes())[1][0]).toBeGreaterThan(small[1][0] + 100);
   await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
-  // The summaries let go at once; each column's own floor of 6.25rem is measured when the header is drawn, so by the next sort.
-  await expect.poll(async () => (await sizes())[1][0]).toBe(small[1][0]);
+  // The summaries and each column's own floor of 6.25rem let go at once, and the next sort keeps those sizes.
+  await expect.poll(sizes).toEqual(small);
   await titleButton(table, "tier").click();
   await expect(header(table, "tier")).toHaveAttribute("aria-sort", "descending");
   await summariesLoaded(table);

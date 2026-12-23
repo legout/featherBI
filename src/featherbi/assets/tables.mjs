@@ -96,7 +96,7 @@ function tableSummaryValue(rows, column, value) {
 function tableSummaryFilterValue(kind, value) {
   if (typeof value === "bigint") return String(value);
   if (kind === "date") return new Date(value).toISOString().slice(0, 10);
-  if (kind === "timestamp") return new Date(value).toISOString().slice(0, 19);
+  if (kind === "timestamp") return new Date(value).toISOString().slice(0, 23);
   return value;
 }
 
@@ -664,7 +664,7 @@ export function mountTable(tile, handle) {
         });
       }
       if (summaryRefocus?.column === column) {
-        const controls = [...host.querySelectorAll("[data-summary-key]")];
+        const controls = [...host.querySelectorAll("button[data-summary-key]")];
         (controls.find(control => control.dataset.summaryKey === summaryRefocus.key) ?? controls[0])?.focus({ preventScroll: true });
         summaryRefocus = null;
       }

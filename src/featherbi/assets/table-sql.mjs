@@ -56,6 +56,11 @@ function tablePredicate({ column, type, op, value, float }, bind) {
     if (op === "in") return value.length ? `${text} IN (${value.map(v => bind(String(v))).join(", ")})` : "FALSE";
     return `${text} ${op === "not contains" ? "NOT " : ""}ILIKE ${bind(`${op === "starts with" ? "" : "%"}${tableLike(value)}%`)} ${TABLE_ESCAPE}`;
   }
+  // A date-only form maximum includes its whole day; timestamp histogram maxima still compare as exact instants.
+  if (op === "between" && type === "timestamp" && /^\d{4}-\d{2}-\d{2}$/.test(value[1])) {
+    const [min, max] = value;
+    return [min != null && `${col} >= ${bind(min)}::TIMESTAMP`, `${col} < (CAST(${bind(max)} AS DATE) + INTERVAL 1 DAY)`].filter(Boolean).join(" AND ");
+  }
   if (op === "between") {
     // Dates keep whole-day semantics; timestamp bins compare the exact instants their endpoints name.
     const [left, end] = type === "numeric" ? [col, number] : type === "timestamp" ? [col, v => `${bind(v)}::TIMESTAMP`] : [`CAST(${col} AS DATE)`, v => `CAST(${bind(v)}::TIMESTAMP AS DATE)`];

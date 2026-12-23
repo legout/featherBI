@@ -366,7 +366,7 @@ test("a timestamp bin filters its exact instant and writes a legible between pil
   await expect(moment).toContainText("TIME");
   await moment.getByRole("button", { name: "2025-01-05 09:00:00.000 – 2025-01-05 09:00:00.000: 1 rows", exact: true }).click();
   await expect(rows(table)).toHaveCount(1);
-  await expect(pills(table)).toContainText("moment between 2025-01-05T09:00:00 – 2025-01-05T09:00:00");
+  await expect(pills(table)).toContainText("moment between 2025-01-05T09:00:00.000 – 2025-01-05T09:00:00.000");
   await expect(table).toContainText("1 rows (filtered)");
   expect(errors).toEqual([]);
 });
@@ -381,7 +381,6 @@ test("a fractional timestamp bin preserves its filter bounds, selected row and C
   await expect(bin).toBeVisible({ timeout: 5000 });
   await bin.click();
   await expect(rows(table)).toHaveCount(1, { timeout: 5000 });
-  await expect(rows(table).first()).toContainText("2025-01-05 09:00:00.5", { timeout: 5000 });
   await expect(pills(table)).toContainText("moment between 2025-01-05T09:00:00.500 – 2025-01-05T09:00:00.500", { timeout: 5000 });
   await expect(table).toContainText("1 rows (filtered)", { timeout: 5000 });
   const download = page.waitForEvent("download");

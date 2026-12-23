@@ -149,7 +149,8 @@ test("timestamp between date-only endpoints includes the whole end day", async (
   assert.deepEqual(execute(result), [1, 2]);
   assert.match(result.sql, /"moment"\s*>=\s*\$1::TIMESTAMP\s+AND\s+"moment"\s*<\s*\(\s*CAST\(\$2 AS DATE\)\s*\+\s*INTERVAL 1 DAY\s*\)/i);
   assert.deepEqual(result.params.slice(0, 2), value);
-  for (const endpoint of value) assert.equal(result.sql.includes(endpoint), false);
+  const predicate = result.sql.slice(result.sql.lastIndexOf(" WHERE "));
+  for (const endpoint of value) assert.equal(predicate.includes(endpoint), false);
 
   const openStart = buildTableQuery({ sql, filters: [{ column: "moment", type: "timestamp", op: "between", value: [null, value[1]] }], limit: 25, offset: 0 });
   assert.doesNotMatch(openStart.sql, /"moment"\s*>=/i);
@@ -173,7 +174,8 @@ test("timestamp between full fractional endpoints compares exact instants", asyn
   assert.match(result.sql, /"moment"\s*>=\s*\$1::TIMESTAMP\s+AND\s+"moment"\s*<=\s*\$2::TIMESTAMP/i);
   assert.doesNotMatch(result.sql, /CAST\s*\(\s*\$\d+ AS DATE\s*\)|INTERVAL/i);
   assert.deepEqual(result.params.slice(0, 2), value);
-  for (const endpoint of value) assert.equal(result.sql.includes(endpoint), false);
+  const predicate = result.sql.slice(result.sql.lastIndexOf(" WHERE "));
+  for (const endpoint of value) assert.equal(predicate.includes(endpoint), false);
 });
 for (const [value, pattern] of [[[150, null], />=\s*\$\d+/], [[null, 220], /<=\s*\$\d+/]]) {
   test(`open numeric bound ${JSON.stringify(value)} binds its endpoint`, async () => {

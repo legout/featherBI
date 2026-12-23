@@ -347,6 +347,8 @@ function formatter(format) {
 // A table cell: a DATE in the locale's numeric short form (ISO without `locale`), a number in the locale with exactly the
 // scale of a DECIMAL(p,s) column and at most 2 fraction digits otherwise. `rows` is a result of the column's query.
 const SCALED = {};
+// Used by tables.mjs, which is inlined into this script.
+// pi-lens-ignore: no-unused-vars
 function cellText(rows, field, value, isDate = rows.dates.includes(field)) {
   if (value == null) return "";
   if (isDate) return config.locale ? DAY.format(new Date(value)) : new Date(value).toISOString().slice(0, 10);
@@ -2947,11 +2949,10 @@ if (config.query && !expired) {
   if (boot.defaultShell && boot.design === "explorer" && config.query.placement === "dock" && matchMedia("(min-width: 64rem)").matches) openQuery(false);
 }
 
-// A script (and its stylesheet) with the hash the lock names; an offline page has none left to check.
-function loadScript({ js, css }, global) {
+// A script with the hash the lock names; an offline page has none left to check.
+function loadScript({ js }, global) {
   return new Promise((resolve, reject) => {
     const tag = (node, entry, attrs) => Object.assign(node, attrs, entry.integrity ? { integrity: entry.integrity, crossOrigin: "anonymous" } : {});
-    if (css) document.head.append(tag(el("link", ""), css, { rel: "stylesheet", href: css.url }));
     document.head.append(tag(el("script", ""), js, { src: js.url, onload: () => resolve(window[global]), onerror: () => reject(new Error(`${global} failed to load`)) }));
   });
 }
@@ -2963,11 +2964,12 @@ function loadVega(files) {
 }
 
 async function buildQueryPanel() {
-  const [cm, gridjs, charts] = await Promise.all([
+  const [cm, core, charts] = await Promise.all([
     import(`data:text/javascript;charset=utf-8,${encodeURIComponent(config.query.editor)}`),
-    loadScript(config.query.grid, "gridjs"),
+    tableCore ?? loadTableCore(),
     echarts ?? import(config.charts.url),
   ]);
+  tableCore ??= core;
   echarts ??= charts;
   const names = [...Object.keys(tables), ...Object.keys(config.live ?? {}).filter(name => !failedLive.has(name))];
   const projection = name => Object.hasOwn(tables, name) ? "* EXCLUDE (__row)" : "*";
@@ -2992,16 +2994,20 @@ async function buildQueryPanel() {
   const controls = bar.appendChild(el("div", "flex flex-wrap items-center gap-2"));
   const toolbar = bar.appendChild(el("div", "ml-auto flex items-center gap-2"));
   const keepButton = toolbar.appendChild(el("button", "btn btn-sm", say("keepAsTile")));
+  const tableTools = toolbar.appendChild(el("span", "flex items-center gap-2")); // the result table's Download
   const info = root.appendChild(el("p", "text-xs text-base-content/80"));
   const problem = root.appendChild(el("p", "text-sm text-error"));
   problem.setAttribute("role", "alert");
   problem.hidden = true;
   const result = root.appendChild(el("div", "min-h-0 flex-1 overflow-auto max-lg:min-h-64"));
+  const tableHost = result.appendChild(el("div", "h-full min-h-0"));
+  const chartHost = result.appendChild(el("div", "h-full"));
 
   let last = null; // the last successful run
   let lastSql = "SELECT 1";
   let shown = "table";
-  let grid = null;
+  let resultTable = null; // the mounted table of the last successful run
+  let runs = 0;
   let chart = null;
 
   const field = (label, options) => {
@@ -3043,11 +3049,23 @@ async function buildQueryPanel() {
     if (!text) return;
     const internalSql = concealRow(text);
     const x = filtered(internalSql, []);
+    const mine = ++runs; // only the newest run's result is shown
     try {
       // pi-lens-ignore: no-sql-in-code-js
       await engine.arrow(`EXPLAIN ${x.sql}`, x.params); // the statement alone, so a syntax error names the author's text
+      // The chart's rows and the columns its controls offer; the table pages through the whole result on its own.
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
+      if (mine !== runs) return;
+      // The result table is the page's own table (spec 0021 §6): summaries on, every row paged by the engine, under the
+      // filters this run had. A statement that fails later (a page, a sort) says so in the panel's alert.
+      resultTable?.dispose();
+      tableHost.replaceChildren();
+      tableTools.replaceChildren();
+      const tile = { type: "table", title: say("query"), sql: internalSql, bound: x, summaries: "charts" };
+      resultTable = mountTable(tile, { host: tableHost, toolbar: tableTools, update: ({ error }) => error && showProblem(error) });
+      await resultTable(engine, () => mine === runs);
+      if (mine !== runs) return;
       last = rows;
       lastSql = internalSql;
       problem.hidden = true;
@@ -3064,9 +3082,12 @@ async function buildQueryPanel() {
       show(shown);
     } catch (error) {
       // The engine's first line names the problem; the last result stays.
-      problem.hidden = false;
-      problem.textContent = String(error.message ?? error).split("\n")[0];
+      if (mine === runs) showProblem(String(error.message ?? error).split("\n")[0]);
     }
+  }
+  function showProblem(text) {
+    problem.hidden = false;
+    problem.textContent = text;
   }
 
   function show(mode) {
@@ -3079,20 +3100,13 @@ async function buildQueryPanel() {
 
   function draw() {
     if (!last) return;
-    grid?.destroy();
     chart?.dispose();
-    grid = chart = null;
-    result.replaceChildren();
-    if (shown === "table") {
-      grid = new gridjs.Grid({
-        columns: last.columns,
-        data: last.slice(0, 1000).map(r => last.columns.map(c => cellText(last, c, r[c]))),
-        sort: true,
-        fixedHeader: true,
-        height: "100%",
-      }).render(result.appendChild(el("div", "")));
-    } else {
-      chart = echarts.init(result.appendChild(el("div", "h-full min-h-64 w-full")), chartTheme());
+    chart = null;
+    chartHost.replaceChildren();
+    tableHost.hidden = shown !== "table"; // the table keeps its page, sort and filters under the chart
+    chartHost.hidden = shown === "table";
+    if (shown === "chart") {
+      chart = echarts.init(chartHost.appendChild(el("div", "h-full min-h-64 w-full")), chartTheme());
       chart.setOption(chartOption(last));
     }
   }
@@ -3116,9 +3130,6 @@ async function buildQueryPanel() {
     };
   }
 
-  // The download takes the last successful statement, with the page's filters as the run had them.
-  const download = { title: say("query"), get sql() { return lastSql; } };
-  downloadButton({ toolbar }, download);
   // Keep as tile (spec 0012 §2): the preview server writes the last successful run into the config and the page reloads.
   // From a file there is no server to write: the button says so and does nothing.
   const kept = new Set(config.tiles.map(t => t.title));

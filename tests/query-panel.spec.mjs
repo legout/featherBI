@@ -47,7 +47,6 @@ test("the panel completes a column, runs a statement under the filters, charts i
     page.on("pageerror", e => errors.push(String(e)));
     await page.goto(pathToFileURL(html).href);
     await expect(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$2,260.50")).toBeVisible();
-    await expect(page.locator("script[src*='gridjs'], link[href*='gridjs']")).toHaveCount(0); // nothing of the panel before it opens
 
     await page.getByRole("button", { name: "Query" }).click();
     const editor = page.getByRole("textbox", { name: "SQL statement" });
@@ -100,6 +99,80 @@ test("the panel completes a column, runs a statement under the filters, charts i
     await expect(panel.getByRole("alert")).toContainText("syntax error");
     await expect(panel.locator("tbody tr")).toHaveText(["EU850.00"]);
 
+    expect(requests).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Spec 0021 §6 and acceptance 7 and 9: the result is the page's own table (summaries on, search, filter pills, every row
+// paged by the engine), with nothing fetched and no Grid.js or Tabulator in the page.
+test("--offline Query result is the shared table: summaries, search, 1,500 rows paged, exact values, no Grid.js", { tag: "@firefox" }, async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-table-"));
+  try {
+    const html = build(dir, "", "--offline");
+    const bytes = fs.readFileSync(html, "utf8").toLowerCase();
+    for (const gone of ["gridjs", "grid.js", "tabulator"]) expect(bytes.includes(gone), gone).toBe(false);
+    const requests = [];
+    await page.route(t => !t.href.startsWith("file:") && !t.href.startsWith("data:"), route => (requests.push(route.request().url()), route.abort()));
+    const errors = [];
+    page.on("pageerror", e => errors.push(String(e)));
+    page.on("console", m => m.type() === "error" && errors.push(m.text()));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pathToFileURL(html).href);
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    const pane = page.getByRole("region", { name: "Query" });
+    const editor = pane.getByRole("textbox", { name: "SQL statement" });
+    const rows = pane.locator("tbody tr");
+    const runs = async sql => {
+      await editor.click();
+      await page.keyboard.press("ControlOrMeta+A");
+      await page.keyboard.insertText(sql);
+      await page.keyboard.press("ControlOrMeta+Enter");
+    };
+    await runs("SELECT * FROM orders");
+    await expect(rows).toHaveCount(12);
+    await expect(pane.getByRole("button", { name: "Summaries" })).toHaveAttribute("aria-pressed", "true");
+    await expect(pane.getByRole("group", { name: "Summary for region" })).toContainText("2 unique");
+    await expect(pane.getByRole("button", { name: "+ Filter" })).toBeVisible();
+    await expect(pane.getByText("1–12 of 12 rows")).toBeVisible();
+    // Local search: the six Retail rows (README), and the page's KPI stays whole.
+    await pane.getByRole("searchbox").fill("Retail");
+    await expect(rows).toHaveCount(6);
+    await expect(pane.locator("tbody mark").first()).toHaveText("Retail");
+    await expect(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$2,260.50")).toBeAttached();
+
+    // No 1,000-row cap: page 30 of 50 rows is 1450..1499.
+    await runs("SELECT id FROM range(1500) t(id)");
+    await expect(pane.getByText("1–25 of 1,500 rows")).toBeVisible();
+    await pane.getByLabel("Rows per page").selectOption("50");
+    await pane.getByLabel("Page number").fill("30");
+    await pane.getByLabel("Page number").press("Enter");
+    await expect(pane.getByText("Page 30 / 30")).toBeVisible();
+    await expect(rows).toHaveCount(50);
+    const digits = async locator => (await locator.textContent()).replace(/[^\d.]/g, "");
+    expect(await digits(rows.first())).toBe("1450");
+    expect(await digits(rows.last())).toBe("1499");
+
+    // Exact values, and result text as text: a BIGINT beyond 2^53, a DECIMAL, nanoseconds, markup in a name and a value.
+    await runs(`SELECT 9007199254740993::BIGINT AS big, 1234567890.123456789::DECIMAL(28,9) AS dec, TIMESTAMP_NS '2025-01-05 10:00:00.123456789' AS ts, '<img src=x onerror=alert(1)>' AS "<b>name</b>"`);
+    await expect(rows).toHaveCount(1);
+    const cells = rows.first().locator("td");
+    expect(await digits(cells.nth(0))).toBe("9007199254740993");
+    expect(await digits(cells.nth(1))).toBe("1234567890.123456789");
+    await expect(cells.nth(2)).toContainText("10:00:00.123456789");
+    await expect(cells.nth(3)).toHaveText("<img src=x onerror=alert(1)>");
+    await expect(pane.locator("thead").getByRole("button", { name: "<b>name</b>", exact: true })).toBeVisible();
+    await expect(pane.locator("img, b")).toHaveCount(0);
+
+    // What a statement may do stays as it was: one query. A failure says so and the page keeps working.
+    await runs("DROP TABLE orders");
+    await expect(pane.getByRole("alert")).not.toBeEmpty();
+    await expect(rows).toHaveCount(1);
+    await runs("SELECT count(*) AS n FROM orders");
+    await expect(pane.getByRole("alert")).toBeHidden();
+    await expect(rows.first().locator("td")).toHaveText("12");
     expect(requests).toEqual([]);
     expect(errors).toEqual([]);
   } finally {
@@ -284,7 +357,7 @@ test("narrow dock returns by keyboard without page overflow", async ({ page }) =
     const back = page.getByRole("button", { name: "Back", exact: true });
     await expect(back).toBeVisible();
     await editor.focus();
-    for (let i = 0; i < 50 && !(await back.evaluate(el => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+    for (let i = 0; i < 100 && !(await back.evaluate(el => el === document.activeElement)); i++) await page.keyboard.press("Tab");
     await expect(back).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     // The chart is reachable: after Chart, scrolling brings a real area of it into view through every clipping parent.

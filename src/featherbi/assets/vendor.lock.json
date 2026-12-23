@@ -123,16 +123,6 @@
     "url": "https://cdn.jsdelivr.net/npm/@tanstack/table-core@8.21.3/build/lib/index.mjs",
     "integrity": "sha384-Oeyk4Vy5JibRgD5ZDBROMna6z5cNEBh0cp/UmLxitQdY/fIzg4AqHmo5e/UbTMEs"
   },
-  "gridjs": {
-    "version": "6.2.0",
-    "note": "The query panel's result table, loaded when the panel first opens.",
-    "url": "https://cdn.jsdelivr.net/npm/gridjs@6.2.0/dist/gridjs.umd.js",
-    "integrity": "sha384-y62I+ZvjNRolkugL/AMpUZykqrL6oqYxBruObmlDAhDpmapM0s+xgvVK+wGVpza0",
-    "css": {
-      "url": "https://cdn.jsdelivr.net/npm/gridjs@6.2.0/dist/theme/mermaid.min.css",
-      "integrity": "sha384-i8iPOOXHyYKlqvjJjbORq7m/VrfUhgupTg3IZvtXz8M7c0CiTPUUhM5gdjiQiGbv"
-    }
-  },
   "vega": {
     "version": "6.4.0",
     "note": "The vega tile's three UMD files (spec 0012 \u00a74), loaded only when a dashboard has a vega tile, in this order: vega, vega-lite, vega-embed (each needs the ones before it on window).",

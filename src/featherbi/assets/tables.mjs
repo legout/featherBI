@@ -1,7 +1,7 @@
-// Interactive table rendering and state (spec 0021 §1, ADR 0011): one semantic <table> for every `table` tile, its sort and
+// Interactive table rendering and state (spec 0021 §1, ADR 0011): one semantic <table> for every `table` tile and the Query panel's result, its sort and
 // page state kept by @tanstack/table-core and every page run by DuckDB. Inlined before renderer.js, whose helpers it uses.
 
-let tableCore; // @tanstack/table-core, loaded once when the dashboard has a table tile
+let tableCore; // @tanstack/table-core, loaded once: with the page when it has a table tile, else when the Query panel first opens
 
 export function loadTableCore() {
   // shortcut: the pinned ESM build reads `process.env.NODE_ENV` at run time; a page has no `process`. Drop when the pin stops reading it.
@@ -215,8 +215,10 @@ export function mountTable(tile, handle) {
   const snapshot = isSource && !Object.hasOwn(config.live ?? {}, tile.source);
   const where = isSource ? ` FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}` : "";
   const base = isSource ? `SELECT ${[...(snapshot ? ["__row"] : []), ...tile.columns].map(ident).join(", ")}${where}` : tile.sql;
+  // The statement under the page's filters now; the Query panel hands over its own, bound as its run had it (`tile.bound`).
+  const source = () => tile.bound ?? filtered(base, excluded(tile));
   // The download is every row the table pages through, under its local filters and in its sort (spec 0021 §5).
-  const tableStatement = extra => buildTableQuery({ ...filtered(base, excluded(tile)), sorting: want.sorting, snapshot, ...localQuery(), columns: columnIds ?? undefined, ...extra });
+  const tableStatement = extra => buildTableQuery({ ...source(), sorting: want.sorting, snapshot, ...localQuery(), columns: columnIds ?? undefined, ...extra });
   const offerSelected = downloadButton(handle, { ...tile, statement: () => tableStatement(), selectedStatement: () => tableStatement({ keys: [...picked] }) });
   // Row selection (spec 0021 §5). With `click` the checked rows are the dimension's filter set, as every tile sees it;
   // without, they are this table's own: keys of rows, kept while the rows under the filters stay the same.
@@ -978,7 +980,7 @@ export function mountTable(tile, handle) {
       let timer;
       const load = async () => {
         const mine = ++asked;
-        const q = buildValuesQuery({ ...filtered(base, excluded(tile)), column: columnSelect.value, search: find.value });
+        const q = buildValuesQuery({ ...source(), column: columnSelect.value, search: find.value });
         let found;
         try {
           found = await live.engine.query(q.sql, q.params);
@@ -1072,14 +1074,15 @@ export function mountTable(tile, handle) {
     addButton.setAttribute("aria-expanded", "false");
     addButton.onclick = () => (form ? closeForm() : openForm());
   }
-  tableResets.push(() => {
+  const resetLocal = () => {
     statementStamp = null; // the first page again, whatever the pass that follows changes
     picked = new Set();
     clearSearch();
     local = { search: "", pills: [] };
     closeForm(false);
     drawPills();
-  });
+  };
+  tableResets.push(resetLocal);
 
   const summaryFilter = (column, kind, op, value) => {
     const rows = shown.rows;
@@ -1099,7 +1102,7 @@ export function mountTable(tile, handle) {
     if (!engine) return;
     const mine = seq;
     const epoch = summaryEpoch;
-    const options = { ...filtered(base, excluded(tile)), ...localQuery(), column, kind, count };
+    const options = { ...source(), ...localQuery(), column, kind, count };
     const statsQuery = buildSummaryQuery(options);
     const chartQuery = summaryKind === "charts" && ["numeric", "date", "timestamp"].includes(kind) ? buildSummaryHistogramQuery(options) : summaryKind === "charts" && kind === "text" ? buildSummaryValuesQuery(options) : null;
     try {
@@ -1514,7 +1517,7 @@ export function mountTable(tile, handle) {
     if (!engine) return;
     const mine = ++seq;
     const counting = countPending;
-    const x = filtered(base, excluded(tile));
+    const x = source();
     const { pageIndex, pageSize } = want.pagination;
     const lq = localQuery();
     const narrowed = Boolean((lq.search.text && lq.search.columns.length) || lq.filters.length);
@@ -1586,12 +1589,12 @@ export function mountTable(tile, handle) {
       // A later page or sort runs under this pass's filters until a pass of this table or a tab change replaces it.
       live = { engine, current: () => mine === generation };
       // The statement shown is the one the table pages through (spec 0018 §4).
-      noteSql(tile, "", filtered(base, excluded(tile)));
+      noteSql(tile, "", source());
       summaryValueMemory.clear();
       countPending = true;
       // A pass that leaves this table's statement as it was (a filter the table excludes, such as the one its own
       // checkboxes set) keeps the page and the selection: the rows are the same.
-      const x = filtered(base, excluded(tile));
+      const x = source();
       const stamp = `${x.sql}\u0000${x.params.map(String).join("\u0001")}`;
       if (stamp !== statementStamp) {
         want = { ...want, pagination: { ...want.pagination, pageIndex: 0 } };
@@ -1608,6 +1611,13 @@ export function mountTable(tile, handle) {
     generation++;
     summaryEpoch++;
     summaryObserver?.disconnect();
+  };
+  // A table that leaves the page (the Query panel's, at its next run) stops observing and answering page Reset.
+  fill.dispose = () => {
+    fill.hide();
+    resized.disconnect();
+    placer.disconnect();
+    tableResets.splice(tableResets.indexOf(resetLocal), 1);
   };
   return fill;
 }

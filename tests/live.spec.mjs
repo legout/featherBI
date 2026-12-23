@@ -48,7 +48,7 @@ test("live views from file:// filter on the lake and supply Query @firefox", asy
   await tile(page, "orders").getByRole("button", { name: "SQL" }).click();
   await expect(tile(page, "orders").getByRole("region", { name: "SQL" })).toContainText(`"region" = 'EU'`);
   await page.getByRole("button", { name: "Query", exact: true }).click();
-  await expect(page.locator(".gridjs-tbody tr")).toHaveCount(12);
+  await expect(page.getByRole("region", { name: "Query" }).locator("tbody tr")).toHaveCount(12);
   expect(errors).toEqual([]);
 });
 
@@ -93,7 +93,7 @@ test("Delta applies the delete after the checkpoint, then isolates protocol and 
     await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.insertText("SELECT * FROM sales");
     await page.keyboard.press("ControlOrMeta+Enter");
-    await expect(page.locator(".gridjs-tbody tr")).toHaveCount(8);
+    await expect(page.getByRole("region", { name: "Query" }).locator("tbody tr")).toHaveCount(8);
   }
   expect(errors).toEqual([]);
   const failed = async reason => {

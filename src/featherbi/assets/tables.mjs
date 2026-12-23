@@ -237,7 +237,7 @@ export function mountTable(tile, handle) {
   const root = handle.host.appendChild(el("div", "flex h-full min-h-0 min-w-0 flex-col gap-2"));
   // Table filters (spec 0021 §2): a search and typed column filters over this table only, until a pill is promoted.
   let local = { search: "", pills: [] };
-  const localQuery = () => ({ search: { text: local.search, columns: columnIds ?? [] }, filters: local.pills });
+  const localQuery = () => ({ search: { text: local.search, columns: visibleIds() }, filters: local.pills });
   // Every table has a top bar because Summaries remains available even with search and filters disabled.
   const top = root.appendChild(el("div", "@container flex min-w-0 shrink-0 flex-col gap-2 text-sm"));
   const bar = top.appendChild(el("div", "flex min-w-0 flex-wrap items-center gap-2 print:hidden"));
@@ -250,8 +250,8 @@ export function mountTable(tile, handle) {
   const tfoot = table.appendChild(el("tfoot", ""));
   const empty = view.appendChild(el("p", "p-3 text-sm text-base-content/80", say("noRows")));
   empty.hidden = true;
-  // A pinned header taller than half the viewport (a wrapped pager at large text) would cover every row: it scrolls then.
-  const pin = () => table.classList.toggle("table-pin-rows", view.clientHeight >= 2 * thead.offsetHeight);
+  // A pinned header and footer taller than half the viewport (a wrapped pager at large text) would cover every row: it scrolls then.
+  const pin = () => table.classList.toggle("table-pin-rows", view.clientHeight >= 2 * (thead.offsetHeight + tfoot.offsetHeight));
 
   // Hidden until the first page paints: before data is open there is nothing to page. The printed page has no pager.
   const pager = root.appendChild(el("div", "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm print:hidden"));
@@ -278,6 +278,9 @@ export function mountTable(tile, handle) {
   const jump = jumpLabel.appendChild(el("input", "input input-xs w-16 tabular-nums"));
   jump.type = "number";
   jump.min = "1";
+  // What a copy or a resize did, said to everyone: the pager row's status line.
+  const status = pager.appendChild(el("span", "min-w-0 basis-full text-base-content/80 wrap-anywhere"));
+  status.setAttribute("role", "status");
   resized.observe(pager);
   if (top) resized.observe(top);
 
@@ -292,6 +295,29 @@ export function mountTable(tile, handle) {
   let generation = 0; // bumped when a pass that includes this table starts or its tab closes; a pass of other tiles leaves it
   let core = null;
   let columnIds = isSource ? [...tile.columns] : null;
+  // The column view (spec 0021 §4), never in the URL: pinned sides, hidden and wrapped columns, set widths.
+  let pinning = { left: [], right: [] };
+  let visibility = {};
+  const wrapped = new Set();
+  const sizing = {};
+  let measured = {}; // each header's laid-out width: @tanstack/table-core computes the pinned offsets from these
+  let heads = new Map(); // column -> its header cell, as last painted
+  let inners = new Map(); // column -> the content boxes of its body cells
+  let pinCells = new Map(); // pinned column -> its header, body and footer cells
+  let columnsReady = false;
+  // The author's initial view, once the columns are known (a `sql:` table learns them from its first page).
+  const initColumns = () => {
+    if (columnsReady || !columnIds) return;
+    columnsReady = true;
+    for (const id of columnIds) {
+      const field = fieldOf(id);
+      if (field.hidden) visibility[id] = false;
+      if (field.freeze) pinning[field.freeze].push(id);
+      if (field.wrap) wrapped.add(id);
+    }
+  };
+  initColumns();
+  const visibleIds = () => (columnIds ?? []).filter(id => visibility[id] !== false);
 
   const pages = () => Math.max(1, Math.ceil(count / want.pagination.pageSize));
   const syncCore = () => core.setOptions(prev => ({
@@ -299,7 +325,7 @@ export function mountTable(tile, handle) {
     data: shown?.rows ?? [],
     columns: columnIds.map(id => ({ id, header: id, accessorFn: row => row[id] })),
     pageCount: pages(),
-    state: { ...core.initialState, sorting: want.sorting, pagination: want.pagination },
+    state: { ...core.initialState, sorting: want.sorting, pagination: want.pagination, columnPinning: pinning, columnVisibility: visibility, columnSizing: measured },
   }));
   const intend = patch => {
     want = { ...want, ...patch };
@@ -350,7 +376,7 @@ export function mountTable(tile, handle) {
   let searchTimer;
   let clearSearch = () => {};
   if (tile.search !== false) {
-    const box = bar.appendChild(el("div", `input input-sm w-56 max-w-full min-w-0 ${EDGE}`));
+    const box = bar.appendChild(el("div", `input input-sm w-44 max-w-full min-w-0 ${EDGE}`));
     box.append(toolIcon("M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z", "M20 20l-4-4"));
     const input = box.appendChild(el("input", "fb-table-search min-w-0 grow"));
     input.type = "search";
@@ -425,6 +451,231 @@ export function mountTable(tile, handle) {
     paint();
     view.scrollTop = scrollTop;
   };
+  const announce = text => void (status.textContent = text);
+  const copyText = async (text, done) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      announce(done);
+    } catch {
+      announce(say("copyFailed"));
+    }
+  };
+  // Column visibility (spec 0021 §4): a checkbox per column in a top-layer list, the count of hidden ones on its button.
+  const columnsButton = bar.appendChild(el("button", "btn btn-sm h-auto min-h-8 max-w-full gap-1 px-2 whitespace-normal print:hidden"));
+  columnsButton.type = "button";
+  columnsButton.title = say("tableColumns");
+  columnsButton.append(toolIcon("M4 5h16v14H4z", "M9.5 5v14", "M14.5 5v14"), el("span", "sr-only", say("tableColumns")));
+  const hiddenBadge = columnsButton.appendChild(el("span", "badge badge-sm badge-neutral"));
+  hiddenBadge.hidden = true;
+  const columnsPanel = bar.appendChild(el("div", "m-0 max-h-[min(24rem,calc(100vh-1rem))] w-max max-w-[min(20rem,calc(100vw-1rem))] flex-col gap-2 overflow-auto rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md open:flex"));
+  columnsPanel.popover = "auto";
+  columnsPanel.setAttribute("role", "group");
+  columnsPanel.setAttribute("aria-label", say("tableColumns"));
+  columnsButton.popoverTargetElement = columnsPanel;
+  columnsButton.setAttribute("aria-expanded", "false");
+  const columnsList = columnsPanel.appendChild(el("div", "flex flex-col gap-1"));
+  const showAll = columnsPanel.appendChild(el("button", "btn btn-sm shrink-0", say("tableShowAll")));
+  showAll.type = "button";
+  const setVisible = patch => {
+    visibility = { ...visibility, ...patch };
+    if (!shown) return;
+    // The search reads the visible columns: under a term the rows are asked again.
+    if (local.search) localChanged();
+    else repaint();
+  };
+  const drawColumns = () => columnsList.replaceChildren(...(columnIds ?? []).map(id => {
+    const row = el("label", "flex min-h-6 min-w-0 cursor-pointer items-center gap-2");
+    const box = row.appendChild(el("input", `checkbox checkbox-sm ${EDGE}`));
+    box.type = "checkbox";
+    box.checked = visibility[id] !== false;
+    box.onchange = () => setVisible({ [id]: box.checked });
+    row.append(el("span", "min-w-0 wrap-anywhere", labelOf(id)));
+    return row;
+  }));
+  const showAllColumns = () => {
+    setVisible(Object.fromEntries(columnIds.map(id => [id, true])));
+    drawColumns();
+  };
+  showAll.onclick = showAllColumns;
+  columnsPanel.addEventListener("toggle", event => {
+    columnsButton.setAttribute("aria-expanded", String(event.newState === "open"));
+    if (event.newState !== "open") return;
+    drawColumns();
+    // Placed once it is open (a hidden popover has no size): under the button, inside the window.
+    const at = columnsButton.getBoundingClientRect();
+    Object.assign(columnsPanel.style, { inset: "auto", top: `${at.bottom + 4}px`, left: `${Math.max(8, Math.min(at.left, innerWidth - columnsPanel.offsetWidth - 8))}px` });
+  });
+  columnsPanel.onkeydown = event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    columnsPanel.hidePopover();
+    columnsButton.focus();
+  };
+  // Hiding the last column leaves this, never a blank table.
+  const allHidden = view.appendChild(el("div", "flex flex-wrap items-center gap-2 p-3 text-sm"));
+  allHidden.hidden = true;
+  allHidden.append(el("p", "", say("tableAllHidden")));
+  const restore = allHidden.appendChild(el("button", "btn btn-sm", say("tableShowAllColumns")));
+  restore.type = "button";
+  restore.onclick = () => {
+    showAllColumns();
+    columnsButton.focus();
+  };
+
+  // A column's set width: its header carries it and its cells fill what the layout grants (a box that asks for nothing
+  // itself), so the column can also be narrower than its longest value. Without one the column has its natural width.
+  const applySize = id => {
+    const th = heads.get(id);
+    if (!th) return;
+    const width = sizing[id] ? Math.max(sizing[id], columnMin()) : null;
+    th.style.minWidth = `${width ?? columnMin()}px`;
+    th.style.width = width ? `${width}px` : "";
+    for (const inner of inners.get(id) ?? []) Object.assign(inner.style, width ? { width: "0", minWidth: "100%", maxWidth: "none" } : { width: "", minWidth: "", maxWidth: "" });
+    // Columns without a width take up the table's spare room; when every column has one, the table is as wide as they are.
+    table.classList.toggle("w-auto", heads.size > 0 && [...heads.keys()].every(column => sizing[column]));
+  };
+  // `width` in px, or null for the natural width. Never narrower than a readable header, never wider than the table's viewport.
+  const resizeTo = (id, width) => {
+    const th = heads.get(id);
+    if (!th) return;
+    if (width == null) delete sizing[id];
+    else sizing[id] = Math.round(Math.max(columnMin(), Math.min(width, Math.max(columnMin(), view.clientWidth - 32))));
+    const summary = th.querySelector("[data-summary-column]");
+    if (summary) summary.style.minWidth = "";
+    applySize(id);
+    if (width != null) sizing[id] = Math.round(th.getBoundingClientRect().width); // what the layout granted: a header is never cut
+  };
+  // Pinned cells stick at the offsets @tanstack/table-core computes from the headers' laid-out widths. When the pinned
+  // columns would leave under a third of the viewport to the others, they scroll with them instead of covering them.
+  const place = () => {
+    if (!core || !pinCells.size) return;
+    measured = Object.fromEntries([...heads].map(([id, th]) => [id, th.getBoundingClientRect().width]));
+    syncCore();
+    let taken = 0;
+    for (const [id, cells] of pinCells) {
+      const column = core.getColumn(id);
+      const side = column.getIsPinned();
+      const offset = side === "left" ? column.getStart("left") : column.getAfter("right");
+      taken += measured[id];
+      for (const cell of cells) cell.style[side] = `${offset}px`;
+    }
+    table.classList.toggle("fb-pins-off", taken > view.clientWidth * 0.67);
+  };
+  const placer = new ResizeObserver(place);
+  const pinColumn = (id, side) => {
+    pinning = { left: pinning.left.filter(c => c !== id), right: pinning.right.filter(c => c !== id) };
+    if (side) pinning[side] = [...pinning[side], id];
+    repaint();
+  };
+  const wrapColumn = id => {
+    const on = !wrapped.has(id);
+    wrapped[on ? "add" : "delete"](id);
+    for (const inner of inners.get(id) ?? []) {
+      inner.classList.toggle("truncate", !on);
+      inner.classList.toggle("whitespace-normal", on);
+      inner.classList.toggle("wrap-anywhere", on);
+    }
+  };
+  // The column menu (spec 0021 §4): one top-layer menu for the table, filled for the column whose button opens it.
+  const columnMenu = root.appendChild(el("div", "m-0 max-h-[calc(100vh-1rem)] w-max max-w-[min(18rem,calc(100vw-1rem))] flex-col overflow-auto rounded-box border border-base-300 bg-base-100 p-1 text-sm text-base-content shadow-md open:flex"));
+  columnMenu.setAttribute("role", "menu");
+  columnMenu.popover = "manual";
+  let menuColumn = null;
+  const menuButtonOf = id => [...thead.querySelectorAll("[data-column-menu]")].find(button => button.dataset.columnMenu === id);
+  const closeMenu = focus => {
+    if (menuColumn == null) return;
+    const button = menuButtonOf(menuColumn);
+    menuColumn = null;
+    columnMenu.hidePopover();
+    button?.setAttribute("aria-expanded", "false");
+    if (focus) button?.focus();
+  };
+  const openMenu = id => {
+    closeMenu(false);
+    const column = core.getColumn(id);
+    const name = labelOf(id);
+    const side = column.getIsPinned();
+    // An action closes the menu first, the focus back on the column's button: the redraw that follows keeps it there.
+    const item = (label, run, { checked, keep = false } = {}) => {
+      const node = el("button", "btn btn-sm btn-ghost h-auto min-h-8 justify-start gap-2 py-1 text-left font-normal whitespace-normal wrap-anywhere", label);
+      node.type = "button";
+      node.tabIndex = -1;
+      node.setAttribute("role", checked === undefined ? "menuitem" : "menuitemcheckbox");
+      if (checked !== undefined) node.setAttribute("aria-checked", String(checked));
+      if (checked) node.append(toolIcon("M5 12l5 5L20 7"));
+      node.onclick = () => {
+        if (!keep) closeMenu(true);
+        run();
+      };
+      return node;
+    };
+    const rule = () => {
+      const node = el("div", "my-1 border-t border-base-300");
+      node.setAttribute("role", "separator");
+      return node;
+    };
+    const step = direction => {
+      resizeTo(id, heads.get(id).getBoundingClientRect().width + direction * Math.round(columnMin() / 3));
+      announce(say("tableColumnWidth", { column: name, px: sizing[id] }));
+    };
+    columnMenu.setAttribute("aria-label", say("tableColumnMenu", { column: name }));
+    columnMenu.replaceChildren(
+      item(say("tableSortAsc"), () => column.toggleSorting(false, false)),
+      item(say("tableSortDesc"), () => column.toggleSorting(true, false)),
+      ...(column.getIsSorted() ? [item(say("tableSortClear"), () => column.clearSorting())] : []),
+      ...(addButton ? [item(say("tableFilterColumn"), () => openForm(id))] : []),
+      rule(),
+      ...(side === "left" ? [] : [item(say("tablePinLeft"), () => pinColumn(id, "left"))]),
+      ...(side === "right" ? [] : [item(say("tablePinRight"), () => pinColumn(id, "right"))]),
+      ...(side ? [item(say("tableUnpin"), () => pinColumn(id, false))] : []),
+      item(say("tableWrap"), () => wrapColumn(id), { checked: wrapped.has(id) }),
+      rule(),
+      // Resizing keeps the menu open: several steps are one visit.
+      item(say("tableWider"), () => step(1), { keep: true }),
+      item(say("tableNarrower"), () => step(-1), { keep: true }),
+      item(say("tableAutoFit"), () => {
+        resizeTo(id, null);
+        announce(say("tableColumnAuto", { column: name }));
+      }, { keep: true }),
+      rule(),
+      item(say("tableCopyColumn"), () => copyText(shown.rows.map((_, index) => exactText(shown.rows, index, id)).join("\n"), say("tableCopiedValues", { n: shown.rows.length }))),
+      item(say("tableHideColumn"), () => setVisible({ [id]: false })),
+    );
+    menuColumn = id;
+    const button = menuButtonOf(id);
+    button.setAttribute("aria-expanded", "true");
+    columnMenu.showPopover();
+    const at = button.getBoundingClientRect();
+    const below = at.bottom + 4;
+    Object.assign(columnMenu.style, {
+      inset: "auto",
+      left: `${Math.max(8, Math.min(at.right - columnMenu.offsetWidth, innerWidth - columnMenu.offsetWidth - 8))}px`,
+      top: `${below + columnMenu.offsetHeight <= innerHeight ? below : Math.max(8, at.top - 4 - columnMenu.offsetHeight)}px`,
+    });
+    columnMenu.querySelector("button").focus();
+  };
+  // Arrow keys move, Home and End jump, Escape or Tab closes with the focus back on the column's button.
+  columnMenu.onkeydown = event => {
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      return closeMenu(true);
+    }
+    const items = [...columnMenu.querySelectorAll("button")];
+    const at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    items[to].focus();
+  };
+  document.addEventListener("pointerdown", event => {
+    if (menuColumn != null && !columnMenu.contains(event.target) && !event.target.closest?.("[data-column-menu]")) closeMenu(false);
+  });
+  // A value as the engine holds it, as text: what a copy carries. NULL is empty, a list or struct is JSON.
+  const exactText = (rows, index, id) => {
+    const value = rows.exact(index, id);
+    return value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  };
+
   // A redrawn summary keeps its predecessor's size (see paint) while this table is as wide and its text as large (the
   // toggle is sized by the text) as when that was drawn; after a change the columns take their natural size again,
   // which the next redraw keeps like any other.
@@ -434,8 +685,9 @@ export function mountTable(tile, handle) {
     const fit = summaryFit();
     if (fit === keptFit) return;
     keptFit = fit;
-    for (const th of thead.querySelectorAll("th[data-column]")) th.style.minWidth = `${columnMin()}px`;
     for (const host of thead.querySelectorAll("[data-summary-column]")) host.style.minWidth = host.style.minHeight = "";
+    for (const id of heads.keys()) applySize(id);
+    place();
   });
   refit.observe(view);
   refit.observe(summaryToggle);
@@ -500,7 +752,8 @@ export function mountTable(tile, handle) {
     if (focus) addButton.focus();
   }
   // The new filter's form: column, then the operators of its type, then the fields the operator needs. Enter or Add commits.
-  function openForm() {
+  function openForm(preset) {
+    closeForm(false);
     const rows = shown.rows;
     const typeOf = id => (Object.hasOwn(rows.numbers, id) ? "numeric" : rows.dates.includes(id) ? "date" : Object.hasOwn(rows.stamps, id) ? "timestamp" : rows.types[id] === "Bool" ? "boolean" : "text");
     // In a tile narrower than 16rem (320 px at doubled text) the frame and the paddings give their room to the fields: a date shows its year.
@@ -631,6 +884,7 @@ export function mountTable(tile, handle) {
       drawPills();
       localChanged();
     };
+    if (preset !== undefined) columnSelect.value = preset;
     drawOps();
     bar.after(form);
     addButton.setAttribute("aria-expanded", "true");
@@ -762,6 +1016,7 @@ export function mountTable(tile, handle) {
     // Focus in the header stays in its column's new row (the old row is replaced below), on the title button: a summary
     // control is drawn only after its lazy query, so its focus moves to the title, one Tab before the column's new bars.
     const focused = thead.contains(document.activeElement) ? document.activeElement.closest("th")?.dataset.column : undefined;
+    const focusedMenu = focused !== undefined && document.activeElement.dataset.columnMenu !== undefined;
     const focusedSummary = thead.contains(document.activeElement) && document.activeElement.closest("[data-summary-key]") != null;
     let refocus = null;
     // Each summary is emptied here and drawn again after its lazy query: until then it keeps the size it had, so the
@@ -771,12 +1026,35 @@ export function mountTable(tile, handle) {
     keptFit = fit;
     const headers = core.getHeaderGroups()[0]?.headers ?? [];
     const headRow = el("tr", "");
+    heads = new Map();
+    inners = new Map(headers.map(header => [header.column.id, []]));
+    pinCells = new Map();
+    // A pinned column's cell: solid, with a hairline towards the columns that scroll under it; `place` sets its offset.
+    const pinned = (id, cell) => {
+      const side = core.getColumn(id).getIsPinned();
+      if (!side) return cell;
+      cell.classList.add("fb-pin", `fb-pin-${side}`);
+      pinCells.set(id, [...(pinCells.get(id) ?? []), cell]);
+      return cell;
+    };
+    if (menuColumn != null && !headers.some(header => header.column.id === menuColumn)) closeMenu(false);
     for (const header of headers) {
       const column = header.column;
-      const th = el("th", "align-bottom whitespace-normal");
+      const th = pinned(column.id, el("th", "align-bottom whitespace-normal"));
       th.scope = "col";
       th.dataset.column = column.id;
-      th.style.minWidth = `${columnMin()}px`;
+      heads.set(column.id, th);
+      // On the title's first line, in the cell's end padding (tools/app.css). Its click is not a sort.
+      const tools = th.appendChild(el("span", "fb-th-tools print:hidden"));
+      const menuButton = tools.appendChild(iconButton(say("tableColumnMenu", { column: labelOf(column.id) }), ["M6 9l6 6 6-6"]));
+      menuButton.dataset.columnMenu = column.id;
+      menuButton.setAttribute("aria-haspopup", "menu");
+      menuButton.setAttribute("aria-expanded", String(menuColumn === column.id));
+      menuButton.onclick = event => {
+        event.stopPropagation();
+        if (menuColumn === column.id) closeMenu(true);
+        else openMenu(column.id);
+      };
       const align = alignOf(rows, column.id);
       if (align !== "left") th.classList.add(ALIGN[align]);
       const direction = column.getIsSorted();
@@ -814,10 +1092,24 @@ export function mountTable(tile, handle) {
         summary._summary = { column: column.id, kind, statsNode };
         summary.onclick = event => event.stopPropagation();
       }
-      if (column.id === focused) refocus = button;
+      // The pointer's way to a width; the keyboard's and the single-pointer one are the menu's Wider and Narrower.
+      const grip = th.appendChild(el("span", "fb-col-resize print:hidden"));
+      grip.title = say("tableResizeDrag");
+      grip.setAttribute("aria-hidden", "true");
+      grip.onclick = event => event.stopPropagation();
+      grip.onpointerdown = event => {
+        event.preventDefault();
+        grip.setPointerCapture(event.pointerId);
+        const [x, width] = [event.clientX, th.getBoundingClientRect().width];
+        grip.onpointermove = move => resizeTo(column.id, width + move.clientX - x);
+        grip.onpointerup = grip.onpointercancel = () => void (grip.onpointermove = null);
+      };
+      if (column.id === focused) refocus = focusedMenu ? menuButton : button;
       headRow.append(th);
     }
     thead.replaceChildren(headRow);
+    // A header control whose column is gone (hidden) hands its focus to the Columns button, where it comes back.
+    if (focused !== undefined) refocus ??= columnsButton;
     refocus?.focus({ preventScroll: true });
     const body = [];
     for (const row of core.getRowModel().rows) {
@@ -829,10 +1121,11 @@ export function mountTable(tile, handle) {
         const numeric = Object.hasOwn(rows.numbers, id);
         const align = alignOf(rows, id);
         const text = cellString(rows, row.index, id, value);
-        const td = el("td", `${align === "left" ? "" : ALIGN[align]} ${numeric ? "tabular-nums" : ""}`);
+        const td = pinned(id, el("td", `${align === "left" ? "" : ALIGN[align]} ${numeric ? "tabular-nums" : ""}`));
         td.title = text; // the browser's own tooltip, so a cut-off value stays readable
         // Never wider than the viewport: a long value is cut with its tooltip, not pushed out of reach.
-        const inner = td.appendChild(el("div", "max-w-[min(32rem,calc(100cqw-2rem))] truncate"));
+        const inner = td.appendChild(el("div", `max-w-[min(32rem,calc(100cqw-2rem))] ${wrapped.has(id) ? "whitespace-normal wrap-anywhere" : "truncate"}`));
+        inners.get(id).push(inner);
         const marks = tableMarks(text, shown.term);
         // A link is an http(s) URL only, and its text is the cell's own text nodes: a value is never markup or script.
         const href = field.link ? tableLink(text) : null;
@@ -874,7 +1167,7 @@ export function mountTable(tile, handle) {
       for (const header of headers) {
         const id = header.column.id;
         const align = alignOf(rows, id);
-        const td = foot.appendChild(el("td", `align-top font-semibold tabular-nums whitespace-normal ${align === "left" ? "" : ALIGN[align]}`));
+        const td = foot.appendChild(pinned(id, el("td", `align-top font-semibold tabular-nums whitespace-normal ${align === "left" ? "" : ALIGN[align]}`)));
         footer.forEach(([column, aggregate], i) => {
           if (column !== id) return;
           td.append(el("span", "block text-xs font-normal text-base-content/80", say(FOOTER_LABELS[aggregate])), el("span", "block wrap-anywhere", footerText(rows, id, aggregate, totals[`f${i}`])));
@@ -882,7 +1175,17 @@ export function mountTable(tile, handle) {
       }
     }
     tfoot.replaceChildren(...(foot.childElementCount ? [foot] : []));
-    empty.hidden = body.length > 0;
+    table.hidden = !headers.length;
+    allHidden.hidden = headers.length > 0;
+    empty.hidden = body.length > 0 || !headers.length;
+    const hiddenCount = columnIds.length - headers.length;
+    hiddenBadge.hidden = !hiddenCount;
+    hiddenBadge.textContent = say("tableColumnsHidden", { n: hiddenCount });
+    for (const id of heads.keys()) applySize(id);
+    placer.disconnect();
+    for (const id of pinCells.keys()) placer.observe(heads.get(id));
+    table.classList.toggle("fb-pins-off", false);
+    place();
     const { pageIndex, pageSize } = want.pagination;
     const from = count ? pageIndex * pageSize + 1 : 0;
     range.textContent = say(shown.narrowed ? "tableRangeLocal" : "tableRange", { from: PLAIN.format(from), to: PLAIN.format(Math.min(count, (pageIndex + 1) * pageSize)), n: PLAIN.format(count), total: PLAIN.format(baseCount) });
@@ -896,9 +1199,18 @@ export function mountTable(tile, handle) {
     pager.hidden = false;
     pin();
     // The rebuilt columns have other widths: a title that took a summary control's focus is brought back into view.
-    if (focusedSummary) refocus?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (focusedSummary || focusedMenu) refocus?.scrollIntoView({ block: "nearest", inline: "nearest" });
     observeSummaries();
   }
+
+  // A redraw of what is shown (a column pinned, hidden or shown again), the reader's scroll position kept.
+  const repaint = () => {
+    const [top, left] = [view.scrollTop, view.scrollLeft];
+    paint();
+    Object.assign(view, { scrollTop: top, scrollLeft: left });
+    // A header control that kept the focus through the redraw (its column pinned to an edge) is brought back into view.
+    if (thead.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
 
   // One page (and with a filter change the count) for the newest intent; an older answer is dropped unpainted.
   async function request(engine, current) {
@@ -929,6 +1241,7 @@ export function mountTable(tile, handle) {
       }
       if (!beyond) {
         if (!isSource) columnIds = rows.columns;
+        initColumns();
         // A search typed before the columns were known, also while this page was on its way, runs now.
         if (first && local.search) {
           countPending = true;

@@ -122,7 +122,7 @@ test("acceptance 2 and 3: the footer follows the table's local search and filter
   await tile.getByRole("searchbox").fill("");
   await expect(rows(tile)).toHaveCount(12);
   await tile.getByRole("button", { name: "+ Filter" }).click();
-  await tile.getByLabel("Column").selectOption({ label: "Rev" });
+  await tile.getByLabel(/^Column/).selectOption({ label: "Rev" });
   await tile.getByLabel("Minimum").fill("150");
   await tile.getByLabel("Maximum").fill("220");
   await tile.getByRole("button", { name: "Add", exact: true }).click();
@@ -189,4 +189,203 @@ test("a negative bar lies left of zero and is outlined; a heatmap keeps the text
     if (theme === "night") await page.getByRole("checkbox", { name: /dark/i }).check();
     expect(await contrast(page, await color(greatest), [await color(greatest, "backgroundColor")])).toBeGreaterThanOrEqual(4.5);
   }
+});
+
+// Column controls (spec 0021 §4). Their names avoid the word "column": other specs find the filter form's Column field by it.
+// The keyboard's way through a column menu: its button, then the arrow keys to an item.
+const headers = tile => tile.getByRole("columnheader");
+const menuButton = (tile, column) => tile.getByRole("button", { name: `Options for ${column}`, exact: true });
+async function menuKey(tile, column, item, { options = "Options for" } = {}) {
+  const page = tile.page();
+  const menu = tile.getByRole("menu");
+  if (!(await menu.isVisible())) {
+    await tile.getByRole("button", { name: `${options} ${column}`, exact: true }).focus();
+    await page.keyboard.press("Enter");
+  }
+  await expect(menu).toBeVisible();
+  for (let i = 0; i < 20 && (await page.evaluate(() => document.activeElement.textContent)) !== item; i++) await page.keyboard.press("ArrowDown");
+  await expect(menu.getByText(item, { exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+}
+const width = locator => locator.evaluate(node => node.getBoundingClientRect().width);
+const inView = locator => locator.evaluate(node => {
+  const [at, view] = [node.getBoundingClientRect(), node.closest(".fb-table-view").getBoundingClientRect()];
+  return at.left >= view.left - 1 && at.right <= view.right + 1;
+});
+
+test("acceptance 5: pin, hide, wrap and widen a column from the keyboard alone; all hidden offers Show all columns", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+
+  // Pin order_date left: it sticks, and the focus stays on its menu button through the redraw.
+  await menuKey(tile, "order_date", "Pin left");
+  await expect(headers(tile).first()).toHaveText("order_date");
+  expect(await color(headers(tile).first(), "position")).toBe("sticky");
+  expect(await color(cells(tile, 0).first(), "position")).toBe("sticky");
+  await expect(menuButton(tile, "order_date")).toBeFocused();
+  await menuKey(tile, "order_date", "Unpin");
+  expect(await color(headers(tile).first(), "position")).not.toBe("sticky");
+  await menuKey(tile, "order_date", "Pin left");
+
+  // Hide channel: the focus moves to the Columns button, which says how many are hidden.
+  await menuKey(tile, "channel", "Hide column");
+  await expect(headers(tile)).toHaveText(["order_date", "region", "Rev"]);
+  const columns = tile.getByRole("button", { name: /^Fields/ });
+  await expect(columns).toBeFocused();
+  await expect(columns).toContainText("1 hidden");
+
+  // Wrap region: its cells may break their text; the menu says so the next time it opens.
+  expect(await color(cells(tile, 0).nth(1).locator("div"), "whiteSpace")).toBe("nowrap");
+  await menuKey(tile, "region", "Wrap text");
+  expect(await color(cells(tile, 0).nth(1).locator("div"), "whiteSpace")).toBe("normal");
+  await menuButton(tile, "region").focus();
+  await page.keyboard.press("Enter");
+  await expect(tile.getByRole("menuitemcheckbox", { name: "Wrap text" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(tile.getByRole("menu")).toBeHidden();
+  await expect(menuButton(tile, "region")).toBeFocused();
+
+  // Widen Rev twice without leaving the menu: one step is a third of the 100 px minimum width, 33 px.
+  const rev = headers(tile).last();
+  const before = await width(rev);
+  await menuKey(tile, "Rev", "Wider");
+  await page.keyboard.press("Enter");
+  expect(Math.abs((await width(rev)) - (before + 66))).toBeLessThanOrEqual(1);
+  await expect(tile.getByRole("status").last()).toHaveText(`Rev: ${Math.round(before + 66)} px wide`);
+  await menuKey(tile, "Rev", "Narrower");
+  expect(Math.abs((await width(rev)) - (before + 33))).toBeLessThanOrEqual(1);
+  await menuKey(tile, "Rev", "Auto-fit width");
+  expect(Math.abs((await width(rev)) - before)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Escape");
+  await expect(menuButton(tile, "Rev")).toBeFocused();
+
+  for (const column of ["order_date", "region", "Rev"]) await menuKey(tile, column, "Hide column");
+  await expect(tile.getByText("All columns are hidden.")).toBeVisible();
+  await expect(headers(tile)).toHaveCount(0);
+  await expect(columns).toBeFocused();
+  await page.keyboard.press("Tab"); // the table's scroll viewport
+  await page.keyboard.press("Tab");
+  await expect(tile.getByRole("button", { name: "Show all columns" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(headers(tile)).toHaveText(["order_date", "region", "channel", "Rev"]);
+  await expect(columns).toBeFocused();
+  await expect(rows(tile)).toHaveCount(12);
+  expect(errors).toEqual([]);
+});
+
+test("column menu: Escape restores focus, sort and filter act on the column, copy carries exact page values", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const tile = table(page, "Exact");
+  await expect(rows(tile)).toHaveCount(7);
+  await menuKey(tile, "delta", "Sort descending");
+  await expect(headers(tile).last()).toHaveAttribute("aria-sort", "descending");
+  await expect(cells(tile, 0).last()).toHaveText("20");
+  await expect(menuButton(tile, "delta")).toBeFocused();
+  expect(await inView(menuButton(tile, "delta"))).toBe(true);
+  await menuKey(tile, "delta", "Clear sort");
+  await expect(headers(tile).last()).not.toHaveAttribute("aria-sort", /./);
+  await menuKey(tile, "dec", "Copy column values");
+  await expect(tile.getByRole("status").last()).toHaveText("Copied 7 values of this page");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("12345678901234567890.25\n0.50\n1.25\n2.00\n3.00\n4.00\n5.00");
+  await menuKey(tile, "big", "Add filter on this column");
+  await expect(tile.getByLabel(/^Column/)).toBeFocused();
+  await expect(tile.getByLabel(/^Column/)).toHaveValue("big");
+});
+
+test("pinned columns stick at the offsets of the columns pinned before them while the others scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 900 }); // room for three pinned columns beside the scrolling ones
+  await open(page);
+  const tile = table(page, "Exact");
+  await expect(rows(tile)).toHaveCount(7);
+  await menuKey(tile, "id", "Pin left");
+  await menuKey(tile, "big", "Pin left");
+  await menuKey(tile, "delta", "Pin right");
+  await expect(headers(tile)).toHaveText(["id", "big", "dec", "ts", "url", "doc", "obj", "note", "delta"]);
+  const boxes = () => tile.locator(".fb-table-view").evaluate(view => {
+    const at = node => node.getBoundingClientRect();
+    const [id, big, , , , , , , delta] = [...view.querySelectorAll("tbody tr:first-child td")].map(at);
+    return { view: at(view), id, big, delta, clientWidth: view.clientWidth };
+  });
+  await tile.locator(".fb-table-view").evaluate(view => { view.scrollLeft = 300; });
+  const shown = await boxes();
+  expect(shown.id.left).toBeCloseTo(shown.view.left, 0);
+  expect(shown.big.left).toBeCloseTo(shown.id.right, 0);
+  expect(shown.delta.right).toBeCloseTo(shown.view.left + shown.clientWidth, 0);
+  expect(await color(cells(tile, 0).nth(1), "backgroundColor")).not.toMatch(/, 0\)|transparent/); // solid over what scrolls under it
+});
+
+test("the Columns list hides and shows columns; the search reads the visible columns only", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await tile.getByRole("button", { name: /^Fields/ }).click();
+  const list = tile.getByRole("group", { name: "Fields" });
+  await expect(list.getByRole("checkbox")).toHaveCount(4);
+  await list.getByRole("checkbox", { name: "region" }).uncheck();
+  await expect(headers(tile)).toHaveText(["order_date", "channel", "Rev"]);
+  await expect(tile.getByRole("button", { name: /^Fields/ })).toContainText("1 hidden");
+  await page.keyboard.press("Escape");
+  await expect(tile.getByRole("button", { name: /^Fields/ })).toBeFocused();
+  // "EU" stands in the hidden region column only: no visible column matches, and no row shows a match it cannot mark.
+  await tile.getByRole("searchbox").fill("EU");
+  await expect(tile.getByText("No rows")).toBeVisible();
+  await tile.getByRole("button", { name: /^Fields/ }).click();
+  await list.getByRole("button", { name: "Show all" }).click();
+  await expect(headers(tile)).toHaveCount(4);
+  await expect(rows(tile)).toHaveCount(6);
+});
+
+test("fields set the initial view: frozen, hidden, wrapped and aligned columns", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Initial");
+  await expect(rows(tile)).toHaveCount(12);
+  await expect(headers(tile)).toHaveText(["revenue", "order_date", "region"]);
+  expect(await color(headers(tile).first(), "position")).toBe("sticky");
+  await expect(tile.getByRole("button", { name: /^Fields/ })).toContainText("1 hidden");
+  const region = cells(tile, 0).nth(2);
+  expect(await color(region, "textAlign")).toBe("center");
+  expect(await color(region.locator("div"), "whiteSpace")).toBe("normal");
+});
+
+test("the drag handle resizes its column and is not a sort", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  const region = headers(tile).nth(1);
+  const before = await region.boundingBox();
+  await page.mouse.move(before.x + before.width - 2, before.y + before.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width + 48, before.y + before.height / 2, { steps: 4 });
+  await page.mouse.up();
+  expect(Math.abs((await width(region)) - (before.width + 50))).toBeLessThanOrEqual(2);
+  await expect(region).not.toHaveAttribute("aria-sort", /./);
+});
+
+test("Floor: at 320 px and doubled text the page does not overflow, menus stay in the window, targets are 24 px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, "de");
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= 320);
+  const button = tile.getByRole("button", { name: "Optionen für Rev", exact: true });
+  const size = await button.boundingBox();
+  expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(24);
+  await menuKey(tile, "Rev", "Links anheften", { options: "Optionen für" });
+  await expect(button).toBeFocused();
+  expect(await inView(button)).toBe(true);
+  expect(await fits()).toBe(true);
+  await button.press("Enter");
+  const menu = tile.getByRole("menu");
+  await expect(menu.getByRole("menuitem")).toContainText(["Aufsteigend sortieren", "Absteigend sortieren", "Filter für diese Spalte hinzufügen", "Rechts anheften", "Lösen", "Breiter", "Schmaler", "Breite automatisch anpassen", "Spaltenwerte kopieren", "Spalte ausblenden"]);
+  const box = await menu.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(320);
+  expect(await fits()).toBe(true);
+  await page.keyboard.press("Escape");
+  await tile.getByRole("button", { name: /^Felder/ }).click();
+  await expect(tile.getByRole("group", { name: "Felder" }).getByRole("button", { name: "Alle anzeigen" })).toBeVisible();
+  expect(await fits()).toBe(true);
 });

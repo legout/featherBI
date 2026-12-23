@@ -1702,7 +1702,7 @@ export function mountTable(tile, handle) {
         initColumns();
         // A search typed before the columns were known, also while this page was on its way, runs now; so do the rows'
         // names and the count of the checked ones, which need the column `click` reads.
-        if ((first && local.search) || (tile.click != null && option === undefined)) {
+        if (first && (local.search || tile.click != null)) {
           countPending = true;
           return request(engine, current);
         }

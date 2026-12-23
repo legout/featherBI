@@ -95,39 +95,27 @@ def to_double(v, lower):
     return math.nextafter(d, math.inf if lower else -math.inf) if (off < 0 if lower else off > 0) else d
 
 
-_DOLLAR = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$", re.ASCII)
+# A comment's start, or what may hold one that is none: a string, a quoted identifier (a doubled quote is a quote inside), a dollar quote.
+_SKIP = re.compile(r"--[^\n]*\n?|/\*|'(?:[^']|'')*(?:'|\Z)|\"(?:[^\"]|\"\")*(?:\"|\Z)|\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$", re.ASCII)
 
 
 def comments(sql):
-    """The (start, end) of every SQL comment, as assets/filters.mjs's scanSql finds them: `--` to its line's end and `/* */`,
-    which nests; a comment sign inside a string, a quoted identifier or dollar-quoted text is none. What is left open runs to the end."""
-    found, i, n = [], 0, len(sql)
-
-    def skip_to(close, start):
-        at = sql.find(close, start)
-        return n if at < 0 else at + len(close)
-
-    while i < n:
-        two, start = sql[i : i + 2], i
-        if two == "--":
-            i = skip_to("\n", i)
-        elif two == "/*":
-            depth, i = 1, i + 2
-            while i < n and depth:
-                pair = sql[i : i + 2]
-                depth += 1 if pair == "/*" else -1 if pair == "*/" else 0
-                i += 2 if pair in ("/*", "*/") else 1
-        elif sql[i] in "'\"":
-            quote = sql[i]
-            i = skip_to(quote, i + 1)
-            while i < n and sql[i] == quote and sql[i - 1] == quote:  # a doubled quote is a quote inside
-                i = skip_to(quote, i + 1)
-        elif m := _DOLLAR.match(sql, i):
-            i = skip_to(m[0], m.end())
-        else:
-            i += 1
-        if two in ("--", "/*"):
-            found.append((start, i))
+    """The (start, end) of every SQL comment, as assets/filters.mjs's scanSql finds them: `--` to its line's end and
+    `/* */`, which nests. What is left open runs to the end."""
+    found, i = [], 0
+    while m := _SKIP.search(sql, i):
+        i = m.end()
+        if m[0] == "/*":
+            depth = 1
+            while depth and (pair := re.compile(r"/\*|\*/").search(sql, i)):
+                depth += 1 if pair[0] == "/*" else -1
+                i = pair.end()
+            i = len(sql) if depth else i
+        elif m[0][0] == "$":
+            at = sql.find(m[0], i)
+            i = len(sql) if at < 0 else at + len(m[0])
+        if m[0][:2] in ("--", "/*"):
+            found.append((m.start(), i))
     return found
 
 

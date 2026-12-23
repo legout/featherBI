@@ -399,7 +399,7 @@ test("filtered sorted CSV exports every matching row, not just the visible page"
   await addFilter(sales, "revenue", ">=", ["160"]);
   await expect(sales).toContainText(/2 rows/i);
   await expect(rows(sales)).toHaveCount(1);
-  await sales.getByRole("columnheader", { name: /revenue/i }).getByRole("button").click();
+  await sales.getByRole("columnheader", { name: /revenue/i }).getByRole("button", { name: "revenue", exact: true }).click();
   const download = page.waitForEvent("download");
   await sales.getByRole("combobox", { name: /download export/i }).selectOption("csv");
   const file = await download;
@@ -420,7 +420,7 @@ test("filtered sorted Excel exports every matching row", async ({ page }) => {
   await addFilter(sales, "revenue", ">=", ["160"]);
   await expect(sales).toContainText(/2 rows/i);
   await expect(rows(sales)).toHaveCount(1);
-  await sales.getByRole("columnheader", { name: /revenue/i }).getByRole("button").click();
+  await sales.getByRole("columnheader", { name: /revenue/i }).getByRole("button", { name: "revenue", exact: true }).click();
   const download = page.waitForEvent("download");
   await sales.getByRole("combobox", { name: /download export/i }).selectOption("xlsx");
   const target = path.join(dir, "filtered.xlsx");

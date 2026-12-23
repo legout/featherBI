@@ -1,0 +1,626 @@
+// Spec 0021 T5 (§4, §5; acceptance examples 5 and 6, footers of 2 and 3). Sales figures are from fixtures/hand/README.md;
+// the `exact` rows below are written here by hand, and every expected value is worked out from them, not read off the page.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { expect, test } from "@playwright/test";
+import { cliArgs, cliCommand } from "./cli.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const LONG = "long text ".repeat(30).trim();
+// id, big, dec, ts, url, doc, obj, note, delta
+const EXACT = `SELECT * FROM (VALUES
+ (1, 9007199254740993::BIGINT, 12345678901234567890.25::DECIMAL(38,2), TIMESTAMP '2025-01-05 14:30:00.123456', 'https://example.com/a?b=1', '{"id":9007199254740993,"tags":["a","b"]}', {'k': 1, 'v': 'x'}, '${LONG}', -5),
+ (2, 9007199254740995::BIGINT, 0.50::DECIMAL(38,2), TIMESTAMP '2025-01-05 14:30:00.123457', 'javascript:alert(1)', 'plain', {'k': 2, 'v': 'y'}, 'short', 10),
+ (3, 1::BIGINT, 1.25::DECIMAL(38,2), TIMESTAMP '2025-01-06 00:00:00', 'data:text/html,<b>x</b>', '[1,2]', NULL, 'a	b', 20),
+ (4, 2::BIGINT, 2.00::DECIMAL(38,2), NULL, 'file:///etc/passwd', NULL, {'k': 4, 'v': NULL}, 'x', 0),
+ (5, 3::BIGINT, 3.00::DECIMAL(38,2), NULL, ' https://example.com/space', NULL, NULL, 'x', 5),
+ (6, 4::BIGINT, 4.00::DECIMAL(38,2), NULL, 'HTTPS://EXAMPLE.COM/Upper', NULL, NULL, 'x', 5),
+ (7, 5::BIGINT, 5.00::DECIMAL(38,2), NULL, 'https://', NULL, NULL, 'x', 5)
+) t(id, big, dec, ts, url, doc, obj, note, delta)`;
+let dir;
+test.beforeAll(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "table-columns-"));
+  fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+  execFileSync("duckdb", ["-no-agent", "-c", `COPY (${EXACT}) TO 'exact.parquet' (FORMAT PARQUET)`], { cwd: dir, timeout: 30000 });
+  const yaml = `title: Column controls
+name: table-columns
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+  exact: {read: "read_parquet('exact.parquet')"}
+dims:
+  region: {col: region}
+ranges:
+  amount: {col: revenue}
+date: {col: order_date, default: all}
+tiles:
+  - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"}
+  - type: table
+    title: Formatted
+    source: sales
+    columns: [order_date, region, channel, revenue]
+    fields: {revenue: {label: Rev, format: currency, bar: true}}
+    footer: {revenue: sum}
+  - type: table
+    title: Exact
+    source: exact
+    columns: [id, big, dec, ts, url, doc, obj, note, delta]
+    fields: {url: {link: true}, delta: {bar: true}, id: {heatmap: true}}
+    footer: {big: sum, dec: sum, ts: max, id: count, delta: avg}
+  - type: table
+    title: Initial
+    source: sales
+    columns: [order_date, region, channel, revenue]
+    fields: {revenue: {freeze: left}, channel: {hidden: true}, region: {wrap: true, align: center}}
+  - {type: table, title: Pick, source: sales, columns: [order_date, region, channel, revenue], selection: multi, click: region, exclude: [region]}
+  - {type: table, title: Local, source: sales, columns: [order_date, region, channel, revenue], selection: multi, page_size: 5}
+  - {type: table, title: Single, sql: "SELECT region, SUM(revenue) AS revenue FROM sales WHERE {{filters:sales}} GROUP BY region ORDER BY region", selection: single, click: region, exclude: [region]}
+`;
+  for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
+    fs.writeFileSync(path.join(dir, `${name}.yaml`), prefix + yaml);
+    execFileSync(cliCommand, cliArgs(["build", `${name}.yaml`, "--out", `${name}.html`]), { cwd: dir, stdio: "pipe" });
+  }
+});
+test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const open = async (page, lang = "en") => {
+  const errors = [];
+  page.on("console", message => message.type() === "error" && errors.push(message.text()));
+  page.on("pageerror", error => errors.push(String(error)));
+  await page.goto(pathToFileURL(path.join(dir, `${lang}.html`)).href);
+  return errors;
+};
+const table = (page, title) => page.getByRole("group", { name: new RegExp(`^${title}(?: ·|$)`) });
+const rows = tile => tile.locator("tbody tr");
+const cells = (tile, row) => rows(tile).nth(row).getByRole("cell");
+const footer = tile => tile.locator("tfoot").getByRole("cell");
+const kpi = page => page.getByRole("group", { name: "Revenue", exact: true });
+
+// WCAG contrast of a text colour on a stack of background colours, as the browser composites them.
+const contrast = (page, text, layers) => page.evaluate(([text, layers]) => {
+  const pixel = colors => {
+    const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+    for (const color of colors) Object.assign(c, { fillStyle: color }).fillRect(0, 0, 1, 1);
+    return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  };
+  const [a, b] = [pixel([...layers, text]), pixel(layers)].sort((x, y) => y - x);
+  return (a + 0.05) / (b + 0.05);
+}, [text, layers]);
+const color = (locator, property = "color") => locator.evaluate((node, property) => getComputedStyle(node)[property], property);
+
+test("acceptance 5: label, currency format, proportional data bars and footer total", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await expect(tile.getByRole("columnheader")).toHaveText(["order_date", "region", "channel", "Rev"]);
+  await expect(cells(tile, 0)).toHaveText(["2025-01-05", "EU", "Online", "$100.00"]);
+  await expect(cells(tile, 7).last()).toHaveText("$270.00");
+  // The scale runs from 0 to the greatest value, 270: $100.00 fills 100/270 of its cell, $270.00 all of it.
+  const share = row => cells(tile, row).last().evaluate(cell => {
+    const bar = cell.querySelector("[aria-hidden]");
+    return bar.getBoundingClientRect().width / bar.parentElement.getBoundingClientRect().width;
+  });
+  expect(await share(0)).toBeCloseTo(100 / 270, 2);
+  expect(await share(7)).toBeCloseTo(1, 2);
+  const cell = cells(tile, 7).last();
+  expect(await contrast(page, await color(cell), ["#fff", await color(cell.locator("[aria-hidden]"), "backgroundColor")])).toBeGreaterThanOrEqual(4.5);
+  await expect(footer(tile).last()).toContainText("$2,260.50");
+  await expect(footer(tile).last()).toContainText("Sum");
+  expect(errors).toEqual([]);
+});
+
+test("acceptance 2 and 3: the footer follows the table's local search and filter, the KPI does not", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await tile.getByRole("searchbox").fill("Retail");
+  await expect(rows(tile)).toHaveCount(6);
+  await expect(footer(tile).last()).toContainText("$1,240.50");
+  await expect(kpi(page)).toContainText("$2,260.50");
+  await tile.getByRole("searchbox").fill("");
+  await expect(rows(tile)).toHaveCount(12);
+  await tile.getByRole("button", { name: "+ Filter" }).click();
+  await tile.getByLabel(/^Column/).selectOption({ label: "Rev" });
+  await tile.getByLabel("Minimum").fill("150");
+  await tile.getByLabel("Maximum").fill("220");
+  await tile.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(rows(tile)).toHaveCount(5);
+  await expect(footer(tile).last()).toContainText("$910.00"); // 150 + 200 + 220 + 180 + 160
+  await expect(kpi(page)).toContainText("$2,260.50");
+});
+
+test("acceptance 5: only http and https values become links; every other value stays text", async ({ page }) => {
+  let dialogs = 0;
+  page.on("dialog", dialog => { dialogs++; dialog.dismiss(); });
+  await open(page);
+  const tile = table(page, "Exact");
+  await expect(rows(tile)).toHaveCount(7);
+  const url = row => cells(tile, row).nth(4);
+  for (const [row, href] of [[0, "https://example.com/a?b=1"], [5, "https://example.com/Upper"]]) {
+    const link = url(row).getByRole("link");
+    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(link).toHaveAttribute("target", "_blank");
+    expect(await link.evaluate(a => a.href)).toBe(href);
+  }
+  await expect(url(5)).toHaveText("HTTPS://EXAMPLE.COM/Upper"); // the text stays as written
+  for (const [row, text] of [[1, "javascript:alert(1)"], [2, "data:text/html,<b>x</b>"], [3, "file:///etc/passwd"], [4, "https://example.com/space"], [6, "https://"]]) {
+    await expect(url(row)).toContainText(text);
+    await expect(url(row).locator("a")).toHaveCount(0);
+  }
+  await expect(tile.locator("tbody b")).toHaveCount(0); // markup-shaped data is text
+  expect(dialogs).toBe(0);
+});
+
+test("exact values: cells and footer keep every digit of a BIGINT, a DECIMAL and a TIMESTAMP", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Exact");
+  await expect(rows(tile)).toHaveCount(7);
+  await expect(cells(tile, 0).nth(1)).toHaveText("9,007,199,254,740,993");
+  await expect(cells(tile, 0).nth(2)).toHaveText("12,345,678,901,234,567,890.25");
+  await expect(cells(tile, 0).nth(3)).toHaveText("2025-01-05 14:30:00.123456");
+  await expect(cells(tile, 1).nth(3)).toHaveText("2025-01-05 14:30:00.123457");
+  // count id: 7; sum big: 2 × 9007199254740994 + 15; sum dec: …890.25 + 0.50 + 1.25 + 14.00; max ts; avg delta: 40 / 7.
+  await expect(footer(tile)).toHaveText(["Count7", "Sum18,014,398,509,482,003", "Sum12,345,678,901,234,567,906.00", "Maximum2025-01-06 00:00:00", "", "", "", "", "Average5.71"]);
+});
+
+test("a negative bar lies left of zero and is outlined; a heatmap keeps the text readable", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Exact");
+  await expect(rows(tile)).toHaveCount(7);
+  // delta runs from -5 to 20: zero lies at 5/25 = 20 % of the cell.
+  const bar = row => cells(tile, row).nth(8).evaluate(cell => {
+    const [b, box] = [cell.querySelector("[aria-hidden]"), cell.querySelector("[aria-hidden]").parentElement.getBoundingClientRect()];
+    const at = b.getBoundingClientRect();
+    return { left: (at.left - box.left) / box.width, width: at.width / box.width, outline: getComputedStyle(b).outlineStyle };
+  });
+  const [negative, positive] = [await bar(0), await bar(1)];
+  expect(negative.left).toBeCloseTo(0, 2);
+  expect(negative.width).toBeCloseTo(0.2, 2);
+  expect(negative.outline).toBe("dashed");
+  expect(positive.left).toBeCloseTo(0.2, 2);
+  expect(positive.width).toBeCloseTo(0.4, 2); // 10 of 25
+  expect(positive.outline).toBe("none");
+  await expect(cells(tile, 0).nth(8)).toHaveText("-5");
+  const [least, greatest] = [cells(tile, 0).first(), cells(tile, 6).first()];
+  expect(await color(least, "backgroundColor")).not.toBe(await color(greatest, "backgroundColor"));
+  for (const theme of ["light", "night"]) {
+    if (theme === "night") await page.getByRole("checkbox", { name: /dark/i }).check();
+    expect(await contrast(page, await color(greatest), [await color(greatest, "backgroundColor")])).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+// Column controls (spec 0021 §4). Their names avoid the word "column": other specs find the filter form's Column field by it.
+// The keyboard's way through a column menu: its button, then the arrow keys to an item.
+const headers = tile => tile.getByRole("columnheader");
+const menuButton = (tile, column) => tile.getByRole("button", { name: `Options for ${column}`, exact: true });
+async function menuKey(tile, column, item, { options = "Options for" } = {}) {
+  const page = tile.page();
+  const menu = tile.getByRole("menu");
+  if (!(await menu.isVisible())) {
+    await tile.getByRole("button", { name: `${options} ${column}`, exact: true }).focus();
+    await page.keyboard.press("Enter");
+  }
+  await expect(menu).toBeVisible();
+  for (let i = 0; i < 20 && (await page.evaluate(() => document.activeElement.textContent)) !== item; i++) await page.keyboard.press("ArrowDown");
+  await expect(menu.getByText(item, { exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+}
+const width = locator => locator.evaluate(node => node.getBoundingClientRect().width);
+const inView = locator => locator.evaluate(node => {
+  const [at, view] = [node.getBoundingClientRect(), node.closest(".fb-table-view").getBoundingClientRect()];
+  return at.left >= view.left - 1 && at.right <= view.right + 1;
+});
+
+test("acceptance 5: pin, hide, wrap and widen a column from the keyboard alone; all hidden offers Show all columns", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+
+  // Pin order_date left: it sticks, and the focus stays on its menu button through the redraw.
+  await menuKey(tile, "order_date", "Pin left");
+  await expect(headers(tile).first()).toHaveText("order_date");
+  expect(await color(headers(tile).first(), "position")).toBe("sticky");
+  expect(await color(cells(tile, 0).first(), "position")).toBe("sticky");
+  await expect(menuButton(tile, "order_date")).toBeFocused();
+  await menuKey(tile, "order_date", "Unpin");
+  expect(await color(headers(tile).first(), "position")).not.toBe("sticky");
+  await menuKey(tile, "order_date", "Pin left");
+
+  // Hide channel: the focus moves to the Columns button, which says how many are hidden.
+  await menuKey(tile, "channel", "Hide column");
+  await expect(headers(tile)).toHaveText(["order_date", "region", "Rev"]);
+  const columns = tile.getByRole("button", { name: /^Fields/ });
+  await expect(columns).toBeFocused();
+  await expect(columns).toContainText("1 hidden");
+
+  // Wrap region: its cells may break their text; the menu says so the next time it opens.
+  expect(await color(cells(tile, 0).nth(1).locator("div"), "whiteSpace")).toBe("nowrap");
+  await menuKey(tile, "region", "Wrap text");
+  expect(await color(cells(tile, 0).nth(1).locator("div"), "whiteSpace")).toBe("normal");
+  await menuButton(tile, "region").focus();
+  await page.keyboard.press("Enter");
+  await expect(tile.getByRole("menuitemcheckbox", { name: "Wrap text" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(tile.getByRole("menu")).toBeHidden();
+  await expect(menuButton(tile, "region")).toBeFocused();
+
+  // Widen Rev twice without leaving the menu: one step is a third of the 100 px minimum width, 33 px.
+  const rev = headers(tile).last();
+  const before = await width(rev);
+  await menuKey(tile, "Rev", "Wider");
+  await page.keyboard.press("Enter");
+  expect(Math.abs((await width(rev)) - (before + 66))).toBeLessThanOrEqual(1);
+  await expect(tile.getByText(`Rev: ${Math.round(before + 66)} px wide`, { exact: true })).toBeVisible();
+  await menuKey(tile, "Rev", "Narrower");
+  expect(Math.abs((await width(rev)) - (before + 33))).toBeLessThanOrEqual(1);
+  await menuKey(tile, "Rev", "Auto-fit width");
+  expect(Math.abs((await width(rev)) - before)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Escape");
+  await expect(menuButton(tile, "Rev")).toBeFocused();
+
+  for (const column of ["order_date", "region", "Rev"]) await menuKey(tile, column, "Hide column");
+  await expect(tile.getByText("All columns are hidden.")).toBeVisible();
+  await expect(headers(tile)).toHaveCount(0);
+  await expect(columns).toBeFocused();
+  // Tab leads on to the recovery button, past the Copy button and the table's scroll viewport.
+  const showAll = tile.getByRole("button", { name: "Show all columns" });
+  for (let i = 0; i < 4 && !(await showAll.evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(showAll).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(headers(tile)).toHaveText(["order_date", "region", "channel", "Rev"]);
+  await expect(columns).toBeFocused();
+  await expect(rows(tile)).toHaveCount(12);
+  expect(errors).toEqual([]);
+});
+
+test("column menu: Escape restores focus, sort and filter act on the column, copy carries exact page values", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const tile = table(page, "Exact");
+  await expect(rows(tile)).toHaveCount(7);
+  await menuKey(tile, "delta", "Sort descending");
+  await expect(headers(tile).last()).toHaveAttribute("aria-sort", "descending");
+  await expect(cells(tile, 0).last()).toHaveText("20");
+  await expect(menuButton(tile, "delta")).toBeFocused();
+  expect(await inView(menuButton(tile, "delta"))).toBe(true);
+  await menuKey(tile, "delta", "Clear sort");
+  await expect(headers(tile).last()).not.toHaveAttribute("aria-sort", /./);
+  await menuKey(tile, "dec", "Copy column values");
+  await expect(tile.getByText("Copied 7 values of this page", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("12345678901234567890.25\n0.50\n1.25\n2.00\n3.00\n4.00\n5.00");
+  await menuKey(tile, "big", "Add filter on this column");
+  await expect(tile.getByLabel(/^Column/)).toBeFocused();
+  await expect(tile.getByLabel(/^Column/)).toHaveValue("big");
+});
+
+test("pinned columns stick at the offsets of the columns pinned before them while the others scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 900 }); // room for three pinned columns beside the scrolling ones
+  await open(page);
+  const tile = table(page, "Exact");
+  await expect(rows(tile)).toHaveCount(7);
+  await menuKey(tile, "id", "Pin left");
+  await menuKey(tile, "big", "Pin left");
+  await menuKey(tile, "delta", "Pin right");
+  await expect(headers(tile)).toHaveText(["id", "big", "dec", "ts", "url", "doc", "obj", "note", "delta"]);
+  const boxes = () => tile.locator(".fb-table-view").evaluate(view => {
+    const at = node => node.getBoundingClientRect();
+    const [id, big, , , , , , , delta] = [...view.querySelectorAll("tbody tr:first-child td")].map(at);
+    return { view: at(view), id, big, delta, clientWidth: view.clientWidth };
+  });
+  await tile.locator(".fb-table-view").evaluate(view => { view.scrollLeft = 300; });
+  const shown = await boxes();
+  expect(shown.id.left).toBeCloseTo(shown.view.left, 0);
+  expect(shown.big.left).toBeCloseTo(shown.id.right, 0);
+  expect(shown.delta.right).toBeCloseTo(shown.view.left + shown.clientWidth, 0);
+  expect(await color(cells(tile, 0).nth(1), "backgroundColor")).not.toMatch(/, 0\)|transparent/); // solid over what scrolls under it
+});
+
+test("the Columns list hides and shows columns; the search reads the visible columns only", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await tile.getByRole("button", { name: /^Fields/ }).click();
+  const list = tile.getByRole("group", { name: "Fields" });
+  await expect(list.getByRole("checkbox")).toHaveCount(4);
+  await list.getByRole("checkbox", { name: "region" }).uncheck();
+  await expect(headers(tile)).toHaveText(["order_date", "channel", "Rev"]);
+  await expect(tile.getByRole("button", { name: /^Fields/ })).toContainText("1 hidden");
+  await page.keyboard.press("Escape");
+  await expect(tile.getByRole("button", { name: /^Fields/ })).toBeFocused();
+  // "EU" stands in the hidden region column only: no visible column matches, and no row shows a match it cannot mark.
+  await tile.getByRole("searchbox").fill("EU");
+  await expect(tile.getByText("No rows")).toBeVisible();
+  await tile.getByRole("button", { name: /^Fields/ }).click();
+  await list.getByRole("button", { name: "Show all" }).click();
+  await expect(headers(tile)).toHaveCount(4);
+  await expect(rows(tile)).toHaveCount(6);
+});
+
+test("fields set the initial view: frozen, hidden, wrapped and aligned columns", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Initial");
+  await expect(rows(tile)).toHaveCount(12);
+  await expect(headers(tile)).toHaveText(["revenue", "order_date", "region"]);
+  expect(await color(headers(tile).first(), "position")).toBe("sticky");
+  await expect(tile.getByRole("button", { name: /^Fields/ })).toContainText("1 hidden");
+  const region = cells(tile, 0).nth(2);
+  expect(await color(region, "textAlign")).toBe("center");
+  expect(await color(region.locator("div"), "whiteSpace")).toBe("normal");
+});
+
+test("the drag handle resizes its column and is not a sort", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  const region = headers(tile).nth(1);
+  const before = await region.boundingBox();
+  await page.mouse.move(before.x + before.width - 2, before.y + before.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width + 48, before.y + before.height / 2, { steps: 4 });
+  await page.mouse.up();
+  expect(Math.abs((await width(region)) - (before.width + 50))).toBeLessThanOrEqual(2);
+  await expect(region).not.toHaveAttribute("aria-sort", /./);
+});
+
+test("Floor: at 320 px and doubled text the page does not overflow, menus stay in the window, targets are 24 px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, "de");
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= 320);
+  const button = tile.getByRole("button", { name: "Optionen für Rev", exact: true });
+  const size = await button.boundingBox();
+  expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(24);
+  await menuKey(tile, "Rev", "Links anheften", { options: "Optionen für" });
+  await expect(button).toBeFocused();
+  expect(await inView(button)).toBe(true);
+  expect(await fits()).toBe(true);
+  await button.press("Enter");
+  const menu = tile.getByRole("menu");
+  await expect(menu.getByRole("menuitem")).toContainText(["Aufsteigend sortieren", "Absteigend sortieren", "Filter für diese Spalte hinzufügen", "Rechts anheften", "Lösen", "Breiter", "Schmaler", "Breite automatisch anpassen", "Spaltenwerte kopieren", "Spalte ausblenden"]);
+  const box = await menu.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(320);
+  expect(await fits()).toBe(true);
+  await page.keyboard.press("Escape");
+  await tile.getByRole("button", { name: /^Felder/ }).click();
+  await expect(tile.getByRole("group", { name: "Felder" }).getByRole("button", { name: "Alle anzeigen" })).toBeVisible();
+  expect(await fits()).toBe(true);
+});
+
+// Row viewer (spec 0021 §5).
+const viewer = tile => tile.getByRole("dialog", { name: "Row viewer" });
+const clipboard = page => page.evaluate(() => navigator.clipboard.readText());
+
+test("acceptance 6: Inspect row opens the row viewer with every field; Escape closes it and restores the focus", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await tile.getByRole("button", { name: "Inspect row 1", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const drawer = viewer(tile);
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("heading")).toHaveText("Row 1 of 12");
+  await expect(drawer.getByRole("term")).toHaveText(["order_date", "region", "channel", "Rev"]);
+  await expect(drawer.getByRole("definition")).toHaveText(["2025-01-05", "EU", "Online", "100.00"]);
+  expect(await drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  await expect(drawer.getByRole("button", { name: "Previous row" })).toHaveAttribute("aria-disabled", "true");
+  await drawer.getByRole("button", { name: "Next row" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(drawer.getByRole("heading")).toHaveText("Row 2 of 12");
+  await expect(drawer.getByRole("definition")).toHaveText(["2025-01-05", "US", "Online", "200.00"]);
+  await expect(drawer.getByRole("button", { name: "Next row" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(tile.getByRole("button", { name: "Inspect row 2", exact: true })).toBeFocused();
+  await expect(rows(tile)).toHaveCount(12); // nothing changed
+  expect(errors).toEqual([]);
+});
+
+test("row viewer and copies carry exact values: BIGINT, DECIMAL, microseconds, JSON and structs", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const tile = table(page, "Exact");
+  await expect(rows(tile)).toHaveCount(7);
+  const drawer = viewer(tile);
+  // Enter on a short plain cell is nothing; on a JSON cell it opens the viewer at that field.
+  await cells(tile, 0).first().click();
+  await page.keyboard.press("Enter");
+  await expect(drawer).toBeHidden();
+  const doc = cells(tile, 0).nth(5);
+  await doc.click();
+  await expect(doc).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Copy doc", exact: true })).toBeFocused();
+  const value = name => drawer.locator("div").filter({ has: page.getByRole("term").filter({ hasText: new RegExp(`^${name}$`) }) }).getByRole("definition");
+  expect(await value("big").innerText()).toBe("9007199254740993");
+  expect(await value("dec").innerText()).toBe("12345678901234567890.25");
+  expect(await value("ts").innerText()).toBe("2025-01-05 14:30:00.123456");
+  expect(await value("doc").innerText()).toBe('{\n  "id": 9007199254740993,\n  "tags": [\n    "a",\n    "b"\n  ]\n}');
+  expect(await value("obj").innerText()).toBe('{\n  "k": 1,\n  "v": "x"\n}');
+  expect(await value("note").innerText()).toBe(LONG);
+  await drawer.getByRole("button", { name: "Copy dec", exact: true }).click();
+  await expect(drawer.getByText("Copied dec", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("12345678901234567890.25");
+  await drawer.getByRole("button", { name: "Copy row as JSON" }).click();
+  await expect(drawer.getByText("Copied the row as JSON", { exact: true })).toBeVisible();
+  const json = await clipboard(page);
+  expect(json).toContain('"big": "9007199254740993"'); // as text: a JSON number would lose the last digit in most readers
+  expect(JSON.parse(json)).toEqual({ id: 1, big: "9007199254740993", dec: "12345678901234567890.25", ts: "2025-01-05 14:30:00.123456", url: "https://example.com/a?b=1", doc: '{"id":9007199254740993,"tags":["a","b"]}', obj: { k: 1, v: "x" }, note: LONG, delta: -5 });
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(doc).toBeFocused();
+
+  // A cut-off cell opens it by double click; markup-shaped data stays text.
+  await cells(tile, 0).nth(7).dblclick();
+  await expect(drawer.getByRole("button", { name: "Copy note", exact: true })).toBeFocused();
+  await drawer.getByRole("button", { name: "Next row" }).click();
+  await drawer.getByRole("button", { name: "Next row" }).click();
+  expect(await value("url").innerText()).toBe("data:text/html,<b>x</b>");
+  await expect(drawer.locator("b")).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Close" }).click();
+  await expect(tile.getByRole("button", { name: "Inspect row 3", exact: true })).toBeFocused();
+
+  // A focused cell: the arrow keys move, Ctrl+C copies its exact value, not the page's rounding of it.
+  await cells(tile, 1).nth(2).click();
+  await page.keyboard.press("ArrowRight");
+  await expect(cells(tile, 1).nth(3)).toBeFocused();
+  await page.keyboard.press("Control+c");
+  await expect(tile.getByText("Copied the cell's value", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("2025-01-05 14:30:00.123457");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(cells(tile, 0).nth(1)).toBeFocused();
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => clipboard(page)).toBe("9007199254740993");
+});
+
+test("Floor: the row viewer fits a 320 px window at doubled text, in German", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, "de");
+  const tile = table(page, "Formatted");
+  await expect(rows(tile)).toHaveCount(12);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  const inspect = tile.getByRole("button", { name: "Zeile 1 ansehen", exact: true });
+  const size = await inspect.boundingBox();
+  expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(24);
+  await inspect.click();
+  const drawer = tile.getByRole("dialog", { name: "Zeilenansicht" });
+  await expect(drawer.getByRole("heading")).toHaveText("Zeile 1 von 12");
+  for (const name of ["Vorherige Zeile", "Nächste Zeile", "Schließen", "Zeile als JSON kopieren", "order_date kopieren"]) await expect(drawer.getByRole("button", { name, exact: true })).toBeVisible();
+  const box = await drawer.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(320);
+  expect(await drawer.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= 320)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(inspect).toBeFocused();
+});
+
+// Selection, copy and Download selected (spec 0021 §5).
+const check = (tile, n) => tile.getByRole("checkbox", { name: `Select row ${n}`, exact: true });
+const copy = tile => tile.getByRole("button", { name: /^Copy selected rows or the focused cell/ });
+
+test("acceptance 6: checking a row cross-filters by its region, keeps all rows with the matching ones checked, and Ctrl+C copies them", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const errors = await open(page);
+  const tile = table(page, "Pick");
+  await expect(rows(tile)).toHaveCount(12);
+  await check(tile, 1).focus(); // 2025-01-05 EU Online 100.00
+  await page.keyboard.press("Space");
+  await expect(kpi(page)).toContainText("$850.00");
+  await expect(rows(tile)).toHaveCount(12); // exclude: [region] keeps every row
+  // The six EU rows are the odd ones in the fixture's order; the focus is still on the box that was checked.
+  for (const n of [1, 3, 5, 7, 9, 11]) await expect(check(tile, n)).toBeChecked();
+  for (const n of [2, 4, 6, 8, 10, 12]) await expect(check(tile, n)).not.toBeChecked();
+  await expect(check(tile, 1)).toBeFocused();
+  await expect(copy(tile)).toContainText("6 selected");
+  expect(page.url()).toContain("region=EU");
+  await page.keyboard.press("Control+c");
+  await expect(tile.getByText("Copied 6 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe([
+    "order_date\tregion\tchannel\trevenue",
+    "2025-01-05\tEU\tOnline\t100.00",
+    "2025-01-15\tEU\tRetail\t150.00",
+    "2025-02-05\tEU\tOnline\t120.00",
+    "2025-02-15\tEU\tRetail\t180.00",
+    "2025-03-05\tEU\tOnline\t140.00",
+    "2025-03-15\tEU\tRetail\t160.00",
+  ].join("\n"));
+
+  // Another table's checkboxes follow the same filter; unchecking a row takes its value out for every tile.
+  const single = table(page, "Single");
+  await expect(single.getByRole("checkbox", { name: "Select row 1", exact: true })).toBeChecked();
+  await check(tile, 2).check(); // a US row: both regions
+  await expect(kpi(page)).toContainText("$2,260.50");
+  for (const n of [1, 2, 12]) await expect(check(tile, n)).toBeChecked();
+  await check(tile, 3).uncheck(); // an EU row: EU leaves the set
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await expect(check(tile, 1)).not.toBeChecked();
+  await expect(check(tile, 2)).toBeChecked();
+  // Select all on this page: every region of the page; again: none.
+  const all = tile.getByRole("checkbox", { name: "Select all rows on this page" });
+  await all.check();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  await expect(check(tile, 1)).toBeChecked();
+  await tile.getByRole("checkbox", { name: "Select all rows on this page" }).uncheck();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  expect(page.url()).not.toContain("region=");
+  await expect(check(tile, 1)).not.toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+test("selection: single on a sql: table sets one value of the dimension its column names", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Single");
+  await expect(rows(tile)).toHaveCount(2);
+  await expect(tile.getByRole("checkbox", { name: "Select all rows on this page" })).toHaveCount(0);
+  await check(tile, 2).check(); // US
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await check(tile, 1).check(); // EU replaces US
+  await expect(kpi(page)).toContainText("$850.00");
+  await expect(check(tile, 2)).not.toBeChecked();
+  await expect(rows(tile)).toHaveCount(2);
+  await check(tile, 1).uncheck();
+  await expect(kpi(page)).toContainText("$2,260.50");
+});
+
+test("a table's own selection: kept across pages, copied as TSV, offered as Download selected, and local", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const tile = table(page, "Local");
+  await expect(rows(tile)).toHaveCount(5);
+  const download = tile.getByRole("combobox", { name: "Download Local" });
+  await expect(download.locator("optgroup")).toHaveCount(0);
+  await check(tile, 2).check(); // 2025-01-05 US Online 200.00
+  await tile.getByRole("button", { name: "Next page" }).click();
+  await expect(check(tile, 6)).toBeVisible();
+  await check(tile, 8).check(); // 2025-02-25 US Retail 270.00
+  await expect(copy(tile)).toContainText("2 selected");
+  await expect(kpi(page)).toContainText("$2,260.50"); // no filter
+  expect(page.url()).not.toContain("region");
+  // Sorted by revenue descending, the copy and the file follow the sort; the first page shows row 8 checked.
+  await menuKey(tile, "revenue", "Sort descending");
+  await expect(cells(tile, 0)).toHaveText(["2025-02-25", "US", "Retail", "270.00"]);
+  await expect(check(tile, 1)).toBeChecked();
+  await copy(tile).click();
+  await expect(tile.getByText("Copied 2 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("order_date\tregion\tchannel\trevenue\n2025-02-25\tUS\tRetail\t270.00\n2025-01-05\tUS\tOnline\t200.00");
+  await expect(download.locator("optgroup")).toHaveAttribute("label", "Download selected");
+  const saved = page.waitForEvent("download");
+  await download.selectOption("selected:csv");
+  const target = path.join(dir, "selected.csv");
+  await (await saved).saveAs(target);
+  expect(fs.readFileSync(target, "utf8").trim().split(/\r?\n/)).toEqual(["order_date,region,channel,revenue", "2025-02-25,US,Retail,270.00", "2025-01-05,US,Online,200.00"]);
+  // Select all on this page adds its five rows to the one already checked there; a local filter ends the selection.
+  await tile.getByRole("checkbox", { name: "Select all rows on this page" }).check();
+  await expect(copy(tile)).toContainText("6 selected"); // rows 1–5 of the sort, one of them selected before, and 200.00 on page 2
+  await tile.getByRole("searchbox").fill("Retail");
+  await expect(rows(tile)).toHaveCount(5);
+  await expect(copy(tile).getByText(/\d selected$/)).toBeHidden();
+  await expect(download.locator("optgroup")).toHaveCount(0);
+  await expect(check(tile, 1)).not.toBeChecked();
+});
+
+test("Copy with nothing selected says what to do; selection controls are 24 px targets and German", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, "de");
+  const tile = table(page, "Local");
+  await expect(rows(tile)).toHaveCount(5);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await tile.getByRole("button", { name: /^Ausgewählte Zeilen oder die fokussierte Zelle kopieren/ }).click();
+  await expect(tile.getByText("Zeilen oder eine Zelle zum Kopieren auswählen", { exact: true })).toBeVisible();
+  const box = tile.getByRole("checkbox", { name: "Zeile 1 auswählen", exact: true });
+  const target = await box.locator("xpath=..").boundingBox();
+  expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(24);
+  await box.check();
+  await expect(tile.getByRole("button", { name: /^Ausgewählte Zeilen/ })).toContainText("1 ausgewählt");
+  await expect(tile.getByRole("checkbox", { name: "Alle Zeilen dieser Seite auswählen" })).toBeVisible();
+  await expect(tile.getByRole("combobox", { name: /Local/ }).locator("optgroup")).toHaveAttribute("label", "Auswahl herunterladen");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= 320)).toBe(true);
+});

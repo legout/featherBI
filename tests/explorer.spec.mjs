@@ -251,7 +251,19 @@ for (const [name, size, rootFont, reducedMotion] of [["desktop", { width: 1440, 
     await download.focus();
     await page.mouse.move(0, 0);
     const before = await shot();
-    await long.locator("table tbody td").first().click();
+    // A real click at a point of the first cell that is in view, below the header and above the footer: locator.click()
+    // would first scroll a cell that is cut off at the viewport's edge into view, and that scroll is not the page's.
+    const point = await long.locator("table tbody td").first().evaluate(td => {
+      const view = td.closest("[data-test-table-viewport]");
+      const [cell, box, head, foot] = [td, view, view.querySelector("thead"), view.querySelector("tfoot")].map(n => n.getBoundingClientRect());
+      const left = Math.max(cell.left, box.left), right = Math.min(cell.right, box.left + view.clientWidth);
+      const top = Math.max(cell.top, box.top, head.bottom), bottom = Math.min(cell.bottom, box.top + view.clientHeight, foot.height ? foot.top : Infinity);
+      const at = { x: (left + right) / 2, y: (top + bottom) / 2 };
+      return { ...at, onCell: left < right && top < bottom && td.contains(document.elementFromPoint(at.x, at.y)) };
+    });
+    expect(point.onCell).toBe(true);
+    await page.mouse.click(point.x, point.y);
+    expect(await viewport.evaluate(n => [n.scrollTop, n.scrollLeft])).toEqual([0, 0]);
     await page.mouse.move(0, 0);
     // (A clicked row may tint a few edge pixels; a ring would change nearly all of them.)
     for (const covered of await edgeDiff(before, await shot())) expect(covered).toBeLessThan(0.3);

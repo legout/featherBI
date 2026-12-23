@@ -90,6 +90,11 @@ function tableWhere({ search, filters = [] }, all) {
   }
   return preds.join(" AND ");
 }
+// A selected row's key: the whole base row as the engine's text. A snapshot row carries its unique "__row".
+// shortcut: two rows of a `sql:` or live table that are equal in every column share a key and are selected together;
+// upgrade when such tables get a row identity of their own.
+export const TABLE_KEY = "__fb_key";
+const TABLE_ROW_KEY = "CAST(__fb_base AS VARCHAR)";
 const tableOrder = (sorting, snapshot) => {
   const order = sorting.map(({ id, desc }) => `${tableIdent(id)} ${desc ? "DESC" : "ASC"} NULLS LAST`);
   if (snapshot) order.push(`${tableIdent("__row")} ASC`);
@@ -99,15 +104,22 @@ const tableOrder = (sorting, snapshot) => {
 // One page: `sorting` is TanStack's [{id, desc}]; a snapshot `source:` table breaks ties by its hidden "__row".
 // `params` are the base statement's bound values; the local filters bind after them, then LIMIT and OFFSET.
 // Without `limit` it is every matching row of `columns` in that order: the tile's download (spec 0021 §5).
-export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset }) {
+// Row selection (spec 0021 §5): `key` adds each row's key as the column TABLE_KEY, `keys` keeps the rows with those keys.
+export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset, key = false, keys }) {
   const all = [...params];
-  const where = tableWhere({ search, filters }, all);
+  const local = tableWhere({ search, filters }, all);
+  const chosen = keys === undefined ? "" : keys.length ? `${TABLE_ROW_KEY} IN (${keys.map(k => `$${all.push(k)}`).join(", ")})` : "FALSE";
+  const where = [local, chosen].filter(Boolean).join(" AND ");
   const paged = limit === undefined ? "" : ` LIMIT $${all.push(limit)} OFFSET $${all.push(offset)}`;
   return {
-    sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"} FROM __fb_base${where ? ` WHERE ${where}` : ""}${tableOrder(sorting, snapshot)}${paged}`,
+    sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"}${key ? `, ${TABLE_ROW_KEY} AS ${tableIdent(TABLE_KEY)}` : ""} FROM __fb_base${where ? ` WHERE ${where}` : ""}${tableOrder(sorting, snapshot)}${paged}`,
     params: all,
   };
 }
+
+// Rows as tab-separated text for the clipboard (spec 0021 §5), as a spreadsheet pastes it: a field with a tab, a line
+// break or a quote is quoted, its quotes doubled.
+export const tableTsv = lines => lines.map(line => line.map(field => (/[\t\n\r"]/.test(field) ? `"${String(field).replaceAll('"', '""')}"` : String(field))).join("\t")).join("\n");
 
 // The row counts of the same base statement: `n` under the local filters, `total` without them.
 export function buildCountQuery({ sql, params = [], search, filters }) {
@@ -115,6 +127,33 @@ export function buildCountQuery({ sql, params = [], search, filters }) {
   const where = tableWhere({ search, filters }, all);
   return { sql: `${tableBase(sql)} SELECT COUNT(*)${where ? ` FILTER (WHERE ${where})` : ""} AS n, COUNT(*) AS total FROM __fb_base`, params: all };
 }
+
+// The footer (spec 0021 §4): every declared aggregation in one statement over all rows under the local filters, as f0, f1, …
+// in the order of `footer` ({column: sum | avg | min | max | count}); `spans` adds each data-bar or heatmap column's
+// extent as lo<i>, hi<i>.
+const TABLE_AGGREGATES = { sum: "SUM", avg: "AVG", min: "MIN", max: "MAX", count: "COUNT" };
+export function buildFooterQuery({ sql, params = [], search, filters, footer = {}, spans = [] }) {
+  const all = [...params];
+  const where = tableWhere({ search, filters }, all);
+  const fields = Object.entries(footer).map(([column, aggregate], i) => {
+    if (!Object.hasOwn(TABLE_AGGREGATES, aggregate)) throw new Error(`unknown footer aggregation: ${aggregate}`);
+    return `${TABLE_AGGREGATES[aggregate]}(${tableIdent(column)}) AS f${i}`;
+  });
+  spans.forEach((column, i) => fields.push(`CAST(MIN(${tableIdent(column)}) AS DOUBLE) AS lo${i}`, `CAST(MAX(${tableIdent(column)}) AS DOUBLE) AS hi${i}`));
+  return { sql: `${tableBase(sql)} SELECT ${fields.join(", ")} FROM __fb_base${where ? ` WHERE ${where}` : ""}`, params: all };
+}
+
+// The one place a cell's text becomes a link target (spec 0021 §4): an absolute http:// or https:// URL, as written.
+// Everything else (javascript:, data:, file:, a relative path, a URL after a space or a control character) is null: plain text.
+export const tableLink = text => {
+  if (typeof text !== "string" || !/^https?:\/\/\S+$/i.test(text)) return null;
+  try {
+    const url = new URL(text);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname ? text : null;
+  } catch {
+    return null;
+  }
+};
 
 // The multi-value picker's choices: a column's most frequent values as text with their row counts, narrowed by `search`.
 export function buildValuesQuery({ sql, params = [], column, search = "", limit = 50 }) {
@@ -177,4 +216,41 @@ export function buildSummaryValuesQuery(options) {
     sql: `${source.sql} SELECT CAST(${col} AS VARCHAR) AS value, COUNT(*) AS n FROM __fb_summary WHERE ${col} IS NOT NULL GROUP BY 1 ORDER BY n DESC, value ASC LIMIT $${all.push(7)}`,
     params: all,
   };
+}
+
+// A JSON object or array as indented text for the row viewer (spec 0021 §5), token by token and never through a parsed
+// value: a number keeps every digit it was written with. Null for any other text.
+export function tablePrettyJson(text) {
+  if (typeof text !== "string" || !/^\s*[[{]/.test(text)) return null;
+  try {
+    JSON.parse(text);
+  } catch {
+    return null;
+  }
+  let out = "";
+  let depth = 0;
+  const line = () => `\n${"  ".repeat(depth)}`;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      const end = /^"(?:[^"\\]|\\.)*"/.exec(text.slice(i))[0].length;
+      out += text.slice(i, i + end);
+      i += end - 1;
+    } else if (c === "{" || c === "[") {
+      const empty = /^\s*[}\]]/.exec(text.slice(i + 1));
+      if (empty) {
+        out += c + empty[0].trim();
+        i += empty[0].length;
+      } else {
+        depth++;
+        out += c + line();
+      }
+    } else if (c === "}" || c === "]") {
+      depth--;
+      out += line() + c;
+    } else if (c === ",") out += c + line();
+    else if (c === ":") out += ": ";
+    else if (!/\s/.test(c)) out += c;
+  }
+  return out;
 }

@@ -16,6 +16,7 @@ const columnMin = () => Math.round(6.25 * (parseFloat(getComputedStyle(document.
 const PAGE_SIZES = [10, 25, 50, 100];
 const tableResets = []; // each table's local search and filter pills, cleared by page Reset (spec 0021 §2)
 const CROSS = ["M6 6l12 12", "M18 6L6 18"];
+const COPY_ICON = ["M9 9h11v11H9z", "M5 15V5h10"];
 // A filter control's boundary: 3:1 against the surface it stands on (WCAG 1.4.11), which DaisyUI's 20 % line is not.
 const EDGE = "border-base-content/70";
 
@@ -215,7 +216,12 @@ export function mountTable(tile, handle) {
   const where = isSource ? ` FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}` : "";
   const base = isSource ? `SELECT ${[...(snapshot ? ["__row"] : []), ...tile.columns].map(ident).join(", ")}${where}` : tile.sql;
   // The download is every row the table pages through, under its local filters and in its sort (spec 0021 §5).
-  downloadButton(handle, { ...tile, statement: () => buildTableQuery({ ...filtered(base, excluded(tile)), sorting: want.sorting, snapshot, ...localQuery(), columns: columnIds ?? undefined }) });
+  const tableStatement = extra => buildTableQuery({ ...filtered(base, excluded(tile)), sorting: want.sorting, snapshot, ...localQuery(), columns: columnIds ?? undefined, ...extra });
+  const offerSelected = downloadButton(handle, { ...tile, statement: () => tableStatement(), selectedStatement: () => tableStatement({ keys: [...picked] }) });
+  // Row selection (spec 0021 §5). With `click` the checked rows are the dimension's filter set, as every tile sees it;
+  // without, they are this table's own: keys of rows, kept while the rows under the filters stay the same.
+  const selecting = tile.selection === "single" || tile.selection === "multi";
+  let picked = new Set();
   const dateColumn = isSource && filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
   const defaultSize = tile.page_size ?? (boot.design === "explorer" ? 50 : 25);
   const initialSummaries = tile.summaries ?? (boot.design === "explorer" ? "charts" : false);
@@ -224,12 +230,25 @@ export function mountTable(tile, handle) {
   let summaryObserver = null;
   let summaryEpoch = 0;
   const summaryValueMemory = new Map();
+  // The author's column settings (spec 0021 §4): a label, a format, an alignment, a data bar or heatmap, links.
+  const fieldOf = id => (Object.hasOwn(tile.fields ?? {}, id) ? tile.fields[id] : {});
+  const labelOf = id => fieldOf(id).label ?? id;
+  const formats = new Map();
+  const formatOf = id => (fieldOf(id).format == null ? null : formats.get(id) ?? formats.set(id, formatter(fieldOf(id).format)).get(id));
+  const footer = Object.entries(tile.footer ?? {});
+  const spanColumns = Object.keys(tile.fields ?? {}).filter(id => tile.fields[id].bar || tile.fields[id].heatmap);
+  let totals = null; // the footer's values and the bar columns' extents, over every row under the filters
 
+  // Whether a header control lies inside the table's viewport from side to side.
+  const seen = node => {
+    const [box, frame] = [node.getBoundingClientRect(), view.getBoundingClientRect()];
+    return box.left >= frame.left - 1 && box.right <= frame.left + view.clientLeft + view.clientWidth + 1;
+  };
   // The scroll viewport is a tab stop; its ring is drawn by the frame over the sticky header (tools/app.css).
   const root = handle.host.appendChild(el("div", "flex h-full min-h-0 min-w-0 flex-col gap-2"));
   // Table filters (spec 0021 §2): a search and typed column filters over this table only, until a pill is promoted.
   let local = { search: "", pills: [] };
-  const localQuery = () => ({ search: { text: local.search, columns: columnIds ?? [] }, filters: local.pills });
+  const localQuery = () => ({ search: { text: local.search, columns: visibleIds() }, filters: local.pills });
   // Every table has a top bar because Summaries remains available even with search and filters disabled.
   const top = root.appendChild(el("div", "@container flex min-w-0 shrink-0 flex-col gap-2 text-sm"));
   const bar = top.appendChild(el("div", "flex min-w-0 flex-wrap items-center gap-2 print:hidden"));
@@ -238,11 +257,21 @@ export function mountTable(tile, handle) {
   view.tabIndex = 0;
   const table = view.appendChild(el("table", "table table-pin-rows"));
   const thead = table.appendChild(el("thead", ""));
+  // The browser leaves a header control that is cut off at the viewport's edge where it is when it takes the focus.
+  thead.addEventListener("focusin", event => {
+    if (!seen(event.target)) event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
   const tbody = table.appendChild(el("tbody", ""));
+  const tfoot = table.appendChild(el("tfoot", ""));
   const empty = view.appendChild(el("p", "p-3 text-sm text-base-content/80", say("noRows")));
   empty.hidden = true;
-  // A pinned header taller than half the viewport (a wrapped pager at large text) would cover every row: it scrolls then.
-  const pin = () => table.classList.toggle("table-pin-rows", view.clientHeight >= 2 * thead.offsetHeight);
+  // A pinned header and footer taller than half the viewport (a wrapped pager at large text) would cover every row: it scrolls then.
+  // A focused cell or row control scrolls clear of the pinned header and footer, never under them (tools/app.css).
+  const pin = () => {
+    const pinned = table.classList.toggle("table-pin-rows", view.clientHeight >= 2 * (thead.offsetHeight + tfoot.offsetHeight));
+    view.style.setProperty("--fb-head", `${pinned ? thead.offsetHeight : 0}px`);
+    view.style.setProperty("--fb-foot", `${pinned ? tfoot.offsetHeight : 0}px`);
+  };
 
   // Hidden until the first page paints: before data is open there is nothing to page. The printed page has no pager.
   const pager = root.appendChild(el("div", "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm print:hidden"));
@@ -269,6 +298,10 @@ export function mountTable(tile, handle) {
   const jump = jumpLabel.appendChild(el("input", "input input-xs w-16 tabular-nums"));
   jump.type = "number";
   jump.min = "1";
+  // What a copy or a resize did, said to everyone: the pager row's status line. A live region without the status role,
+  // which is the page's own announcement of its filters.
+  const status = pager.appendChild(el("span", "min-w-0 basis-full text-base-content/80 wrap-anywhere"));
+  status.setAttribute("aria-live", "polite");
   resized.observe(pager);
   if (top) resized.observe(top);
 
@@ -282,7 +315,31 @@ export function mountTable(tile, handle) {
   let live = { engine: null, current: () => false };
   let generation = 0; // bumped when a pass that includes this table starts or its tab closes; a pass of other tiles leaves it
   let core = null;
+  let statementStamp = null; // the statement and bound values of the last pass
   let columnIds = isSource ? [...tile.columns] : null;
+  // The column view (spec 0021 §4), never in the URL: pinned sides, hidden and wrapped columns, set widths.
+  let pinning = { left: [], right: [] };
+  let visibility = {};
+  const wrapped = new Set();
+  const sizing = {};
+  let measured = {}; // each header's laid-out width: @tanstack/table-core computes the pinned offsets from these
+  let heads = new Map(); // column -> its header cell, as last painted
+  let inners = new Map(); // column -> the content boxes of its body cells
+  let pinCells = new Map(); // pinned column -> its header, body and footer cells
+  let columnsReady = false;
+  // The author's initial view, once the columns are known (a `sql:` table learns them from its first page).
+  const initColumns = () => {
+    if (columnsReady || !columnIds) return;
+    columnsReady = true;
+    for (const id of columnIds) {
+      const field = fieldOf(id);
+      if (field.hidden) visibility[id] = false;
+      if (field.freeze) pinning[field.freeze].push(id);
+      if (field.wrap) wrapped.add(id);
+    }
+  };
+  initColumns();
+  const visibleIds = () => (columnIds ?? []).filter(id => visibility[id] !== false);
 
   const pages = () => Math.max(1, Math.ceil(count / want.pagination.pageSize));
   const syncCore = () => core.setOptions(prev => ({
@@ -290,7 +347,7 @@ export function mountTable(tile, handle) {
     data: shown?.rows ?? [],
     columns: columnIds.map(id => ({ id, header: id, accessorFn: row => row[id] })),
     pageCount: pages(),
-    state: { ...core.initialState, sorting: want.sorting, pagination: want.pagination },
+    state: { ...core.initialState, sorting: want.sorting, pagination: want.pagination, columnPinning: pinning, columnVisibility: visibility, columnSizing: measured },
   }));
   const intend = patch => {
     want = { ...want, ...patch };
@@ -324,6 +381,7 @@ export function mountTable(tile, handle) {
   // A change of the local filters: the first page and a new count, for this table alone.
   const localChanged = ({ preserveSummaries = false } = {}) => {
     if (!preserveSummaries) summaryValueMemory.clear();
+    picked = new Set(); // other rows now: a selection would name rows that are no longer shown
     if (!core || !columnIds) return; // before a `sql:` table's first page, which then asks again under the search
     countPending = true;
     return intend({ pagination: { ...want.pagination, pageIndex: 0 } });
@@ -338,10 +396,19 @@ export function mountTable(tile, handle) {
     return button;
   };
 
+  // Copy (spec 0021 §5): the selected rows, else the cell that last held the focus.
+  const copyButton = el("button", "btn btn-sm h-auto min-h-8 max-w-full gap-1 px-2 whitespace-normal print:hidden");
+  copyButton.type = "button";
+  copyButton.title = say("tableCopyTsv");
+  copyButton.append(toolIcon(...COPY_ICON), el("span", "sr-only", say("tableCopyTsv")));
+  const selectedBadge = copyButton.appendChild(el("span", "badge badge-sm badge-neutral"));
+  selectedBadge.hidden = true;
+  let lastCell = null;
+
   let searchTimer;
   let clearSearch = () => {};
   if (tile.search !== false) {
-    const box = bar.appendChild(el("div", `input input-sm w-56 max-w-full min-w-0 ${EDGE}`));
+    const box = bar.appendChild(el("div", `input input-sm w-44 max-w-full min-w-0 ${EDGE}`));
     box.append(toolIcon("M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z", "M20 20l-4-4"));
     const input = box.appendChild(el("input", "fb-table-search min-w-0 grow"));
     input.type = "search";
@@ -380,7 +447,7 @@ export function mountTable(tile, handle) {
   }
 
   const opText = op => (TABLE_OP_LABELS[op] ? say(TABLE_OP_LABELS[op]) : op);
-  const pillText = ({ column, op, value }) => [column, opText(op), ...(value === undefined ? [] : [op === "between" ? value.map(v => v ?? "…").join(" – ") : [].concat(value).join(", ")])].join(" ");
+  const pillText = ({ column, op, value }) => [labelOf(column), opText(op), ...(value === undefined ? [] : [op === "between" ? value.map(v => v ?? "…").join(" – ") : [].concat(value).join(", ")])].join(" ");
   // What a pill would set on the dashboard, or null: an equality or a set of a declared dimension's options, endpoints of a
   // declared range, two days of the date range (spec 0021 §2). A `sql:` table matches by column name.
   const promotion = pill => {
@@ -416,6 +483,375 @@ export function mountTable(tile, handle) {
     paint();
     view.scrollTop = scrollTop;
   };
+  const announce = text => void (status.textContent = text);
+  const copyText = async (text, done) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      announce(done);
+    } catch {
+      announce(say("copyFailed"));
+    }
+  };
+  // Column visibility (spec 0021 §4): a checkbox per column in a top-layer list, the count of hidden ones on its button.
+  const columnsButton = bar.appendChild(el("button", "btn btn-sm h-auto min-h-8 max-w-full gap-1 px-2 whitespace-normal print:hidden"));
+  columnsButton.type = "button";
+  columnsButton.title = say("tableColumns");
+  columnsButton.append(toolIcon("M4 5h16v14H4z", "M9.5 5v14", "M14.5 5v14"), el("span", "sr-only", say("tableColumns")));
+  const hiddenBadge = columnsButton.appendChild(el("span", "badge badge-sm badge-neutral"));
+  hiddenBadge.hidden = true;
+  bar.append(copyButton);
+  const columnsPanel = bar.appendChild(el("div", "m-0 max-h-[min(24rem,calc(100vh-1rem))] w-max max-w-[min(20rem,calc(100vw-1rem))] flex-col gap-2 overflow-auto rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md open:flex"));
+  columnsPanel.popover = "auto";
+  columnsPanel.setAttribute("role", "group");
+  columnsPanel.setAttribute("aria-label", say("tableColumns"));
+  columnsButton.popoverTargetElement = columnsPanel;
+  columnsButton.setAttribute("aria-expanded", "false");
+  const columnsList = columnsPanel.appendChild(el("div", "flex flex-col gap-1"));
+  const showAll = columnsPanel.appendChild(el("button", "btn btn-sm shrink-0", say("tableShowAll")));
+  showAll.type = "button";
+  const setVisible = patch => {
+    visibility = { ...visibility, ...patch };
+    if (!shown) return;
+    // The search reads the visible columns: under a term the rows are asked again.
+    if (local.search) localChanged();
+    else repaint();
+  };
+  const drawColumns = () => columnsList.replaceChildren(...(columnIds ?? []).map(id => {
+    const row = el("label", "flex min-h-6 min-w-0 cursor-pointer items-center gap-2");
+    const box = row.appendChild(el("input", `checkbox checkbox-sm ${EDGE}`));
+    box.type = "checkbox";
+    box.checked = visibility[id] !== false;
+    box.onchange = () => setVisible({ [id]: box.checked });
+    row.append(el("span", "min-w-0 wrap-anywhere", labelOf(id)));
+    return row;
+  }));
+  const showAllColumns = () => {
+    setVisible(Object.fromEntries(columnIds.map(id => [id, true])));
+    drawColumns();
+  };
+  showAll.onclick = showAllColumns;
+  columnsPanel.addEventListener("toggle", event => {
+    columnsButton.setAttribute("aria-expanded", String(event.newState === "open"));
+    if (event.newState !== "open") return;
+    drawColumns();
+    // Placed once it is open (a hidden popover has no size): under the button, inside the window.
+    const at = columnsButton.getBoundingClientRect();
+    Object.assign(columnsPanel.style, { inset: "auto", top: `${at.bottom + 4}px`, left: `${Math.max(8, Math.min(at.left, innerWidth - columnsPanel.offsetWidth - 8))}px` });
+  });
+  columnsPanel.onkeydown = event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    columnsPanel.hidePopover();
+    columnsButton.focus();
+  };
+  // Hiding the last column leaves this, never a blank table.
+  const allHidden = view.appendChild(el("div", "flex flex-wrap items-center gap-2 p-3 text-sm"));
+  allHidden.hidden = true;
+  allHidden.append(el("p", "", say("tableAllHidden")));
+  const restore = allHidden.appendChild(el("button", "btn btn-sm", say("tableShowAllColumns")));
+  restore.type = "button";
+  restore.onclick = () => {
+    showAllColumns();
+    columnsButton.focus();
+  };
+
+  // A column's set width: its header carries it and its cells fill what the layout grants (a box that asks for nothing
+  // itself), so the column can also be narrower than its longest value. Without one the column has its natural width.
+  const applySize = id => {
+    const th = heads.get(id);
+    if (!th) return;
+    const width = sizing[id] ? Math.max(sizing[id], columnMin()) : null;
+    th.style.minWidth = `${width ?? columnMin()}px`;
+    th.style.width = width ? `${width}px` : "";
+    for (const inner of inners.get(id) ?? []) Object.assign(inner.style, width ? { width: "0", minWidth: "100%", maxWidth: "none" } : { width: "", minWidth: "", maxWidth: "" });
+    // Columns without a width take up the table's spare room; when every column has one, the table is as wide as they are.
+    table.classList.toggle("w-auto", heads.size > 0 && [...heads.keys()].every(column => sizing[column]));
+  };
+  // `width` in px, or null for the natural width. Never narrower than a readable header, never wider than the table's viewport.
+  const resizeTo = (id, width) => {
+    const th = heads.get(id);
+    if (!th) return;
+    if (width == null) delete sizing[id];
+    else sizing[id] = Math.round(Math.max(columnMin(), Math.min(width, Math.max(columnMin(), view.clientWidth - 32))));
+    const summary = th.querySelector("[data-summary-column]");
+    if (summary) summary.style.minWidth = "";
+    applySize(id);
+    if (width != null) sizing[id] = Math.round(th.getBoundingClientRect().width); // what the layout granted: a header is never cut
+  };
+  // Pinned cells stick at the offsets @tanstack/table-core computes from the headers' laid-out widths. When the pinned
+  // columns would leave under a third of the viewport to the others, they scroll with them instead of covering them.
+  const place = () => {
+    if (!core) return;
+    if (!pinCells.size) return void ["--fb-pin-left", "--fb-pin-right"].forEach(name => view.style.removeProperty(name));
+    measured = Object.fromEntries([...heads].map(([id, th]) => [id, th.getBoundingClientRect().width]));
+    syncCore();
+    const taken = { left: 0, right: 0 };
+    for (const [id, cells] of pinCells) {
+      const column = core.getColumn(id);
+      const side = column.getIsPinned();
+      const offset = side === "left" ? column.getStart("left") : column.getAfter("right");
+      taken[side] += measured[id];
+      for (const cell of cells) cell.style[side] = `${offset}px`;
+    }
+    const off = table.classList.toggle("fb-pins-off", taken.left + taken.right > view.clientWidth * 0.67);
+    // A focused cell scrolls clear of the pinned columns (tools/app.css).
+    view.style.setProperty("--fb-pin-left", `${off ? 0 : taken.left}px`);
+    view.style.setProperty("--fb-pin-right", `${off ? 0 : taken.right}px`);
+  };
+  const placer = new ResizeObserver(place);
+  const pinColumn = (id, side) => {
+    pinning = { left: pinning.left.filter(c => c !== id), right: pinning.right.filter(c => c !== id) };
+    if (side) pinning[side] = [...pinning[side], id];
+    repaint();
+  };
+  const wrapColumn = id => {
+    const on = !wrapped.has(id);
+    wrapped[on ? "add" : "delete"](id);
+    for (const inner of inners.get(id) ?? []) {
+      inner.classList.toggle("truncate", !on);
+      inner.classList.toggle("whitespace-normal", on);
+      inner.classList.toggle("wrap-anywhere", on);
+    }
+  };
+  // The column menu (spec 0021 §4): one top-layer menu for the table, filled for the column whose button opens it.
+  const columnMenu = root.appendChild(el("div", "m-0 max-h-[calc(100vh-1rem)] w-max max-w-[min(18rem,calc(100vw-1rem))] flex-col overflow-auto rounded-box border border-base-300 bg-base-100 p-1 text-sm text-base-content shadow-md open:flex"));
+  columnMenu.setAttribute("role", "menu");
+  columnMenu.popover = "manual";
+  let menuColumn = null;
+  const menuButtonOf = id => [...thead.querySelectorAll("[data-column-menu]")].find(button => button.dataset.columnMenu === id);
+  const closeMenu = focus => {
+    if (menuColumn == null) return;
+    const button = menuButtonOf(menuColumn);
+    menuColumn = null;
+    columnMenu.hidePopover();
+    button?.setAttribute("aria-expanded", "false");
+    if (focus) button?.focus();
+  };
+  const openMenu = id => {
+    closeMenu(false);
+    const column = core.getColumn(id);
+    const name = labelOf(id);
+    const side = column.getIsPinned();
+    // An action closes the menu first, the focus back on the column's button: the redraw that follows keeps it there.
+    const item = (label, run, { checked, keep = false } = {}) => {
+      const node = el("button", "btn btn-sm btn-ghost h-auto min-h-8 justify-start gap-2 py-1 text-left font-normal whitespace-normal wrap-anywhere", label);
+      node.type = "button";
+      node.tabIndex = -1;
+      node.setAttribute("role", checked === undefined ? "menuitem" : "menuitemcheckbox");
+      if (checked !== undefined) node.setAttribute("aria-checked", String(checked));
+      if (checked) node.append(toolIcon("M5 12l5 5L20 7"));
+      node.onclick = () => {
+        if (!keep) closeMenu(true);
+        run();
+      };
+      return node;
+    };
+    const rule = () => {
+      const node = el("div", "my-1 border-t border-base-300");
+      node.setAttribute("role", "separator");
+      return node;
+    };
+    const step = direction => {
+      resizeTo(id, heads.get(id).getBoundingClientRect().width + direction * Math.round(columnMin() / 3));
+      announce(say("tableColumnWidth", { column: name, px: sizing[id] }));
+    };
+    columnMenu.setAttribute("aria-label", say("tableColumnMenu", { column: name }));
+    columnMenu.replaceChildren(
+      item(say("tableSortAsc"), () => column.toggleSorting(false, false)),
+      item(say("tableSortDesc"), () => column.toggleSorting(true, false)),
+      ...(column.getIsSorted() ? [item(say("tableSortClear"), () => column.clearSorting())] : []),
+      ...(addButton ? [item(say("tableFilterColumn"), () => openForm(id))] : []),
+      rule(),
+      ...(side === "left" ? [] : [item(say("tablePinLeft"), () => pinColumn(id, "left"))]),
+      ...(side === "right" ? [] : [item(say("tablePinRight"), () => pinColumn(id, "right"))]),
+      ...(side ? [item(say("tableUnpin"), () => pinColumn(id, false))] : []),
+      item(say("tableWrap"), () => wrapColumn(id), { checked: wrapped.has(id) }),
+      rule(),
+      // Resizing keeps the menu open: several steps are one visit.
+      item(say("tableWider"), () => step(1), { keep: true }),
+      item(say("tableNarrower"), () => step(-1), { keep: true }),
+      item(say("tableAutoFit"), () => {
+        resizeTo(id, null);
+        announce(say("tableColumnAuto", { column: name }));
+      }, { keep: true }),
+      rule(),
+      item(say("tableCopyColumn"), () => copyText(shown.rows.map((_, index) => exactText(shown.rows, index, id)).join("\n"), say("tableCopiedValues", { n: shown.rows.length }))),
+      item(say("tableHideColumn"), () => setVisible({ [id]: false })),
+    );
+    menuColumn = id;
+    const button = menuButtonOf(id);
+    button.setAttribute("aria-expanded", "true");
+    columnMenu.showPopover();
+    const at = button.getBoundingClientRect();
+    const below = at.bottom + 4;
+    Object.assign(columnMenu.style, {
+      inset: "auto",
+      left: `${Math.max(8, Math.min(at.right - columnMenu.offsetWidth, innerWidth - columnMenu.offsetWidth - 8))}px`,
+      top: `${below + columnMenu.offsetHeight <= innerHeight ? below : Math.max(8, at.top - 4 - columnMenu.offsetHeight)}px`,
+    });
+    columnMenu.querySelector("button").focus();
+  };
+  // Arrow keys move, Home and End jump, Escape or Tab closes with the focus back on the column's button.
+  columnMenu.onkeydown = event => {
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      return closeMenu(true);
+    }
+    const items = [...columnMenu.querySelectorAll("button")];
+    const at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    items[to].focus();
+  };
+  document.addEventListener("pointerdown", event => {
+    if (menuColumn != null && !columnMenu.contains(event.target) && !event.target.closest?.("[data-column-menu]")) closeMenu(false);
+  });
+  // A value as the engine holds it, as text: what a copy carries. NULL is empty, a list or struct is JSON.
+  const exactOf = value => (value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value));
+  const exactText = (rows, index, id) => exactOf(rows.exact(index, id));
+
+  // The row viewer (spec 0021 §5): a drawer in the top layer at the window's end, over nothing it changes. Every column
+  // of one row of the page as `label: full value`, hidden columns too; a value is the engine's exact text.
+  const viewer = root.appendChild(el("div", "fb-row-viewer m-0 flex-col gap-3 overflow-auto border-l border-base-300 bg-base-100 p-4 text-sm text-base-content shadow-xl open:flex"));
+  viewer.popover = "manual";
+  viewer.setAttribute("role", "dialog");
+  viewer.setAttribute("aria-label", say("tableRowViewer"));
+  const viewerHead = viewer.appendChild(el("div", "flex min-w-0 flex-wrap items-center gap-1"));
+  const viewerTitle = viewerHead.appendChild(el("h3", "min-w-0 grow font-semibold wrap-anywhere"));
+  const rowStep = (label, direction) => {
+    const button = viewerHead.appendChild(pagerButton(label, direction));
+    // At an end the button stays focusable and says so: a disabled one would drop the focus it holds.
+    button.onclick = () => {
+      if (button.getAttribute("aria-disabled") === "true") return;
+      viewing = { index: viewing.index + (direction === "next" ? 1 : -1) };
+      fillViewer();
+    };
+    return button;
+  };
+  const viewerPrevious = rowStep(say("tablePreviousRow"), "previous");
+  const viewerNext = rowStep(say("tableNextRow"), "next");
+  const viewerClose = viewerHead.appendChild(iconButton(say("close"), CROSS));
+  viewerClose.classList.replace("btn-xs", "btn-sm");
+  const copyJson = viewer.appendChild(el("button", "btn btn-sm shrink-0 self-start", say("tableCopyRowJson")));
+  copyJson.type = "button";
+  const viewerStatus = viewer.appendChild(el("p", "min-h-5 text-base-content/80"));
+  viewerStatus.setAttribute("aria-live", "polite");
+  const viewerList = viewer.appendChild(el("dl", "flex min-w-0 flex-col"));
+  let viewing = null; // { index, column? }: the page row shown, and the cell it was opened from
+  const viewerCopy = async (text, done) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      viewerStatus.textContent = done;
+    } catch {
+      viewerStatus.textContent = say("copyFailed");
+    }
+  };
+  // What the viewer shows for a value: JSON text and a list or struct indented, anything else as it is; null for NULL.
+  const viewerText = (rows, index, id) => {
+    const value = rows.exact(index, id);
+    if (value == null) return null;
+    return typeof value === "object" ? JSON.stringify(value, null, 2) : tablePrettyJson(value) ?? String(value);
+  };
+  function fillViewer(focusColumn) {
+    const rows = shown.rows;
+    const { index } = viewing;
+    const { pageIndex, pageSize } = want.pagination;
+    viewerTitle.textContent = say("tableRowOf", { n: PLAIN.format(pageIndex * pageSize + index + 1), total: PLAIN.format(count) });
+    viewerPrevious.setAttribute("aria-disabled", String(index === 0));
+    viewerNext.setAttribute("aria-disabled", String(index >= rows.length - 1));
+    viewerStatus.textContent = "";
+    let focus = null;
+    viewerList.replaceChildren(...columnIds.map(id => {
+      const item = el("div", "flex min-w-0 flex-col gap-1 border-t border-base-300 py-2");
+      const head = item.appendChild(el("dt", "flex min-w-0 items-center gap-2 text-xs text-base-content/80"));
+      head.append(el("span", "min-w-0 grow wrap-anywhere", labelOf(id)));
+      const text = viewerText(rows, index, id);
+      const copy = head.appendChild(iconButton(say("copyLabel", { label: labelOf(id) }), COPY_ICON));
+      copy.onclick = () => viewerCopy(text ?? "", say("tableCopiedField", { label: labelOf(id) }));
+      if (id === focusColumn) focus = copy;
+      const value = item.appendChild(el("dd", "m-0 min-w-0"));
+      // A value is text in a text node, whatever it holds.
+      if (text == null) value.append(el("span", "text-base-content/80", say("emptyValue")));
+      else value.append(el("pre", "m-0 font-mono text-xs whitespace-pre-wrap wrap-anywhere", text));
+      return item;
+    }));
+    return focus;
+  }
+  copyJson.onclick = () => {
+    const rows = shown.rows;
+    const row = Object.fromEntries(columnIds.map(id => [id, rows.exact(viewing.index, id)]));
+    viewerCopy(JSON.stringify(row, (_, value) => (typeof value === "bigint" ? String(value) : value), 2), say("tableCopiedRowJson"));
+  };
+  // Closing returns the focus to where the viewer was opened from, or to the row it moved to.
+  const closeViewer = focus => {
+    if (!viewing) return;
+    const { index, column } = viewing;
+    viewing = null;
+    viewer.hidePopover();
+    if (!focus) return;
+    const tr = tbody.rows[index];
+    ((column !== undefined && [...(tr?.cells ?? [])].find(cell => cell.dataset.column === column)) || tr?.querySelector("[data-inspect]") || view).focus();
+  };
+  const openViewer = (index, column) => {
+    viewing = { index, column };
+    const field = fillViewer(column);
+    viewer.showPopover();
+    (field ?? viewerClose).focus();
+    field?.scrollIntoView({ block: "nearest" });
+  };
+  viewerClose.onclick = () => closeViewer(true);
+  viewer.onkeydown = event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeViewer(true);
+  };
+  // Cells (spec 0021 §5): a clicked cell holds the focus, the arrow keys move it, and the table body is one stop in the Tab
+  // order. Enter or a double click on a cut-off, JSON or nested cell opens the row viewer at that field.
+  const inspectable = (rows, td) => {
+    const inner = td.firstElementChild;
+    if (inner.scrollWidth > inner.clientWidth) return true;
+    const value = rows.exact(td.parentElement.sectionRowIndex, td.dataset.column);
+    return value != null && (typeof value === "object" || tablePrettyJson(value) != null);
+  };
+  const inspectCell = event => {
+    const td = event.target.closest("td");
+    if (!td || (event.type === "keydown" && event.target !== td) || !inspectable(shown.rows, td)) return false;
+    event.preventDefault();
+    event.stopPropagation(); // not also a click on the row
+    openViewer(td.parentElement.sectionRowIndex, td.dataset.column);
+    return true;
+  };
+  tbody.addEventListener("dblclick", inspectCell);
+  tbody.addEventListener("focusin", event => {
+    if (event.target.tagName !== "TD") return;
+    lastCell = event.target;
+    for (const stop of tbody.querySelectorAll('td[tabindex="0"]')) stop.tabIndex = -1;
+    event.target.tabIndex = 0;
+  });
+  tbody.addEventListener("keydown", event => {
+    const td = event.target;
+    if (td.tagName !== "TD") return;
+    if (event.key === "Enter") return void inspectCell(event);
+    const row = td.parentElement;
+    const cellsOf = tr => [...tr.cells].filter(cell => cell.tagName === "TD");
+    const at = cellsOf(row).indexOf(td);
+    const to = { ArrowLeft: () => cellsOf(row)[at - 1], ArrowRight: () => cellsOf(row)[at + 1], ArrowUp: () => row.previousElementSibling && cellsOf(row.previousElementSibling)[at], ArrowDown: () => row.nextElementSibling && cellsOf(row.nextElementSibling)[at] }[event.key]?.();
+    if (!to) return;
+    event.preventDefault();
+    to.focus();
+  });
+  // Ctrl/Cmd+C copies the selected rows, else the focused cell's exact value. A text selection and a text field are the browser's.
+  root.addEventListener("keydown", event => {
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c" || String(getSelection()) || !shown) return;
+    if (event.target.matches("input:not([type=checkbox]), textarea, select")) return;
+    const td = event.target.tagName === "TD" && tbody.contains(event.target) ? event.target : null;
+    if (!td && !selectedKeys().length) return;
+    event.preventDefault();
+    copySelection(td);
+  });
+
   // A redrawn summary keeps its predecessor's size (see paint) while this table is as wide and its text as large (the
   // toggle is sized by the text) as when that was drawn; after a change the columns take their natural size again,
   // which the next redraw keeps like any other.
@@ -425,8 +861,9 @@ export function mountTable(tile, handle) {
     const fit = summaryFit();
     if (fit === keptFit) return;
     keptFit = fit;
-    for (const th of thead.querySelectorAll("th[data-column]")) th.style.minWidth = `${columnMin()}px`;
     for (const host of thead.querySelectorAll("[data-summary-column]")) host.style.minWidth = host.style.minHeight = "";
+    for (const id of heads.keys()) applySize(id);
+    place();
   });
   refit.observe(view);
   refit.observe(summaryToggle);
@@ -491,7 +928,8 @@ export function mountTable(tile, handle) {
     if (focus) addButton.focus();
   }
   // The new filter's form: column, then the operators of its type, then the fields the operator needs. Enter or Add commits.
-  function openForm() {
+  function openForm(preset) {
+    closeForm(false);
     const rows = shown.rows;
     const typeOf = id => (Object.hasOwn(rows.numbers, id) ? "numeric" : rows.dates.includes(id) ? "date" : Object.hasOwn(rows.stamps, id) ? "timestamp" : rows.types[id] === "Bool" ? "boolean" : "text");
     // In a tile narrower than 16rem (320 px at doubled text) the frame and the paddings give their room to the fields: a date shows its year.
@@ -503,7 +941,7 @@ export function mountTable(tile, handle) {
       return wrap;
     };
     const columnSelect = el("select", `select select-sm w-auto max-w-full ${EDGE}`);
-    for (const id of columnIds) columnSelect.append(new Option(id, id));
+    for (const id of columnIds) columnSelect.append(new Option(labelOf(id), id));
     const opSelect = el("select", `select select-sm w-auto max-w-full ${EDGE}`);
     const values = el("div", "flex max-w-full min-w-0 flex-wrap items-end gap-2");
     const submit = el("button", "btn btn-sm btn-primary", say("tableAdd"));
@@ -622,6 +1060,7 @@ export function mountTable(tile, handle) {
       drawPills();
       localChanged();
     };
+    if (preset !== undefined) columnSelect.value = preset;
     drawOps();
     bar.after(form);
     addButton.setAttribute("aria-expanded", "true");
@@ -634,6 +1073,8 @@ export function mountTable(tile, handle) {
     addButton.onclick = () => (form ? closeForm() : openForm());
   }
   tableResets.push(() => {
+    statementStamp = null; // the first page again, whatever the pass that follows changes
+    picked = new Set();
     clearSearch();
     local = { search: "", pills: [] };
     closeForm(false);
@@ -665,6 +1106,9 @@ export function mountTable(tile, handle) {
       const [summaryRows, chartRows] = await Promise.all([engine.query(statsQuery.sql, statsQuery.params, true), chartQuery ? engine.query(chartQuery.sql, chartQuery.params, true) : null]);
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
       const stats = summaryRows[0];
+      // A focused header control that is in view stays in view when the summary's bars widen its column and move it;
+      // one the reader has scrolled away from is left where it is.
+      const held = thead.contains(document.activeElement) && seen(document.activeElement) ? document.activeElement : null;
       tableSummaryDrawStats(statsNode, { rows: shown.rows, column, kind, stats, sampled: count > 100000 });
       const bins = chartQuery && kind !== "text" ? chartRows : [];
       let values = chartQuery && kind === "text" ? chartRows : [];
@@ -679,6 +1123,7 @@ export function mountTable(tile, handle) {
         });
       }
       pin();
+      if (held && !seen(held)) held.scrollIntoView({ block: "nearest", inline: "nearest" });
     } catch (error) {
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
       statsNode.textContent = firstLine(error);
@@ -698,16 +1143,117 @@ export function mountTable(tile, handle) {
     for (const host of thead.querySelectorAll("[data-summary-column]")) summaryObserver.observe(host);
   }
 
-  // A row of a `sql:` table with `click` sets the dimension to its first column's value; the same value again clears it.
-  const pickRow = (rows, row, event) => {
-    let value = row?.[rows.columns[0]];
-    if (value == null) return;
+  // The column `click` reads: on a `source:` table the dimension's column, on a `sql:` table the result column named like
+  // the dimension or its `col`, else the first (spec 0021 §5).
+  const clickColumn = rows => (isSource ? colOf(filters.dims[tile.click], tile.source) : [tile.click, filters.dims[tile.click]?.col].find(name => rows.columns.includes(name)) ?? rows.columns[0]);
+  // A row's value as the dimension's own filter option, undefined without one (NULL, or a value the filter does not offer).
+  const rowOption = (rows, row) => {
+    const column = clickColumn(rows);
+    const value = row?.[column];
+    if (value == null) return undefined;
     // The form the filter options have: a DATE as the day the cell shows.
-    if (rows.dates.includes(rows.columns[0])) value = new Date(value).toISOString().slice(0, 10);
-    else value = asOption(tile.click, value);
-    pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
+    return optionOf(tile.click, rows.dates.includes(column) ? new Date(value).toISOString().slice(0, 10) : asOption(tile.click, value));
   };
-  const clickable = !isSource && tile.click != null;
+  // A row of a table with `click` and no checkboxes sets the dimension to its value; the same value again clears it.
+  const pickRow = (rows, row, event) => {
+    const value = rowOption(rows, row);
+    if (value !== undefined) pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
+  };
+  const clickable = tile.click != null && !selecting;
+  const isChecked = (rows, row) => (tile.click == null ? picked.has(row[TABLE_KEY]) : selected(state.dims, tile.click).includes(rowOption(rows, row)));
+  // Checking rows: with `click` the dimension's set becomes the checked rows' values and every tile follows; without, the
+  // table's own selection changes. `single` keeps one.
+  const checkRows = (rows, list, on) => {
+    if (tile.click == null) {
+      if (tile.selection === "single") picked = new Set(on ? [list[0][TABLE_KEY]] : []);
+      else for (const row of list) picked[on ? "add" : "delete"](row[TABLE_KEY]);
+      return syncSelection();
+    }
+    const values = list.map(row => rowOption(rows, row)).filter(value => value !== undefined);
+    const now = selected(state.dims, tile.click);
+    setDim(tile.click, tile.selection === "single" ? (on ? values.slice(0, 1) : []) : on ? [...new Set([...now, ...values])] : now.filter(value => !values.includes(value)));
+    changed();
+  };
+  // The checkboxes as the state has them, the count on the Copy button, and Download selected while this table has its own selection.
+  function syncSelection() {
+    if (!selecting || !shown) return;
+    const rows = shown.rows;
+    let [on, possible] = [0, 0];
+    [...tbody.rows].forEach((tr, i) => {
+      const box = tr.querySelector('[data-row-control="select"]');
+      const checked = isChecked(rows, rows[i]);
+      box.checked = checked;
+      tr.toggleAttribute("data-selected", checked);
+      if (!box.disabled) possible++;
+      if (checked) on++;
+    });
+    const all = thead.querySelector("[data-select-page]");
+    if (all) Object.assign(all, { checked: possible > 0 && on === possible, indeterminate: on > 0 && on < possible });
+    const n = tile.click == null ? picked.size : on;
+    selectedBadge.hidden = !n;
+    selectedBadge.textContent = say("tableSelected", { n: PLAIN.format(n) });
+    offerSelected?.(tile.click == null && picked.size > 0);
+  }
+  const selectedKeys = () => (!selecting || !shown ? [] : tile.click == null ? [...picked] : shown.rows.filter(row => isChecked(shown.rows, row)).map(row => row[TABLE_KEY]));
+  // The selected rows from the engine, in the table's sort: exact values under the visible columns' names, tab-separated.
+  const copyRows = async keys => {
+    const ids = visibleIds();
+    const q = tableStatement({ columns: ids, keys });
+    try {
+      const { rows } = await live.engine.custom(q.sql, q.params);
+      await copyText(tableTsv([ids, ...rows.map(row => ids.map(id => exactOf(row[id])))]), say("tableCopiedRows", { n: PLAIN.format(rows.length) }));
+    } catch (error) {
+      announce(firstLine(error));
+    }
+  };
+  const copySelection = cell => {
+    const keys = selectedKeys();
+    if (keys.length) return copyRows(keys);
+    if (cell?.isConnected) return copyText(exactText(shown.rows, cell.parentElement.sectionRowIndex, cell.dataset.column), say("tableCopiedCell"));
+    announce(say("tableNothingToCopy"));
+  };
+  copyButton.onclick = () => copySelection(lastCell);
+
+  const ALIGN = { left: "text-left", center: "text-center", right: "text-right" };
+  const alignOf = (rows, id) => fieldOf(id).align ?? (Object.hasOwn(rows.numbers, id) ? "right" : "left");
+  // A cell's text: the column's `format`, else the table's own number and date forms. A DECIMAL or an integer the engine
+  // hands over as exact text is formatted from those digits, and a TIMESTAMP is that text: a double or a Date would round them.
+  const cellString = (rows, index, id, value) => {
+    if (value == null) return "";
+    if (Object.hasOwn(rows.stamps, id)) return String(rows.exact(index, id));
+    if (!Object.hasOwn(rows.numbers, id)) return String(cellText(rows, id, value, id === dateColumn || undefined));
+    const exact = rows.exact(index, id);
+    const scale = rows.numbers[id];
+    if (typeof exact !== "string" && !formatOf(id)) return String(cellText(rows, id, value));
+    return (formatOf(id) ?? (scale == null ? PLAIN : number(fixed(scale)))).format(typeof exact === "string" ? exact : value);
+  };
+  const spanOf = id => {
+    const [lo, hi] = [totals[`lo${spanColumns.indexOf(id)}`], totals[`hi${spanColumns.indexOf(id)}`]];
+    return lo == null || hi == null ? null : { lo, hi };
+  };
+  const FOOTER_LABELS = { sum: "tableFooterSum", avg: "tableFooterAvg", min: "tableFooterMin", max: "tableFooterMax", count: "tableFooterCount" };
+  // A footer value in its column's format; exact text from the engine (a DECIMAL sum, a BIGINT beyond a double) is formatted
+  // digit for digit, a count is a plain integer whatever the column shows.
+  const footerText = (rows, id, aggregate, value) => {
+    if (value == null) return "—";
+    if (aggregate === "count") return PLAIN.format(value);
+    if (Object.hasOwn(rows.numbers, id)) {
+      const scale = rows.numbers[id];
+      return (formatOf(id) ?? (scale == null ? PLAIN : number(fixed(scale)))).format(value);
+    }
+    if (rows.dates.includes(id)) return String(cellText(rows, id, value, true));
+    return String(value);
+  };
+
+  // A checkbox in a 24 px target of its own (WCAG 2.5.8); a click on it is not a click on the row.
+  const checkbox = label => {
+    const target = el("label", "flex size-6 shrink-0 cursor-pointer items-center justify-center");
+    const box = target.appendChild(el("input", `checkbox checkbox-sm ${EDGE}`));
+    box.type = "checkbox";
+    box.setAttribute("aria-label", label);
+    target.onclick = event => event.stopPropagation();
+    return box;
+  };
 
   const bounds = () => {
     previous.disabled = !core.getCanPreviousPage();
@@ -719,9 +1265,14 @@ export function mountTable(tile, handle) {
     syncCore();
     const sorted = want.sorting.length;
     summaryObserver?.disconnect();
+    // The rows are replaced: the viewer of one of them closes, and a focus in the rows returns to the same place below.
+    const active = document.activeElement;
+    const bodyFocus = viewing && viewer.contains(active) ? {} : tbody.contains(active) ? { row: active.closest("tr").sectionRowIndex, column: active.closest("td")?.dataset.column, control: active.dataset.rowControl } : null;
+    closeViewer(false);
     // Focus in the header stays in its column's new row (the old row is replaced below), on the title button: a summary
     // control is drawn only after its lazy query, so its focus moves to the title, one Tab before the column's new bars.
     const focused = thead.contains(document.activeElement) ? document.activeElement.closest("th")?.dataset.column : undefined;
+    const focusedMenu = focused !== undefined && document.activeElement.dataset.columnMenu !== undefined;
     const focusedSummary = thead.contains(document.activeElement) && document.activeElement.closest("[data-summary-key]") != null;
     let refocus = null;
     // Each summary is emptied here and drawn again after its lazy query: until then it keeps the size it had, so the
@@ -731,19 +1282,42 @@ export function mountTable(tile, handle) {
     keptFit = fit;
     const headers = core.getHeaderGroups()[0]?.headers ?? [];
     const headRow = el("tr", "");
+    // The row controls' column: row headers, so the data cells stay the row's cells in their order.
+    const corner = headRow.appendChild(el("th", "fb-row-tools w-px px-1 print:hidden"));
+    corner.scope = "row";
+    const cornerBox = corner.appendChild(el("div", "flex items-center gap-1"));
+    cornerBox.append(el("span", "sr-only", say("tableRowActions")));
+    if (tile.selection === "multi") {
+      const all = checkbox(say("tableSelectPage"));
+      all.dataset.selectPage = "";
+      all.onchange = () => checkRows(rows, rows.filter((_, i) => !tbody.rows[i].querySelector('[data-row-control="select"]').disabled), all.checked);
+      cornerBox.append(all.parentElement);
+    }
+    heads = new Map();
+    inners = new Map(headers.map(header => [header.column.id, []]));
+    pinCells = new Map();
+    // A pinned column's cell: solid, with a hairline towards the columns that scroll under it; `place` sets its offset.
+    const pinned = (id, cell) => {
+      const side = core.getColumn(id).getIsPinned();
+      if (!side) return cell;
+      cell.classList.add("fb-pin", `fb-pin-${side}`);
+      pinCells.set(id, [...(pinCells.get(id) ?? []), cell]);
+      return cell;
+    };
+    if (menuColumn != null && !headers.some(header => header.column.id === menuColumn)) closeMenu(false);
     for (const header of headers) {
       const column = header.column;
-      const th = el("th", "align-bottom whitespace-normal");
+      const th = pinned(column.id, el("th", "align-bottom whitespace-normal"));
       th.scope = "col";
       th.dataset.column = column.id;
-      th.style.minWidth = `${columnMin()}px`;
-      const numeric = Object.hasOwn(rows.numbers, column.id);
-      if (numeric) th.classList.add("text-right");
+      heads.set(column.id, th);
+      const align = alignOf(rows, column.id);
+      if (align !== "left") th.classList.add(ALIGN[align]);
       const direction = column.getIsSorted();
       if (direction) th.setAttribute("aria-sort", direction === "asc" ? "ascending" : "descending");
-      const button = th.appendChild(el("button", `inline-flex max-w-full cursor-pointer flex-wrap items-center gap-1 wrap-anywhere ${numeric ? "justify-end text-right" : "text-left"}`));
+      const button = th.appendChild(el("button", `inline-flex max-w-full cursor-pointer flex-wrap items-center gap-1 wrap-anywhere ${align === "right" ? "justify-end text-right" : align === "center" ? "justify-center text-center" : "text-left"}`));
       button.type = "button";
-      button.append(el("span", "", column.id));
+      button.append(el("span", "", labelOf(column.id)));
       // Direction by shape, order by number: never by colour alone.
       button.append(Object.assign(el("span", "text-xs", direction === "asc" ? "▲" : direction === "desc" ? "▼" : ""), { ariaHidden: "true" }));
       if (direction && sorted > 1) {
@@ -761,6 +1335,17 @@ export function mountTable(tile, handle) {
         keyShift = false;
         toggle({ shiftKey });
       };
+      // After the title, on its last line, in the cell's end padding (tools/app.css). Its click is not a sort.
+      const tools = th.appendChild(el("span", "fb-th-tools print:hidden"));
+      const menuButton = tools.appendChild(iconButton(say("tableColumnMenu", { column: labelOf(column.id) }), ["M6 9l6 6 6-6"]));
+      menuButton.dataset.columnMenu = column.id;
+      menuButton.setAttribute("aria-haspopup", "menu");
+      menuButton.setAttribute("aria-expanded", String(menuColumn === column.id));
+      menuButton.onclick = event => {
+        event.stopPropagation();
+        if (menuColumn === column.id) closeMenu(true);
+        else openMenu(column.id);
+      };
       if (summariesVisible) {
         const { code, kind } = tableSummaryType(rows.types[column.id]);
         const summary = th.appendChild(el("div", "fb-table-summary mt-1 min-w-0 max-w-full cursor-default text-left text-xs font-normal"));
@@ -768,27 +1353,89 @@ export function mountTable(tile, handle) {
         const size = sizes.get(column.id);
         if (size) Object.assign(summary.style, { minWidth: `${size.width}px`, minHeight: `${size.height}px` });
         summary.setAttribute("role", "group");
-        summary.setAttribute("aria-label", say("tableSummaryFor", { column: column.id }));
+        summary.setAttribute("aria-label", say("tableSummaryFor", { column: labelOf(column.id) }));
         summary.append(el("span", "badge badge-ghost badge-xs max-w-full", code));
         const statsNode = summary.appendChild(el("div", "fb-table-summary-stats mt-0.5 min-w-0 whitespace-normal tabular-nums"));
         summary._summary = { column: column.id, kind, statsNode };
         summary.onclick = event => event.stopPropagation();
       }
-      if (column.id === focused) refocus = button;
+      // The pointer's way to a width; the keyboard's and the single-pointer one are the menu's Wider and Narrower.
+      const grip = th.appendChild(el("span", "fb-col-resize print:hidden"));
+      grip.title = say("tableResizeDrag");
+      grip.setAttribute("aria-hidden", "true");
+      grip.onclick = event => event.stopPropagation();
+      grip.onpointerdown = event => {
+        event.preventDefault();
+        grip.setPointerCapture(event.pointerId);
+        const [x, width] = [event.clientX, th.getBoundingClientRect().width];
+        grip.onpointermove = move => resizeTo(column.id, width + move.clientX - x);
+        grip.onpointerup = grip.onpointercancel = () => void (grip.onpointermove = null);
+      };
+      if (column.id === focused) refocus = focusedMenu ? menuButton : button;
       headRow.append(th);
     }
     thead.replaceChildren(headRow);
+    // A header control whose column is gone (hidden) hands its focus to the Columns button, where it comes back.
+    if (focused !== undefined) refocus ??= columnsButton;
     refocus?.focus({ preventScroll: true });
     const body = [];
+    const { pageIndex: page, pageSize: size } = want.pagination;
     for (const row of core.getRowModel().rows) {
       const tr = el("tr", "");
+      const lead = tr.appendChild(el("th", "fb-row-tools w-px px-1 font-normal print:hidden"));
+      lead.scope = "row";
+      const tools = lead.appendChild(el("div", "flex items-center gap-1"));
+      if (selecting) {
+        const box = checkbox(say("tableSelectRow", { n: PLAIN.format(page * size + row.index + 1) }));
+        box.dataset.rowControl = "select";
+        // A row without a filter option (NULL) cannot be part of the dimension's set.
+        box.disabled = tile.click != null && rowOption(rows, row.original) === undefined;
+        box.onchange = () => checkRows(rows, [row.original], box.checked);
+        tools.append(box.parentElement);
+      }
+      const inspect = tools.appendChild(iconButton(say("tableInspectRow", { n: PLAIN.format(page * size + row.index + 1) }), ["M4 9V4h5", "M20 15v5h-5", "M4 4l6 6", "M20 20l-6-6"]));
+      inspect.dataset.inspect = "";
+      inspect.dataset.rowControl = "inspect";
+      inspect.onclick = event => {
+        event.stopPropagation(); // not also a click on the row
+        openViewer(row.index);
+      };
       for (const cell of row.getVisibleCells()) {
         const id = cell.column.id;
-        const text = String(cellText(rows, id, cell.getValue(), id === dateColumn || undefined));
-        const td = el("td", Object.hasOwn(rows.numbers, id) ? "text-right tabular-nums" : "");
+        const value = cell.getValue();
+        const field = fieldOf(id);
+        const numeric = Object.hasOwn(rows.numbers, id);
+        const align = alignOf(rows, id);
+        const text = cellString(rows, row.index, id, value);
+        const td = pinned(id, el("td", `${align === "left" ? "" : ALIGN[align]} ${numeric ? "tabular-nums" : ""}`));
         td.title = text; // the browser's own tooltip, so a cut-off value stays readable
+        td.dataset.column = id;
+        td.tabIndex = body.length || tr.cells.length > 1 ? -1 : 0;
         // Never wider than the viewport: a long value is cut with its tooltip, not pushed out of reach.
-        td.appendChild(el("div", "max-w-[min(32rem,calc(100cqw-2rem))] truncate")).append(...tableMarks(text, shown.term));
+        const inner = td.appendChild(el("div", `max-w-[min(32rem,calc(100cqw-2rem))] ${wrapped.has(id) ? "whitespace-normal wrap-anywhere" : "truncate"}`));
+        inners.get(id).push(inner);
+        const marks = tableMarks(text, shown.term);
+        // A link is an http(s) URL only, and its text is the cell's own text nodes: a value is never markup or script.
+        const href = field.link ? tableLink(text) : null;
+        if (href) {
+          const a = inner.appendChild(el("a", "link"));
+          Object.assign(a, { href, target: "_blank", rel: "noopener noreferrer" });
+          a.append(...marks);
+        } else inner.append(...marks);
+        const span = numeric && value != null && totals ? spanOf(id) : null;
+        if (span && field.bar) {
+          // From zero to the value on the column's scale [min(0, least), max(0, greatest)]; the numeral stays on top.
+          const [low, high] = [Math.min(0, span.lo), Math.max(0, span.hi)];
+          const at = v => (high > low ? (v - low) / (high - low) : 0);
+          const [zero, end] = [at(0), Math.max(0, Math.min(1, at(Number(value))))];
+          const bar = el("span", `fb-cell-bar ${Number(value) < 0 ? "fb-cell-bar-negative" : ""}`);
+          bar.setAttribute("aria-hidden", "true");
+          Object.assign(bar.style, { left: `${Math.min(zero, end) * 100}%`, width: `${Math.abs(end - zero) * 100}%` });
+          inner.classList.add("fb-cell-barred");
+          inner.prepend(bar);
+        }
+        // A solid tint, at most a quarter primary, so the text keeps its contrast and a pinned cell covers what scrolls under it.
+        if (span && field.heatmap) td.style.backgroundColor = `color-mix(in oklab, var(--color-primary) ${Math.round((span.hi > span.lo ? (Number(value) - span.lo) / (span.hi - span.lo) : 1) * 25)}%, var(--color-base-100))`;
         tr.append(td);
       }
       if (clickable) {
@@ -796,13 +1443,43 @@ export function mountTable(tile, handle) {
         tr.classList.add("cursor-pointer", "hover:bg-base-200");
         tr.onclick = event => pickRow(rows, row.original, event);
         tr.onkeydown = event => {
-          if (event.key === "Enter") pickRow(rows, row.original, event);
+          if (event.key === "Enter" && event.target === tr) pickRow(rows, row.original, event); // Enter in a cell is the cell's
         };
       }
       body.push(tr);
     }
     tbody.replaceChildren(...body);
-    empty.hidden = body.length > 0;
+    // The footer (spec 0021 §4): each declared aggregation under its column, named, so a sum is not read as an average.
+    const foot = el("tr", "");
+    if (footer.length && totals) {
+      foot.append(Object.assign(el("th", "fb-row-tools w-px px-1 print:hidden"), { scope: "row" }));
+      for (const header of headers) {
+        const id = header.column.id;
+        const align = alignOf(rows, id);
+        const td = foot.appendChild(pinned(id, el("td", `align-top font-semibold tabular-nums whitespace-normal ${align === "left" ? "" : ALIGN[align]}`)));
+        footer.forEach(([column, aggregate], i) => {
+          if (column !== id) return;
+          td.append(el("span", "block text-xs font-normal text-base-content/80", say(FOOTER_LABELS[aggregate])), el("span", "block wrap-anywhere", footerText(rows, id, aggregate, totals[`f${i}`])));
+        });
+      }
+    }
+    tfoot.replaceChildren(...(foot.childElementCount ? [foot] : []));
+    if (bodyFocus) {
+      const tr = tbody.rows[Math.min(bodyFocus.row ?? 0, body.length - 1)];
+      const target = (bodyFocus.control && tr?.querySelector(`[data-row-control="${bodyFocus.control}"]`)) || (bodyFocus.column !== undefined && [...(tr?.cells ?? [])].find(cell => cell.dataset.column === bodyFocus.column)) || (bodyFocus.row !== undefined && tr?.tabIndex === 0 && tr) || view;
+      target.focus({ preventScroll: true });
+    }
+    table.hidden = !headers.length;
+    allHidden.hidden = headers.length > 0;
+    empty.hidden = body.length > 0 || !headers.length;
+    const hiddenCount = columnIds.length - headers.length;
+    hiddenBadge.hidden = !hiddenCount;
+    hiddenBadge.textContent = say("tableColumnsHidden", { n: hiddenCount });
+    for (const id of heads.keys()) applySize(id);
+    placer.disconnect();
+    for (const id of pinCells.keys()) placer.observe(heads.get(id));
+    table.classList.toggle("fb-pins-off", false);
+    place();
     const { pageIndex, pageSize } = want.pagination;
     const from = count ? pageIndex * pageSize + 1 : 0;
     range.textContent = say(shown.narrowed ? "tableRangeLocal" : "tableRange", { from: PLAIN.format(from), to: PLAIN.format(Math.min(count, (pageIndex + 1) * pageSize)), n: PLAIN.format(count), total: PLAIN.format(baseCount) });
@@ -815,10 +1492,22 @@ export function mountTable(tile, handle) {
     view.scrollTop = 0;
     pager.hidden = false;
     pin();
+    if (bodyFocus && tbody.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+    lastCell = null;
+    syncSelection();
     // The rebuilt columns have other widths: a title that took a summary control's focus is brought back into view.
-    if (focusedSummary) refocus?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (focusedSummary || focusedMenu) refocus?.scrollIntoView({ block: "nearest", inline: "nearest" });
     observeSummaries();
   }
+
+  // A redraw of what is shown (a column pinned, hidden or shown again), the reader's scroll position kept.
+  const repaint = () => {
+    const [top, left] = [view.scrollTop, view.scrollLeft];
+    paint();
+    Object.assign(view, { scrollTop: top, scrollLeft: left });
+    // A header control that kept the focus through the redraw (its column pinned to an edge) is brought back into view.
+    if (thead.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
 
   // One page (and with a filter change the count) for the newest intent; an older answer is dropped unpainted.
   async function request(engine, current) {
@@ -830,14 +1519,16 @@ export function mountTable(tile, handle) {
     const lq = localQuery();
     const narrowed = Boolean((lq.search.text && lq.search.columns.length) || lq.filters.length);
     const first = columnIds == null; // a `sql:` table learns its columns from its first page
-    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize });
+    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize, key: selecting });
     table.setAttribute("aria-busy", "true");
     let beyond = false;
     try {
       // pi-lens-ignore: no-sql-in-code-js
-      const [rows, total] = await Promise.all([engine.query(q.sql, q.params, true), counting ? engine.query(...Object.values(buildCountQuery({ ...x, ...lq }))) : null]);
+      const fq = counting && (footer.length || spanColumns.length) ? buildFooterQuery({ ...x, ...lq, footer: tile.footer, spans: spanColumns }) : null;
+      const [rows, total, sums] = await Promise.all([engine.query(q.sql, q.params, true), counting ? engine.query(...Object.values(buildCountQuery({ ...x, ...lq }))) : null, fq ? engine.custom(fq.sql, fq.params) : null]);
       if (mine !== seq || !current()) return;
       if (counting) {
+        if (sums) totals = sums.rows[0];
         count = Number(total[0].n);
         baseCount = Number(total[0].total);
         countPending = false;
@@ -846,7 +1537,8 @@ export function mountTable(tile, handle) {
         beyond = want.pagination.pageIndex >= pages();
       }
       if (!beyond) {
-        if (!isSource) columnIds = rows.columns;
+        if (!isSource) columnIds = rows.columns.filter(name => name !== TABLE_KEY);
+        initColumns();
         // A search typed before the columns were known, also while this page was on its way, runs now.
         if (first && local.search) {
           countPending = true;
@@ -897,7 +1589,15 @@ export function mountTable(tile, handle) {
       noteSql(tile, "", filtered(base, excluded(tile)));
       summaryValueMemory.clear();
       countPending = true;
-      want = { ...want, pagination: { ...want.pagination, pageIndex: 0 } };
+      // A pass that leaves this table's statement as it was (a filter the table excludes, such as the one its own
+      // checkboxes set) keeps the page and the selection: the rows are the same.
+      const x = filtered(base, excluded(tile));
+      const stamp = `${x.sql}\u0000${x.params.map(String).join("\u0001")}`;
+      if (stamp !== statementStamp) {
+        want = { ...want, pagination: { ...want.pagination, pageIndex: 0 } };
+        picked = new Set();
+      }
+      statementStamp = stamp;
       reload?.();
       await request(engine, current);
     } finally {

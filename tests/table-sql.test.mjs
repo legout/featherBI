@@ -267,3 +267,61 @@ test("summary text values bind their limit and quote identifiers", async () => {
   const result = buildSummaryValuesQuery({ sql: "SELECT * FROM (VALUES ('EU'), ('EU'), ('US'), (NULL)) t(label)", column: "label", kind: "text", count: 4 });
   assert.deepEqual(executeRows(result), [["EU", 2], ["US", 1]]);
 });
+
+// Spec 0021 §4 (T5). Hand-worked: under n >= 2 the rows are (2, 20), (3, NULL), (4, -5): sum 15, average n 3, v from -5 to 20.
+test("footer aggregates every declared column in one statement under the local filters", async () => {
+  const { buildFooterQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = "SELECT * FROM (VALUES (1, 10), (2, 20), (3, NULL), (4, -5)) t(n, v)";
+  const filters = [{ column: "n", type: "numeric", op: ">=", value: 2 }];
+  const result = buildFooterQuery({ sql, filters, footer: { v: "sum", n: "avg" }, spans: ["v"] });
+  assert.equal(result.sql.match(/\bSELECT\b/g).length, 2); // the base statement and the one footer statement
+  assert.deepEqual(executeRows(result), [[15, 3, -5, 20]]);
+  assert.deepEqual(executeRows(buildFooterQuery({ sql, footer: { v: "count", n: "max" } })), [[3, 4]]);
+  assert.match(buildFooterQuery({ sql: 'SELECT 1 AS "a""b"', footer: { 'a"b': "min" } }).sql, /MIN\("a""b"\) AS f0/);
+  assert.throws(() => buildFooterQuery({ sql, footer: { v: "median); DROP TABLE t; --" } }), /unknown footer aggregation/);
+});
+
+test("only an absolute http or https URL becomes a link target", async () => {
+  const { tableLink } = await import("../src/featherbi/assets/table-sql.mjs");
+  for (const url of ["https://example.com", "http://example.com/a?b=1#c", "HTTPS://EXAMPLE.COM/Upper"]) assert.equal(tableLink(url), url);
+  for (const text of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "java\tscript:alert(1)", " javascript:alert(1)", "data:text/html,<b>x</b>", "file:///etc/passwd", "//example.com", "/relative", "example.com", " https://example.com", "https://example.com x", "\u0001https://example.com", "https://", "https:example.com", "javascript://example.com/%0aalert(1)", "", null, 5]) assert.equal(tableLink(text), null, String(text));
+});
+
+test("row viewer JSON is indented token by token, so a number keeps its digits", async () => {
+  const { tablePrettyJson } = await import("../src/featherbi/assets/table-sql.mjs");
+  assert.equal(tablePrettyJson('{"id":9007199254740993,"tags":["a","b"],"none":{},"text":"a,b:{c} \\"q\\"","n":1.10}'), [
+    "{",
+    '  "id": 9007199254740993,',
+    '  "tags": [',
+    '    "a",',
+    '    "b"',
+    "  ],",
+    '  "none": {},',
+    '  "text": "a,b:{c} \\"q\\"",',
+    '  "n": 1.10',
+    "}",
+  ].join("\n"));
+  assert.equal(tablePrettyJson(" [ ] "), "[]");
+  for (const text of ["plain", "12", '"text"', "{not json}", "[1,", "", null, 5]) assert.equal(tablePrettyJson(text), null, String(text));
+});
+
+// Spec 0021 §5 (T5). Rows 2 and 4 are selected by their keys; the search keeps 2, 3, 4, so the two stay, in the sort.
+test("selected rows are found again by their keys, under the filters and in the sort", async () => {
+  const { buildTableQuery, TABLE_KEY } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = "SELECT * FROM (VALUES (1, 'a x'), (2, 'b y'), (3, 'b z'), (4, 'b y')) t(n, label)";
+  const page = buildTableQuery({ sql, sorting: [{ id: "n", desc: true }], key: true, limit: 10, offset: 0 });
+  const keyed = executeRows(page);
+  assert.deepEqual(keyed.map(row => row.slice(0, 2)), [[4, "b y"], [3, "b z"], [2, "b y"], [1, "a x"]]);
+  assert.match(page.sql, new RegExp(`AS "${TABLE_KEY}" FROM`));
+  const keys = [keyed[0][2], keyed[2][2]];
+  const chosen = buildTableQuery({ sql, sorting: [{ id: "n", desc: true }], search: { text: "b", columns: ["label"] }, columns: ["label", "n"], keys });
+  assert.deepEqual(chosen.params.slice(-2), keys); // bound, never spliced into the statement
+  assert.deepEqual(executeRows(chosen), [["b y", 4], ["b y", 2]]);
+  assert.deepEqual(executeRows(buildTableQuery({ sql, keys: [] })), []);
+  assert.deepEqual(executeRows(buildTableQuery({ sql, keys: ["' OR 1=1 --"] })), []);
+});
+
+test("clipboard rows are tab-separated and quote what would break a cell", async () => {
+  const { tableTsv } = await import("../src/featherbi/assets/table-sql.mjs");
+  assert.equal(tableTsv([["a", "b"], ["1", "x\ty"], ['say "hi"', "two\nlines"], ["", "9007199254740993"]]), 'a\tb\n1\t"x\ty"\n"say ""hi"""\t"two\nlines"\n\t9007199254740993');
+});

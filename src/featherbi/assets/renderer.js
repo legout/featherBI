@@ -364,13 +364,6 @@ function customResult(result, columns) {
   return { columns, rows };
 }
 
-// A TIMESTAMP WITH TIME ZONE text (`2025-01-05 13:00:00.5+01`) as its instant, null for any other text. The options of such a
-// dimension carry the offset of the machine that built the page, a chart's categories are in UTC.
-const zoned = text => {
-  const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(\.\d+)?([+-])(\d\d)(?::(\d\d))?(?::(\d\d))?$/.exec(text);
-  return m && `${Date.parse(`${m[1]}T${m[2]}Z`) / 1000 - Number(`${m[4]}1`) * (m[5] * 3600 + (m[6] ?? 0) * 60 + Number(m[7] ?? 0))}${m[3] ?? ""}`;
-};
-
 // Number and date formats (spec 0005 §2): `Intl` in the config's `locale`; without one en-US, as before `locale` existed.
 const number = options => new Intl.NumberFormat(config.locale ?? "en-US", options);
 const fixed = digits => ({ minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -403,11 +396,12 @@ function cellText(rows, field, value, isDate = rows.dates.includes(field)) {
 // (the build's filter options), while a tile's rows carry it as a number, or as a BigInt in a SQL table.
 // shortcut: two such ids that round to the same number pick the option with the number's exact digits, else the first;
 // upgrade when chart and pivot rows keep BigInt.
-// A TIMESTAMP WITH TIME ZONE text as the option of the same instant, whatever offset that one is written with; else undefined.
+// A TIMESTAMP WITH TIME ZONE text as the option of the same instant (table-sql.mjs's tableInstant), whatever offset that one is
+// written with; else undefined. A chart's categories are in UTC, the options in the offset of the machine that built the page.
 const sameInstant = (dim, value) => {
   const options = filters.options[dim] ?? [];
-  const instant = zoned(value);
-  return instant != null && !options.includes(value) ? options.find(o => typeof o === "string" && zoned(o) === instant) : undefined;
+  const instant = tableInstant(value);
+  return instant != null && !options.includes(value) ? options.find(o => typeof o === "string" && tableInstant(o) === instant) : undefined;
 };
 const asOption = (dim, value, exactIdentity = false) => {
   if (exactIdentity) return (typeof value === "string" && filters.zoned?.includes(dim) && sameInstant(dim, value)) || value;
@@ -2475,7 +2469,8 @@ const NOT_OPENED = say("notOpened");
 const sourceName = name => new RegExp(`(?:\\b(?:from|join)\\s+"?${name}"?(?![\\w"])|\\{\\{\\s*filters:\\s*${name}\\b)`, "i");
 // Sources that start empty and have not been opened: the tiles that read one show NOT_OPENED, not an empty chart.
 const unopened = new Set(Object.entries(config.open ?? {}).filter(([, o]) => o.start === "empty").map(([name]) => name));
-const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {}), ...Object.values(tile.values ?? {}).map(value => value.sql)].filter(sql => typeof sql === "string");
+// Without their comments: what a comment names, the tile does not read.
+const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {}), ...Object.values(tile.values ?? {}).map(value => value.sql)].filter(sql => typeof sql === "string").map(uncommented);
 // Spec 0018 §1: a tile runs again for a parameter only when one of its queries names it.
 const naming = (tile, name) => reads(tile).some(sql => namesParam(sql, name));
 // The table references of every FROM clause, split at its top-level commas (`FROM a, b` reads both), ending at the clause's
@@ -3272,7 +3267,7 @@ async function buildQueryPanel() {
       last = next;
       toolbar.append(tools);
       problem.hidden = true;
-      const source = (text.match(/\{\{filters:([^}]+)\}\}/) ?? [])[1];
+      const source = (uncommented(text).match(/\{\{filters:([^}]+)\}\}/) ?? [])[1];
       info.textContent = source ? say("runsFiltered", { table: source }) : say("runsUnfiltered");
       const numeric = rows.columns.filter(c => Object.hasOwn(rows.numbers, c));
       const fill = (f, options) => f.node.replaceChildren(...options.map(o => new Option(o || say("noneOption"), o)));

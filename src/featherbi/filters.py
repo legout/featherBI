@@ -95,8 +95,32 @@ def to_double(v, lower):
     return math.nextafter(d, math.inf if lower else -math.inf) if (off < 0 if lower else off > 0) else d
 
 
+# A comment's start, or what may hold one that is none: a string, a quoted identifier (a doubled quote is a quote inside), a dollar quote.
+_SKIP = re.compile(r"--[^\n]*\n?|/\*|'(?:[^']|'')*(?:'|\Z)|\"(?:[^\"]|\"\")*(?:\"|\Z)|\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$", re.ASCII)
+
+
+def comments(sql):
+    """The (start, end) of every SQL comment, as assets/filters.mjs's scanSql finds them: `--` to its line's end and
+    `/* */`, which nests. What is left open runs to the end."""
+    found, i = [], 0
+    while m := _SKIP.search(sql, i):
+        i = m.end()
+        if m[0] == "/*":
+            depth = 1
+            while depth and (pair := re.compile(r"/\*|\*/").search(sql, i)):
+                depth += 1 if pair[0] == "/*" else -1
+                i = pair.end()
+            i = len(sql) if depth else i
+        elif m[0][0] == "$":
+            at = sql.find(m[0], i)
+            i = len(sql) if at < 0 else at + len(m[0])
+        if m[0][:2] in ("--", "/*"):
+            found.append((m.start(), i))
+    return found
+
+
 def expand(sql, state, dims, date, table_columns, exclude=(), ranges=None, parameters=None):
-    """(sql, params): each placeholder becomes its active predicates with numbered parameters in text order.
+    """(sql, params): each placeholder outside a comment becomes its active predicates with numbered parameters in text order.
     `parameters` (spec 0018 §1) = {"params": the config's `params`, "values": {name: value}}: `{{param:<name>}}` binds the value, or
     the parameter's default when `values` has none; filters and parameters share one numbering.
     state["ranges"] = {name: {min, max}}: both endpoints are `col BETWEEN $n AND $m`, one alone `col >= $n` or `col <= $n`."""
@@ -166,11 +190,19 @@ def expand(sql, state, dims, date, table_columns, exclude=(), ranges=None, param
                 preds.append(f"{col} <= {end(hi, False)}")
         return " AND ".join(preds) if preds else "TRUE"
 
-    out = ANY_PLACEHOLDER.sub(one, sql)
-    left = re.search(r"\{\{[^}]*\}\}", out)
-    if left:
-        raise ValueError(f"unknown placeholder {left.group(0)}")
-    return out, params
+    def code(text):
+        out = ANY_PLACEHOLDER.sub(one, text)
+        left = re.search(r"\{\{[^}]*\}\}", out)
+        if left:
+            raise ValueError(f"unknown placeholder {left.group(0)}")
+        return out
+
+    # A placeholder inside a comment is the comment's text: it binds nothing (#449).
+    out, at = "", 0
+    for start, end in comments(sql):
+        out += code(sql[at:start]) + sql[start:end]
+        at = end
+    return out + code(sql[at:]), params
 
 
 def default_range(date, bounds):

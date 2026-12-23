@@ -5,50 +5,6 @@ const tableIdent = s => `"${String(s).replaceAll('"', '""')}"`;
 // The base statement without its trailing semicolon, on its own lines so a trailing `--` comment cannot swallow the `)`.
 const tableBase = sql => `WITH __fb_base AS (\n${String(sql).trim().replace(/;\s*$/, "")}\n)`;
 
-// A typed statement as another statement can wrap it: without the comments, blanks and semicolons after its last token.
-// Strings, quoted identifiers, dollar-quoted text and comments are skipped as the engine reads them.
-// A text with anything left open (a block comment, a string, a quoted name, a dollar quote) is returned whole: the scanner
-// decides nothing about it, the engine reports it (#447).
-// shortcut: an E'...' string's backslash-escaped quote is read as the string's end, teach the scanner when one is reported.
-// Harmless meanwhile: what is cut is a comment to the engine as well, or the cut lies inside that string, which the engine rejects.
-export function statementBody(text) {
-  const sql = String(text);
-  let end = 0; // after the last token
-  let i = 0;
-  let open = false;
-  const skipTo = (close, from) => {
-    const at = sql.indexOf(close, from);
-    if (at < 0) open = true;
-    return at < 0 ? sql.length : at + close.length;
-  };
-  while (i < sql.length && !open) {
-    const two = sql.slice(i, i + 2);
-    if (two === "--") i = sql.indexOf("\n", i) < 0 ? sql.length : sql.indexOf("\n", i) + 1; // the text's end closes a line comment
-    else if (two === "/*") {
-      // Block comments nest.
-      let depth = 1;
-      i += 2;
-      while (i < sql.length && depth) {
-        const pair = sql.slice(i, i + 2);
-        depth += pair === "/*" ? 1 : pair === "*/" ? -1 : 0;
-        i += pair === "/*" || pair === "*/" ? 2 : 1;
-      }
-      open = depth > 0;
-    } else if (/[;\s]/.test(sql[i])) i++; // a semicolon between statements stays: only a token moves the end
-    else {
-      const quote = sql[i] === "'" || sql[i] === '"' ? sql[i] : /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i, i + 66))?.[0];
-      if (!quote) i++;
-      else if (quote.length > 1) i = skipTo(quote, i + quote.length);
-      else {
-        // A doubled quote is a quote inside.
-        for (i = skipTo(quote, i + 1); sql[i] === quote; i = skipTo(quote, i + 1));
-      }
-      end = i;
-    }
-  }
-  return open ? sql : sql.slice(0, end);
-}
-
 // Table filters (spec 0021 §2): a local search and typed column filters, every value bound and every column quoted.
 // The operators each column type offers; `in` is the multi-value picker.
 const NULL_OPS = ["is null", "is not null"];
@@ -150,22 +106,41 @@ const tableRowKey = names => {
   if (names && new Set(names.map(name => String(name).toLowerCase())).size !== names.length) throw new Error("rows cannot be selected in a result with two columns of one name");
   return `(CAST(${TABLE_ROW_PLACE} AS VARCHAR) || ':' || CAST(row(${names ? names.map(tableIdent).join(", ") : "*COLUMNS(*)"}) AS VARCHAR))`;
 };
-// The rows a `click:` table shows as checked: those whose column holds one of the dimension's selected values. One
-// predicate answers for the checkbox, the count and the copy (#447), and it follows the page's own rule for a row's
-// option, which is the same print: the column's text is one of the options' texts, never a value brought to the
-// column's type ('01' is not 1, and a text that is no number or date is no error). `as` names the two kinds of column
-// whose print the page does not take from the engine's text: "number" (FLOAT, DOUBLE: the double the page shows, so only
-// an option that prints as a double; "decimal" for a DECIMAL, whose double is the one nearest to its digits) and
-// "instant" (TIMESTAMP WITH TIME ZONE: the same instant, whatever offset the option is written with).
-const TABLE_OFFSET = /[+-]\d\d(?::\d\d){0,2}$/;
-const tableChosen = ({ column, values, as }, bind) => {
+// The one rule of a `click:` table (spec 0021 §5, #449): every value has a name, and a row stands for the option of the
+// same name, or for none. Its checkbox is enabled when it stands for an option; it is checked, counted and copied when
+// that option is in the dimension's set; a click writes that option. The name is what the build writes for an option of
+// the value's type: the engine's text, except that a FLOAT or DOUBLE is the double it holds (an integral one as its
+// digits) and a TIMESTAMP WITH TIME ZONE is its instant in UTC, whatever offset it is written with. Names are compared
+// character by character, never as the column's type or under its collation: '01' is not 1, 'eu' is not 'EU', 3.00 is not
+// 3 and a day is not its midnight. The engine names the rows by the column's own type, the page names the options.
+// shortcut: an integral double beyond a HUGEINT has no name, so no option; name it when a dimension holds one.
+const tableRowName = column => {
   const col = tableIdent(column);
-  const [left, kept, right] =
-    as === "number" || as === "decimal" ? [`CAST(${as === "decimal" ? `CAST(${col} AS VARCHAR)` : col} AS DOUBLE)`, values.filter(v => String(Number(v)) === String(v)).map(Number), p => p]
-    : as === "instant" ? [col, values.filter(v => TABLE_OFFSET.test(String(v))).map(String), p => `TRY_CAST(${p} AS TIMESTAMPTZ)`]
-    : [`CAST(${col} AS VARCHAR)`, values.map(String), p => p];
-  return kept.length ? `${left} IN (${kept.map(v => right(bind(v))).join(", ")})` : "FALSE";
+  const double = `TRY_CAST(${col} AS DOUBLE)`;
+  const number = `CASE WHEN ${double} = trunc(${double}) THEN CAST(TRY_CAST(${double} AS HUGEINT) AS VARCHAR) ELSE CAST(${double} AS VARCHAR) END`;
+  const instant = `CAST(make_timestamp(epoch_us(TRY_CAST(${col} AS TIMESTAMPTZ))) AS VARCHAR) || '+00'`;
+  return `(CASE WHEN typeof(${col}) IN ('FLOAT', 'DOUBLE') THEN ${number} WHEN typeof(${col}) = 'TIMESTAMP WITH TIME ZONE' THEN ${instant} ELSE CAST(${col} AS VARCHAR) END) COLLATE "binary"`;
 };
+// A TIMESTAMP WITH TIME ZONE text (`2025-01-05 13:00:00.5+01`) as the name of its instant (`2025-01-05 12:00:00.5+00`),
+// null for any other text. The options of such a dimension carry the offset of the machine that built the page.
+export const tableInstant = text => {
+  const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(\.\d+)?([+-])(\d\d)(?::(\d\d))?(?::(\d\d))?$/.exec(text);
+  const at = m && new Date(Date.parse(`${m[1]}T${m[2]}Z`) - Number(`${m[4]}1`) * (m[5] * 3600 + (m[6] ?? 0) * 60 + Number(m[7] ?? 0)) * 1000);
+  return at && !Number.isNaN(at.getTime()) && at.getUTCFullYear() >= 0 && at.getUTCFullYear() <= 9999 ? `${at.toISOString().slice(0, 19).replace("T", " ")}${m[3] ?? ""}+00` : null;
+};
+// A dimension's options by their names; `zoned` when it holds instants (the build's `zoned`). Of two options with one
+// name the first stands for it. A double is named as the engine writes it: an exponent below 1e-4, of two digits.
+export const tableOptionNames = (options, zoned = false) => {
+  const byName = new Map();
+  for (const option of options) {
+    const name = typeof option !== "number" ? (zoned && tableInstant(String(option))) || String(option) : Number.isInteger(option) ? String(BigInt(option)) : Math.abs(option) < 1e-4 ? option.toExponential().replace(/e-(\d)$/, "e-0$1") : String(option);
+    if (!byName.has(name)) byName.set(name, option);
+  }
+  return byName;
+};
+// The rows that stand for one of the named options. A subquery, not a list: the engine hashes it, where it would compare
+// a list of thousands name by name for every row.
+const tableChosen = ({ column, names }, bind) => (names.length ? `${tableRowName(column)} IN (SELECT unnest([${names.map(bind).join(", ")}]))` : "FALSE");
 // One total order for a table's pages, its download and its copy (#447): the reader's sort, then for equal values a
 // snapshot's hidden "__row", else the row's place. Without a sort a table without "__row" keeps the statement's own
 // order unsorted: LIMIT takes the rows as they arrive, which is their place, and need not read them all to sort them.
@@ -181,15 +156,15 @@ const tableOrder = (sorting, snapshot) => {
 // Without `limit` it is every matching row of `columns` in that order: the tile's download (spec 0021 §5).
 // Row selection (spec 0021 §5): `key` adds each row's key as the last column, `keys` keeps the rows with those keys (taken
 // under the same search and filters; `names` are then all the statement's columns, in its order), `chosen` ({column,
-// values, as}) the rows of a dimension's selected values, and `mark` (the same) adds whether a row is one as the last column.
-export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset, key = false, keys, names, chosen, mark }) {
+// names}) the rows that stand for one of the named options, and `option` (a column) adds each row's name as the last column.
+export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset, key = false, keys, names, chosen, option }) {
   const all = [...params];
   const bind = v => `$${all.push(v)}`;
   const where = [tableWhere({ search, filters }, all), chosen && tableChosen(chosen, bind), keys?.length === 0 && "FALSE"].filter(Boolean).join(" AND ");
   if (keys?.length && !names) throw new Error("selected rows need the statement's column names");
   // QUALIFY, not WHERE: a key counts the rows that WHERE leaves.
   const keyed = keys?.length ? ` QUALIFY ${tableRowKey(names)} IN (${keys.map(bind).join(", ")})` : "";
-  const last = key ? `, ${tableRowKey()}` : mark ? `, COALESCE(${tableChosen(mark, bind)}, FALSE)` : "";
+  const last = key ? `, ${tableRowKey()}` : option != null ? `, ${tableRowName(option)}` : "";
   const paged = limit === undefined ? "" : ` LIMIT ${bind(limit)} OFFSET ${bind(offset)}`;
   return {
     sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"}${last} FROM __fb_base${where ? ` WHERE ${where}` : ""}${keyed}${tableOrder(sorting, snapshot)}${paged}`,
@@ -202,7 +177,7 @@ export function buildTableQuery({ sql, params = [], sorting = [], snapshot = fal
 export const tableTsv = lines => lines.map(line => line.map(field => (/[\t\n\r"]/.test(field) ? `"${String(field).replaceAll('"', '""')}"` : String(field))).join("\t")).join("\n");
 
 // The row counts of the same base statement: `n` under the local filters, `total` without them, and with `chosen`
-// ({column, values}) the rows of a dimension's selected values under the local filters as `chosen`.
+// ({column, names}) the rows that stand for one of the named options under the local filters as `chosen`.
 export function buildCountQuery({ sql, params = [], search, filters, chosen }) {
   const all = [...params];
   const where = tableWhere({ search, filters }, all);

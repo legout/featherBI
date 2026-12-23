@@ -370,6 +370,36 @@ test("a statement ending in a -- comment runs, and a column named __proto__ gets
   }
 });
 
+// #449 (#420's final review): a commented-out WHERE with a placeholder bound a value the engine never asked for, so a valid
+// statement did not run. A placeholder in a comment is the comment's text, in the Query panel and in a tile; the same
+// text inside the statement filters as before. Hand data: 12 orders, 6 of them EU.
+test("a placeholder inside a comment is left alone in the Query panel and in a tile, under an active filter", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-comments-"));
+  try {
+    const tiles = `  - {type: kpi, title: Commented, sql: "/* {{filters:orders}} */ SELECT COUNT(*) /* WHERE {{filters:orders}} {{bogus}} */ AS value FROM orders /* {{filters:orders}} */"}\n`;
+    const { pane, rows, type, errors } = await openPanel(page, dir, tiles);
+    await page.getByRole("button", { name: "Close" }).click();
+    await setFilter(page, "region", "EU");
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    const commented = page.getByRole("group", { name: "Commented", exact: true });
+    await expect(page.getByRole("group", { name: "Revenue", exact: true })).toContainText("$850.00");
+    await expect(commented).toContainText("12");
+    await expect(commented.getByRole("alert")).toHaveCount(0);
+    for (const [sql, value] of [
+      ["SELECT COUNT(*) AS all_rows FROM orders -- WHERE {{filters:orders}}", "12"],
+      ["SELECT COUNT(*) AS all_rows FROM orders /* WHERE {{filters:orders}} */", "12"],
+      ["-- {{filters:orders}}\nSELECT COUNT(*) /* a /* {{filters:nope}} */ {{bogus}} */ AS n FROM orders WHERE {{filters:orders}} -- {{filters:orders}}", "6"],
+    ]) {
+      await type(sql);
+      await expect(rows).toHaveText([value]);
+      await expect(pane.getByRole("alert")).toBeHidden();
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // #447 (joint review): an unfinished statement never runs shortened. Each of these ran, or would run, as the text before
 // what is left open; the engine rejects them, and the last result stays with its file.
 test("a statement with an open comment, string, quoted name or dollar quote fails with DuckDB's error and keeps the last result", async ({ page }) => {

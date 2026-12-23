@@ -17,18 +17,21 @@ test.beforeAll(() => {
   // K01 occurs once through K51 occurring 51 times: 1 + ... + 51 = 1326.
   execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT 'K' || lpad(i::VARCHAR, 2, '0') AS category, i AS number, DATE '2025-01-01' AS day, TIMESTAMP '2025-01-01 12:00:00' AS moment, i % 2 = 0 AS flag FROM range(1, 52) t(i), LATERAL range(i) r(j)) TO 'many.parquet' (FORMAT PARQUET)"], { cwd: dir, timeout: 30000 });
   execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT tick, CASE WHEN tick = 1 THEN 2.3::FLOAT ELSE 1.2::FLOAT END AS score FROM (VALUES (1::BIGINT), (9007199254740992::BIGINT), (9007199254740993::BIGINT)) t(tick)) TO 'ticks.parquet' (FORMAT PARQUET)"], { cwd: dir, timeout: 30000 });
+  execFileSync("duckdb", ["-no-agent", "-c", "COPY (SELECT * FROM (VALUES ('EU', 100000000000000.0156::DECIMAL(20,4)), ('US', 100000000000000.0200)) t(place, money)) TO 'money.parquet' (FORMAT PARQUET)"], { cwd: dir, timeout: 30000 });
   const yaml = `title: Table filters
 name: table-filters
 sources:
   sales: {read: "read_parquet('sales.parquet')"}
   many: {read: "read_parquet('many.parquet')"}
   ticks: {read: "read_parquet('ticks.parquet')"}
+  money: {read: "read_parquet('money.parquet')"}
 dims:
   region: {col: region}
 ranges:
   amount: {col: revenue}
   ticks: {col: tick}
   scores: {col: score}
+  money: {col: money}
 date: {col: order_date, default: all}
 tiles:
   - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"}
@@ -43,6 +46,7 @@ tiles:
   - {type: table, title: Ticks, source: ticks, columns: [tick, score], page_size: 5}
   - {type: table, title: FloatSQL, sql: "SELECT 1.2::FLOAT AS score UNION ALL SELECT 2.3::FLOAT AS score"}
   - {type: table, title: BigintSQL, sql: "SELECT tick FROM ticks WHERE tick > 1"}
+  - {type: table, title: Money, source: money, columns: [place, money]}
   - {type: table, title: Unicode, sql: "SELECT 'İstanbul' AS city"}
   - {type: table, title: Wide, sql: "SELECT * FROM (VALUES (1, 100000000000000.0000::DECIMAL(20,4)), (2, 100000000000000.0001), (3, 100000000000000.0002), (4, -2.5000), (5, 7.0000)) t(id, amount)"}
 `;
@@ -215,6 +219,26 @@ test("regression: typed DECIMAL filters match exactly the typed value", async ({
     await wide.getByRole("button", { name: /clear filters/i }).click();
     await expect(rows(wide)).toHaveCount(5);
   }
+});
+
+// #449 (#420's older defect): a double is near 100000000000000.0156 but the link writes it as 100000000000000.02, which
+// is the other row. Apply to dashboard is offered only for bounds the link keeps digit for digit.
+test("a DECIMAL range is promoted only when the link keeps exactly the pill's bounds", async ({ page }) => {
+  await open(page);
+  const money = table(page, "Money");
+  await expect(rows(money)).toHaveCount(2);
+  const places = () => rows(money).evaluateAll(list => list.map(tr => tr.querySelector("td").textContent));
+  await addFilter(money, "money", "between", ["100000000000000.0156", "100000000000000.0156"]);
+  await expect.poll(places).toEqual(["EU"]);
+  await expect(money.getByRole("button", { name: /apply to dashboard/i })).toHaveCount(0);
+  await money.getByRole("button", { name: /clear filters/i }).click();
+  await expect(rows(money)).toHaveCount(2);
+  await addFilter(money, "money", "between", ["100000000000000.02", "100000000000000.0200"]);
+  await expect.poll(places).toEqual(["US"]);
+  await money.getByRole("button", { name: /apply to dashboard/i }).click();
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("money=100000000000000.02..100000000000000.02");
+  await expect(money.getByRole("list", { name: "Table filters" })).toHaveCount(0);
+  await expect.poll(places).toEqual(["US"]);
 });
 
 test("regression: open picker reflects changed global region", async ({ page }) => {

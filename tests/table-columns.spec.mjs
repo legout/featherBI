@@ -252,7 +252,7 @@ test("acceptance 5: pin, hide, wrap and widen a column from the keyboard alone; 
   await menuKey(tile, "Rev", "Wider");
   await page.keyboard.press("Enter");
   expect(Math.abs((await width(rev)) - (before + 66))).toBeLessThanOrEqual(1);
-  await expect(tile.getByRole("status").last()).toHaveText(`Rev: ${Math.round(before + 66)} px wide`);
+  await expect(tile.getByText(`Rev: ${Math.round(before + 66)} px wide`, { exact: true })).toBeVisible();
   await menuKey(tile, "Rev", "Narrower");
   expect(Math.abs((await width(rev)) - (before + 33))).toBeLessThanOrEqual(1);
   await menuKey(tile, "Rev", "Auto-fit width");
@@ -288,7 +288,7 @@ test("column menu: Escape restores focus, sort and filter act on the column, cop
   await menuKey(tile, "delta", "Clear sort");
   await expect(headers(tile).last()).not.toHaveAttribute("aria-sort", /./);
   await menuKey(tile, "dec", "Copy column values");
-  await expect(tile.getByRole("status").last()).toHaveText("Copied 7 values of this page");
+  await expect(tile.getByText("Copied 7 values of this page", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("12345678901234567890.25\n0.50\n1.25\n2.00\n3.00\n4.00\n5.00");
   await menuKey(tile, "big", "Add filter on this column");
   await expect(tile.getByLabel(/^Column/)).toBeFocused();
@@ -444,10 +444,10 @@ test("row viewer and copies carry exact values: BIGINT, DECIMAL, microseconds, J
   expect(await value("obj").innerText()).toBe('{\n  "k": 1,\n  "v": "x"\n}');
   expect(await value("note").innerText()).toBe(LONG);
   await drawer.getByRole("button", { name: "Copy dec", exact: true }).click();
-  await expect(drawer.getByRole("status")).toHaveText("Copied dec");
+  await expect(drawer.getByText("Copied dec", { exact: true })).toBeVisible();
   expect(await clipboard(page)).toBe("12345678901234567890.25");
   await drawer.getByRole("button", { name: "Copy row as JSON" }).click();
-  await expect(drawer.getByRole("status")).toHaveText("Copied the row as JSON");
+  await expect(drawer.getByText("Copied the row as JSON", { exact: true })).toBeVisible();
   const json = await clipboard(page);
   expect(json).toContain('"big": "9007199254740993"'); // as text: a JSON number would lose the last digit in most readers
   expect(JSON.parse(json)).toEqual({ id: 1, big: "9007199254740993", dec: "12345678901234567890.25", ts: "2025-01-05 14:30:00.123456", url: "https://example.com/a?b=1", doc: '{"id":9007199254740993,"tags":["a","b"]}', obj: { k: 1, v: "x" }, note: LONG, delta: -5 });
@@ -470,7 +470,7 @@ test("row viewer and copies carry exact values: BIGINT, DECIMAL, microseconds, J
   await page.keyboard.press("ArrowRight");
   await expect(cells(tile, 1).nth(3)).toBeFocused();
   await page.keyboard.press("Control+c");
-  await expect(tile.getByRole("status").last()).toHaveText("Copied the cell's value");
+  await expect(tile.getByText("Copied the cell's value", { exact: true })).toBeVisible();
   expect(await clipboard(page)).toBe("2025-01-05 14:30:00.123457");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowLeft");
@@ -522,7 +522,7 @@ test("acceptance 6: checking a row cross-filters by its region, keeps all rows w
   await expect(copy(tile)).toContainText("6 selected");
   expect(page.url()).toContain("region=EU");
   await page.keyboard.press("Control+c");
-  await expect(tile.getByRole("status").last()).toHaveText("Copied 6 rows with headers");
+  await expect(tile.getByText("Copied 6 rows with headers", { exact: true })).toBeVisible();
   expect(await clipboard(page)).toBe([
     "order_date\tregion\tchannel\trevenue",
     "2025-01-05\tEU\tOnline\t100.00",
@@ -589,7 +589,7 @@ test("a table's own selection: kept across pages, copied as TSV, offered as Down
   await expect(cells(tile, 0)).toHaveText(["2025-02-25", "US", "Retail", "270.00"]);
   await expect(check(tile, 1)).toBeChecked();
   await copy(tile).click();
-  await expect(tile.getByRole("status").last()).toHaveText("Copied 2 rows with headers");
+  await expect(tile.getByText("Copied 2 rows with headers", { exact: true })).toBeVisible();
   expect(await clipboard(page)).toBe("order_date\tregion\tchannel\trevenue\n2025-02-25\tUS\tRetail\t270.00\n2025-01-05\tUS\tOnline\t200.00");
   await expect(download.locator("optgroup")).toHaveAttribute("label", "Download selected");
   const saved = page.waitForEvent("download");
@@ -614,7 +614,7 @@ test("Copy with nothing selected says what to do; selection controls are 24 px t
   await expect(rows(tile)).toHaveCount(5);
   await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
   await tile.getByRole("button", { name: /^Ausgewählte Zeilen oder die fokussierte Zelle kopieren/ }).click();
-  await expect(tile.getByRole("status").last()).toHaveText("Zeilen oder eine Zelle zum Kopieren auswählen");
+  await expect(tile.getByText("Zeilen oder eine Zelle zum Kopieren auswählen", { exact: true })).toBeVisible();
   const box = tile.getByRole("checkbox", { name: "Zeile 1 auswählen", exact: true });
   const target = await box.locator("xpath=..").boundingBox();
   expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(24);

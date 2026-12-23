@@ -280,6 +280,8 @@ async function expectFocusFollowsActivation(page, table, { column, bar, how, kep
   await expect(first).toBeVisible();
   expect(await focusPlace(page)).toBe("visible in the table");
   await expect(title).toBeFocused({ timeout: 5000 });
+  await page.keyboard.press("Tab"); // the column's menu button (#418), then the bars
+  await expect(page.getByRole("button", { name: /^Options for / }).and(page.locator(":focus"))).toHaveCount(1);
   await page.keyboard.press("Tab");
   await expect(first).toBeFocused({ timeout: 5000 });
   expect(await focusPlace(page)).toBe("visible in the table");
@@ -549,7 +551,7 @@ test("a fractional timestamp bin preserves its filter bounds, selected row and C
     await expect(own).toHaveCount(1);
     await expect(own).toHaveAttribute("title", `${instant} – ${instant}: 1 rows`);
     await own.click();
-    await expect(rows(micro).locator("td:first-child")).toHaveText([String(id)]);
+    await expect(rows(micro).locator("td:first-of-type")).toHaveText([String(id)]);
     await micro.getByRole("button", { name: "Clear filters", exact: true }).click();
     await expect(rows(micro)).toHaveCount(3);
   }
@@ -564,7 +566,7 @@ async function expectBinsSelectTheirRows(table, column) {
     await expect(bins.nth(i)).toHaveAccessibleName(/: 1 rows$/);
     await bins.nth(i).click();
     await expect(table).toContainText("1 rows (filtered)");
-    await expect(rows(table).locator("td:first-child")).toHaveText([String(id)]);
+    await expect(rows(table).locator("td:first-of-type")).toHaveText([String(id)]);
     await table.getByRole("button", { name: "Clear filters", exact: true }).click();
     await expect(rows(table)).toHaveCount(3);
   }
@@ -594,7 +596,7 @@ test("only a date-only timestamp pill is offered to the dashboard, keeps its row
   const errors = watch(page);
   await open(page, "stamps");
   const events = tile(page, "Events");
-  const ids = rows(events).locator("td:first-child");
+  const ids = rows(events).locator("td:first-of-type");
   const promote = events.getByRole("button", { name: /^Apply to dashboard/ });
   await expect(ids).toHaveText(["1", "2", "3"]);
   const initialHash = new URL(page.url()).hash;
@@ -621,7 +623,7 @@ test("only a date-only timestamp pill is offered to the dashboard, keeps its row
   await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("date=2025-01-05..2025-01-05");
   const fresh = await context.newPage();
   await fresh.goto(page.url());
-  await expect(rows(tile(fresh, "Events")).locator("td:first-child")).toHaveText(["1", "2"]);
+  await expect(rows(tile(fresh, "Events")).locator("td:first-of-type")).toHaveText(["1", "2"]);
   expect(decodeURIComponent(new URL(fresh.url()).hash)).toContain("date=2025-01-05..2025-01-05");
   expect(errors).toEqual([]);
 });
@@ -692,6 +694,8 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   ]);
   const firstBin = summary(table, "revenue").getByRole("button", { name: "230.50 – 230.50: 1 rows", exact: true });
   await expect(title).toBeFocused();
+  await page.keyboard.press("Tab"); // the column's menu button (#418), then the bars
+  await expect(page.getByRole("button", { name: /^Options for / }).and(page.locator(":focus"))).toHaveCount(1);
   await page.keyboard.press("Tab");
   await expect(firstBin).toBeFocused();
   const secondBin = summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true });
@@ -707,6 +711,8 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   await expect(remainingBin).toBeVisible();
   await expect(title).toBeFocused();
   expect(await header(table, "revenue").getAttribute("aria-sort")).toBeNull();
+  await page.keyboard.press("Tab"); // the column's menu button (#418), then the bars
+  await expect(page.getByRole("button", { name: /^Options for / }).and(page.locator(":focus"))).toHaveCount(1);
   await page.keyboard.press("Tab");
   await expect(remainingBin).toBeFocused();
   // Sorting by the title button keeps focus on it, as before.
@@ -783,6 +789,8 @@ test("focus is on the visible column title while the rebuilt column's bars are n
   await expect(first).toBeVisible();
   expect(await focusPlace(page)).toBe("visible in the table");
   await expect(title).toBeFocused({ timeout: 5000 });
+  await page.keyboard.press("Tab"); // the column's menu button (#418), then the bars
+  await expect(page.getByRole("button", { name: /^Options for / }).and(page.locator(":focus"))).toHaveCount(1);
   await page.keyboard.press("Tab");
   await expect(first).toBeFocused({ timeout: 5000 });
   expect(await focusPlace(page)).toBe("visible in the table");

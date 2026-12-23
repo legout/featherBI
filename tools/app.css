@@ -199,9 +199,9 @@
    with a hairline towards the columns that scroll under it. */
 .fb-table .table-pin-rows :is(thead, tfoot) { z-index: 2; }
 .fb-table .table th[data-column] { position: relative; padding-right: 1.75rem; }
-/* The column's menu button: a zero-height anchor before the title holds it on the title's first line, in the end padding. */
+/* The column's menu button: a zero-height anchor after the title holds it on the title's last line, in the end padding. */
 .fb-th-tools { position: relative; display: block; height: 0; }
-.fb-th-tools > button { position: absolute; top: -0.125rem; right: -1.625rem; }
+.fb-th-tools > button { position: absolute; bottom: -0.125rem; right: -1.625rem; }
 .fb-table .table :is(th, td).fb-pin { position: sticky; z-index: 1; background-color: var(--color-base-100); }
 .fb-table .table .fb-pin-left { box-shadow: 1px 0 0 var(--color-base-300); }
 .fb-table .table .fb-pin-right { box-shadow: -1px 0 0 var(--color-base-300); }
@@ -216,3 +216,6 @@
 .fb-row-viewer { position: fixed; inset: 0 0 0 auto; width: min(26rem, 100vw); height: 100dvh; max-width: none; max-height: none; }
 /* A selected row is also tinted; its checked box is what says so. */
 .fb-table tbody tr[data-selected], .fb-table tbody tr[data-selected] > .fb-pin { background-color: var(--color-base-200); }
+/* A focused cell or row control scrolls clear of the sticky header, footer and pinned columns: their sizes come from tables.mjs. */
+.fb-table tbody :is(td, button, input) { scroll-margin: var(--fb-head, 0px) var(--fb-pin-right, 0px) var(--fb-foot, 0px) var(--fb-pin-left, 0px); }
+.fb-table tbody .fb-pin { scroll-margin-left: 0; scroll-margin-right: 0; }

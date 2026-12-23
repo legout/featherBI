@@ -239,6 +239,11 @@ export function mountTable(tile, handle) {
   const spanColumns = Object.keys(tile.fields ?? {}).filter(id => tile.fields[id].bar || tile.fields[id].heatmap);
   let totals = null; // the footer's values and the bar columns' extents, over every row under the filters
 
+  // Whether a header control lies inside the table's viewport from side to side.
+  const seen = node => {
+    const [box, frame] = [node.getBoundingClientRect(), view.getBoundingClientRect()];
+    return box.left >= frame.left - 1 && box.right <= frame.left + view.clientLeft + view.clientWidth + 1;
+  };
   // The scroll viewport is a tab stop; its ring is drawn by the frame over the sticky header (tools/app.css).
   const root = handle.host.appendChild(el("div", "flex h-full min-h-0 min-w-0 flex-col gap-2"));
   // Table filters (spec 0021 §2): a search and typed column filters over this table only, until a pill is promoted.
@@ -252,15 +257,20 @@ export function mountTable(tile, handle) {
   view.tabIndex = 0;
   const table = view.appendChild(el("table", "table table-pin-rows"));
   const thead = table.appendChild(el("thead", ""));
+  // The browser leaves a header control that is cut off at the viewport's edge where it is when it takes the focus.
+  thead.addEventListener("focusin", event => {
+    if (!seen(event.target)) event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
   const tbody = table.appendChild(el("tbody", ""));
   const tfoot = table.appendChild(el("tfoot", ""));
   const empty = view.appendChild(el("p", "p-3 text-sm text-base-content/80", say("noRows")));
   empty.hidden = true;
   // A pinned header and footer taller than half the viewport (a wrapped pager at large text) would cover every row: it scrolls then.
-  // A focused cell or row control scrolls clear of the pinned header and footer, never under them.
+  // A focused cell or row control scrolls clear of the pinned header and footer, never under them (tools/app.css).
   const pin = () => {
     const pinned = table.classList.toggle("table-pin-rows", view.clientHeight >= 2 * (thead.offsetHeight + tfoot.offsetHeight));
-    Object.assign(view.style, { scrollPaddingTop: pinned ? `${thead.offsetHeight}px` : "", scrollPaddingBottom: pinned ? `${tfoot.offsetHeight}px` : "" });
+    view.style.setProperty("--fb-head", `${pinned ? thead.offsetHeight : 0}px`);
+    view.style.setProperty("--fb-foot", `${pinned ? tfoot.offsetHeight : 0}px`);
   };
 
   // Hidden until the first page paints: before data is open there is nothing to page. The printed page has no pager.
@@ -288,9 +298,10 @@ export function mountTable(tile, handle) {
   const jump = jumpLabel.appendChild(el("input", "input input-xs w-16 tabular-nums"));
   jump.type = "number";
   jump.min = "1";
-  // What a copy or a resize did, said to everyone: the pager row's status line.
+  // What a copy or a resize did, said to everyone: the pager row's status line. A live region without the status role,
+  // which is the page's own announcement of its filters.
   const status = pager.appendChild(el("span", "min-w-0 basis-full text-base-content/80 wrap-anywhere"));
-  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
   resized.observe(pager);
   if (top) resized.observe(top);
 
@@ -570,7 +581,8 @@ export function mountTable(tile, handle) {
   // Pinned cells stick at the offsets @tanstack/table-core computes from the headers' laid-out widths. When the pinned
   // columns would leave under a third of the viewport to the others, they scroll with them instead of covering them.
   const place = () => {
-    if (!core || !pinCells.size) return;
+    if (!core) return;
+    if (!pinCells.size) return void ["--fb-pin-left", "--fb-pin-right"].forEach(name => view.style.removeProperty(name));
     measured = Object.fromEntries([...heads].map(([id, th]) => [id, th.getBoundingClientRect().width]));
     syncCore();
     const taken = { left: 0, right: 0 };
@@ -582,8 +594,9 @@ export function mountTable(tile, handle) {
       for (const cell of cells) cell.style[side] = `${offset}px`;
     }
     const off = table.classList.toggle("fb-pins-off", taken.left + taken.right > view.clientWidth * 0.67);
-    // A focused cell scrolls clear of the pinned columns.
-    Object.assign(view.style, { scrollPaddingLeft: off ? "" : `${taken.left}px`, scrollPaddingRight: off ? "" : `${taken.right}px` });
+    // A focused cell scrolls clear of the pinned columns (tools/app.css).
+    view.style.setProperty("--fb-pin-left", `${off ? 0 : taken.left}px`);
+    view.style.setProperty("--fb-pin-right", `${off ? 0 : taken.right}px`);
   };
   const placer = new ResizeObserver(place);
   const pinColumn = (id, side) => {
@@ -723,7 +736,7 @@ export function mountTable(tile, handle) {
   const copyJson = viewer.appendChild(el("button", "btn btn-sm shrink-0 self-start", say("tableCopyRowJson")));
   copyJson.type = "button";
   const viewerStatus = viewer.appendChild(el("p", "min-h-5 text-base-content/80"));
-  viewerStatus.setAttribute("role", "status");
+  viewerStatus.setAttribute("aria-live", "polite");
   const viewerList = viewer.appendChild(el("dl", "flex min-w-0 flex-col"));
   let viewing = null; // { index, column? }: the page row shown, and the cell it was opened from
   const viewerCopy = async (text, done) => {
@@ -1093,6 +1106,9 @@ export function mountTable(tile, handle) {
       const [summaryRows, chartRows] = await Promise.all([engine.query(statsQuery.sql, statsQuery.params, true), chartQuery ? engine.query(chartQuery.sql, chartQuery.params, true) : null]);
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
       const stats = summaryRows[0];
+      // A focused header control that is in view stays in view when the summary's bars widen its column and move it;
+      // one the reader has scrolled away from is left where it is.
+      const held = thead.contains(document.activeElement) && seen(document.activeElement) ? document.activeElement : null;
       tableSummaryDrawStats(statsNode, { rows: shown.rows, column, kind, stats, sampled: count > 100000 });
       const bins = chartQuery && kind !== "text" ? chartRows : [];
       let values = chartQuery && kind === "text" ? chartRows : [];
@@ -1107,6 +1123,7 @@ export function mountTable(tile, handle) {
         });
       }
       pin();
+      if (held && !seen(held)) held.scrollIntoView({ block: "nearest", inline: "nearest" });
     } catch (error) {
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
       statsNode.textContent = firstLine(error);
@@ -1294,17 +1311,6 @@ export function mountTable(tile, handle) {
       th.scope = "col";
       th.dataset.column = column.id;
       heads.set(column.id, th);
-      // On the title's first line, in the cell's end padding (tools/app.css). Its click is not a sort.
-      const tools = th.appendChild(el("span", "fb-th-tools print:hidden"));
-      const menuButton = tools.appendChild(iconButton(say("tableColumnMenu", { column: labelOf(column.id) }), ["M6 9l6 6 6-6"]));
-      menuButton.dataset.columnMenu = column.id;
-      menuButton.setAttribute("aria-haspopup", "menu");
-      menuButton.setAttribute("aria-expanded", String(menuColumn === column.id));
-      menuButton.onclick = event => {
-        event.stopPropagation();
-        if (menuColumn === column.id) closeMenu(true);
-        else openMenu(column.id);
-      };
       const align = alignOf(rows, column.id);
       if (align !== "left") th.classList.add(ALIGN[align]);
       const direction = column.getIsSorted();
@@ -1328,6 +1334,17 @@ export function mountTable(tile, handle) {
         const shiftKey = event.shiftKey || (event.detail === 0 && keyShift);
         keyShift = false;
         toggle({ shiftKey });
+      };
+      // After the title, on its last line, in the cell's end padding (tools/app.css). Its click is not a sort.
+      const tools = th.appendChild(el("span", "fb-th-tools print:hidden"));
+      const menuButton = tools.appendChild(iconButton(say("tableColumnMenu", { column: labelOf(column.id) }), ["M6 9l6 6 6-6"]));
+      menuButton.dataset.columnMenu = column.id;
+      menuButton.setAttribute("aria-haspopup", "menu");
+      menuButton.setAttribute("aria-expanded", String(menuColumn === column.id));
+      menuButton.onclick = event => {
+        event.stopPropagation();
+        if (menuColumn === column.id) closeMenu(true);
+        else openMenu(column.id);
       };
       if (summariesVisible) {
         const { code, kind } = tableSummaryType(rows.types[column.id]);

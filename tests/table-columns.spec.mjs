@@ -139,7 +139,7 @@ test("acceptance 2 and 3: the footer follows the table's local search and filter
   await tile.getByRole("searchbox").fill("");
   await expect(rows(tile)).toHaveCount(12);
   await tile.getByRole("button", { name: "+ Filter" }).click();
-  await tile.getByLabel("Column", { exact: true }).selectOption({ label: "Rev" });
+  await tile.getByRole("combobox", { name: "Column", exact: true }).selectOption({ label: "Rev" });
   await tile.getByLabel("Minimum").fill("150");
   await tile.getByLabel("Maximum").fill("220");
   await tile.getByRole("button", { name: "Add", exact: true }).click();
@@ -308,8 +308,8 @@ test("column menu: Escape restores focus, sort and filter act on the column, cop
   await expect(tile.getByText("Copied 7 values of this page", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("12345678901234567890.25\n0.50\n1.25\n2.00\n3.00\n4.00\n5.00");
   await menuKey(tile, "big", "Add filter on this column");
-  await expect(tile.getByLabel("Column", { exact: true })).toBeFocused();
-  await expect(tile.getByLabel("Column", { exact: true })).toHaveValue("big");
+  await expect(tile.getByRole("combobox", { name: "Column", exact: true })).toBeFocused();
+  await expect(tile.getByRole("combobox", { name: "Column", exact: true })).toHaveValue("big");
 });
 
 test("pinned columns stick at the offsets of the columns pinned before them while the others scroll", async ({ page }) => {
@@ -968,7 +968,7 @@ for (const [name, viewport] of [["390 px, where it covers the page", { width: 39
       await page.keyboard.press(key);
       if (await page.evaluate(() => document.activeElement === document.body)) continue;
       stops++;
-      expect(await drawer.evaluate(node => node.contains(document.activeElement) && document.activeElement !== node), key).toBe(true);
+      expect(await drawer.evaluate(node => node.contains(document.activeElement)), key).toBe(true); // Firefox also stops at the drawer itself, which scrolls
       expect(await focusSeen(page), key).toBe("seen");
     }
     expect(stops).toBeGreaterThanOrEqual(16);

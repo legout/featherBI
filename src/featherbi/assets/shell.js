@@ -808,7 +808,8 @@ export function mount(root, page, actions) {
     const dashboard = el("div", D.root.replace("min-h-screen", "min-w-0 flex-1"));
     const workspace = el("div", "flex flex-1 flex-col lg:flex-row");
     dashboard.append(...[...root.children].filter(node => node !== status && node !== header));
-    pane = el("section", "fb-query flex flex-col border-base-300 bg-base-100"); // `fb-query`: off the paper (tools/app.css)
+    pane = el("section", "flex flex-col border-base-300 bg-base-100");
+    pane.dataset.pane = "query"; // off the paper, whatever the page's language (tools/app.css)
     pane.setAttribute("aria-label", say("query"));
     pane.hidden = true;
     const back = el("button", "btn btn-sm btn-ghost");

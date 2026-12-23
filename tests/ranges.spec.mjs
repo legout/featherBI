@@ -344,7 +344,7 @@ test("local FLOAT integer bound compares exact value", async ({ page }) => {
   const group = tableTile(page, "Small");
   await expect(group.locator("tbody tr")).toHaveCount(2);
   await group.getByRole("button", { name: /\+\s*filter|add filter/i }).click();
-  await group.getByLabel(/column/i).selectOption({ label: "tick" });
+  await group.getByRole("combobox", { name: /^column$/i }).selectOption({ label: "tick" });
   await group.getByLabel(/operator/i).selectOption({ label: ">=" });
   await group.getByLabel(/^value$/i).fill("100000001");
   await group.getByRole("button", { name: /^(add|apply)( filter)?$/i }).click();
@@ -355,7 +355,7 @@ test("local FLOAT integer bound compares exact value", async ({ page }) => {
   const positive = tableTile(page, "Positive");
   await expect(positive.locator("tbody tr")).toHaveCount(2);
   await positive.getByRole("button", { name: /\+\s*filter|add filter/i }).click();
-  await positive.getByLabel(/column/i).selectOption({ label: "tick" });
+  await positive.getByRole("combobox", { name: /^column$/i }).selectOption({ label: "tick" });
   await positive.getByLabel(/operator/i).selectOption({ label: ">=" });
   const value = positive.getByLabel(/^value$/i);
   await expect(value).toHaveAttribute("inputmode", "decimal");
@@ -395,7 +395,7 @@ test("local FLOAT integer bound compares exact value", async ({ page }) => {
       await page.goto(built("float-integers"));
       await expect(positive.locator("tbody tr")).toHaveCount(2, { timeout: 5000 });
       await positive.getByRole("button", { name: /\+\s*filter|add filter/i }).click();
-      await positive.getByLabel(/column/i).selectOption({ label: "tick" });
+      await positive.getByRole("combobox", { name: /^column$/i }).selectOption({ label: "tick" });
       const selector = positive.getByLabel(/operator/i);
       await selector.selectOption({ label: operator });
       await expect(selector).toHaveValue(operator, { timeout: 5000 });

@@ -151,6 +151,61 @@ tiles:
   expect(clipped).toBe(false);
 }));
 
+// #442. A4 at 96 px per inch is 794 px wide, 718 px between the default margins. The four columns' sums are worked out
+// here: i = 1, 2, 3 gives 6, and each further column adds 3 × 10.
+test("report print shows every column, value and footer on A4 with summaries, a pinned and a widened column, and no Query pane in German", async ({ page }) => dashboard(page, `title: Druck
+design: report
+locale: de-DE
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - type: table
+    title: Mengen
+    sql: "SELECT i AS firstqty, i + 10 AS middleqty, i + 20 AS subtotal, i + 30 AS finalqty FROM range(1, 4) t(i)"
+    summaries: charts
+    fields: {firstqty: {freeze: left}}
+    footer: {firstqty: sum, middleqty: sum, subtotal: sum, finalqty: sum}
+`, async () => {
+  await page.setViewportSize({ width: 718, height: 1043 });
+  const tile = page.getByRole("group", { name: /^Mengen( ·|$)/ });
+  await expect(tile.locator("tbody tr")).toHaveCount(3);
+  // On the screen the bars need room: the table scrolls inside its tile.
+  await expect(tile.getByRole("columnheader", { name: /^middleqty/ }).getByRole("button", { name: /Zeilen$/ }).first()).toBeVisible();
+  await tile.getByRole("button", { name: "Optionen für subtotal", exact: true }).click();
+  await tile.getByRole("menuitem", { name: "Breiter", exact: true }).click();
+  await tile.getByRole("menuitem", { name: "Breiter", exact: true }).click();
+  await page.keyboard.press("Escape");
+  expect(await tile.getByRole("table").evaluate(node => node.scrollWidth > node.parentElement.clientWidth)).toBe(true);
+  const printed = async () => {
+    await expect(tile.getByRole("columnheader")).toHaveText([/^firstqty/, /^middleqty/, /^subtotal/, /^finalqty/]);
+    await expect(tile.locator("tbody td")).toHaveText(["1", "11", "21", "31", "2", "12", "22", "32", "3", "13", "23", "33"]);
+    await expect(tile.locator("tfoot td")).toHaveText(["Summe6", "Summe36", "Summe66", "Summe96"]);
+    // Every header, value and sum lies whole on the paper's width, and none is cut by a box around it.
+    expect(await tile.getByRole("table").evaluate(node => [...node.querySelectorAll("th[data-column] > button, tbody td, tfoot td")].filter(cell => {
+      const box = cell.getBoundingClientRect();
+      if (box.width <= 0 || box.left < 0 || box.right > document.documentElement.clientWidth) return true;
+      for (let parent = cell.parentElement; parent; parent = parent.parentElement) {
+        const [style, frame] = [getComputedStyle(parent), parent.getBoundingClientRect()];
+        if (style.overflowX !== "visible" && (box.right > frame.right + 1 || box.left < frame.left - 1)) return true;
+      }
+      return false;
+    }).map(cell => cell.textContent))).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  };
+  await page.emulateMedia({ media: "print" });
+  await printed();
+  // Without the summaries the same holds; and the Query pane that covers the dashboard on the screen is not on the paper.
+  await page.emulateMedia({ media: "screen" });
+  await tile.getByRole("button", { name: "Spaltenübersichten", exact: true }).click();
+  await expect(tile.getByRole("columnheader", { name: /^middleqty/ }).getByRole("group")).toHaveCount(0);
+  await page.getByRole("button", { name: "Abfrage", exact: true }).click();
+  const pane = page.locator("section").filter({ has: page.getByRole("heading", { name: "Abfrage", exact: true }) });
+  await expect(pane).toBeVisible();
+  await page.emulateMedia({ media: "print" });
+  await expect(pane).toBeHidden();
+  await printed();
+}));
+
 for (const { design, size, lastPage } of [
   { design: "classic-bi", size: 10, lastPage: 100000 },
   { design: "market-desk", size: 1, lastPage: 1000000 },

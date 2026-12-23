@@ -60,7 +60,7 @@ const revenue = page => page.getByRole("group", { name: "Revenue", exact: true }
 // Accessible column/operator/value names describe their purpose; either native
 // selects or accessible custom listboxes can supply the options.
 async function choose(tile, name, label) {
-  const control = tile.getByLabel(name);
+  const control = tile.getByRole("combobox", { name });
   if (await control.evaluate(el => el.tagName === "SELECT")) await control.selectOption({ label });
   else {
     await control.click();
@@ -71,7 +71,7 @@ async function addFilter(tile, column, operator, values) {
   const add = tile.getByRole("button", { name: /\+\s*filter|add filter/i });
   await expect(add).toBeVisible({ timeout: 5000 });
   await add.click();
-  await choose(tile, /column/i, column);
+  await choose(tile, /^column$/i, column);
   await choose(tile, /operator/i, operator);
   const inputs = tile.getByLabel(/^(value|minimum|maximum|from|to)$/i);
   for (let i = 0; i < values.length; i++) await inputs.nth(i).fill(values[i]);
@@ -196,7 +196,7 @@ test("regression: open picker reflects changed global region", async ({ page }) 
   await addFilter(sales, "region", "equals", ["EU"]);
   await expect(sales).toContainText(/6 rows/i);
   await sales.getByRole("button", { name: "+ Filter" }).click();
-  await choose(sales, /column/i, "region");
+  await choose(sales, /^column$/i, "region");
   await choose(sales, /operator/i, "is one of");
   const choices = sales.getByRole("group", { name: "Values", exact: true });
   await expect(choices.getByRole("checkbox", { name: /US\s+6/ })).toHaveCount(1);
@@ -256,7 +256,7 @@ test("regression: search placeholder and picker boundaries meet WCAG contrast", 
   const placeholder = await search(sales).evaluate(node => { const s = getComputedStyle(node, "::placeholder"); return [[s.color, Number(s.opacity)]]; });
   expect(await onWhite(page, placeholder)).toBeGreaterThanOrEqual(4.5); // WCAG 1.4.3
   await sales.getByRole("button", { name: "+ Filter" }).click();
-  await choose(sales, /column/i, "region");
+  await choose(sales, /^column$/i, "region");
   await choose(sales, /operator/i, "is one of");
   const box = sales.getByRole("group", { name: "Values", exact: true }).getByRole("checkbox").first();
   for (const control of [box, sales.getByLabel("Find values")]) {
@@ -272,7 +272,7 @@ test("regression: date fields show whole years at 320 px and doubled text", asyn
   await expect(rows(sales)).toHaveCount(5);
   await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
   await sales.getByRole("button", { name: "+ Filter" }).click();
-  await choose(sales, /spalte/i, "order_date");
+  await choose(sales, /^spalte$/i, "order_date");
   const dates = sales.locator("input[type=date]");
   await dates.nth(0).fill("2025-02-01");
   await dates.nth(1).fill("2025-02-28");
@@ -437,7 +437,7 @@ test("Top 50 counts, picker search and multi-select stay local", async ({ page }
   await expect(many).toContainText(/1,326 rows/i);
   const hash = new URL(page.url()).hash;
   await many.getByRole("button", { name: "+ Filter" }).click();
-  await choose(many, /column/i, "category");
+  await choose(many, /^column$/i, "category");
   await choose(many, /operator/i, "is one of");
   const choices = many.getByRole("group", { name: "Values", exact: true });
   await expect(choices.getByRole("checkbox")).toHaveCount(50);

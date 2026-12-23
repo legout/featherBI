@@ -160,7 +160,7 @@
   [data-print="document"] .fb-noprint-controls #filters { display: flex !important; }
   [data-print="document"] .fb-noprint-controls #filters > :not([aria-label="Active filters"]) { display: none !important; }
   [data-print="document"] .fb-noprint-controls:not(:has([aria-label="Active filters"] > *)) { display: none !important; }
-  [data-print="document"] :is(.fb-noprint-controls button, header button, header label:has(input), nav[aria-label="Sections"], [role="tablist"], main [role="group"] :is(button:not(th > button), select, [popover], .fb-row-tools), .fb-query) { display: none !important; }
+  [data-print="document"] :is(.fb-noprint-controls button, header button, header label:has(input), nav[aria-label="Sections"], [role="tablist"], main [role="group"] :is(button:not(th > button), select, [popover], dialog, .fb-row-tools), [data-pane="query"]) { display: none !important; }
   [data-print="document"] .fb-keep { break-inside: avoid; }
   /* A table prints its current page in full: its tile and viewport grow to the rows instead of scrolling them. */
   [data-print="document"] :is(:has(> * > .fb-table), :has(> .fb-table), .fb-table, .fb-table-view) { height: auto; overflow: visible; }

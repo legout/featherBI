@@ -5,6 +5,44 @@ const tableIdent = s => `"${String(s).replaceAll('"', '""')}"`;
 // The base statement without its trailing semicolon, on its own lines so a trailing `--` comment cannot swallow the `)`.
 const tableBase = sql => `WITH __fb_base AS (\n${String(sql).trim().replace(/;\s*$/, "")}\n)`;
 
+// A typed statement as another statement can wrap it: without the comments, blanks and semicolons after its last token.
+// Strings, quoted identifiers, dollar-quoted text and comments are skipped as the engine reads them.
+// shortcut: an E'...' string's backslash-escaped quote is read as the string's end, teach the scanner when one is reported.
+export function statementBody(text) {
+  const sql = String(text);
+  let end = 0; // after the last token
+  let i = 0;
+  const skipTo = (close, from) => {
+    const at = sql.indexOf(close, from);
+    return at < 0 ? sql.length : at + close.length;
+  };
+  while (i < sql.length) {
+    const two = sql.slice(i, i + 2);
+    if (two === "--") i = skipTo("\n", i);
+    else if (two === "/*") {
+      // Block comments nest.
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth) {
+        const pair = sql.slice(i, i + 2);
+        depth += pair === "/*" ? 1 : pair === "*/" ? -1 : 0;
+        i += pair === "/*" || pair === "*/" ? 2 : 1;
+      }
+    } else if (/[;\s]/.test(sql[i])) i++; // a semicolon between statements stays: only a token moves the end
+    else {
+      const quote = sql[i] === "'" || sql[i] === '"' ? sql[i] : /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i, i + 66))?.[0];
+      if (!quote) i++;
+      else if (quote.length > 1) i = skipTo(quote, i + quote.length);
+      else {
+        // A doubled quote is a quote inside.
+        for (i = skipTo(quote, i + 1); sql[i] === quote; i = skipTo(quote, i + 1));
+      }
+      end = i;
+    }
+  }
+  return sql.slice(0, end);
+}
+
 // Table filters (spec 0021 §2): a local search and typed column filters, every value bound and every column quoted.
 // The operators each column type offers; `in` is the multi-value picker.
 const NULL_OPS = ["is null", "is not null"];

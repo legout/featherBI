@@ -23,7 +23,7 @@ URLs must be `https://`. `http://` works only for localhost, which is for tests.
 
 ## Write tiles for it
 
-A live source has no snapshot rows, so a `table` tile cannot page it with `source:`. Use `sql` instead; it is capped at 1,000 rows, so add `ORDER BY`:
+A `table` tile pages a live source like any other, with `source:` and `columns:` or with `sql:`. The viewer's browser asks the lake for each page, so there is no row cap; add `ORDER BY` when the first page should show the newest rows:
 
 ```yaml
 - type: table

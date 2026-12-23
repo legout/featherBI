@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Interactive tables.** Every `table` tile pages, sorts, searches and filters its rows in the browser's DuckDB, with no 1,000-row cap, also over a `live` source. New keys: `page_size`, `search`, `filters`, `summaries`, `fields` (label, format, alignment, data bar, heatmap, link, pin, wrap, hidden), `footer` and `selection`. A filter pill can become a dashboard filter with **Apply to dashboard**; **Inspect row** shows one row in full. See the [config reference](skill/featherbi/references/config.md#tables). (spec 0021)
+- **Query panel.** The result is the same interactive table, with column summaries on and every row paged. A **Schema** list shows each table's columns and types, inserts quoted names into the statement and previews a table. (#419)
+- **Pivot.** Column headers sort the rows while totals stay in place, `heatmap: true` tints the cells, and the tile has the Download menu. (#419)
+- **Smaller pages.** Tables run on `@tanstack/table-core`; Tabulator and Grid.js are no longer fetched or embedded. (ADR 0011)
+- **Report print.** A printed `report` keeps a table's rows, header, footer and filter pills as text and leaves out its controls. (#419)
+
 ## 0.10.1 - 2026-12-17
 
 - **Interactive gallery.** A public [examples gallery](https://legout.github.io/featherBI/gallery/) now publishes eight working dashboards, with six examples derived from licensed public datasets and synthetic examples clearly identified. Each preview links to its exact source and interactive dashboard.

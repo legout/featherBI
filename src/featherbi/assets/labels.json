@@ -241,7 +241,13 @@
   "keptAs": "Kept as \"{title}\"; the page reloads.",
   "keepFailed": "Keep as tile failed: {error}",
   "queryNumber": "Query {n}",
-  "shellContract": "featherBI: this page's shell does not meet shell contract v7 ({reason})."
+  "shellContract": "featherBI: this page's shell does not meet shell contract v7 ({reason}).",
+  "schema": "Schema",
+  "schemaColumnsOf": "Columns of {table}",
+  "schemaInsert": "Insert {name} into the statement",
+  "preview": "Preview",
+  "schemaPreviewOf": "Preview {table}: the first 100 rows",
+  "pivotRowLabels": "Row labels"
  },
  "de": {
   "openData": "Daten öffnen",
@@ -485,6 +491,12 @@
   "keptAs": "Als „{title}“ behalten; die Seite lädt neu.",
   "keepFailed": "Als Kachel behalten fehlgeschlagen: {error}",
   "queryNumber": "Abfrage {n}",
-  "shellContract": "featherBI: Die Shell dieser Seite erfüllt den Shell-Vertrag v7 nicht ({reason})."
+  "shellContract": "featherBI: Die Shell dieser Seite erfüllt den Shell-Vertrag v7 nicht ({reason}).",
+  "schema": "Schema",
+  "schemaColumnsOf": "Spalten von {table}",
+  "schemaInsert": "{name} in die Anweisung einfügen",
+  "preview": "Vorschau",
+  "schemaPreviewOf": "Vorschau von {table}: die ersten 100 Zeilen",
+  "pivotRowLabels": "Zeilenbeschriftungen"
  }
 }

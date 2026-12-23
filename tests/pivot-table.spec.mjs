@@ -159,6 +159,38 @@ tiles:
   }
 });
 
+test("pivot: every sort button has a name, also over a column of NULL or of blank text", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pivot-names-"));
+  try {
+    for (const [lang, prefix, names] of [["en", "", ["Row labels", "(empty)", "Column 2", "Column 3", "m"]], ["de", "locale: de-DE\n", ["Zeilenbeschriftungen", "(leer)", "Spalte 2", "Spalte 3", "m"]]]) {
+      fs.writeFileSync(path.join(dir, "dashboard.yaml"), `${prefix}title: Pivot names
+sources:
+  one: {read: "(SELECT 1 AS n)"}
+tiles:
+  - {type: pivot, title: Blank, sql: "SELECT * FROM (VALUES ('A', NULL, 4), ('A', '', 3), ('A', ' ', 2), ('A', 'm', 1), ('B', NULL, 1), ('B', '', 2), ('B', ' ', 3), ('B', 'm', 4)) t(r, c, v)"}
+`);
+      execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", `${lang}.html`]), { cwd: dir, stdio: "pipe" });
+      const errors = [];
+      page.on("pageerror", e => errors.push(String(e)));
+      await page.goto(pathToFileURL(path.join(dir, `${lang}.html`)).href);
+      const pivot = tile(page, "Blank");
+      const labels = pivot.locator("tbody tr th");
+      await expect(labels).toHaveText(["A", "B"]);
+      // Five headers, five buttons, each found by a name of its own.
+      for (const name of names) await expect(pivot.getByRole("columnheader").getByRole("button", { name, exact: true })).toHaveCount(1);
+      // They sort their own column: A before B by the one-space column's values (2, 3), B before A by NULL's (4, 1).
+      await pivot.getByRole("button", { name: names[3], exact: true }).click();
+      await expect(labels).toHaveText(["A", "B"]);
+      await pivot.getByRole("button", { name: names[1], exact: true }).click();
+      await expect(labels).toHaveText(["B", "A"]);
+      await expect(pivot.getByRole("columnheader").nth(1)).toHaveAttribute("aria-sort", "ascending");
+      expect(errors).toEqual([]);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("pivot: a header sorts the rows by pointer and keyboard with totals pinned, heatmap cells keep 4.5:1, Download saves the rows as CSV", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pivot-upgrade-"));
   try {
@@ -214,9 +246,17 @@ test("pivot: a header sorts the rows by pointer and keyboard with totals pinned,
     await expect(least).toHaveText("$250.00");
     expect(await color(least, "backgroundColor")).not.toBe(await color(greatest, "backgroundColor"));
     expect(await pivot.locator("tbody td").evaluateAll(cells => cells.filter(c => c.style.backgroundColor).map(c => c.textContent))).toEqual(["$450.00", "$490.00", "$470.50", "$250.00", "$300.00", "$300.00"]);
+    // #442: so do the header's sort buttons, on the surface (a month) and on a total's tint.
+    const backdrop = locator => locator.evaluate(node => {
+      for (let at = node; at; at = at.parentElement) if (!/, 0\)$|^transparent$/.test(getComputedStyle(at).backgroundColor)) return getComputedStyle(at).backgroundColor;
+    });
     for (const scheme of ["light", "dark"]) {
       if (scheme === "dark") await page.getByRole("checkbox", { name: /dark/i }).check();
       expect(await contrast(page, await color(greatest), await color(greatest, "backgroundColor")), scheme).toBeGreaterThanOrEqual(4.5);
+      for (const name of ["region", "2025-02", "Total"]) {
+        const button = pivot.getByRole("columnheader", { name }).getByRole("button");
+        expect(await contrast(page, await color(button), await backdrop(button)), `${name} header, ${scheme}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
 
     // Download: the pivot's rows as the SQL gives them.

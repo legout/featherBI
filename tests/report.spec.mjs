@@ -205,7 +205,7 @@ test.describe("desktop 1440×900", () => {
     await settled(page);
     const table = tile(page, "Sales rows");
     await table.getByRole("button", { name: "+ Filter" }).click();
-    await table.getByLabel("Column").selectOption({ label: "region" });
+    await table.getByRole("combobox", { name: "Column", exact: true }).selectOption({ label: "region" });
     await table.getByLabel("Operator").selectOption({ label: "equals" });
     await table.getByLabel("Value", { exact: true }).fill("EU");
     await table.getByRole("button", { name: /^(add|apply)( filter)?$/i }).click();

@@ -166,6 +166,14 @@ test("--offline Query result is the shared table: summaries, search, 1,500 rows 
     await expect(pane.locator("thead").getByRole("button", { name: "<b>name</b>", exact: true })).toBeVisible();
     await expect(pane.locator("img, b")).toHaveCount(0);
 
+    // #440: a result column is never dropped for its name.
+    await runs("SELECT 1 AS __fb_key, 2 AS ordinary");
+    await expect(pane.locator("thead th[scope=col]")).toHaveCount(2);
+    await expect(pane.locator("thead").getByRole("button", { name: "__fb_key", exact: true })).toBeVisible();
+    await expect(rows.first().locator("td")).toHaveText(["1", "2"]);
+    await runs("SELECT 1 AS one");
+    await expect(rows.first().locator("td")).toHaveCount(1);
+
     // What a statement may do stays as it was: one query. A failure says so and the page keeps working.
     await runs("DROP TABLE orders");
     await expect(pane.getByRole("alert")).not.toBeEmpty();

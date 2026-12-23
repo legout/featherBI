@@ -20,6 +20,10 @@ const EXACT = `SELECT * FROM (VALUES
  (6, 4::BIGINT, 4.00::DECIMAL(38,2), NULL, 'HTTPS://EXAMPLE.COM/Upper', NULL, NULL, 'x', 5),
  (7, 5::BIGINT, 5.00::DECIMAL(38,2), NULL, 'https://', NULL, NULL, 'x', 5)
 ) t(id, big, dec, ts, url, doc, obj, note, delta)`;
+// #440. Rows 1 and 3 share a moment, 1 and 2 an hour; a millisecond Date would merge the moments of rows 1 and 2.
+const TIMES = `SELECT * FROM (VALUES (1, TIMESTAMP '2025-01-03 04:05:06.123456', TIME '12:34:56.789'), (2, TIMESTAMP '2025-01-03 04:05:06.123457', TIME '12:34:56.789'), (3, TIMESTAMP '2025-01-03 04:05:06.123456', TIME '01:02:03'), (4, TIMESTAMP '2025-01-04 00:00:00', TIME '23:59:59'), (5, NULL, NULL)) t(id, moment, h)`;
+// Three rows that are equal in every column, under a column name the table's own row key once had.
+const TWINS = "SELECT * FROM (VALUES (1, 'a'), (1, 'a'), (2, 'b'), (1, 'a')) t(__fb_key, txt)";
 let dir;
 test.beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "table-columns-"));
@@ -30,8 +34,11 @@ name: table-columns
 sources:
   sales: {read: "read_parquet('sales.parquet')"}
   exact: {read: "read_parquet('exact.parquet')"}
+  times: {read: "(${TIMES})"}
 dims:
   region: {col: region}
+  moment: {col: moment}
+  h: {col: h}
 ranges:
   amount: {col: revenue}
 date: {col: order_date, default: all}
@@ -57,6 +64,12 @@ tiles:
   - {type: table, title: Pick, source: sales, columns: [order_date, region, channel, revenue], selection: multi, click: region, exclude: [region]}
   - {type: table, title: Local, source: sales, columns: [order_date, region, channel, revenue], selection: multi, page_size: 5}
   - {type: table, title: Single, sql: "SELECT region, SUM(revenue) AS revenue FROM sales WHERE {{filters:sales}} GROUP BY region ORDER BY region", selection: single, click: region, exclude: [region]}
+  - {type: table, title: Paged pick, source: sales, columns: [order_date, region, channel, revenue], selection: multi, click: region, exclude: [region], page_size: 3}
+  - {type: table, title: Twins, sql: "${TWINS}", selection: multi, page_size: 2}
+  - {type: table, title: One twin, sql: "${TWINS}", selection: single}
+  - {type: kpi, title: Events, sql: "SELECT COUNT(*) AS value FROM times WHERE {{filters:times}}"}
+  - {type: table, title: Moments, source: times, columns: [id, moment, h], selection: multi, click: moment, exclude: [moment]}
+  - {type: table, title: Hours, sql: "SELECT id, h FROM times ORDER BY id", selection: single, click: h, exclude: [h]}
 `;
   for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
     fs.writeFileSync(path.join(dir, `${name}.yaml`), prefix + yaml);
@@ -478,6 +491,12 @@ test("row viewer and copies carry exact values: BIGINT, DECIMAL, microseconds, J
   await expect(cells(tile, 0).nth(1)).toBeFocused();
   await page.keyboard.press("Control+c");
   await expect.poll(() => clipboard(page)).toBe("9007199254740993");
+  // #440: one cell is one TSV field. A value with a tab is quoted, alone and among its column's values, as in a row.
+  await cells(tile, 2).nth(7).click(); // 'a<TAB>b'
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => clipboard(page)).toBe('"a\tb"');
+  await menuKey(tile, "note", "Copy column values");
+  await expect.poll(() => clipboard(page)).toBe([LONG, "short", '"a\tb"', "x", "x", "x", "x"].join("\n"));
 });
 
 test("Floor: the row viewer fits a 320 px window at doubled text, in German", async ({ page }) => {
@@ -605,6 +624,121 @@ test("a table's own selection: kept across pages, copied as TSV, offered as Down
   await expect(copy(tile).getByText(/\d selected$/)).toBeHidden();
   await expect(download.locator("optgroup")).toHaveCount(0);
   await expect(check(tile, 1)).not.toBeChecked();
+});
+
+// #440 (joint review of #417 to #419): what is checked is exactly what is copied and saved.
+test("equal rows are checked one at a time and stay so across pages and sorts; a column named __fb_key is kept", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const errors = await open(page);
+  const tile = table(page, "Twins");
+  await expect(rows(tile)).toHaveCount(2);
+  await expect(headers(tile).filter({ hasText: /^(__fb_key|txt)/ })).toHaveCount(2);
+  await expect(cells(tile, 0)).toHaveText(["1", "a"]);
+  await check(tile, 1).check();
+  await expect(check(tile, 2)).not.toBeChecked(); // an equal row, not the same row
+  await expect(copy(tile)).toContainText("1 selected");
+  await tile.getByRole("button", { name: "Next page" }).click();
+  await expect(check(tile, 3)).not.toBeChecked();
+  await expect(check(tile, 4)).not.toBeChecked();
+  await check(tile, 4).check(); // the third of the equal rows
+  await expect(copy(tile)).toContainText("2 selected");
+  await tile.getByRole("button", { name: "Previous page" }).click();
+  await expect(check(tile, 1)).toBeChecked();
+  await expect(check(tile, 2)).not.toBeChecked();
+  // Sorted the other way round and on one page: the two checked rows, of the three equal ones, and not the other row.
+  await menuKey(tile, "txt", "Sort descending");
+  await tile.getByLabel("Rows per page").selectOption("10");
+  await expect(rows(tile)).toHaveCount(4);
+  await expect(cells(tile, 0)).toHaveText(["2", "b"]);
+  await expect(check(tile, 1)).not.toBeChecked();
+  await expect(tile.locator("tbody").getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await copy(tile).click();
+  await expect(tile.getByText("Copied 2 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("__fb_key\ttxt\n1\ta\n1\ta");
+  const saved = page.waitForEvent("download");
+  await tile.getByRole("combobox", { name: "Download Twins" }).selectOption("selected:csv");
+  const target = path.join(dir, "twins.csv");
+  await (await saved).saveAs(target);
+  expect(fs.readFileSync(target, "utf8").trim().split(/\r?\n/)).toEqual(["__fb_key,txt", "1,a", "1,a"]);
+  // selection: single keeps one row, also among equal ones.
+  const one = table(page, "One twin");
+  await check(one, 1).check();
+  await expect(check(one, 2)).not.toBeChecked();
+  await check(one, 2).check();
+  await expect(check(one, 1)).not.toBeChecked();
+  await expect(one.locator("tbody").getByRole("checkbox", { checked: true })).toHaveCount(1);
+  await expect(copy(one)).toContainText("1 selected");
+  expect(errors).toEqual([]);
+});
+
+test("a click: table copies and counts every checked row, not only those of the page it shows", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const tile = table(page, "Paged pick");
+  await expect(rows(tile)).toHaveCount(3);
+  await check(tile, 1).check(); // EU: six of the twelve rows (fixtures/hand/README.md), two of them on this page
+  await expect(kpi(page)).toContainText("$850.00");
+  await expect(check(tile, 3)).toBeChecked();
+  await expect(check(tile, 2)).not.toBeChecked();
+  await expect(copy(tile)).toContainText("6 selected");
+  const eu = ["order_date\tregion\tchannel\trevenue", "2025-01-05\tEU\tOnline\t100.00", "2025-01-15\tEU\tRetail\t150.00", "2025-02-05\tEU\tOnline\t120.00", "2025-02-15\tEU\tRetail\t180.00", "2025-03-05\tEU\tOnline\t140.00", "2025-03-15\tEU\tRetail\t160.00"].join("\n");
+  await check(tile, 1).focus();
+  await page.keyboard.press("Control+c");
+  await expect(tile.getByText("Copied 6 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe(eu);
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await tile.getByRole("button", { name: "Next page" }).click();
+  await expect(check(tile, 5)).toBeChecked(); // 2025-02-05 EU: the only checked row of this page
+  await expect(copy(tile)).toContainText("6 selected");
+  await copy(tile).click();
+  await expect.poll(() => clipboard(page)).toBe(eu);
+  await check(tile, 5).uncheck();
+  await expect(copy(tile).getByText(/\d selected$/)).toBeHidden();
+});
+
+test("TIMESTAMP and TIME columns are click: dimensions: a row checks the rows of its exact value", async ({ page }) => {
+  const errors = await open(page);
+  const events = page.getByRole("group", { name: "Events", exact: true });
+  const moments = table(page, "Moments");
+  await expect(rows(moments)).toHaveCount(5);
+  await expect(cells(moments, 0)).toHaveText(["1", "2025-01-03 04:05:06.123456", "12:34:56.789"]);
+  for (const n of [1, 2, 3, 4]) await expect(check(moments, n)).toBeEnabled();
+  await expect(check(moments, 5)).toBeDisabled(); // NULL is no value of the dimension
+  await check(moments, 1).check();
+  await expect(events).toContainText("2"); // rows 1 and 3; row 2 is a microsecond later
+  await expect(check(moments, 3)).toBeChecked();
+  for (const n of [2, 4]) await expect(check(moments, n)).not.toBeChecked();
+  await expect(copy(moments)).toContainText("2 selected");
+  const hours = table(page, "Hours");
+  await expect(cells(hours, 0)).toHaveText(["1", "12:34:56.789"]);
+  await expect(check(hours, 4)).toBeEnabled();
+  await expect(check(hours, 5)).toBeDisabled();
+  await check(hours, 2).check(); // 12:34:56.789: rows 1 and 2, of which row 1 has the checked moment
+  await expect(events).toContainText("1");
+  await expect(check(hours, 1)).toBeChecked();
+  await expect(check(hours, 3)).not.toBeChecked();
+  await check(moments, 1).uncheck();
+  await expect(events).toContainText("2");
+  expect(errors).toEqual([]);
+});
+
+test("Copy with every column hidden says to show a field, and copies again once one is shown", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const tile = table(page, "Local");
+  await expect(rows(tile)).toHaveCount(5);
+  await check(tile, 1).check();
+  await tile.getByRole("button", { name: /^Fields/ }).click();
+  for (const box of await tile.getByRole("group", { name: "Fields" }).getByRole("checkbox").all()) await box.uncheck();
+  await page.keyboard.press("Escape");
+  await expect(tile.getByText("All columns are hidden.")).toBeVisible();
+  await copy(tile).click();
+  await expect(tile.getByText("Show a field to copy the selected rows", { exact: true })).toBeVisible();
+  await expect(tile.getByText(/Parser Error/)).toHaveCount(0);
+  await tile.getByRole("button", { name: "Show all columns" }).click();
+  await copy(tile).click();
+  await expect(tile.getByText("Copied 1 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("order_date\tregion\tchannel\trevenue\n2025-01-05\tEU\tOnline\t100.00");
 });
 
 test("Copy with nothing selected says what to do; selection controls are 24 px targets and German", async ({ page }) => {

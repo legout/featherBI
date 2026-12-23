@@ -85,12 +85,17 @@ self.fetch = (url, init) => { const b64 = __fbExt[url] ?? __fbLate.get(url); ret
       // The TIMESTAMP columns, each with a function that returns its values as exact text, row by row.
       rows.stamps = Object.fromEntries(result.schema.fields.filter(f => String(f.type).startsWith("Timestamp")).map(f => [f.name, () => stampTexts(result.getChild(f.name), f.type)]));
       // The numeric columns, each with its DECIMAL scale (null for the other number types), for table cells.
-      rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
+      // `Int` with its width: an INTERVAL is no number.
+      rows.numbers = Object.fromEntries(result.schema.fields.filter(f => /^(Int\d|Uint|Float|Decimal)/.test(String(f.type))).map(f => [f.name, f.type.scale ?? null]));
       // Every column's DuckDB type, for a download that writes what Excel would change as text.
       rows.types = Object.fromEntries(result.schema.fields.map(f => [f.name, String(f.type)]));
       // One value as the engine holds it (spec 0021 §5): a DECIMAL, a TIMESTAMP and an integer beyond a double as exact text,
-      // a list or struct as plain data. For what is copied or inspected, where a rounded number would be a wrong value.
-      rows.exact = (index, name) => customValue(result.getChild(name), index);
+      // a list or struct as plain data. For what is shown, copied or inspected, where a rounded number would be a wrong value.
+      // A column by its name or, a number, by its position: a result may hold any name, and one twice.
+      const child = name => (typeof name === "number" ? result.getChildAt(name) : result.getChild(name));
+      rows.exact = (index, name) => customValue(child(name), index);
+      // The same value as the one text a table shows, copies and inspects; null for NULL.
+      rows.text = (index, name) => customText(child(name), index);
       return rows;
     },
     // A file the engine wrote, as bytes, then dropped from its memory.
@@ -275,34 +280,53 @@ function timeText(vector, index, type) {
   return `${String(whole / 3600n).padStart(2, "0")}:${String((whole / 60n) % 60n).padStart(2, "0")}:${String(whole % 60n).padStart(2, "0")}${tail}`;
 }
 
+// An INTERVAL as the engine's VARCHAR cast writes it: `1 year 2 months 3 days 04:05:06.789`, `00:00:00` for none. Arrow
+// holds its months, days and nanoseconds in 16 bytes; the library's own getter reads the first two fields only.
+function intervalText(vector, index) {
+  const { chunk, at } = rawChunk(vector, index);
+  const [months, days] = [chunk.values[at * 4], chunk.values[at * 4 + 1]];
+  const nanos = (BigInt(chunk.values[at * 4 + 3]) << 32n) | BigInt(chunk.values[at * 4 + 2] >>> 0);
+  const count = (n, unit) => (n ? [`${n} ${unit}${Math.abs(n) === 1 ? "" : "s"}`] : []);
+  const parts = [...count(Math.trunc(months / 12), "year"), ...count(months % 12, "month"), ...count(days, "day")];
+  if (nanos || !parts.length) {
+    const micros = (nanos < 0n ? -nanos : nanos) / 1000n;
+    const [whole, fraction] = [micros / 1000000n, micros % 1000000n];
+    const two = n => String(n).padStart(2, "0");
+    parts.push(`${nanos < 0n ? "-" : ""}${two(whole / 3600n)}:${two((whole / 60n) % 60n)}:${two(whole % 60n)}${fraction ? `.${String(fraction).padStart(6, "0").replace(/0+$/, "")}` : ""}`);
+  }
+  return parts.join(" ");
+}
+
 function binaryText(bytes) {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
   return btoa(binary);
 }
 
-function customValue(vector, index) {
+// `numeral` marks a number that is exact only as its digits (a DECIMAL, an integer beyond a double), for `customText`.
+function customValue(vector, index, numeral = text => text) {
   const type = vector.type;
   const kind = String(type);
   const value = vector.get(index); // validity, including a nested NULL, is the vector's own logical row
   if (value == null) return null;
-  if (/^Decimal/.test(kind)) return decimalText(vector, index, type);
+  if (/^Decimal/.test(kind)) return numeral(decimalText(vector, index, type));
   if (/^Timestamp/.test(kind)) return timestampText(vector, index, type);
   if (/^Date(32|64)/.test(kind)) return dateText(vector, index, type);
   if (/^Time/.test(kind)) return timeText(vector, index, type);
-  if (/^Int64/.test(kind)) return Number.isSafeInteger(Number(value)) ? Number(value) : String(value);
-  if (/^Uint64/.test(kind)) return String(value);
+  if (/^Interval/.test(kind)) return intervalText(vector, index);
+  if (/^Int64/.test(kind)) return Number.isSafeInteger(Number(value)) ? Number(value) : numeral(String(value));
+  if (/^Uint64/.test(kind)) return numeral(String(value));
   if (/^(Binary|LargeBinary|FixedSizeBinary)/.test(kind)) return binaryText(value);
   if (/^(List|FixedSizeList)/.test(kind)) {
     const { chunk, at, row } = rawChunk(vector, index);
     const child = new vector.constructor([chunk.children[0]]);
-    if (kind.startsWith("FixedSizeList")) return Array.from({ length: type.listSize }, (_, i) => customValue(child, row * type.listSize + i));
+    if (kind.startsWith("FixedSizeList")) return Array.from({ length: type.listSize }, (_, i) => customValue(child, row * type.listSize + i, numeral));
     const offsets = chunk.valueOffsets;
-    return Array.from({ length: offsets[at + 1] - offsets[at] }, (_, i) => customValue(child, offsets[at] + i));
+    return Array.from({ length: offsets[at + 1] - offsets[at] }, (_, i) => customValue(child, offsets[at] + i, numeral));
   }
   if (/^Struct/.test(kind)) {
     const { chunk, row } = rawChunk(vector, index);
-    return Object.fromEntries(type.children.map((field, i) => [field.name, customValue(new vector.constructor([chunk.children[i]]), row)]));
+    return Object.fromEntries(type.children.map((field, i) => [field.name, customValue(new vector.constructor([chunk.children[i]]), row, numeral)]));
   }
   if (/^Map/.test(kind)) {
     const { chunk, at } = rawChunk(vector, index);
@@ -310,10 +334,26 @@ function customValue(vector, index) {
     const offsets = chunk.valueOffsets;
     return Array.from({ length: offsets[at + 1] - offsets[at] }, (_, i) => {
       const row = offsets[at] + i;
-      return [customValue(entries.getChildAt(0), row), customValue(entries.getChildAt(1), row)];
+      return [customValue(entries.getChildAt(0), row, numeral), customValue(entries.getChildAt(1), row, numeral)];
     });
   }
   return value;
+}
+
+// A cell's one text (spec 0021 §5): what a table shows, copies and inspects. A list, struct or map is JSON whose numbers
+// keep every digit (`[1.50]`, not `["1.50"]` and not a double's `[1.5]`); null for NULL.
+const BARE = Symbol("exact numeral");
+const exactJson = value =>
+  value == null ? "null"
+  : value[BARE] !== undefined ? value[BARE]
+  : Array.isArray(value) ? `[${value.map(exactJson).join(",")}]`
+  : typeof value === "object" ? `{${Object.entries(value).map(([key, item]) => `${JSON.stringify(key)}:${exactJson(item)}`).join(",")}}`
+  : typeof value === "bigint" ? String(value)
+  : JSON.stringify(value) ?? "null";
+function customText(vector, index) {
+  const value = customValue(vector, index);
+  if (value == null) return null;
+  return typeof value === "object" ? exactJson(customValue(vector, index, text => ({ [BARE]: text }))) : String(value);
 }
 
 function customResult(result, columns) {
@@ -1907,6 +1947,16 @@ async function vegaWrite(view, link, param, data) {
 // Pivot totals arrive from SQL as r_total/c_total markers; the renderer only lays them out. A header sorts the rows that
 // are not totals (spec 0021 §7): ascending, descending, then the SQL's order again; totals stay last and at the right.
 const PIVOT_CORNER = Symbol("row label");
+// Two values of one column by their exact size: numbers as they are; exact digits (a DECIMAL, an integer beyond a
+// double) and the safe integers next to them as integers on the longer fraction's scale. Other texts in code-unit order.
+const exactCompare = (a, b) => {
+  const digits = v => /^-?\d+(\.\d+)?$/.exec(String(v))?.[0].split(".");
+  const [x, y] = [digits(a), digits(b)];
+  if ((typeof a === "number" && typeof b === "number") || !x || !y) return (a > b) - (a < b);
+  const scale = Math.max(x[1]?.length ?? 0, y[1]?.length ?? 0);
+  const [p, q] = [x, y].map(([whole, fraction = ""]) => BigInt(whole + fraction.padEnd(scale, "0")));
+  return (p > q) - (p < q);
+};
 function mountPivot(tile, handle) {
   const body = handle.host;
   downloadButton(handle, tile);
@@ -1918,7 +1968,7 @@ function mountPivot(tile, handle) {
     const key = ([label, entry]) => (sort.by === PIVOT_CORNER ? label : entry.cells.get(sort.by));
     const way = sort.direction === "asc" ? 1 : -1;
     // An empty cell sorts last in both directions; a label compares as the page's language does.
-    const compare = (a, b) => (a == null || b == null ? (a == null) - (b == null) : way * (sort.by === PIVOT_CORNER ? String(a).localeCompare(String(b), config.locale, { numeric: true }) : (a > b) - (a < b)));
+    const compare = (a, b) => (a == null || b == null ? (a == null) - (b == null) : way * (sort.by === PIVOT_CORNER ? String(a).localeCompare(String(b), config.locale, { numeric: true }) : exactCompare(a, b)));
     return [...data.entries.filter(([, entry]) => !entry.total).sort((a, b) => compare(key(a), key(b))), ...data.entries.filter(([, entry]) => entry.total)];
   };
   function draw() {
@@ -1994,11 +2044,13 @@ function mountPivot(tile, handle) {
       const columns = [];
       const seenColumns = new Set();
       const byRow = new Map();
-      for (const row of rows) {
+      // A number as the engine holds it (a DECIMAL, an integer beyond a double: its digits), so the cells sort and read exactly.
+      const numeric = Object.hasOwn(rows.numbers, "v");
+      for (const [i, row] of rows.entries()) {
         if (!byRow.has(row.r)) byRow.set(row.r, { total: false, cells: new Map() });
         const entry = byRow.get(row.r);
         entry.total ||= Boolean(row.r_total);
-        entry.cells.set(row.c, row.v);
+        entry.cells.set(row.c, numeric ? rows.exact(i, "v") : row.v);
         if (!seenColumns.has(row.c)) {
           seenColumns.add(row.c);
           columns.push({ value: row.c, total: Boolean(row.c_total) });

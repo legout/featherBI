@@ -74,17 +74,19 @@ function pagerButton(label, direction) {
 // Arrow's type names, rather than SQL text, stay available even when a page has no rows. The eight badges are stable,
 // language-neutral codes; the kind selects statistics and the local filter operator family.
 function tableSummaryType(type) {
-  if (/^(Int|Uint|UHugeInt|HugeInt)/.test(type)) return { code: "INT", kind: "numeric" };
+  if (/^(Int\d|Uint)/.test(type)) return { code: "INT", kind: "numeric" }; // with its width: an INTERVAL is no integer
   if (/^Decimal/.test(type)) return { code: "DEC", kind: "numeric" };
   if (/^Float/.test(type)) return { code: "NUM", kind: "numeric" };
   if (/^Date/.test(type)) return { code: "DATE", kind: "date" };
   if (/^Timestamp/.test(type)) return { code: "TIME", kind: "timestamp" };
-  if (/^Time/.test(type)) return { code: "TIME", kind: "time" };
+  if (/^(Time|Interval)/.test(type)) return { code: "TIME", kind: "time" };
   if (/^Bool/.test(type)) return { code: "BOOL", kind: "boolean" };
   if (/^(List|FixedSizeList|Struct|Map)/.test(type)) return { code: "LIST/STRUCT", kind: "nested" };
   return { code: "TEXT", kind: "text" };
 }
 
+// A summary's value in the table's own number and date forms. `value` is the engine's exact value (digits of a DECIMAL,
+// the text of a TIME or INTERVAL); a TIMESTAMP and an average come as numbers.
 function tableSummaryValue(rows, column, value) {
   if (value == null) return "—";
   if (Object.hasOwn(rows.stamps, column)) {
@@ -92,12 +94,6 @@ function tableSummaryValue(rows, column, value) {
     if (!Number.isNaN(date.getTime())) return config.locale ? new Intl.DateTimeFormat(config.locale, { dateStyle: "short", timeStyle: "medium", timeZone: "UTC" }).format(date) : date.toISOString().replace("T", " ").replace(/Z$/, "");
   }
   return String(cellText(rows, column, value));
-}
-
-function tableSummaryFilterValue(kind, value) {
-  if (typeof value === "bigint") return String(value);
-  if (kind === "date") return new Date(value).toISOString().slice(0, 10);
-  return value;
 }
 
 // One native button (or a display-only span) with its own inline SVG. Theme tokens paint both track and value; there is
@@ -178,7 +174,7 @@ function tableSummaryDrawChart(host, { rows, column, kind, stats, bins, values, 
       // A timestamp bin announces the exact text it filters by: a JavaScript Date would round both ends to a millisecond.
       const [min, max] = !bin ? [] : kind === "timestamp" ? [bin.lo_text, bin.hi_text] : [tableSummaryValue(rows, column, bin.lo), tableSummaryValue(rows, column, bin.hi)];
       const label = bin ? say("tableSummaryBin", { min, max, n: PLAIN.format(n) }) : say("tableSummaryEmptyBin", { bin: i + 1 });
-      chart.append(tableSummaryVisual({ label, ratio: n / peak, key: `${column}:bin:${i}`, activate: bin ? () => onFilter("between", kind === "timestamp" ? [bin.lo_text, bin.hi_text] : [tableSummaryFilterValue(kind, bin.lo), tableSummaryFilterValue(kind, bin.hi)]) : null }));
+      chart.append(tableSummaryVisual({ label, ratio: n / peak, key: `${column}:bin:${i}`, activate: bin ? () => onFilter("between", kind === "timestamp" ? [bin.lo_text, bin.hi_text] : [bin.lo, bin.hi]) : null }));
     }
   } else if (kind === "text") {
     const distinct = Number(stats.distinct_count);
@@ -229,7 +225,9 @@ export function mountTable(tile, handle) {
   // Row selection (spec 0021 §5). With `click` the checked rows are the dimension's filter set, as every tile sees it;
   // without, they are this table's own: keys of rows, kept while the rows under the filters stay the same.
   const selecting = tile.selection === "single" || tile.selection === "multi";
+  const ownKeys = selecting && tile.click == null; // each page then carries its rows' keys as its last column
   let picked = new Set();
+  let checkedCount = 0; // a `click:` table's checked rows on every page, as its count query found them
   const dateColumn = isSource && filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
   const defaultSize = tile.page_size ?? (boot.design === "explorer" ? 50 : 25);
   const initialSummaries = tile.summaries ?? (boot.design === "explorer" ? "charts" : false);
@@ -455,6 +453,13 @@ export function mountTable(tile, handle) {
   }
 
   const opText = op => (TABLE_OP_LABELS[op] ? say(TABLE_OP_LABELS[op]) : op);
+  // Exact digits as a dashboard range holds them (spec 0008 §1): a number, or the digits of an integer beyond a double.
+  // Undefined for a DECIMAL that is neither: a range would round it.
+  const asRangeEnd = v => {
+    if (typeof v !== "string") return v;
+    const n = numeral(v);
+    return typeof n === "string" || (Math.abs(n) < 2 ** 53 && n.toFixed(v.split(".")[1]?.length ?? 0) === v) ? n : undefined;
+  };
   const pillText = ({ column, op, value }) => [labelOf(column), opText(op), ...(value === undefined ? [] : [op === "between" ? value.map(v => v ?? "…").join(" – ") : [].concat(value).join(", ")])].join(" ");
   // What a pill would set on the dashboard, or null: an equality or a set of a declared dimension's options, endpoints of a
   // declared range, two days of the date range (spec 0021 §2). A `sql:` table matches by column name.
@@ -467,11 +472,12 @@ export function mountTable(tile, handle) {
     }
     const ends = pill.op === "between" ? pill.value : pill.op === ">=" ? [pill.value, null] : pill.op === "<=" ? [null, pill.value] : null;
     if (!ends) return null;
-    const [min, max] = ends;
     if (pill.type === "numeric") {
       const range = named(filters.ranges);
-      return range !== undefined && isRange(min, max) ? () => put(state.ranges, range, { min, max }) : null;
+      const [min, max] = ends.map(asRangeEnd);
+      return range !== undefined && min !== undefined && max !== undefined && isRange(min, max) ? () => put(state.ranges, range, { min, max }) : null;
     }
+    const [min, max] = ends;
     // The dashboard's date range means whole days: a timestamp pill fits it only when both endpoints are plain days.
     if (pill.type === "timestamp" && ![min, max].every(v => /^\d{4}-\d{2}-\d{2}$/.test(v))) return null;
     return filters.date && colOf(filters.date, tile.source) === pill.column && min && max && min <= max ? () => Object.assign(state, { from: min, to: max }) : null;
@@ -683,7 +689,7 @@ export function mountTable(tile, handle) {
         announce(say("tableColumnAuto", { column: name }));
       }, { keep: true }),
       rule(),
-      item(say("tableCopyColumn"), () => copyText(shown.rows.map((_, index) => exactText(shown.rows, index, id)).join("\n"), say("tableCopiedValues", { n: shown.rows.length }))),
+      item(say("tableCopyColumn"), () => copyText(tableTsv(shown.rows.map((_, index) => [exactText(shown.rows, index, id)])), say("tableCopiedValues", { n: shown.rows.length }))),
       item(say("tableHideColumn"), () => setVisible({ [id]: false })),
     );
     menuColumn = id;
@@ -715,9 +721,8 @@ export function mountTable(tile, handle) {
   document.addEventListener("pointerdown", event => {
     if (menuColumn != null && !columnMenu.contains(event.target) && !event.target.closest?.("[data-column-menu]")) closeMenu(false);
   });
-  // A value as the engine holds it, as text: what a copy carries. NULL is empty, a list or struct is JSON.
-  const exactOf = value => (value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value));
-  const exactText = (rows, index, id) => exactOf(rows.exact(index, id));
+  // A value as the engine holds it, as text: what a cell shows and a copy carries. NULL is empty, a list or struct is JSON.
+  const exactText = (rows, index, id) => rows.text(index, id) ?? "";
 
   // The row viewer (spec 0021 §5): a drawer in the top layer at the window's end, over nothing it changes. Every column
   // of one row of the page as `label: full value`, hidden columns too; a value is the engine's exact text.
@@ -757,9 +762,8 @@ export function mountTable(tile, handle) {
   };
   // What the viewer shows for a value: JSON text and a list or struct indented, anything else as it is; null for NULL.
   const viewerText = (rows, index, id) => {
-    const value = rows.exact(index, id);
-    if (value == null) return null;
-    return typeof value === "object" ? JSON.stringify(value, null, 2) : tablePrettyJson(value) ?? String(value);
+    const text = rows.text(index, id);
+    return text == null ? null : tablePrettyJson(text) ?? text;
   };
   function fillViewer(focusColumn) {
     const rows = shown.rows;
@@ -820,8 +824,7 @@ export function mountTable(tile, handle) {
   const inspectable = (rows, td) => {
     const inner = td.firstElementChild;
     if (inner.scrollWidth > inner.clientWidth) return true;
-    const value = rows.exact(td.parentElement.sectionRowIndex, td.dataset.column);
-    return value != null && (typeof value === "object" || tablePrettyJson(value) != null);
+    return tablePrettyJson(rows.text(td.parentElement.sectionRowIndex, td.dataset.column)) != null;
   };
   const inspectCell = event => {
     const td = event.target.closest("td");
@@ -855,7 +858,7 @@ export function mountTable(tile, handle) {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c" || String(getSelection()) || !shown) return;
     if (event.target.matches("input:not([type=checkbox]), textarea, select")) return;
     const td = event.target.tagName === "TD" && tbody.contains(event.target) ? event.target : null;
-    if (!td && !selectedKeys().length) return;
+    if (!td && !selection()) return;
     event.preventDefault();
     copySelection(td);
   });
@@ -972,7 +975,10 @@ export function mountTable(tile, handle) {
     const parse = (type, text) => {
       if (text === "") return null;
       if (type !== "numeric") return text;
-      return numeral(text.replace(",", ".")); // from the text, as written: `9007199254740993.0` keeps its digits
+      const written = text.replace(",", ".");
+      const n = numeral(written); // from the text, as written: `9007199254740993.0` keeps its digits
+      // On a DECIMAL column digits that a double would round stay text, and compare as that DECIMAL.
+      return typeof n === "number" && /^-?\d+\.\d+$/.test(written) && /^Decimal/.test(rows.types[columnSelect.value]) && asRangeEnd(written) === undefined ? written : n;
     };
     const wrong = (type, node, needed) => (node.value === "" ? (needed ? say("tableNeedsValue") : "") : type === "numeric" && (!NUMBER.test(node.value) || Number.isNaN(parse(type, node.value))) ? say("tableNeedsNumber") : "");
     // The multi-value picker: the column's 50 most frequent values with their row counts, from DuckDB; the search asks again.
@@ -1095,7 +1101,8 @@ export function mountTable(tile, handle) {
     const active = local.pills.filter(pill => pill.column === column && pill.op === op);
     const same = op !== "between" && active.some(pill => op !== "equals" || String(pill.value) === String(value));
     const rest = local.pills.filter(pill => !(pill.column === column && (TABLE_OPS.boolean.includes(op) ? TABLE_OPS.boolean.includes(pill.op) : pill.op === op)));
-    const pill = { column, type: kind, op, ...(value === undefined ? {} : { value }), ...(rows.types[column] === "Float32" ? { float: true } : {}), ...(kind === "timestamp" && op === "between" ? { exact: true } : {}) };
+    // A bin's endpoints are the column's own values: they compare as its type, digit for digit.
+    const pill = { column, type: kind, op, ...(value === undefined ? {} : { value }), ...(rows.types[column] === "Float32" ? { float: true } : {}), ...(op === "between" ? { exact: true } : {}) };
     local.pills = same ? rest : [...rest, pill];
     drawPills();
     localChanged({ preserveSummaries: op === "between" || op === "equals" });
@@ -1108,18 +1115,24 @@ export function mountTable(tile, handle) {
     if (!engine) return;
     const mine = seq;
     const epoch = summaryEpoch;
-    const options = { ...source(), ...localQuery(), column, kind, count };
+    // An integer or DECIMAL column's bins lie on its exact values, where its type leaves room for their difference.
+    const type = shown.rows.types[column];
+    const fixed = /^(Int\d|Uint)/.test(type) ? "HUGEINT" : /^Decimal/.test(type) && Number(/\d+/.exec(type)?.[0]) < 38;
+    const options = { ...source(), ...localQuery(), column, kind, count, fixed };
     const statsQuery = buildSummaryQuery(options);
     const chartQuery = summaryKind === "charts" && ["numeric", "date", "timestamp"].includes(kind) ? buildSummaryHistogramQuery(options) : summaryKind === "charts" && kind === "text" ? buildSummaryValuesQuery(options) : null;
     try {
       const [summaryRows, chartRows] = await Promise.all([engine.query(statsQuery.sql, statsQuery.params, true), chartQuery ? engine.query(chartQuery.sql, chartQuery.params, true) : null]);
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
-      const stats = summaryRows[0];
+      // The extremes and a number bin's endpoints as the engine holds them: a double would round a DECIMAL or a BIGINT,
+      // and a TIME or an INTERVAL is no number. A TIMESTAMP is formatted from its instant; its bins carry their own text.
+      const stats = { ...summaryRows[0] };
+      if (kind !== "timestamp") for (const end of ["min", "max"]) if (end in stats) stats[end] = summaryRows.exact(0, end);
       // A focused header control that is in view stays in view when the summary's bars widen its column and move it;
       // one the reader has scrolled away from is left where it is.
       const held = thead.contains(document.activeElement) && seen(document.activeElement) ? document.activeElement : null;
       tableSummaryDrawStats(statsNode, { rows: shown.rows, column, kind, stats, sampled: count > 100000 });
-      const bins = chartQuery && kind !== "text" ? chartRows : [];
+      const bins = !chartQuery || kind === "text" ? [] : kind === "numeric" ? chartRows.map((bin, i) => ({ ...bin, lo: chartRows.exact(i, "lo"), hi: chartRows.exact(i, "hi") })) : kind === "date" ? chartRows.map((bin, i) => ({ ...bin, lo: chartRows.text(i, "lo"), hi: chartRows.text(i, "hi") })) : chartRows;
       let values = chartQuery && kind === "text" ? chartRows : [];
       if (chartQuery && kind === "text" && Number(stats.distinct_count) <= 12) {
         values = tableSummaryMergeValues(summaryValueMemory.get(column), values);
@@ -1160,8 +1173,8 @@ export function mountTable(tile, handle) {
     const column = clickColumn(rows);
     const value = row?.[column];
     if (value == null) return undefined;
-    // The form the filter options have: a DATE as the day the cell shows.
-    return optionOf(tile.click, rows.dates.includes(column) ? new Date(value).toISOString().slice(0, 10) : asOption(tile.click, value));
+    // The form the filter options have: a DATE, TIMESTAMP or TIME as the engine's text, which is what the cell shows.
+    return optionOf(tile.click, asOption(tile.click, /^(Date|Time)/.test(rows.types[column]) ? rows.text(rows.indexOf(row), column) : value));
   };
   // A row of a table with `click` and no checkboxes sets the dimension to its value; the same value again clears it.
   const pickRow = (rows, row, event) => {
@@ -1169,13 +1182,14 @@ export function mountTable(tile, handle) {
     if (value !== undefined) pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
   };
   const clickable = tile.click != null && !selecting;
-  const isChecked = (rows, row) => (tile.click == null ? picked.has(row[TABLE_KEY]) : selected(state.dims, tile.click).includes(rowOption(rows, row)));
+  const keyOf = (rows, row) => rows.keys[rows.indexOf(row)];
+  const isChecked = (rows, row) => (tile.click == null ? picked.has(keyOf(rows, row)) : selected(state.dims, tile.click).includes(rowOption(rows, row)));
   // Checking rows: with `click` the dimension's set becomes the checked rows' values and every tile follows; without, the
   // table's own selection changes. `single` keeps one.
   const checkRows = (rows, list, on) => {
     if (tile.click == null) {
-      if (tile.selection === "single") picked = new Set(on ? [list[0][TABLE_KEY]] : []);
-      else for (const row of list) picked[on ? "add" : "delete"](row[TABLE_KEY]);
+      if (tile.selection === "single") picked = new Set(on ? [keyOf(rows, list[0])] : []);
+      else for (const row of list) picked[on ? "add" : "delete"](keyOf(rows, row));
       return syncSelection();
     }
     const values = list.map(row => rowOption(rows, row)).filter(value => value !== undefined);
@@ -1198,27 +1212,33 @@ export function mountTable(tile, handle) {
     });
     const all = thead.querySelector("[data-select-page]");
     if (all) Object.assign(all, { checked: possible > 0 && on === possible, indeterminate: on > 0 && on < possible });
-    const n = tile.click == null ? picked.size : on;
+    const n = tile.click == null ? picked.size : checkedCount; // on every page, not only this one
     selectedBadge.hidden = !n;
     selectedBadge.textContent = say("tableSelected", { n: PLAIN.format(n) });
     offerSelected?.(tile.click == null && picked.size > 0);
   }
-  const selectedKeys = () => (!selecting || !shown ? [] : tile.click == null ? [...picked] : shown.rows.filter(row => isChecked(shown.rows, row)).map(row => row[TABLE_KEY]));
+  // The rows a `click:` table shows as checked, for the engine: those of the dimension's selected values.
+  const chosen = () => (selecting && tile.click != null && columnIds ? { column: clickColumn({ columns: columnIds }), values: selected(state.dims, tile.click) } : undefined);
+  // What is checked, on every page, as the statement that finds it again; null for nothing.
+  const selection = () => (!selecting || !shown ? null : tile.click == null ? (picked.size ? { keys: [...picked] } : null) : checkedCount ? { chosen: chosen() } : null);
   // The selected rows from the engine, in the table's sort: exact values under the visible columns' names, tab-separated.
-  const copyRows = async keys => {
+  const copyRows = async which => {
     const ids = visibleIds();
-    const q = tableStatement({ columns: ids, keys });
+    // Without a column there is nothing to write, and no statement: say how to get one.
+    if (!ids.length) return announce(say("tableCopyNoColumns"));
+    const q = tableStatement({ columns: ids, ...which });
     try {
-      const { rows } = await live.engine.custom(q.sql, q.params);
-      await copyText(tableTsv([ids, ...rows.map(row => ids.map(id => exactOf(row[id])))]), say("tableCopiedRows", { n: PLAIN.format(rows.length) }));
+      const rows = await live.engine.query(q.sql, q.params, true);
+      await copyText(tableTsv([ids, ...rows.map((_, index) => ids.map(id => exactText(rows, index, id)))]), say("tableCopiedRows", { n: PLAIN.format(rows.length) }));
     } catch (error) {
       announce(firstLine(error));
     }
   };
   const copySelection = cell => {
-    const keys = selectedKeys();
-    if (keys.length) return copyRows(keys);
-    if (cell?.isConnected) return copyText(exactText(shown.rows, cell.parentElement.sectionRowIndex, cell.dataset.column), say("tableCopiedCell"));
+    const which = selection();
+    if (which) return copyRows(which);
+    // One cell is one field: quoted like a row's when it holds a tab, a line break or a quote.
+    if (cell?.isConnected) return copyText(tableTsv([[exactText(shown.rows, cell.parentElement.sectionRowIndex, cell.dataset.column)]]), say("tableCopiedCell"));
     announce(say("tableNothingToCopy"));
   };
   copyButton.onclick = () => copySelection(lastCell);
@@ -1227,10 +1247,12 @@ export function mountTable(tile, handle) {
   const alignOf = (rows, id) => fieldOf(id).align ?? (Object.hasOwn(rows.numbers, id) ? "right" : "left");
   // A cell's text: the column's `format`, else the table's own number and date forms. A DECIMAL or an integer the engine
   // hands over as exact text is formatted from those digits, and a TIMESTAMP is that text: a double or a Date would round them.
+  // Everything else is the engine's own text: a TIME, an INTERVAL, a list or struct with every digit of its numbers.
   const cellString = (rows, index, id, value) => {
     if (value == null) return "";
-    if (Object.hasOwn(rows.stamps, id)) return String(rows.exact(index, id));
-    if (!Object.hasOwn(rows.numbers, id)) return String(cellText(rows, id, value, id === dateColumn || undefined));
+    if (Object.hasOwn(rows.stamps, id)) return exactText(rows, index, id);
+    if (rows.dates.includes(id) || id === dateColumn) return String(cellText(rows, id, value, true));
+    if (!Object.hasOwn(rows.numbers, id)) return exactText(rows, index, id);
     const exact = rows.exact(index, id);
     const scale = rows.numbers[id];
     if (typeof exact !== "string" && !formatOf(id)) return String(cellText(rows, id, value));
@@ -1528,28 +1550,32 @@ export function mountTable(tile, handle) {
     const lq = localQuery();
     const narrowed = Boolean((lq.search.text && lq.search.columns.length) || lq.filters.length);
     const first = columnIds == null; // a `sql:` table learns its columns from its first page
-    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize, key: selecting });
+    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize, key: ownKeys });
     table.setAttribute("aria-busy", "true");
     let beyond = false;
     try {
       // pi-lens-ignore: no-sql-in-code-js
       const fq = counting && (footer.length || spanColumns.length) ? buildFooterQuery({ ...x, ...lq, footer: tile.footer, spans: spanColumns }) : null;
-      const [rows, total, sums] = await Promise.all([engine.query(q.sql, q.params, true), counting ? engine.query(...Object.values(buildCountQuery({ ...x, ...lq }))) : null, fq ? engine.custom(fq.sql, fq.params) : null]);
+      const [rows, total, sums] = await Promise.all([engine.query(q.sql, q.params, true), counting ? engine.query(...Object.values(buildCountQuery({ ...x, ...lq, chosen: chosen() }))) : null, fq ? engine.custom(fq.sql, fq.params) : null]);
       if (mine !== seq || !current()) return;
       if (counting) {
         if (sums) totals = sums.rows[0];
         count = Number(total[0].n);
         baseCount = Number(total[0].total);
+        checkedCount = Number(total[0].chosen ?? 0);
         countPending = false;
         handle.update({ title: `${tile.title} · ${isSource || narrowed ? say("rowsFiltered", { n: count }) : say("rows", { n: count })}` });
         // A page asked for under the old count may lie past the new one: fetch the last page instead of painting none.
         beyond = want.pagination.pageIndex >= pages();
       }
       if (!beyond) {
-        if (!isSource) columnIds = rows.columns.filter(name => name !== TABLE_KEY);
+        // The key is the page's last column, by position: a result column may have any name.
+        if (ownKeys) rows.keys = rows.map((_, index) => rows.exact(index, rows.columns.length - 1));
+        if (!isSource) columnIds = ownKeys ? rows.columns.slice(0, -1) : rows.columns;
         initColumns();
-        // A search typed before the columns were known, also while this page was on its way, runs now.
-        if (first && local.search) {
+        // A search typed before the columns were known, also while this page was on its way, runs now; so does the count
+        // of the checked rows, which needs the column `click` reads.
+        if (first && (local.search || chosen()?.values.length)) {
           countPending = true;
           return request(engine, current);
         }

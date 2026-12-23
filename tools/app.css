@@ -164,6 +164,9 @@
   [data-print="document"] .fb-keep { break-inside: avoid; }
   /* A table prints its current page in full: its tile and viewport grow to the rows instead of scrolling them. */
   [data-print="document"] :is(:has(> * > .fb-table), :has(> .fb-table), .fb-table, .fb-table-view) { height: auto; overflow: visible; }
+  /* Spec 0021 §8: of a table's controls the paper keeps what narrows its rows, as words: a filter pill without its box. */
+  [data-print="document"] .fb-table-pills { gap: 0 1rem; }
+  [data-print="document"] .fb-table-pills > li { border: 0; background: none; padding: 0; }
 }
 
 /* Table tiles (tables.mjs): a semantic table on the design's surface and corners. The scrollable viewport is a tab stop

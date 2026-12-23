@@ -197,6 +197,49 @@ test.describe("desktop 1440×900", () => {
     for (const title of TITLES) await expect(tile(page, title)).toBeVisible();
   });
 
+  // Spec 0021 §8 and acceptance 9. README: EU 850.00 over 6 rows.
+  test("report print: a table keeps its rows, header, footer and filter pills as text; search, menus, pager and the row viewer are gone", async ({ page }) => {
+    fs.writeFileSync(path.join(tmp, "print.yaml"), `${REPORT}    fields: {revenue: {format: currency}}\n    footer: {revenue: sum}\n`);
+    const errors = watch(page);
+    await page.goto(built("print.yaml"));
+    await settled(page);
+    const table = tile(page, "Sales rows");
+    await table.getByRole("button", { name: "+ Filter" }).click();
+    await table.getByLabel("Column").selectOption({ label: "region" });
+    await table.getByLabel("Operator").selectOption({ label: "equals" });
+    await table.getByLabel("Value", { exact: true }).fill("EU");
+    await table.getByRole("button", { name: /^(add|apply)( filter)?$/i }).click();
+    const rows = table.locator("tbody tr");
+    await expect(rows).toHaveCount(6);
+    const footer = table.locator("tfoot td").last();
+    await expect(footer).toContainText("$850.00");
+    await table.getByRole("button", { name: "Summaries" }).click();
+    await table.getByRole("button", { name: "Inspect row 1" }).click();
+    const viewer = page.getByRole("dialog", { name: "Row" });
+    await expect(viewer).toBeVisible();
+    const pill = table.locator(".fb-table-pills > li").first();
+    const controls = [
+      table.getByRole("searchbox"), table.getByRole("button", { name: "+ Filter" }), table.getByRole("button", { name: "Summaries" }), table.getByRole("button", { name: "Options for region" }),
+      table.getByRole("button", { name: "Next page" }), table.getByLabel("Rows per page"), table.getByLabel("Page number"), table.getByRole("button", { name: "Inspect row 1" }),
+      table.getByRole("button", { name: "Clear filters" }), pill.getByRole("button").first(), table.getByRole("combobox", { name: /download/i }), table.locator(".fb-col-resize").first(), viewer,
+    ];
+    for (const control of controls) await expect(control).toBeVisible();
+    await page.emulateMedia({ media: "print" });
+    for (const control of controls) await expect(control).toBeHidden();
+    await expect(rows).toHaveCount(6);
+    for (const row of await rows.all()) await expect(row).toBeVisible();
+    await expect(table.getByRole("columnheader", { name: "revenue" })).toBeVisible();
+    await expect(footer).toBeVisible();
+    await expect(footer).toContainText("$850.00");
+    await expect(pill).toBeVisible();
+    await expect(pill.locator("span").first()).toHaveText("region equals EU");
+    for (const button of await pill.getByRole("button", { includeHidden: true }).all()) await expect(button).toBeHidden();
+    expect(await pill.evaluate(node => { const s = getComputedStyle(node); return [s.borderTopWidth, s.backgroundColor]; })).toEqual(["0px", "rgba(0, 0, 0, 0)"]);
+    // The printed table shows every row of its page: nothing scrolls inside it.
+    expect(await table.locator(".fb-table-view").evaluate(node => node.scrollHeight <= node.clientHeight + 1)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
   test("report chapters: section titles are headings and a contents list at the left jumps to them", async ({ page }) => {
     await page.goto(built("chapters.yaml"));
     await revenueIs(page, "$2,260.50");

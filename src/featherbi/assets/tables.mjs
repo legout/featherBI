@@ -876,7 +876,7 @@ export function mountTable(tile, handle) {
   refit.observe(view);
   refit.observe(summaryToggle);
   // Summary-created pills stay visible and removable even when the form's + Filter control is disabled by the author.
-  const pillList = top.appendChild(el("ul", "flex min-w-0 flex-wrap items-center gap-1"));
+  const pillList = top.appendChild(el("ul", "fb-table-pills flex min-w-0 flex-wrap items-center gap-1"));
   pillList.setAttribute("aria-label", say("tableFilters"));
   pillList.hidden = true;
   let form = null;

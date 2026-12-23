@@ -477,6 +477,8 @@ test("all eight type badges, nulls, tooltips, high-cardinality and boolean activ
   await table.getByRole("button", { name: "Clear filters", exact: true }).click();
   await expect(rows(table)).toHaveCount(4);
   const nested = summary(table, "items");
+  // The last column lies beyond the lazy loader's reach, and a redraw no longer narrows the header to bring it in.
+  await nested.scrollIntoViewIfNeeded();
   await expect(nested).toContainText("50% non-null");
   await expect(nested).toContainText("50% null");
   await expect(nested.getByRole("img", { name: "Non-null: 2 rows", exact: true })).toBeVisible();

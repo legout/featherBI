@@ -120,6 +120,45 @@ const contrast = (page, text, background) => page.evaluate(([text, background]) 
 }, [text, background]);
 
 // Spec 0021 §7 and acceptance 8. README: EU 250.00, 300.00, 300.00 (850.00); US 450.00, 490.00, 470.50 (1,410.50).
+// #440 (spec 0021 §7): the SQL's order is A, B; by value B comes first in both pivots, though a double holds neither pair apart.
+test("pivot sorts and shows integers beyond 2^53 and large DECIMALs by their exact values", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pivot-exact-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Exact pivot
+sources:
+  one: {read: "(SELECT 1 AS n)"}
+tiles:
+  - {type: pivot, title: Integers, sql: "SELECT * FROM (VALUES ('A', 'm', 9007199254740993::BIGINT), ('B', 'm', 9007199254740992), ('C', 'm', 5), ('D', 'm', NULL)) t(r, c, v)"}
+  - {type: pivot, title: Decimals, format: {decimals: 4}, sql: "SELECT * FROM (VALUES ('A', 'm', 12345678901234567.9100::DECIMAL(21,4)), ('B', 'm', 12345678901234567.9000), ('C', 'm', -0.5)) t(r, c, v)"}
+`);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", "page.html"]), { cwd: dir, stdio: "pipe" });
+    const errors = [];
+    page.on("pageerror", e => errors.push(String(e)));
+    page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await page.goto(pathToFileURL(path.join(dir, "page.html")).href);
+    for (const [title, shown, ascending] of [
+      ["Integers", ["9,007,199,254,740,993", "9,007,199,254,740,992", "5", "–"], ["C", "B", "A", "D"]],
+      ["Decimals", ["12,345,678,901,234,567.9100", "12,345,678,901,234,567.9000", "-0.5000"], ["C", "B", "A"]],
+    ]) {
+      const pivot = tile(page, title);
+      const labels = pivot.locator("tbody tr th");
+      await expect(labels).toHaveText(["A", "B", "C", "D"].slice(0, shown.length));
+      await expect(pivot.locator("tbody td")).toHaveText(shown);
+      const m = pivot.getByRole("columnheader", { name: "m" });
+      await m.click();
+      await expect(m).toHaveAttribute("aria-sort", "ascending");
+      await expect(labels).toHaveText(ascending);
+      await m.click();
+      await expect(m).toHaveAttribute("aria-sort", "descending");
+      // An empty cell stays last in both directions.
+      await expect(labels).toHaveText(title === "Integers" ? ["A", "B", "C", "D"] : ["A", "B", "C"]);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("pivot: a header sorts the rows by pointer and keyboard with totals pinned, heatmap cells keep 4.5:1, Download saves the rows as CSV", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pivot-upgrade-"));
   try {

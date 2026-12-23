@@ -305,23 +305,82 @@ test("row viewer JSON is indented token by token, so a number keeps its digits",
   for (const text of ["plain", "12", '"text"', "{not json}", "[1,", "", null, 5]) assert.equal(tablePrettyJson(text), null, String(text));
 });
 
-// Spec 0021 §5 (T5). Rows 2 and 4 are selected by their keys; the search keeps 2, 3, 4, so the two stay, in the sort.
-test("selected rows are found again by their keys, under the filters and in the sort", async () => {
-  const { buildTableQuery, TABLE_KEY } = await import("../src/featherbi/assets/table-sql.mjs");
-  const sql = "SELECT * FROM (VALUES (1, 'a x'), (2, 'b y'), (3, 'b z'), (4, 'b y')) t(n, label)";
-  const page = buildTableQuery({ sql, sorting: [{ id: "n", desc: true }], key: true, limit: 10, offset: 0 });
+// Spec 0021 §5 (T5, #440). A row's key is the last column of its page, whatever the columns are named. Rows 2 and 5 are
+// equal in every column, and one column is named like the key once was: each row is still found alone, under the
+// search (which keeps 2 to 5) and in another sort than the one it was checked in.
+test("selected rows are found again by their keys: equal rows apart, under the filters and in any sort", async () => {
+  const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = "SELECT * FROM (VALUES (1, 'a x'), (2, 'b y'), (3, 'b z'), (4, 'b w'), (2, 'b y')) t(__fb_key, label)";
+  const search = { text: "b", columns: ["label"] };
+  const page = buildTableQuery({ sql, search, sorting: [{ id: "label", desc: true }], key: true, limit: 10, offset: 0 });
   const keyed = executeRows(page);
-  assert.deepEqual(keyed.map(row => row.slice(0, 2)), [[4, "b y"], [3, "b z"], [2, "b y"], [1, "a x"]]);
-  assert.match(page.sql, new RegExp(`AS "${TABLE_KEY}" FROM`));
-  const keys = [keyed[0][2], keyed[2][2]];
-  const chosen = buildTableQuery({ sql, sorting: [{ id: "n", desc: true }], search: { text: "b", columns: ["label"] }, columns: ["label", "n"], keys });
-  assert.deepEqual(chosen.params.slice(-2), keys); // bound, never spliced into the statement
-  assert.deepEqual(executeRows(chosen), [["b y", 4], ["b y", 2]]);
+  assert.deepEqual(keyed.map(row => row.slice(0, 2)), [[3, "b z"], [2, "b y"], [2, "b y"], [4, "b w"]]); // the user's column is kept
+  assert.equal(new Set(keyed.map(row => row.at(-1))).size, 4); // also the two equal rows have keys of their own
+  // The same rows have the same keys on another page of another sort.
+  const resorted = executeRows(buildTableQuery({ sql, search, sorting: [{ id: "label", desc: false }], key: true, limit: 2, offset: 2 }));
+  assert.deepEqual(resorted.map(row => row[1]), ["b y", "b z"]);
+  assert.equal(resorted[1].at(-1), keyed[0].at(-1));
+  assert.ok([keyed[1].at(-1), keyed[2].at(-1)].includes(resorted[0].at(-1)));
+  const one = buildTableQuery({ sql, search, sorting: [{ id: "__fb_key", desc: false }], columns: ["label", "__fb_key"], keys: [keyed[1].at(-1)] });
+  assert.deepEqual(one.params.slice(-1), [keyed[1].at(-1)]); // bound, never spliced into the statement
+  assert.deepEqual(executeRows(one), [["b y", 2]]); // one of the two equal rows, not both
+  const two = buildTableQuery({ sql, search, sorting: [{ id: "__fb_key", desc: true }], columns: ["label", "__fb_key"], keys: [keyed[3].at(-1), keyed[0].at(-1)] });
+  assert.deepEqual(executeRows(two), [["b w", 4], ["b z", 3]]);
   assert.deepEqual(executeRows(buildTableQuery({ sql, keys: [] })), []);
   assert.deepEqual(executeRows(buildTableQuery({ sql, keys: ["' OR 1=1 --"] })), []);
 });
 
+// #440: the checked rows of a `click:` table are the rows whose column holds one of the dimension's selected values, on
+// every page. The values are the filter options: the engine's text of a TIMESTAMP or TIME, compared as the column's type.
+test("the rows of a dimension's selected values are found and counted over every page", async () => {
+  const { buildTableQuery, buildCountQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = `SELECT * FROM (VALUES (1, TIMESTAMP '2025-01-03 04:05:06.123456', TIME '12:34:56.789', 'EU'), (2, TIMESTAMP '2025-01-03 04:05:06.123457', TIME '12:34:56.789', 'US'),
+    (3, TIMESTAMP '2025-01-03 04:05:06.123456', TIME '01:02:03', 'EU'), (4, NULL, NULL, NULL)) t(id, moment, h, region)`;
+  const ids = chosen => executeRows(buildTableQuery({ sql, sorting: [{ id: "id", desc: true }], columns: ["id"], chosen })).flat();
+  assert.deepEqual(ids({ column: "moment", values: ["2025-01-03 04:05:06.123456"] }), [3, 1]);
+  assert.deepEqual(ids({ column: "h", values: ["12:34:56.789", "01:02:03"] }), [3, 2, 1]);
+  assert.deepEqual(ids({ column: "region", values: ["' OR 1=1 --"] }), []);
+  assert.deepEqual(ids({ column: "region", values: [] }), []);
+  const count = buildCountQuery({ sql, filters: [{ column: "id", type: "numeric", op: ">=", value: 2 }], chosen: { column: "region", values: ["EU", "US"] } });
+  assert.deepEqual(count.params, [2, "EU", "US"]);
+  assert.deepEqual(executeRows(count), [[3, 4, 2]]); // under the filter, without it, and the checked rows under it
+});
+
+// #440, the joint review's five values: a double holds none of them. Their extremes, the bins and a bin's filter are exact.
+const DECIMALS = "SELECT * FROM (VALUES (1, 12345678901234567.8900), (2, 12345678901234567.9000), (3, 12345678901234567.9100), (4, 12345678901234567.9200), (5, 12345678901234567.9300)) t(id, amount)";
+test("a large DECIMAL column has exact extremes, bins of its own values and a filter per bin", async () => {
+  const { buildSummaryQuery, buildSummaryHistogramQuery, buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const stats = buildSummaryQuery({ sql: DECIMALS, column: "amount", kind: "numeric", count: 5 });
+  assert.deepEqual(executeRows({ sql: `SELECT CAST(min AS VARCHAR), CAST(max AS VARCHAR) FROM (${stats.sql})`, params: stats.params }), [["12345678901234567.8900", "12345678901234567.9300"]]);
+  const histogram = buildSummaryHistogramQuery({ sql: DECIMALS, column: "amount", kind: "numeric", fixed: true, count: 5 });
+  const bins = executeRows({ sql: `SELECT bin, n, CAST(lo AS VARCHAR), CAST(hi AS VARCHAR) FROM (${histogram.sql})`, params: histogram.params });
+  // (value - least) / (greatest - least) * 12, the last value in the last bin: 0, 3, 6, 9, 11.
+  assert.deepEqual(bins, [0, 3, 6, 9, 11].map((bin, i) => [bin, 1, `12345678901234567.${89 + i}00`, `12345678901234567.${89 + i}00`]));
+  for (const [i, [, , lo, hi]] of bins.entries()) {
+    const result = buildTableQuery({ sql: DECIMALS, filters: [{ column: "amount", type: "numeric", op: "between", value: [lo, hi], exact: true }], limit: 25, offset: 0 });
+    assert.deepEqual(execute(result), [i + 1]);
+    assert.deepEqual(result.params.slice(0, 2), [lo, hi]);
+  }
+  // A value typed into the filter form keeps the digits a double would round away.
+  for (const [op, value, expected] of [["=", "12345678901234567.91", [3]], [">", "12345678901234567.91", [4, 5]], ["between", ["12345678901234567.895", "12345678901234567.91"], [2, 3]]]) {
+    assert.deepEqual(execute(buildTableQuery({ sql: DECIMALS, filters: [{ column: "amount", type: "numeric", op, value }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 })), expected, op);
+  }
+});
+
+// Siblings of the DECIMAL case: an integer column's bins lie on its exact values, beyond 2^53 and at a BIGINT's ends.
+test("integer histograms place values a double cannot tell apart, without overflow at the type's ends", async () => {
+  const { buildSummaryHistogramQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const bins = sql => {
+    const q = buildSummaryHistogramQuery({ sql, column: "v", kind: "numeric", fixed: "HUGEINT", count: 3 });
+    return executeRows({ sql: `SELECT bin, n, CAST(lo AS VARCHAR), CAST(hi AS VARCHAR) FROM (${q.sql})`, params: q.params });
+  };
+  assert.deepEqual(bins("SELECT * FROM (VALUES (9007199254740992::BIGINT), (9007199254740993), (9007199254740994)) t(v)"), [[0, 1, "9007199254740992", "9007199254740992"], [6, 1, "9007199254740993", "9007199254740993"], [11, 1, "9007199254740994", "9007199254740994"]]);
+  assert.deepEqual(bins("SELECT * FROM (VALUES ((-9223372036854775808)::BIGINT), (0), (9223372036854775807)) t(v)").map(([bin, n]) => [bin, n]), [[0, 1], [6, 1], [11, 1]]);
+  assert.deepEqual(bins("SELECT * FROM (VALUES (18446744073709551615::UBIGINT), (0)) t(v)").map(([bin, n]) => [bin, n]), [[0, 1], [11, 1]]);
+});
+
 test("clipboard rows are tab-separated and quote what would break a cell", async () => {
   const { tableTsv } = await import("../src/featherbi/assets/table-sql.mjs");
+  assert.equal(tableTsv([["ab\tcd\nef"]]), '"ab\tcd\nef"'); // one cell is one field (#440)
   assert.equal(tableTsv([["a", "b"], ["1", "x\ty"], ['say "hi"', "two\nlines"], ["", "9007199254740993"]]), 'a\tb\n1\t"x\ty"\n"say ""hi"""\t"two\nlines"\n\t9007199254740993');
 });

@@ -47,7 +47,9 @@ function tablePredicate({ column, type, op, value, float, exact }, bind) {
   const number = (v, lower) => {
     const n = float && typeof v === "string" ? tableToDouble(v, lower) : v;
     const bound = float && Number.isInteger(n) && !Number.isSafeInteger(n) ? `CAST(${bind(String(BigInt(n)))} AS DOUBLE)` : bind(n);
-    return `${bound}${typeof n === "string" ? "::HUGEINT" : float && !Number.isInteger(n) ? "::FLOAT" : ""}`;
+    // Typed digits with a fraction that a double would round are a DECIMAL of exactly those digits.
+    const typed = typeof n !== "string" ? (float && !Number.isInteger(n) ? "::FLOAT" : "") : n.includes(".") ? `::DECIMAL(38, ${n.length - n.indexOf(".") - 1})` : "::HUGEINT";
+    return `${bound}${typed}`;
   };
   if (op === "is null" || op === "is not null") return `${col} ${op.toUpperCase()}`;
   if (type === "boolean") return `${col} ${op.toUpperCase()}`;
@@ -56,8 +58,9 @@ function tablePredicate({ column, type, op, value, float, exact }, bind) {
     if (op === "in") return value.length ? `${text} IN (${value.map(v => bind(String(v))).join(", ")})` : "FALSE";
     return `${text} ${op === "not contains" ? "NOT " : ""}ILIKE ${bind(`${op === "starts with" ? "" : "%"}${tableLike(value)}%`)} ${TABLE_ESCAPE}`;
   }
-  // A histogram bin's endpoints are DuckDB's own text of the column's values. An uncast parameter takes the column's type,
-  // so they compare at its full precision (nanoseconds, a time zone offset) instead of a TIMESTAMP's microseconds.
+  // A histogram bin's endpoints are the column's own values, as the engine's text where a double or a Date would round
+  // them. An uncast parameter takes the column's type, so they compare at its full precision (nanoseconds, a time zone
+  // offset, every digit of a DECIMAL or a BIGINT) instead of a TIMESTAMP's microseconds or a double's 53 bits.
   if (op === "between" && type === "timestamp" && exact) return `${col} >= ${bind(value[0])} AND ${col} <= ${bind(value[1])}`;
   // A date-only form maximum includes its whole day; timestamp histogram maxima still compare as exact instants.
   if (op === "between" && type === "timestamp" && /^\d{4}-\d{2}-\d{2}$/.test(value[1])) {
@@ -66,7 +69,7 @@ function tablePredicate({ column, type, op, value, float, exact }, bind) {
   }
   if (op === "between") {
     // Dates keep whole-day semantics; timestamp bins compare the exact instants their endpoints name.
-    const [left, end] = type === "numeric" ? [col, number] : type === "timestamp" ? [col, v => `${bind(v)}::TIMESTAMP`] : [`CAST(${col} AS DATE)`, v => `CAST(${bind(v)}::TIMESTAMP AS DATE)`];
+    const [left, end] = type === "numeric" ? [col, (v, lower) => (exact && typeof v === "string" ? bind(v) : number(v, lower))] : type === "timestamp" ? [col, v => `${bind(v)}::TIMESTAMP`] : [`CAST(${col} AS DATE)`, v => `CAST(${bind(v)}::TIMESTAMP AS DATE)`];
     const [min, max] = value;
     // Two comparisons, not BETWEEN: that would bring an exact integer endpoint and a double one to one type, a double.
     return [min != null && `${left} >= ${end(min, true)}`, max != null && `${left} <= ${end(max, false)}`].filter(Boolean).join(" AND ") || "TRUE";
@@ -90,11 +93,19 @@ function tableWhere({ search, filters = [] }, all) {
   }
   return preds.join(" AND ");
 }
-// A selected row's key: the whole base row as the engine's text. A snapshot row carries its unique "__row".
-// shortcut: two rows of a `sql:` or live table that are equal in every column share a key and are selected together;
-// upgrade when such tables get a row identity of their own.
-export const TABLE_KEY = "__fb_key";
-const TABLE_ROW_KEY = "CAST(__fb_base AS VARCHAR)";
+// A selected row's key (spec 0021 §5): its place among the rows under the filters, in the base statement's own order,
+// with the whole row as the engine's text. The place tells rows apart that are equal in every column and is the same in
+// every sort and on every page, as far as the statement returns its rows in one order (which paging it needs as well).
+// The text keeps a key from naming another row when a live source's rows changed under it: it then names none.
+// Never a named column: a result may hold any name, so a page carries the key as its last column, read by position.
+const TABLE_ROW_KEY = "(CAST(row_number() OVER () AS VARCHAR) || ':' || CAST(__fb_base AS VARCHAR))";
+// The rows a `click:` table shows as checked: those whose column holds one of the dimension's selected values, bound as
+// filters.mjs binds them (uncast, so the engine's text of a TIMESTAMP or TIME compares as the column's type; a list of
+// exact digits and plain numbers as text throughout).
+const tableChosen = ({ column, values }, bind) => {
+  const text = values.some(v => typeof v === "string") && values.some(v => typeof v === "number");
+  return values.length ? `${tableIdent(column)} IN (${values.map(v => bind(text ? String(v) : v)).join(", ")})` : "FALSE";
+};
 const tableOrder = (sorting, snapshot) => {
   const order = sorting.map(({ id, desc }) => `${tableIdent(id)} ${desc ? "DESC" : "ASC"} NULLS LAST`);
   if (snapshot) order.push(`${tableIdent("__row")} ASC`);
@@ -104,15 +115,17 @@ const tableOrder = (sorting, snapshot) => {
 // One page: `sorting` is TanStack's [{id, desc}]; a snapshot `source:` table breaks ties by its hidden "__row".
 // `params` are the base statement's bound values; the local filters bind after them, then LIMIT and OFFSET.
 // Without `limit` it is every matching row of `columns` in that order: the tile's download (spec 0021 §5).
-// Row selection (spec 0021 §5): `key` adds each row's key as the column TABLE_KEY, `keys` keeps the rows with those keys.
-export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset, key = false, keys }) {
+// Row selection (spec 0021 §5): `key` adds each row's key as the last column, `keys` keeps the rows with those keys (taken
+// under the same search and filters), `chosen` ({column, values}) the rows of a dimension's selected values.
+export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset, key = false, keys, chosen }) {
   const all = [...params];
-  const local = tableWhere({ search, filters }, all);
-  const chosen = keys === undefined ? "" : keys.length ? `${TABLE_ROW_KEY} IN (${keys.map(k => `$${all.push(k)}`).join(", ")})` : "FALSE";
-  const where = [local, chosen].filter(Boolean).join(" AND ");
-  const paged = limit === undefined ? "" : ` LIMIT $${all.push(limit)} OFFSET $${all.push(offset)}`;
+  const bind = v => `$${all.push(v)}`;
+  const where = [tableWhere({ search, filters }, all), chosen && tableChosen(chosen, bind), keys?.length === 0 && "FALSE"].filter(Boolean).join(" AND ");
+  // QUALIFY, not WHERE: a key counts the rows that WHERE leaves.
+  const keyed = keys?.length ? ` QUALIFY ${TABLE_ROW_KEY} IN (${keys.map(bind).join(", ")})` : "";
+  const paged = limit === undefined ? "" : ` LIMIT ${bind(limit)} OFFSET ${bind(offset)}`;
   return {
-    sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"}${key ? `, ${TABLE_ROW_KEY} AS ${tableIdent(TABLE_KEY)}` : ""} FROM __fb_base${where ? ` WHERE ${where}` : ""}${tableOrder(sorting, snapshot)}${paged}`,
+    sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"}${key ? `, ${TABLE_ROW_KEY}` : ""} FROM __fb_base${where ? ` WHERE ${where}` : ""}${keyed}${tableOrder(sorting, snapshot)}${paged}`,
     params: all,
   };
 }
@@ -121,11 +134,13 @@ export function buildTableQuery({ sql, params = [], sorting = [], snapshot = fal
 // break or a quote is quoted, its quotes doubled.
 export const tableTsv = lines => lines.map(line => line.map(field => (/[\t\n\r"]/.test(field) ? `"${String(field).replaceAll('"', '""')}"` : String(field))).join("\t")).join("\n");
 
-// The row counts of the same base statement: `n` under the local filters, `total` without them.
-export function buildCountQuery({ sql, params = [], search, filters }) {
+// The row counts of the same base statement: `n` under the local filters, `total` without them, and with `chosen`
+// ({column, values}) the rows of a dimension's selected values under the local filters as `chosen`.
+export function buildCountQuery({ sql, params = [], search, filters, chosen }) {
   const all = [...params];
   const where = tableWhere({ search, filters }, all);
-  return { sql: `${tableBase(sql)} SELECT COUNT(*)${where ? ` FILTER (WHERE ${where})` : ""} AS n, COUNT(*) AS total FROM __fb_base`, params: all };
+  const checked = chosen ? `, COUNT(*) FILTER (WHERE ${[where, tableChosen(chosen, v => `$${all.push(v)}`)].filter(Boolean).join(" AND ")}) AS chosen` : "";
+  return { sql: `${tableBase(sql)} SELECT COUNT(*)${where ? ` FILTER (WHERE ${where})` : ""} AS n, COUNT(*) AS total${checked} FROM __fb_base`, params: all };
 }
 
 // The footer (spec 0021 §4): every declared aggregation in one statement over all rows under the local filters, as f0, f1, …
@@ -194,11 +209,15 @@ export function buildSummaryQuery(options) {
 
 // A 12-bin histogram, returning only occupied bins and their actual endpoints: an inclusive local between pill made from
 // those endpoints selects exactly the rows in the bin, including decimal and large-integer columns. Equal extrema use bin 0.
+// `fixed` places an integer or DECIMAL column's values by their exact distance from the least one, which a double holds
+// where it cannot hold the values themselves: "HUGEINT" for an integer of up to 64 bits (no difference overflows it),
+// true for a DECIMAL of fewer than 38 digits (its difference has a digit more). Other columns are placed as doubles.
 export function buildSummaryHistogramQuery(options) {
-  const { column, kind } = options;
+  const { column, kind, fixed } = options;
   const source = tableSummarySource(options);
   const col = tableIdent(column);
-  const at = kind === "numeric" ? `CAST(${col} AS DOUBLE)` : `CAST(epoch_${kind === "timestamp" ? "us" : "ms"}(${col}) AS DOUBLE)`;
+  const wide = fixed === "HUGEINT" ? `CAST(${col} AS HUGEINT)` : col;
+  const at = fixed ? `CAST(${wide} - MIN(${wide}) OVER () AS DOUBLE)` : kind === "numeric" ? `CAST(${col} AS DOUBLE)` : `CAST(epoch_${kind === "timestamp" ? "us" : "ms"}(${col}) AS DOUBLE)`;
   // A timestamp bin also returns its endpoints as text: a JavaScript Date keeps milliseconds only, the filter needs every digit.
   const texts = kind === "timestamp" ? ", CAST(MIN(value) AS VARCHAR) AS lo_text, CAST(MAX(value) AS VARCHAR) AS hi_text" : "";
   return {

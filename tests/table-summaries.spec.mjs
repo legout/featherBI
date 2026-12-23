@@ -168,6 +168,25 @@ tiles:
     summaries: charts
 `;
 
+// #440. The joint review's five DECIMAL values, a hundredth apart where a double holds none of them, and the types a
+// number cannot show: TIME, INTERVAL, a list and a struct of DECIMALs.
+const EXACT = `title: Exact summaries
+query: false
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - type: table
+    title: Exact
+    summaries: charts
+    sql: >-
+      SELECT * FROM (VALUES
+      (1, 12345678901234567.8900::DECIMAL(21,4), TIME '12:34:56.789', INTERVAL 1 HOUR, [1.50::DECIMAL(9,2)], {'amount': 0.02::DECIMAL(9,2)}),
+      (2, 12345678901234567.9000, TIME '01:02:03', INTERVAL '1 year 2 months 3 days 04:05:06.789', [2.25, 3.00], {'amount': 1.10}),
+      (3, 12345678901234567.9100, TIME '02:00:00', INTERVAL 2 HOUR, [], {'amount': 2.00}),
+      (4, 12345678901234567.9200, TIME '03:00:00', INTERVAL 3 HOUR, NULL, NULL),
+      (5, 12345678901234567.9300, TIME '04:00:00', INTERVAL 4 HOUR, [4.00], {'amount': 4.00})) t(id, amount, h, duration, price, reading)
+`;
+
 function build(name, yaml) {
   fs.writeFileSync(path.join(dir, `${name}.yaml`), yaml);
   execFileSync(cliCommand, cliArgs(["build", `${name}.yaml`, "--out", `${name}.html`]), { cwd: dir, stdio: "pipe" });
@@ -180,6 +199,7 @@ test.beforeAll(() => {
   build("classic", CLASSIC);
   build("modes", MODES);
   build("types", TYPES);
+  build("exact", EXACT);
   build("wide", WIDE);
   build("sampling", SAMPLING);
   build("instants", INSTANTS);
@@ -439,6 +459,46 @@ test("mode defaults, true alias, stats-only, disabled controls and print toggle"
   expect(errors).toEqual([]);
 });
 
+test("large DECIMAL summaries and their bins are exact; TIME, INTERVAL, lists and structs show their values", async ({ page }) => {
+  const errors = watch(page);
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await open(page, "exact");
+  const table = tile(page, "Exact");
+  await expect(rows(table)).toHaveCount(5);
+  const cells = n => rows(table).nth(n).getByRole("cell");
+  await expect(cells(0)).toHaveText(["1", "12,345,678,901,234,567.8900", "12:34:56.789", "01:00:00", "[1.50]", '{"amount":0.02}']);
+  await expect(cells(1)).toHaveText(["2", "12,345,678,901,234,567.9000", "01:02:03", "1 year 2 months 3 days 04:05:06.789", "[2.25,3.00]", '{"amount":1.10}']);
+  await expect(cells(3)).toHaveText(["4", "12,345,678,901,234,567.9200", "03:00:00", "03:00:00", "", ""]);
+  for (const [column, code] of [["amount", "DEC"], ["h", "TIME"], ["duration", "TIME"], ["price", "LIST/STRUCT"], ["reading", "LIST/STRUCT"]]) await expect(summary(table, column).locator(".badge")).toHaveText(code);
+  const amount = summary(table, "amount");
+  await expect(amount).toContainText("12,345,678,901,234,567.8900 – 12,345,678,901,234,567.9300");
+  await expect(summary(table, "h")).toContainText("01:02:03 – 12:34:56.789");
+  await expect(summary(table, "duration")).toContainText("01:00:00 – 1 year 2 months 3 days 04:05:06.789");
+  // Each value has its own bin; the third one filters to the third row, by its digits.
+  for (const cents of ["8900", "9000", "9100", "9200", "9300"]) await expect(amount.getByRole("button", { name: `12,345,678,901,234,567.${cents} – 12,345,678,901,234,567.${cents}: 1 rows`, exact: true })).toBeVisible();
+  await amount.getByRole("button", { name: "12,345,678,901,234,567.9100 – 12,345,678,901,234,567.9100: 1 rows", exact: true }).click();
+  await expect(pills(table).getByText("amount between 12345678901234567.9100 – 12345678901234567.9100", { exact: true })).toBeVisible();
+  await expect(rows(table)).toHaveCount(1);
+  await expect(cells(0).first()).toHaveText("3");
+  // The row viewer shows the same values, a list indented.
+  await table.getByRole("button", { name: "Inspect row 1", exact: true }).click();
+  const viewer = table.getByRole("dialog", { name: "Row viewer" });
+  await expect(viewer.getByRole("definition")).toHaveText(["3", "12345678901234567.9100", "02:00:00", "02:00:00", "[]", '{\n  "amount": 2.00\n}'], { useInnerText: true });
+  await page.keyboard.press("Escape");
+  await pills(table).getByRole("button", { name: "Clear filters" }).click();
+  await expect(rows(table)).toHaveCount(5);
+  // A value typed into the filter form keeps the digits a double would round away.
+  await table.getByRole("button", { name: "+ Filter" }).click();
+  const form = table.getByRole("form", { name: "New filter" });
+  await form.getByLabel("Column").selectOption("amount");
+  await form.getByLabel("Operator").selectOption("=");
+  await form.getByLabel("Value").fill("12345678901234567.92");
+  await form.getByRole("button", { name: "Add" }).click();
+  await expect(rows(table)).toHaveCount(1);
+  await expect(cells(0).first()).toHaveText("4");
+  expect(errors).toEqual([]);
+});
+
 test("all eight type badges, nulls, tooltips, high-cardinality and boolean activation", async ({ page }) => {
   const errors = watch(page);
   await page.setViewportSize({ width: 1800, height: 1000 });
@@ -682,7 +742,7 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   // Focus moves to the column's title in the same paint; that title was visible already, so nothing scrolls.
   await expect(title).toBeFocused({ timeout: 5000 });
   expect(await scrolls(table)).toEqual(before);
-  await expect(pills(table)).toContainText("revenue between 230.5 – 240");
+  await expect(pills(table)).toContainText("revenue between 230.50 – 240.00");
   await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
   expect(await header(table, "revenue").getAttribute("aria-sort")).toBeNull();
   // Re-scaled filtered bins come only from the filtered rows: no remembered range or zero count contradicts them.
@@ -703,8 +763,8 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   await expect(secondBin).toBeFocused({ timeout: 5000 });
   await page.keyboard.press("Space");
   await expect(rows(table)).toHaveCount(1);
-  await expect(pills(table)).toContainText("revenue between 240 – 240");
-  await expect(pills(table)).not.toContainText("revenue between 230.5 – 240");
+  await expect(pills(table)).toContainText("revenue between 240.00 – 240.00");
+  await expect(pills(table)).not.toContainText("revenue between 230.50 – 240.00");
   await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
   await expect(summary(table, "revenue").getByRole("button")).toHaveCount(1);
   const remainingBin = summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true });

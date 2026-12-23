@@ -216,7 +216,12 @@ export function mountTable(tile, handle) {
   const where = isSource ? ` FROM ${ident(tile.source)} WHERE {{filters:${tile.source}}}` : "";
   const base = isSource ? `SELECT ${[...(snapshot ? ["__row"] : []), ...tile.columns].map(ident).join(", ")}${where}` : tile.sql;
   // The download is every row the table pages through, under its local filters and in its sort (spec 0021 §5).
-  downloadButton(handle, { ...tile, statement: () => buildTableQuery({ ...filtered(base, excluded(tile)), sorting: want.sorting, snapshot, ...localQuery(), columns: columnIds ?? undefined }) });
+  const tableStatement = extra => buildTableQuery({ ...filtered(base, excluded(tile)), sorting: want.sorting, snapshot, ...localQuery(), columns: columnIds ?? undefined, ...extra });
+  const offerSelected = downloadButton(handle, { ...tile, statement: () => tableStatement(), selectedStatement: () => tableStatement({ keys: [...picked] }) });
+  // Row selection (spec 0021 §5). With `click` the checked rows are the dimension's filter set, as every tile sees it;
+  // without, they are this table's own: keys of rows, kept while the rows under the filters stay the same.
+  const selecting = tile.selection === "single" || tile.selection === "multi";
+  let picked = new Set();
   const dateColumn = isSource && filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
   const defaultSize = tile.page_size ?? (boot.design === "explorer" ? 50 : 25);
   const initialSummaries = tile.summaries ?? (boot.design === "explorer" ? "charts" : false);
@@ -299,6 +304,7 @@ export function mountTable(tile, handle) {
   let live = { engine: null, current: () => false };
   let generation = 0; // bumped when a pass that includes this table starts or its tab closes; a pass of other tiles leaves it
   let core = null;
+  let statementStamp = null; // the statement and bound values of the last pass
   let columnIds = isSource ? [...tile.columns] : null;
   // The column view (spec 0021 §4), never in the URL: pinned sides, hidden and wrapped columns, set widths.
   let pinning = { left: [], right: [] };
@@ -364,6 +370,7 @@ export function mountTable(tile, handle) {
   // A change of the local filters: the first page and a new count, for this table alone.
   const localChanged = ({ preserveSummaries = false } = {}) => {
     if (!preserveSummaries) summaryValueMemory.clear();
+    picked = new Set(); // other rows now: a selection would name rows that are no longer shown
     if (!core || !columnIds) return; // before a `sql:` table's first page, which then asks again under the search
     countPending = true;
     return intend({ pagination: { ...want.pagination, pageIndex: 0 } });
@@ -377,6 +384,15 @@ export function mountTable(tile, handle) {
     button.append(toolIcon(...paths));
     return button;
   };
+
+  // Copy (spec 0021 §5): the selected rows, else the cell that last held the focus.
+  const copyButton = el("button", "btn btn-sm h-auto min-h-8 max-w-full gap-1 px-2 whitespace-normal print:hidden");
+  copyButton.type = "button";
+  copyButton.title = say("tableCopyTsv");
+  copyButton.append(toolIcon(...COPY_ICON), el("span", "sr-only", say("tableCopyTsv")));
+  const selectedBadge = copyButton.appendChild(el("span", "badge badge-sm badge-neutral"));
+  selectedBadge.hidden = true;
+  let lastCell = null;
 
   let searchTimer;
   let clearSearch = () => {};
@@ -472,6 +488,7 @@ export function mountTable(tile, handle) {
   columnsButton.append(toolIcon("M4 5h16v14H4z", "M9.5 5v14", "M14.5 5v14"), el("span", "sr-only", say("tableColumns")));
   const hiddenBadge = columnsButton.appendChild(el("span", "badge badge-sm badge-neutral"));
   hiddenBadge.hidden = true;
+  bar.append(copyButton);
   const columnsPanel = bar.appendChild(el("div", "m-0 max-h-[min(24rem,calc(100vh-1rem))] w-max max-w-[min(20rem,calc(100vw-1rem))] flex-col gap-2 overflow-auto rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md open:flex"));
   columnsPanel.popover = "auto";
   columnsPanel.setAttribute("role", "group");
@@ -678,10 +695,8 @@ export function mountTable(tile, handle) {
     if (menuColumn != null && !columnMenu.contains(event.target) && !event.target.closest?.("[data-column-menu]")) closeMenu(false);
   });
   // A value as the engine holds it, as text: what a copy carries. NULL is empty, a list or struct is JSON.
-  const exactText = (rows, index, id) => {
-    const value = rows.exact(index, id);
-    return value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
-  };
+  const exactOf = value => (value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value));
+  const exactText = (rows, index, id) => exactOf(rows.exact(index, id));
 
   // The row viewer (spec 0021 §5): a drawer in the top layer at the window's end, over nothing it changes. Every column
   // of one row of the page as `label: full value`, hidden columns too; a value is the engine's exact text.
@@ -798,6 +813,7 @@ export function mountTable(tile, handle) {
   tbody.addEventListener("dblclick", inspectCell);
   tbody.addEventListener("focusin", event => {
     if (event.target.tagName !== "TD") return;
+    lastCell = event.target;
     for (const stop of tbody.querySelectorAll('td[tabindex="0"]')) stop.tabIndex = -1;
     event.target.tabIndex = 0;
   });
@@ -813,13 +829,14 @@ export function mountTable(tile, handle) {
     event.preventDefault();
     to.focus();
   });
-  // Ctrl/Cmd+C on a focused cell copies its exact value; a text selection is left to the browser.
+  // Ctrl/Cmd+C copies the selected rows, else the focused cell's exact value. A text selection and a text field are the browser's.
   root.addEventListener("keydown", event => {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c" || String(getSelection()) || !shown) return;
+    if (event.target.matches("input:not([type=checkbox]), textarea, select")) return;
     const td = event.target.tagName === "TD" && tbody.contains(event.target) ? event.target : null;
-    if (!td) return;
+    if (!td && !selectedKeys().length) return;
     event.preventDefault();
-    copyText(exactText(shown.rows, td.parentElement.sectionRowIndex, td.dataset.column), say("tableCopiedCell"));
+    copySelection(td);
   });
 
   // A redrawn summary keeps its predecessor's size (see paint) while this table is as wide and its text as large (the
@@ -1043,6 +1060,8 @@ export function mountTable(tile, handle) {
     addButton.onclick = () => (form ? closeForm() : openForm());
   }
   tableResets.push(() => {
+    statementStamp = null; // the first page again, whatever the pass that follows changes
+    picked = new Set();
     clearSearch();
     local = { search: "", pills: [] };
     closeForm(false);
@@ -1107,16 +1126,76 @@ export function mountTable(tile, handle) {
     for (const host of thead.querySelectorAll("[data-summary-column]")) summaryObserver.observe(host);
   }
 
-  // A row of a `sql:` table with `click` sets the dimension to its first column's value; the same value again clears it.
-  const pickRow = (rows, row, event) => {
-    let value = row?.[rows.columns[0]];
-    if (value == null) return;
+  // The column `click` reads: on a `source:` table the dimension's column, on a `sql:` table the result column named like
+  // the dimension or its `col`, else the first (spec 0021 §5).
+  const clickColumn = rows => (isSource ? colOf(filters.dims[tile.click], tile.source) : [tile.click, filters.dims[tile.click]?.col].find(name => rows.columns.includes(name)) ?? rows.columns[0]);
+  // A row's value as the dimension's own filter option, undefined without one (NULL, or a value the filter does not offer).
+  const rowOption = (rows, row) => {
+    const column = clickColumn(rows);
+    const value = row?.[column];
+    if (value == null) return undefined;
     // The form the filter options have: a DATE as the day the cell shows.
-    if (rows.dates.includes(rows.columns[0])) value = new Date(value).toISOString().slice(0, 10);
-    else value = asOption(tile.click, value);
-    pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
+    return optionOf(tile.click, rows.dates.includes(column) ? new Date(value).toISOString().slice(0, 10) : asOption(tile.click, value));
   };
-  const clickable = !isSource && tile.click != null;
+  // A row of a table with `click` and no checkboxes sets the dimension to its value; the same value again clears it.
+  const pickRow = (rows, row, event) => {
+    const value = rowOption(rows, row);
+    if (value !== undefined) pick([tile.click], [value], Boolean(event?.ctrlKey || event?.metaKey));
+  };
+  const clickable = tile.click != null && !selecting;
+  const isChecked = (rows, row) => (tile.click == null ? picked.has(row[TABLE_KEY]) : selected(state.dims, tile.click).includes(rowOption(rows, row)));
+  // Checking rows: with `click` the dimension's set becomes the checked rows' values and every tile follows; without, the
+  // table's own selection changes. `single` keeps one.
+  const checkRows = (rows, list, on) => {
+    if (tile.click == null) {
+      if (tile.selection === "single") picked = new Set(on ? [list[0][TABLE_KEY]] : []);
+      else for (const row of list) picked[on ? "add" : "delete"](row[TABLE_KEY]);
+      return syncSelection();
+    }
+    const values = list.map(row => rowOption(rows, row)).filter(value => value !== undefined);
+    const now = selected(state.dims, tile.click);
+    setDim(tile.click, tile.selection === "single" ? (on ? values.slice(0, 1) : []) : on ? [...new Set([...now, ...values])] : now.filter(value => !values.includes(value)));
+    changed();
+  };
+  // The checkboxes as the state has them, the count on the Copy button, and Download selected while this table has its own selection.
+  function syncSelection() {
+    if (!selecting || !shown) return;
+    const rows = shown.rows;
+    let [on, possible] = [0, 0];
+    [...tbody.rows].forEach((tr, i) => {
+      const box = tr.querySelector('[data-row-control="select"]');
+      const checked = isChecked(rows, rows[i]);
+      box.checked = checked;
+      tr.toggleAttribute("data-selected", checked);
+      if (!box.disabled) possible++;
+      if (checked) on++;
+    });
+    const all = thead.querySelector("[data-select-page]");
+    if (all) Object.assign(all, { checked: possible > 0 && on === possible, indeterminate: on > 0 && on < possible });
+    const n = tile.click == null ? picked.size : on;
+    selectedBadge.hidden = !n;
+    selectedBadge.textContent = say("tableSelected", { n: PLAIN.format(n) });
+    offerSelected?.(tile.click == null && picked.size > 0);
+  }
+  const selectedKeys = () => (!selecting || !shown ? [] : tile.click == null ? [...picked] : shown.rows.filter(row => isChecked(shown.rows, row)).map(row => row[TABLE_KEY]));
+  // The selected rows from the engine, in the table's sort: exact values under the visible columns' names, tab-separated.
+  const copyRows = async keys => {
+    const ids = visibleIds();
+    const q = tableStatement({ columns: ids, keys });
+    try {
+      const { rows } = await live.engine.custom(q.sql, q.params);
+      await copyText(tableTsv([ids, ...rows.map(row => ids.map(id => exactOf(row[id])))]), say("tableCopiedRows", { n: PLAIN.format(rows.length) }));
+    } catch (error) {
+      announce(firstLine(error));
+    }
+  };
+  const copySelection = cell => {
+    const keys = selectedKeys();
+    if (keys.length) return copyRows(keys);
+    if (cell?.isConnected) return copyText(exactText(shown.rows, cell.parentElement.sectionRowIndex, cell.dataset.column), say("tableCopiedCell"));
+    announce(say("tableNothingToCopy"));
+  };
+  copyButton.onclick = () => copySelection(lastCell);
 
   const ALIGN = { left: "text-left", center: "text-center", right: "text-right" };
   const alignOf = (rows, id) => fieldOf(id).align ?? (Object.hasOwn(rows.numbers, id) ? "right" : "left");
@@ -1147,6 +1226,16 @@ export function mountTable(tile, handle) {
     }
     if (rows.dates.includes(id)) return String(cellText(rows, id, value, true));
     return String(value);
+  };
+
+  // A checkbox in a 24 px target of its own (WCAG 2.5.8); a click on it is not a click on the row.
+  const checkbox = label => {
+    const target = el("label", "flex size-6 shrink-0 cursor-pointer items-center justify-center");
+    const box = target.appendChild(el("input", `checkbox checkbox-sm ${EDGE}`));
+    box.type = "checkbox";
+    box.setAttribute("aria-label", label);
+    target.onclick = event => event.stopPropagation();
+    return box;
   };
 
   const bounds = () => {
@@ -1181,6 +1270,12 @@ export function mountTable(tile, handle) {
     corner.scope = "row";
     const cornerBox = corner.appendChild(el("div", "flex items-center gap-1"));
     cornerBox.append(el("span", "sr-only", say("tableRowActions")));
+    if (tile.selection === "multi") {
+      const all = checkbox(say("tableSelectPage"));
+      all.dataset.selectPage = "";
+      all.onchange = () => checkRows(rows, rows.filter((_, i) => !tbody.rows[i].querySelector('[data-row-control="select"]').disabled), all.checked);
+      cornerBox.append(all.parentElement);
+    }
     heads = new Map();
     inners = new Map(headers.map(header => [header.column.id, []]));
     pinCells = new Map();
@@ -1273,6 +1368,14 @@ export function mountTable(tile, handle) {
       const lead = tr.appendChild(el("th", "fb-row-tools w-px px-1 font-normal print:hidden"));
       lead.scope = "row";
       const tools = lead.appendChild(el("div", "flex items-center gap-1"));
+      if (selecting) {
+        const box = checkbox(say("tableSelectRow", { n: PLAIN.format(page * size + row.index + 1) }));
+        box.dataset.rowControl = "select";
+        // A row without a filter option (NULL) cannot be part of the dimension's set.
+        box.disabled = tile.click != null && rowOption(rows, row.original) === undefined;
+        box.onchange = () => checkRows(rows, [row.original], box.checked);
+        tools.append(box.parentElement);
+      }
       const inspect = tools.appendChild(iconButton(say("tableInspectRow", { n: PLAIN.format(page * size + row.index + 1) }), ["M4 9V4h5", "M20 15v5h-5", "M4 4l6 6", "M20 20l-6-6"]));
       inspect.dataset.inspect = "";
       inspect.dataset.rowControl = "inspect";
@@ -1373,6 +1476,8 @@ export function mountTable(tile, handle) {
     pager.hidden = false;
     pin();
     if (bodyFocus && tbody.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+    lastCell = null;
+    syncSelection();
     // The rebuilt columns have other widths: a title that took a summary control's focus is brought back into view.
     if (focusedSummary || focusedMenu) refocus?.scrollIntoView({ block: "nearest", inline: "nearest" });
     observeSummaries();
@@ -1397,7 +1502,7 @@ export function mountTable(tile, handle) {
     const lq = localQuery();
     const narrowed = Boolean((lq.search.text && lq.search.columns.length) || lq.filters.length);
     const first = columnIds == null; // a `sql:` table learns its columns from its first page
-    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize });
+    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize, key: selecting });
     table.setAttribute("aria-busy", "true");
     let beyond = false;
     try {
@@ -1415,7 +1520,7 @@ export function mountTable(tile, handle) {
         beyond = want.pagination.pageIndex >= pages();
       }
       if (!beyond) {
-        if (!isSource) columnIds = rows.columns;
+        if (!isSource) columnIds = rows.columns.filter(name => name !== TABLE_KEY);
         initColumns();
         // A search typed before the columns were known, also while this page was on its way, runs now.
         if (first && local.search) {
@@ -1467,7 +1572,15 @@ export function mountTable(tile, handle) {
       noteSql(tile, "", filtered(base, excluded(tile)));
       summaryValueMemory.clear();
       countPending = true;
-      want = { ...want, pagination: { ...want.pagination, pageIndex: 0 } };
+      // A pass that leaves this table's statement as it was (a filter the table excludes, such as the one its own
+      // checkboxes set) keeps the page and the selection: the rows are the same.
+      const x = filtered(base, excluded(tile));
+      const stamp = `${x.sql}\u0000${x.params.map(String).join("\u0001")}`;
+      if (stamp !== statementStamp) {
+        want = { ...want, pagination: { ...want.pagination, pageIndex: 0 } };
+        picked = new Set();
+      }
+      statementStamp = stamp;
       reload?.();
       await request(engine, current);
     } finally {

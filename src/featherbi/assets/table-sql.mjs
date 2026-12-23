@@ -90,6 +90,11 @@ function tableWhere({ search, filters = [] }, all) {
   }
   return preds.join(" AND ");
 }
+// A selected row's key: the whole base row as the engine's text. A snapshot row carries its unique "__row".
+// shortcut: two rows of a `sql:` or live table that are equal in every column share a key and are selected together;
+// upgrade when such tables get a row identity of their own.
+export const TABLE_KEY = "__fb_key";
+const TABLE_ROW_KEY = "CAST(__fb_base AS VARCHAR)";
 const tableOrder = (sorting, snapshot) => {
   const order = sorting.map(({ id, desc }) => `${tableIdent(id)} ${desc ? "DESC" : "ASC"} NULLS LAST`);
   if (snapshot) order.push(`${tableIdent("__row")} ASC`);
@@ -99,15 +104,22 @@ const tableOrder = (sorting, snapshot) => {
 // One page: `sorting` is TanStack's [{id, desc}]; a snapshot `source:` table breaks ties by its hidden "__row".
 // `params` are the base statement's bound values; the local filters bind after them, then LIMIT and OFFSET.
 // Without `limit` it is every matching row of `columns` in that order: the tile's download (spec 0021 §5).
-export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset }) {
+// Row selection (spec 0021 §5): `key` adds each row's key as the column TABLE_KEY, `keys` keeps the rows with those keys.
+export function buildTableQuery({ sql, params = [], sorting = [], snapshot = false, search, filters, columns, limit, offset, key = false, keys }) {
   const all = [...params];
-  const where = tableWhere({ search, filters }, all);
+  const local = tableWhere({ search, filters }, all);
+  const chosen = keys === undefined ? "" : keys.length ? `${TABLE_ROW_KEY} IN (${keys.map(k => `$${all.push(k)}`).join(", ")})` : "FALSE";
+  const where = [local, chosen].filter(Boolean).join(" AND ");
   const paged = limit === undefined ? "" : ` LIMIT $${all.push(limit)} OFFSET $${all.push(offset)}`;
   return {
-    sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"} FROM __fb_base${where ? ` WHERE ${where}` : ""}${tableOrder(sorting, snapshot)}${paged}`,
+    sql: `${tableBase(sql)} SELECT ${columns ? columns.map(tableIdent).join(", ") : "*"}${key ? `, ${TABLE_ROW_KEY} AS ${tableIdent(TABLE_KEY)}` : ""} FROM __fb_base${where ? ` WHERE ${where}` : ""}${tableOrder(sorting, snapshot)}${paged}`,
     params: all,
   };
 }
+
+// Rows as tab-separated text for the clipboard (spec 0021 §5), as a spreadsheet pastes it: a field with a tab, a line
+// break or a quote is quoted, its quotes doubled.
+export const tableTsv = lines => lines.map(line => line.map(field => (/[\t\n\r"]/.test(field) ? `"${String(field).replaceAll('"', '""')}"` : String(field))).join("\t")).join("\n");
 
 // The row counts of the same base statement: `n` under the local filters, `total` without them.
 export function buildCountQuery({ sql, params = [], search, filters }) {

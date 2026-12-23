@@ -157,7 +157,8 @@ function splitStamp(raw, unit) {
 // The Download button in a tile's toolbar (spec 0012 §1): one menu, three formats, of the tile's current rows.
 function downloadButton(handle, tile) {
   if (!handle.toolbar) return;
-  const run = async format => exportTile(engine, tile, `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-"))(format); // the engine exists once the page has started
+  // `selected:<format>` is the same file of the table's selected rows only (spec 0021 §5).
+  const run = async value => exportTile(engine, value.startsWith("selected:") ? { ...tile, statement: tile.selectedStatement } : tile, `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-"))(value.replace("selected:", "")); // the engine exists once the page has started
   const select = el("select", "select select-ghost select-xs max-w-[7rem] shrink-0");
   select.setAttribute("aria-label", say("downloadTile", { title: tile.title }));
   select.append(new Option(say("download"), ""), new Option("CSV", "csv"), new Option("Parquet", "parquet"), new Option("Excel", "xlsx"));
@@ -169,6 +170,11 @@ function downloadButton(handle, tile) {
     select.value = "";
   };
   handle.toolbar.append(select);
+  // A table with selected rows also offers them alone: the same formats in a named group, while there is a selection.
+  const group = el("optgroup", "");
+  group.label = say("downloadSelected");
+  group.append(new Option("CSV", "selected:csv"), new Option("Parquet", "selected:parquet"), new Option("Excel", "selected:xlsx"));
+  return offered => (offered ? select.append(group) : group.remove());
 }
 
 // A tile's data as a file the reader saves (spec 0012 §1). The engine writes it and the page reads it back as one blob.

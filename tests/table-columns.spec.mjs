@@ -264,9 +264,10 @@ test("acceptance 5: pin, hide, wrap and widen a column from the keyboard alone; 
   await expect(tile.getByText("All columns are hidden.")).toBeVisible();
   await expect(headers(tile)).toHaveCount(0);
   await expect(columns).toBeFocused();
-  await page.keyboard.press("Tab"); // the table's scroll viewport
-  await page.keyboard.press("Tab");
-  await expect(tile.getByRole("button", { name: "Show all columns" })).toBeFocused();
+  // Tab leads on to the recovery button, past the Copy button and the table's scroll viewport.
+  const showAll = tile.getByRole("button", { name: "Show all columns" });
+  for (let i = 0; i < 4 && !(await showAll.evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(showAll).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(headers(tile)).toHaveText(["order_date", "region", "channel", "Rev"]);
   await expect(columns).toBeFocused();
@@ -499,4 +500,127 @@ test("Floor: the row viewer fits a 320 px window at doubled text, in German", as
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= 320)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(inspect).toBeFocused();
+});
+
+// Selection, copy and Download selected (spec 0021 §5).
+const check = (tile, n) => tile.getByRole("checkbox", { name: `Select row ${n}`, exact: true });
+const copy = tile => tile.getByRole("button", { name: /^Copy selected rows or the focused cell/ });
+
+test("acceptance 6: checking a row cross-filters by its region, keeps all rows with the matching ones checked, and Ctrl+C copies them", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const errors = await open(page);
+  const tile = table(page, "Pick");
+  await expect(rows(tile)).toHaveCount(12);
+  await check(tile, 1).focus(); // 2025-01-05 EU Online 100.00
+  await page.keyboard.press("Space");
+  await expect(kpi(page)).toContainText("$850.00");
+  await expect(rows(tile)).toHaveCount(12); // exclude: [region] keeps every row
+  // The six EU rows are the odd ones in the fixture's order; the focus is still on the box that was checked.
+  for (const n of [1, 3, 5, 7, 9, 11]) await expect(check(tile, n)).toBeChecked();
+  for (const n of [2, 4, 6, 8, 10, 12]) await expect(check(tile, n)).not.toBeChecked();
+  await expect(check(tile, 1)).toBeFocused();
+  await expect(copy(tile)).toContainText("6 selected");
+  expect(page.url()).toContain("region=EU");
+  await page.keyboard.press("Control+c");
+  await expect(tile.getByRole("status").last()).toHaveText("Copied 6 rows with headers");
+  expect(await clipboard(page)).toBe([
+    "order_date\tregion\tchannel\trevenue",
+    "2025-01-05\tEU\tOnline\t100.00",
+    "2025-01-15\tEU\tRetail\t150.00",
+    "2025-02-05\tEU\tOnline\t120.00",
+    "2025-02-15\tEU\tRetail\t180.00",
+    "2025-03-05\tEU\tOnline\t140.00",
+    "2025-03-15\tEU\tRetail\t160.00",
+  ].join("\n"));
+
+  // Another table's checkboxes follow the same filter; unchecking a row takes its value out for every tile.
+  const single = table(page, "Single");
+  await expect(single.getByRole("checkbox", { name: "Select row 1", exact: true })).toBeChecked();
+  await check(tile, 2).check(); // a US row: both regions
+  await expect(kpi(page)).toContainText("$2,260.50");
+  for (const n of [1, 2, 12]) await expect(check(tile, n)).toBeChecked();
+  await check(tile, 3).uncheck(); // an EU row: EU leaves the set
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await expect(check(tile, 1)).not.toBeChecked();
+  await expect(check(tile, 2)).toBeChecked();
+  // Select all on this page: every region of the page; again: none.
+  const all = tile.getByRole("checkbox", { name: "Select all rows on this page" });
+  await all.check();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  await expect(check(tile, 1)).toBeChecked();
+  await tile.getByRole("checkbox", { name: "Select all rows on this page" }).uncheck();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  expect(page.url()).not.toContain("region=");
+  await expect(check(tile, 1)).not.toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+test("selection: single on a sql: table sets one value of the dimension its column names", async ({ page }) => {
+  await open(page);
+  const tile = table(page, "Single");
+  await expect(rows(tile)).toHaveCount(2);
+  await expect(tile.getByRole("checkbox", { name: "Select all rows on this page" })).toHaveCount(0);
+  await check(tile, 2).check(); // US
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await check(tile, 1).check(); // EU replaces US
+  await expect(kpi(page)).toContainText("$850.00");
+  await expect(check(tile, 2)).not.toBeChecked();
+  await expect(rows(tile)).toHaveCount(2);
+  await check(tile, 1).uncheck();
+  await expect(kpi(page)).toContainText("$2,260.50");
+});
+
+test("a table's own selection: kept across pages, copied as TSV, offered as Download selected, and local", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const tile = table(page, "Local");
+  await expect(rows(tile)).toHaveCount(5);
+  const download = tile.getByRole("combobox", { name: "Download Local" });
+  await expect(download.locator("optgroup")).toHaveCount(0);
+  await check(tile, 2).check(); // 2025-01-05 US Online 200.00
+  await tile.getByRole("button", { name: "Next page" }).click();
+  await expect(check(tile, 6)).toBeVisible();
+  await check(tile, 8).check(); // 2025-02-25 US Retail 270.00
+  await expect(copy(tile)).toContainText("2 selected");
+  await expect(kpi(page)).toContainText("$2,260.50"); // no filter
+  expect(page.url()).not.toContain("region");
+  // Sorted by revenue descending, the copy and the file follow the sort; the first page shows row 8 checked.
+  await menuKey(tile, "revenue", "Sort descending");
+  await expect(cells(tile, 0)).toHaveText(["2025-02-25", "US", "Retail", "270.00"]);
+  await expect(check(tile, 1)).toBeChecked();
+  await copy(tile).click();
+  await expect(tile.getByRole("status").last()).toHaveText("Copied 2 rows with headers");
+  expect(await clipboard(page)).toBe("order_date\tregion\tchannel\trevenue\n2025-02-25\tUS\tRetail\t270.00\n2025-01-05\tUS\tOnline\t200.00");
+  await expect(download.locator("optgroup")).toHaveAttribute("label", "Download selected");
+  const saved = page.waitForEvent("download");
+  await download.selectOption("selected:csv");
+  const target = path.join(dir, "selected.csv");
+  await (await saved).saveAs(target);
+  expect(fs.readFileSync(target, "utf8").trim().split(/\r?\n/)).toEqual(["order_date,region,channel,revenue", "2025-02-25,US,Retail,270.00", "2025-01-05,US,Online,200.00"]);
+  // Select all on this page adds its five rows to the one already checked there; a local filter ends the selection.
+  await tile.getByRole("checkbox", { name: "Select all rows on this page" }).check();
+  await expect(copy(tile)).toContainText("6 selected"); // rows 1–5 of the sort, one of them selected before, and 200.00 on page 2
+  await tile.getByRole("searchbox").fill("Retail");
+  await expect(rows(tile)).toHaveCount(5);
+  await expect(copy(tile).getByText(/\d selected$/)).toBeHidden();
+  await expect(download.locator("optgroup")).toHaveCount(0);
+  await expect(check(tile, 1)).not.toBeChecked();
+});
+
+test("Copy with nothing selected says what to do; selection controls are 24 px targets and German", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, "de");
+  const tile = table(page, "Local");
+  await expect(rows(tile)).toHaveCount(5);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await tile.getByRole("button", { name: /^Ausgewählte Zeilen oder die fokussierte Zelle kopieren/ }).click();
+  await expect(tile.getByRole("status").last()).toHaveText("Zeilen oder eine Zelle zum Kopieren auswählen");
+  const box = tile.getByRole("checkbox", { name: "Zeile 1 auswählen", exact: true });
+  const target = await box.locator("xpath=..").boundingBox();
+  expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(24);
+  await box.check();
+  await expect(tile.getByRole("button", { name: /^Ausgewählte Zeilen/ })).toContainText("1 ausgewählt");
+  await expect(tile.getByRole("checkbox", { name: "Alle Zeilen dieser Seite auswählen" })).toBeVisible();
+  await expect(tile.getByRole("combobox", { name: /Local/ }).locator("optgroup")).toHaveAttribute("label", "Auswahl herunterladen");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= 320)).toBe(true);
 });

@@ -214,3 +214,5 @@
    drawer at the window's end; the browser's popover box (centred, fit to its content) is replaced. */
 .fb-table tbody td:focus { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .fb-row-viewer { position: fixed; inset: 0 0 0 auto; width: min(26rem, 100vw); height: 100dvh; max-width: none; max-height: none; }
+/* A selected row is also tinted; its checked box is what says so. */
+.fb-table tbody tr[data-selected], .fb-table tbody tr[data-selected] > .fb-pin { background-color: var(--color-base-200); }

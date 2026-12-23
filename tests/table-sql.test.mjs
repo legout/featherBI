@@ -304,3 +304,24 @@ test("row viewer JSON is indented token by token, so a number keeps its digits",
   assert.equal(tablePrettyJson(" [ ] "), "[]");
   for (const text of ["plain", "12", '"text"', "{not json}", "[1,", "", null, 5]) assert.equal(tablePrettyJson(text), null, String(text));
 });
+
+// Spec 0021 §5 (T5). Rows 2 and 4 are selected by their keys; the search keeps 2, 3, 4, so the two stay, in the sort.
+test("selected rows are found again by their keys, under the filters and in the sort", async () => {
+  const { buildTableQuery, TABLE_KEY } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = "SELECT * FROM (VALUES (1, 'a x'), (2, 'b y'), (3, 'b z'), (4, 'b y')) t(n, label)";
+  const page = buildTableQuery({ sql, sorting: [{ id: "n", desc: true }], key: true, limit: 10, offset: 0 });
+  const keyed = executeRows(page);
+  assert.deepEqual(keyed.map(row => row.slice(0, 2)), [[4, "b y"], [3, "b z"], [2, "b y"], [1, "a x"]]);
+  assert.match(page.sql, new RegExp(`AS "${TABLE_KEY}" FROM`));
+  const keys = [keyed[0][2], keyed[2][2]];
+  const chosen = buildTableQuery({ sql, sorting: [{ id: "n", desc: true }], search: { text: "b", columns: ["label"] }, columns: ["label", "n"], keys });
+  assert.deepEqual(chosen.params.slice(-2), keys); // bound, never spliced into the statement
+  assert.deepEqual(executeRows(chosen), [["b y", 4], ["b y", 2]]);
+  assert.deepEqual(executeRows(buildTableQuery({ sql, keys: [] })), []);
+  assert.deepEqual(executeRows(buildTableQuery({ sql, keys: ["' OR 1=1 --"] })), []);
+});
+
+test("clipboard rows are tab-separated and quote what would break a cell", async () => {
+  const { tableTsv } = await import("../src/featherbi/assets/table-sql.mjs");
+  assert.equal(tableTsv([["a", "b"], ["1", "x\ty"], ['say "hi"', "two\nlines"], ["", "9007199254740993"]]), 'a\tb\n1\t"x\ty"\n"say ""hi"""\t"two\nlines"\n\t9007199254740993');
+});

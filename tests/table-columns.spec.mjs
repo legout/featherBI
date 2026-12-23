@@ -893,6 +893,13 @@ test("columns do not overlap when pinning is suspended for lack of space, and st
   expect(view[2]).toBe(150);
   expect(Math.abs(head[0][0] - view[0]), "region at the start").toBeLessThanOrEqual(1);
   expect(Math.abs(head.at(-1)[1] - view[1]), "order_date at the end").toBeLessThanOrEqual(1);
+  // Between a left and a right pin: the controls of the columns that scroll come out from under both when they take the focus.
+  for (const name of ["revenue", "channel", "revenue"]) {
+    for (const control of [headers(tile).getByRole("button", { name, exact: true }), menuButton(tile, name)]) {
+      await control.focus();
+      expect(await focusSeen(page), `${name}, between the pins`).toBe("seen");
+    }
+  }
   expect(errors).toEqual([]);
 });
 

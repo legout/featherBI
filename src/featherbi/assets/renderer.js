@@ -1981,7 +1981,8 @@ function mountPivot(tile, handle) {
     const table = el("table", "table w-full");
     const header = table.appendChild(el("thead", "")).appendChild(el("tr", ""));
     const head = (by, label, className, name) => {
-      const cell = header.appendChild(el("th", `cursor-pointer font-semibold ${className}`));
+      // The table's own header colour (tools/app.css): DaisyUI's 60 % is under 4.5:1 on the surface and on a total's tint.
+      const cell = header.appendChild(el("th", `cursor-pointer font-semibold text-base-content ${className}`));
       cell.scope = "col";
       const direction = sort?.by === by ? sort.direction : false;
       if (direction) cell.setAttribute("aria-sort", direction === "asc" ? "ascending" : "descending");
@@ -1998,8 +1999,9 @@ function mountPivot(tile, handle) {
       return cell;
     };
     head(PIVOT_CORNER, tile.click ?? "", "", tile.click ? null : say("pivotRowLabels"));
-    for (const column of columns) {
-      const cell = head(column.value, column.value, column.total ? "bg-base-200" : "");
+    for (const [i, column] of columns.entries()) {
+      // A column of NULL or of blank text still names its sort button (WCAG 4.1.2): the empty value, or the column's place.
+      const cell = head(column.value, column.value == null ? say("emptyValue") : String(column.value).trim() ? column.value : say("tableColumnN", { n: i + 1 }), column.total ? "bg-base-200" : "");
       cell.style.textAlign = "right";
       cell.style.whiteSpace = "nowrap";
     }

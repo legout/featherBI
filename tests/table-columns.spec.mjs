@@ -70,6 +70,10 @@ tiles:
   - {type: kpi, title: Events, sql: "SELECT COUNT(*) AS value FROM times WHERE {{filters:times}}"}
   - {type: table, title: Moments, source: times, columns: [id, moment, h], selection: multi, click: moment, exclude: [moment]}
   - {type: table, title: Hours, sql: "SELECT id, h FROM times ORDER BY id", selection: single, click: h, exclude: [h]}
+  - {type: table, title: Phone, source: sales, columns: [region, channel, order_date, revenue], summaries: charts, fields: {region: {freeze: left}, revenue: {label: Rev}}, page_size: 3, selection: multi, click: region, exclude: [region]}
+  - {type: table, title: Pins, source: sales, columns: [order_date, region, channel, revenue], fields: {region: {freeze: left}, channel: {freeze: left}, order_date: {freeze: right}}, footer: {revenue: sum}}
+  - {type: table, title: Blank, sql: 'SELECT region, channel AS " ", revenue FROM sales ORDER BY ALL', fields: {region: {label: ""}}}
+  - {type: table, title: Rowclick, sql: "SELECT region, channel, '[1, 2]' AS doc FROM sales ORDER BY ALL", click: region, exclude: [region]}
 `;
   for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
     fs.writeFileSync(path.join(dir, `${name}.yaml`), prefix + yaml);
@@ -135,7 +139,7 @@ test("acceptance 2 and 3: the footer follows the table's local search and filter
   await tile.getByRole("searchbox").fill("");
   await expect(rows(tile)).toHaveCount(12);
   await tile.getByRole("button", { name: "+ Filter" }).click();
-  await tile.getByLabel(/^Column/).selectOption({ label: "Rev" });
+  await tile.getByLabel("Column", { exact: true }).selectOption({ label: "Rev" });
   await tile.getByLabel("Minimum").fill("150");
   await tile.getByLabel("Maximum").fill("220");
   await tile.getByRole("button", { name: "Add", exact: true }).click();
@@ -204,7 +208,7 @@ test("a negative bar lies left of zero and is outlined; a heatmap keeps the text
   }
 });
 
-// Column controls (spec 0021 §4). Their names avoid the word "column": other specs find the filter form's Column field by it.
+// Column controls (spec 0021 §4).
 // The keyboard's way through a column menu: its button, then the arrow keys to an item.
 const headers = tile => tile.getByRole("columnheader");
 const menuButton = (tile, column) => tile.getByRole("button", { name: `Options for ${column}`, exact: true });
@@ -244,7 +248,7 @@ test("acceptance 5: pin, hide, wrap and widen a column from the keyboard alone; 
   // Hide channel: the focus moves to the Columns button, which says how many are hidden.
   await menuKey(tile, "channel", "Hide column");
   await expect(headers(tile)).toHaveText(["order_date", "region", "Rev"]);
-  const columns = tile.getByRole("button", { name: /^Fields/ });
+  const columns = tile.getByRole("button", { name: /^Columns/ });
   await expect(columns).toBeFocused();
   await expect(columns).toContainText("1 hidden");
 
@@ -304,8 +308,8 @@ test("column menu: Escape restores focus, sort and filter act on the column, cop
   await expect(tile.getByText("Copied 7 values of this page", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("12345678901234567890.25\n0.50\n1.25\n2.00\n3.00\n4.00\n5.00");
   await menuKey(tile, "big", "Add filter on this column");
-  await expect(tile.getByLabel(/^Column/)).toBeFocused();
-  await expect(tile.getByLabel(/^Column/)).toHaveValue("big");
+  await expect(tile.getByLabel("Column", { exact: true })).toBeFocused();
+  await expect(tile.getByLabel("Column", { exact: true })).toHaveValue("big");
 });
 
 test("pinned columns stick at the offsets of the columns pinned before them while the others scroll", async ({ page }) => {
@@ -334,18 +338,18 @@ test("the Columns list hides and shows columns; the search reads the visible col
   await open(page);
   const tile = table(page, "Formatted");
   await expect(rows(tile)).toHaveCount(12);
-  await tile.getByRole("button", { name: /^Fields/ }).click();
-  const list = tile.getByRole("group", { name: "Fields" });
+  await tile.getByRole("button", { name: /^Columns/ }).click();
+  const list = tile.getByRole("group", { name: "Columns", exact: true });
   await expect(list.getByRole("checkbox")).toHaveCount(4);
   await list.getByRole("checkbox", { name: "region" }).uncheck();
   await expect(headers(tile)).toHaveText(["order_date", "channel", "Rev"]);
-  await expect(tile.getByRole("button", { name: /^Fields/ })).toContainText("1 hidden");
+  await expect(tile.getByRole("button", { name: /^Columns/ })).toContainText("1 hidden");
   await page.keyboard.press("Escape");
-  await expect(tile.getByRole("button", { name: /^Fields/ })).toBeFocused();
+  await expect(tile.getByRole("button", { name: /^Columns/ })).toBeFocused();
   // "EU" stands in the hidden region column only: no visible column matches, and no row shows a match it cannot mark.
   await tile.getByRole("searchbox").fill("EU");
   await expect(tile.getByText("No rows")).toBeVisible();
-  await tile.getByRole("button", { name: /^Fields/ }).click();
+  await tile.getByRole("button", { name: /^Columns/ }).click();
   await list.getByRole("button", { name: "Show all" }).click();
   await expect(headers(tile)).toHaveCount(4);
   await expect(rows(tile)).toHaveCount(6);
@@ -357,7 +361,7 @@ test("fields set the initial view: frozen, hidden, wrapped and aligned columns",
   await expect(rows(tile)).toHaveCount(12);
   await expect(headers(tile)).toHaveText(["revenue", "order_date", "region"]);
   expect(await color(headers(tile).first(), "position")).toBe("sticky");
-  await expect(tile.getByRole("button", { name: /^Fields/ })).toContainText("1 hidden");
+  await expect(tile.getByRole("button", { name: /^Columns/ })).toContainText("1 hidden");
   const region = cells(tile, 0).nth(2);
   expect(await color(region, "textAlign")).toBe("center");
   expect(await color(region.locator("div"), "whiteSpace")).toBe("normal");
@@ -399,8 +403,8 @@ test("Floor: at 320 px and doubled text the page does not overflow, menus stay i
   expect(box.x + box.width).toBeLessThanOrEqual(320);
   expect(await fits()).toBe(true);
   await page.keyboard.press("Escape");
-  await tile.getByRole("button", { name: /^Felder/ }).click();
-  await expect(tile.getByRole("group", { name: "Felder" }).getByRole("button", { name: "Alle anzeigen" })).toBeVisible();
+  await tile.getByRole("button", { name: /^Spalten( |$)/ }).click();
+  await expect(tile.getByRole("group", { name: "Spalten", exact: true }).getByRole("button", { name: "Alle anzeigen" })).toBeVisible();
   expect(await fits()).toBe(true);
 });
 
@@ -563,14 +567,20 @@ test("acceptance 6: checking a row cross-filters by its region, keeps all rows w
   await expect(check(tile, 1)).not.toBeChecked();
   await expect(check(tile, 2)).toBeChecked();
   // Select all on this page: every region of the page; again: none.
+  // From the keyboard, and the focus stays on the page's checkbox through each redraw.
   const all = tile.getByRole("checkbox", { name: "Select all rows on this page" });
-  await all.check();
+  await all.focus();
+  await page.keyboard.press("Space");
   await expect(kpi(page)).toContainText("$2,260.50");
   await expect(check(tile, 1)).toBeChecked();
-  await tile.getByRole("checkbox", { name: "Select all rows on this page" }).uncheck();
+  await expect.poll(() => page.url()).toContain("region=");
+  await expect(all).toBeChecked();
+  await expect(all).toBeFocused();
+  await page.keyboard.press("Space");
   await expect(kpi(page)).toContainText("$2,260.50");
-  expect(page.url()).not.toContain("region=");
   await expect(check(tile, 1)).not.toBeChecked();
+  expect(page.url()).not.toContain("region=");
+  await expect(all).toBeFocused();
   expect(errors).toEqual([]);
 });
 
@@ -728,8 +738,8 @@ test("Copy with every column hidden says to show a field, and copies again once 
   const tile = table(page, "Local");
   await expect(rows(tile)).toHaveCount(5);
   await check(tile, 1).check();
-  await tile.getByRole("button", { name: /^Fields/ }).click();
-  for (const box of await tile.getByRole("group", { name: "Fields" }).getByRole("checkbox").all()) await box.uncheck();
+  await tile.getByRole("button", { name: /^Columns/ }).click();
+  for (const box of await tile.getByRole("group", { name: "Columns", exact: true }).getByRole("checkbox").all()) await box.uncheck();
   await page.keyboard.press("Escape");
   await expect(tile.getByText("All columns are hidden.")).toBeVisible();
   await copy(tile).click();
@@ -757,4 +767,276 @@ test("Copy with nothing selected says what to do; selection controls are 24 px t
   await expect(tile.getByRole("checkbox", { name: "Alle Zeilen dieser Seite auswählen" })).toBeVisible();
   await expect(tile.getByRole("combobox", { name: /Local/ }).locator("optgroup")).toHaveAttribute("label", "Auswahl herunterladen");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= 320)).toBe(true);
+});
+
+// Focus, pinned columns, names and the row click (#442). Geometry and hit-testing, as a reader's eye and pointer meet the page.
+// Whether the focused control can be seen: whole in the window (a cell wider than its table's viewport: from its start,
+// as much as the viewport holds), and the topmost thing at its centre and at its edges,
+// so not under a pinned column, the sticky header, the footer or anything else that is not its own cell.
+const focusSeen = page => page.evaluate(() => {
+  const node = document.activeElement;
+  if (!node || node === document.body) return "BODY";
+  const [whole, frame] = [node.getBoundingClientRect(), (node.tagName === "TD" ? node.closest("table").parentElement : document.documentElement).getBoundingClientRect()];
+  const box = { left: whole.left, top: whole.top, right: Math.min(whole.right, frame.right), bottom: Math.min(whole.bottom, frame.bottom) };
+  Object.assign(box, { width: box.right - box.left, height: box.bottom - box.top });
+  if (box.width <= 0 || box.left < -1 || box.top < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1) return `${node.getAttribute("aria-label") ?? node.textContent}: outside the window at x ${Math.round(box.left)}–${Math.round(box.right)}, y ${Math.round(box.top)}–${Math.round(box.bottom)}`;
+  const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+  const points = [[x, y], [box.left + 2, y], [box.right - 2, y], [x, box.top + 2], [x, box.bottom - 2]]; // the centre and the middle of each edge: a corner may be rounded off
+  // In a table the control's own cell may hold the point (a checkbox in its 24 px label, the resize handle at a header's edge).
+  const cell = node.closest("th, td, label");
+  const hit = ([x, y]) => (cell ?? node).contains(document.elementFromPoint(x, y));
+  const covered = points.filter(point => !hit(point)).map(([x, y]) => document.elementFromPoint(x, y)?.closest("th, td, div")?.textContent.slice(0, 20));
+  return covered.length ? `${node.getAttribute("aria-label") ?? node.textContent}: covered at x ${Math.round(box.left)}–${Math.round(box.right)} by ${covered[0]}` : "seen";
+});
+const scroller = tile => tile.getByRole("table").locator("xpath=..");
+
+for (const [size, text] of [[390], [320], [320, "32px"]]) {
+  test(`a header control that takes the focus is clear of the pinned column at ${size} px${text ? " and doubled text" : ""}`, async ({ page }) => {
+    const errors = await open(page);
+    await page.setViewportSize({ width: size, height: 844 });
+    if (text) await page.evaluate(text => { document.documentElement.style.fontSize = text; }, text);
+    const tile = table(page, "Phone");
+    await expect(rows(tile)).toHaveCount(3);
+    // Back from the last column's title to the page's checkbox, then forward again: every stop in the header and the rows.
+    await headers(tile).last().getByRole("button", { name: "Rev", exact: true }).focus();
+    await expect(headers(tile).last().getByRole("button", { name: /rows$/ }).first()).toBeAttached();
+    expect(await focusSeen(page)).toBe("seen");
+    for (const key of ["Shift+Tab", "Tab"]) {
+      for (let i = 0; i < 60; i++) {
+        await page.keyboard.press(key);
+        if (!(await tile.locator("thead").evaluate(head => head.contains(document.activeElement)))) break;
+        expect(await focusSeen(page), `${key} ${i + 1}`).toBe("seen");
+      }
+    }
+    // The rows: a cell, the row's checkbox and Inspect, reached by the keyboard, clear of the header, the footer and the pin.
+    await cells(tile, 2).last().focus();
+    for (const key of ["ArrowLeft", "ArrowLeft", "ArrowUp", "ArrowUp", "ArrowRight", "ArrowDown", "Shift+Tab", "Shift+Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      expect(await focusSeen(page), key).toBe("seen");
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a focused header control stays visible through a resize and a text change, unless the reader scrolled away from it", async ({ page }) => {
+  const errors = await open(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const tile = table(page, "Phone");
+  await expect(rows(tile)).toHaveCount(3);
+  for (const control of [headers(tile).last().getByRole("button", { name: "Rev", exact: true }), menuButton(tile, "order_date"), headers(tile).last().getByRole("button", { name: /rows$/ }).last()]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await control.focus();
+    expect(await focusSeen(page)).toBe("seen");
+    for (const width of [320, 390, 480, 320]) { // within the phone layout: the shell's breakpoints are #443
+      await page.setViewportSize({ width, height: 844 });
+      await expect.poll(() => focusSeen(page), { message: `at ${width} px`, timeout: 5000 }).toBe("seen");
+      await expect(control).toBeFocused();
+    }
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    await expect.poll(() => focusSeen(page), { message: "at doubled text", timeout: 5000 }).toBe("seen");
+  }
+  // The reader's own scroll is kept: back at the table's start, a resize does not pull the view to the focused title again.
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await headers(tile).last().getByRole("button", { name: "Rev", exact: true }).focus();
+  await expect.poll(() => scroller(tile).evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+  await scroller(tile).hover();
+  await page.mouse.wheel(-5000, 0);
+  await expect.poll(() => scroller(tile).evaluate(node => node.scrollLeft)).toBe(0);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await scroller(tile).evaluate(node => node.scrollLeft)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+// Left and right edge of every cell of the header, the first row and the footer, in the columns' order.
+const columnEdges = tile => tile.getByRole("table").evaluate(node => ["thead tr", "tbody tr", "tfoot tr"].map(row => [...node.querySelector(row).querySelectorAll("[data-column], td")].map(cell => {
+  const box = cell.getBoundingClientRect();
+  return [Math.round(box.left), Math.round(box.right)];
+})));
+const overlaps = rows => rows.flatMap(row => row.slice(1).map((cell, i) => Math.max(0, row[i][1] - cell[0]))).reduce((a, b) => Math.max(a, b), 0);
+
+test("columns do not overlap when pinning is suspended for lack of space, and stick again when there is room", async ({ page }) => {
+  const errors = await open(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const tile = table(page, "Pins");
+  await expect(rows(tile)).toHaveCount(12);
+  await expect(headers(tile)).toHaveText(["region", "channel", "revenue", "order_date"]);
+  // Three pinned columns leave no third of 390 px to the one that scrolls: all four scroll, side by side.
+  expect(overlaps(await columnEdges(tile)), "pixels a column lies over its neighbour").toBe(0);
+  expect(await color(headers(tile).first(), "position")).not.toBe("sticky");
+  await menuKey(tile, "region", "Wider");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  expect(overlaps(await columnEdges(tile)), "after widening a pinned column").toBe(0);
+  await scroller(tile).evaluate(node => { node.scrollLeft = 120; });
+  expect(overlaps(await columnEdges(tile)), "scrolled").toBe(0);
+  // Two right pins, the mirror case.
+  await menuKey(tile, "region", "Pin right");
+  await expect(headers(tile)).toHaveText(["channel", "revenue", "order_date", "region"]);
+  expect(overlaps(await columnEdges(tile)), "two right pins").toBe(0);
+  await menuKey(tile, "region", "Pin left");
+  await expect(headers(tile)).toHaveText(["channel", "region", "revenue", "order_date"]);
+  // With room the pins hold again: the left ones stand at the view's start and the right one at its end, whatever is scrolled.
+  await page.setViewportSize({ width: 700, height: 844 });
+  await menuKey(tile, "channel", "Unpin");
+  await expect(headers(tile)).toHaveText(["region", "channel", "revenue", "order_date"]);
+  await expect.poll(() => color(headers(tile).first(), "position")).toBe("sticky");
+  await menuKey(tile, "revenue", "Wider");
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await scroller(tile).evaluate(node => { node.scrollLeft = 150; });
+  const [head] = await columnEdges(tile);
+  const view = await scroller(tile).evaluate(node => [Math.round(node.getBoundingClientRect().left + node.clientLeft), Math.round(node.getBoundingClientRect().left + node.clientLeft + node.clientWidth), node.scrollLeft]);
+  expect(view[2]).toBe(150);
+  expect(Math.abs(head[0][0] - view[0]), "region at the start").toBeLessThanOrEqual(1);
+  expect(Math.abs(head.at(-1)[1] - view[1]), "order_date at the end").toBeLessThanOrEqual(1);
+  expect(errors).toEqual([]);
+});
+
+for (const [name, lang, viewport, text] of [["1440 px", "en", { width: 1440, height: 900 }], ["390 px", "en", { width: 390, height: 844 }], ["320 px with doubled text, in German", "de", { width: 320, height: 844 }, "32px"]]) {
+  test(`the Columns list and a column menu open inside the window, also at its lower edge: ${name}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const errors = await open(page, lang);
+    if (text) await page.evaluate(text => { document.documentElement.style.fontSize = text; }, text);
+    const tile = table(page, "Formatted");
+    await expect(rows(tile)).toHaveCount(12);
+    const inWindow = locator => locator.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.width > 0 && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight ? "inside" : `x ${Math.round(box.left)}–${Math.round(box.right)} of ${innerWidth}, y ${Math.round(box.top)}–${Math.round(box.bottom)} of ${innerHeight}`;
+    });
+    const button = tile.getByRole("button", { name: lang === "de" ? /^Spalten( |$)/ : /^Columns/ });
+    const list = tile.getByRole("group", { name: lang === "de" ? "Spalten" : "Columns", exact: true });
+    for (const edge of ["top", "bottom"]) {
+      await button.evaluate((node, edge) => {
+        const box = node.getBoundingClientRect();
+        window.scrollBy(0, edge === "top" ? box.top - 4 : box.bottom - innerHeight + 4);
+      }, edge);
+      expect(await inWindow(button)).toBe("inside");
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await expect(list).toBeVisible();
+      expect(await inWindow(list), `list, button at the ${edge}`).toBe("inside");
+      // Every checkbox and Show all are reached by the keyboard, in the window.
+      for (let i = 0; i < 5; i++) {
+        await page.keyboard.press("Tab");
+        expect(await list.evaluate(node => node.contains(document.activeElement))).toBe(true);
+        expect(await focusSeen(page), `stop ${i + 1}, button at the ${edge}`).toBe("seen");
+      }
+      await page.keyboard.press("Escape");
+      await expect(list).toBeHidden();
+      await expect(button).toBeFocused();
+    }
+    // A column's menu, opened from a header at the window's lower edge.
+    const options = tile.getByRole("button", { name: `${lang === "de" ? "Optionen für" : "Options for"} Rev`, exact: true });
+    await options.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().bottom - innerHeight + 4));
+    await options.focus();
+    await page.keyboard.press("Enter");
+    await expect(tile.getByRole("menu")).toBeVisible();
+    expect(await inWindow(tile.getByRole("menu")), "column menu").toBe("inside");
+    expect(await focusSeen(page), "first menu item").toBe("seen");
+    await page.keyboard.press("End");
+    expect(await focusSeen(page), "last menu item").toBe("seen");
+    await page.keyboard.press("Escape");
+    await expect(options).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const [name, viewport] of [["390 px, where it covers the page", { width: 390, height: 844 }], ["1440 px", { width: 1440, height: 900 }]]) {
+  test(`the row viewer keeps the focus inside until it is closed: ${name}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const errors = await open(page);
+    const tile = table(page, "Formatted");
+    await expect(rows(tile)).toHaveCount(12);
+    const inspect = tile.getByRole("button", { name: "Inspect row 2", exact: true });
+    await inspect.focus();
+    await page.keyboard.press("Enter");
+    const drawer = viewer(tile);
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Close" })).toBeFocused();
+    const box = await drawer.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+    expect(box.height).toBeLessThanOrEqual(viewport.height);
+    // Back past the first control and forward past the last: never into the page under the drawer. Between the two ends
+    // lies the browser's own stop (its toolbar; here the document), as with every modal dialog.
+    let stops = 0;
+    for (const key of [...Array(5).fill("Shift+Tab"), ...Array(14).fill("Tab")]) {
+      await page.keyboard.press(key);
+      if (await page.evaluate(() => document.activeElement === document.body)) continue;
+      stops++;
+      expect(await drawer.evaluate(node => node.contains(document.activeElement) && document.activeElement !== node), key).toBe(true);
+      expect(await focusSeen(page), key).toBe("seen");
+    }
+    expect(stops).toBeGreaterThanOrEqual(16);
+    // Nothing under it takes a pointer either: the pager stays on its page.
+    await page.mouse.click(8, viewport.height - 8);
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(inspect).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+}
+
+test("every sort button and column checkbox has a name, also for an empty label and a blank column name", async ({ page }) => {
+  for (const [lang, columns, ordinal, options] of [["en", /^Columns/, "Column 2", "Options for"], ["de", /^Spalten( |$)/, "Spalte 2", "Optionen für"]]) {
+    const errors = await open(page, lang);
+    const tile = table(page, "Blank");
+    await expect(rows(tile)).toHaveCount(12);
+    // An empty label falls back to the field's name, a blank name to the column's place.
+    await expect(headers(tile).nth(0).getByRole("button", { name: "region", exact: true })).toBeVisible();
+    await expect(headers(tile).nth(1).getByRole("button", { name: ordinal, exact: true })).toBeVisible();
+    await expect(tile.getByRole("button", { name: `${options} ${ordinal}`, exact: true })).toBeVisible();
+    expect(await tile.locator("thead button").evaluateAll(nodes => nodes.filter(node => !(node.getAttribute("aria-label") ?? node.textContent).trim()).length)).toBe(0);
+    await headers(tile).nth(1).getByRole("button", { name: ordinal, exact: true }).click();
+    await expect(headers(tile).nth(1)).toHaveAttribute("aria-sort", "ascending");
+    await tile.getByRole("button", { name: columns }).click();
+    const list = tile.getByRole("group", { name: columns });
+    await expect(list.getByRole("checkbox")).toHaveCount(3);
+    await expect(list.getByRole("checkbox", { name: "region", exact: true })).toBeChecked();
+    await list.getByRole("checkbox", { name: ordinal, exact: true }).uncheck();
+    await expect(headers(tile)).toHaveCount(2);
+    expect(errors).toEqual([]);
+  }
+});
+
+test("on a click: table a double click on an inspectable cell opens the row viewer; one click still filters", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Rowclick");
+  await expect(rows(tile)).toHaveCount(12);
+  const drawer = viewer(tile);
+  // EU rows come first. The JSON cell can be inspected: two clicks open it, and no filter is set on the way.
+  await cells(tile, 0).nth(2).dblclick();
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Copy doc", exact: true })).toBeFocused();
+  await page.waitForTimeout(700); // longer than a double click may take
+  await expect(drawer).toBeVisible();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  expect(page.url()).not.toContain("region=");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  // One click on that cell filters, after the time a second click may take.
+  await cells(tile, 0).nth(2).click();
+  await expect(kpi(page)).toContainText("$850.00");
+  await expect(drawer).toBeHidden();
+  // A cell with nothing to inspect acts at once: the same value again clears the filter within a tenth of a second.
+  await cells(tile, 0).nth(1).click();
+  await expect.poll(() => page.url(), { timeout: 100, intervals: [10] }).not.toContain("region=");
+  await expect(kpi(page)).toContainText("$2,260.50");
+  await cells(tile, 0).nth(1).dblclick(); // set and cleared again: nothing to open
+  await expect(drawer).toBeHidden();
+  expect(page.url()).not.toContain("region=");
+  // The keyboard is as before: Enter on the row filters, Enter on the JSON cell opens the viewer.
+  await rows(tile).nth(0).focus();
+  await page.keyboard.press("Enter");
+  await expect(kpi(page)).toContainText("$850.00");
+  await cells(tile, 0).nth(2).focus();
+  await page.keyboard.press("Enter");
+  await expect(drawer.getByRole("button", { name: "Copy doc", exact: true })).toBeFocused();
+  await expect(kpi(page)).toContainText("$850.00");
+  expect(errors).toEqual([]);
 });

@@ -137,6 +137,44 @@ test("timestamp between compares exact instants without casting the column to a 
   assert.doesNotMatch(r.sql, /CAST\s*\(\s*"moment"\s+AS\s+DATE\s*\)/i);
   assert.deepEqual(r.params.slice(0, 2), value);
 });
+test("timestamp between date-only endpoints includes the whole end day", async () => {
+  const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = `SELECT * FROM (VALUES
+    (1, TIMESTAMP '2025-01-05 09:00:00'),
+    (2, TIMESTAMP '2025-01-05 23:59:59.123456'),
+    (3, TIMESTAMP '2025-01-06 00:00:00')
+  ) t(id, moment)`;
+  const value = ["2025-01-05", "2025-01-05"];
+  const result = buildTableQuery({ sql, filters: [{ column: "moment", type: "timestamp", op: "between", value }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 });
+  assert.deepEqual(execute(result), [1, 2]);
+  assert.match(result.sql, /"moment"\s*>=\s*\$1::TIMESTAMP\s+AND\s+"moment"\s*<\s*\(\s*CAST\(\$2 AS DATE\)\s*\+\s*INTERVAL 1 DAY\s*\)/i);
+  assert.deepEqual(result.params.slice(0, 2), value);
+  for (const endpoint of value) assert.equal(result.sql.includes(endpoint), false);
+
+  const openStart = buildTableQuery({ sql, filters: [{ column: "moment", type: "timestamp", op: "between", value: [null, value[1]] }], limit: 25, offset: 0 });
+  assert.doesNotMatch(openStart.sql, /"moment"\s*>=/i);
+  assert.match(openStart.sql, /"moment"\s*<\s*\(\s*CAST\(\$1 AS DATE\)\s*\+\s*INTERVAL 1 DAY\s*\)/i);
+  assert.deepEqual(openStart.params.slice(0, 1), [value[1]]);
+  const openEnd = buildTableQuery({ sql, filters: [{ column: "moment", type: "timestamp", op: "between", value: [value[0], null] }], limit: 25, offset: 0 });
+  assert.match(openEnd.sql, /"moment"\s*>=\s*\$1::TIMESTAMP/i);
+  assert.doesNotMatch(openEnd.sql, /"moment"\s*<=?/i);
+  assert.deepEqual(openEnd.params.slice(0, 1), [value[0]]);
+});
+test("timestamp between full fractional endpoints compares exact instants", async () => {
+  const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = `SELECT * FROM (VALUES
+    (1, TIMESTAMP '2025-01-05 09:00:00.499999'),
+    (2, TIMESTAMP '2025-01-05 09:00:00.500000'),
+    (3, TIMESTAMP '2025-01-05 09:00:00.500001')
+  ) t(id, moment)`;
+  const value = ["2025-01-05T09:00:00.500", "2025-01-05T09:00:00.500"];
+  const result = buildTableQuery({ sql, filters: [{ column: "moment", type: "timestamp", op: "between", value }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 });
+  assert.deepEqual(execute(result), [2]);
+  assert.match(result.sql, /"moment"\s*>=\s*\$1::TIMESTAMP\s+AND\s+"moment"\s*<=\s*\$2::TIMESTAMP/i);
+  assert.doesNotMatch(result.sql, /CAST\s*\(\s*\$\d+ AS DATE\s*\)|INTERVAL/i);
+  assert.deepEqual(result.params.slice(0, 2), value);
+  for (const endpoint of value) assert.equal(result.sql.includes(endpoint), false);
+});
 for (const [value, pattern] of [[[150, null], />=\s*\$\d+/], [[null, 220], /<=\s*\$\d+/]]) {
   test(`open numeric bound ${JSON.stringify(value)} binds its endpoint`, async () => {
     const r = await localQuery({ filters: [{ column: "n", type: "numeric", op: "between", value }] });

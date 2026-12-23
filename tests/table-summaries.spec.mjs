@@ -86,6 +86,18 @@ tiles:
       UNION ALL SELECT TIMESTAMP '2025-01-05 10:00:00'
       UNION ALL SELECT TIMESTAMP '2025-01-05 11:00:00'
 `;
+const FRACTIONAL_INSTANTS = `title: Fractional timestamp summaries
+query: false
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - type: table
+    title: Fractional instants
+    summaries: charts
+    sql: >-
+      SELECT TIMESTAMP '2025-01-05 09:00:00.500' AS moment
+      UNION ALL SELECT TIMESTAMP '2025-01-06 10:00:00.250'
+`;
 
 function build(name, yaml) {
   fs.writeFileSync(path.join(dir, `${name}.yaml`), yaml);
@@ -102,6 +114,7 @@ test.beforeAll(() => {
   build("wide", WIDE);
   build("sampling", SAMPLING);
   build("instants", INSTANTS);
+  build("fractional-instants", FRACTIONAL_INSTANTS);
   for (const design of ["market-desk", "timetable-board"]) build(design, EXPLORER.replace("design: explorer", `design: ${design}`).replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}"));
   build("visible-grid", EXPLORER.replace("design: explorer", "design: visible-grid").replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true, search: false, filters: false}"));
   build("german", `locale: de-DE\n${CLASSIC.replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}")}`);
@@ -358,6 +371,27 @@ test("a timestamp bin filters its exact instant and writes a legible between pil
   expect(errors).toEqual([]);
 });
 
+test("a fractional timestamp bin preserves its filter bounds, selected row and CSV", async ({ page }) => {
+  const errors = watch(page);
+  await open(page, "fractional-instants");
+  const table = tile(page, "Fractional instants");
+  await expect(rows(table)).toHaveCount(2);
+  const moment = summary(table, "moment");
+  const bin = moment.getByRole("button", { name: "2025-01-05 09:00:00.500 – 2025-01-05 09:00:00.500: 1 rows", exact: true });
+  await expect(bin).toBeVisible({ timeout: 5000 });
+  await bin.click();
+  await expect(rows(table)).toHaveCount(1, { timeout: 5000 });
+  await expect(rows(table).first()).toContainText("2025-01-05 09:00:00.5", { timeout: 5000 });
+  await expect(pills(table)).toContainText("moment between 2025-01-05T09:00:00.500 – 2025-01-05T09:00:00.500", { timeout: 5000 });
+  await expect(table).toContainText("1 rows (filtered)", { timeout: 5000 });
+  const download = page.waitForEvent("download");
+  await table.getByRole("combobox", { name: /Download Fractional instants/i }).selectOption("csv");
+  await (await download).saveAs(path.join(dir, "summary-fractional-instant.csv"));
+  const csv = fs.readFileSync(path.join(dir, "summary-fractional-instant.csv"), "utf8").trim().split(/\r?\n/);
+  expect(csv).toEqual(["moment", "2025-01-05 09:00:00.5"]);
+  expect(errors).toEqual([]);
+});
+
 test("horizontal IntersectionObserver loads only nearby columns, including after paging", async ({ page }) => {
   const errors = watch(page);
   await page.setViewportSize({ width: 900, height: 800 });
@@ -401,7 +435,9 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   const table = tile(page, "Sales");
   const bin = summary(table, "revenue").getByRole("button", { name: "230.50 – 240.00: 2 rows", exact: true });
   await expect(bin).toBeVisible();
-  await bin.focus();
+  await header(table, "revenue").getByRole("button", { name: "revenue", exact: true }).focus();
+  for (let i = 0; i < 12 && !(await bin.evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(bin).toBeFocused({ timeout: 5000 });
   await page.keyboard.press("Space");
   await expect(rows(table)).toHaveCount(2);
   await expect(pills(table)).toContainText("revenue between 230.5 – 240");
@@ -414,14 +450,20 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
     "230.50 – 230.50: 1 rows",
     "240.00 – 240.00: 1 rows",
   ]);
+  const firstBin = summary(table, "revenue").getByRole("button", { name: "230.50 – 230.50: 1 rows", exact: true });
+  await expect(firstBin).toBeFocused({ timeout: 5000 });
   const secondBin = summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true });
-  await secondBin.click();
+  await page.keyboard.press("Tab");
+  await expect(secondBin).toBeFocused({ timeout: 5000 });
+  await page.keyboard.press("Space");
   await expect(rows(table)).toHaveCount(1);
   await expect(pills(table)).toContainText("revenue between 240 – 240");
   await expect(pills(table)).not.toContainText("revenue between 230.5 – 240");
   await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
   await expect(summary(table, "revenue").getByRole("button")).toHaveCount(1);
-  await expect(summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true })).toBeVisible();
+  const remainingBin = summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true });
+  await expect(remainingBin).toBeVisible();
+  await expect(remainingBin).toBeFocused({ timeout: 5000 });
   await table.getByRole("button", { name: "Clear filters", exact: true }).click();
   await expect(rows(table)).toHaveCount(12);
 

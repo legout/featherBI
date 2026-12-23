@@ -243,6 +243,18 @@ for (const [name, size, rootFont, reducedMotion] of [["desktop", { width: 1440, 
     // Keyboard scrolling still works and the ring stays on the table, not the rows that scroll beneath it.
     await page.keyboard.press("PageDown");
     await expect.poll(() => viewport.evaluate(n => n.scrollTop)).toBeGreaterThan(0);
+    // The browser animates the key's scroll over several frames, and goes on with it after a script sets the position:
+    // the scroll has ended when the position is the same over ten frames in a row.
+    await viewport.evaluate(n => new Promise(done => {
+      let [last, still] = [n.scrollTop, 0];
+      const frame = () => {
+        still = n.scrollTop === last ? still + 1 : 0;
+        last = n.scrollTop;
+        if (still >= 10) done();
+        else requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }));
     const scrolledFocused = await shot();
     await viewport.evaluate(n => n.blur());
     for (const covered of await edgeDiff(await shot(), scrolledFocused)) expect(covered).toBeGreaterThan(0.9);

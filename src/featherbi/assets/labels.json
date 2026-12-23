@@ -246,7 +246,8 @@
   "schemaColumnsOf": "Columns of {table}",
   "schemaInsert": "Insert {name} into the statement",
   "preview": "Preview",
-  "schemaPreviewOf": "Preview {table}: the first 100 rows"
+  "schemaPreviewOf": "Preview {table}: the first 100 rows",
+  "pivotRowLabels": "Row labels"
  },
  "de": {
   "openData": "Daten öffnen",
@@ -495,6 +496,7 @@
   "schemaColumnsOf": "Spalten von {table}",
   "schemaInsert": "{name} in die Anweisung einfügen",
   "preview": "Vorschau",
-  "schemaPreviewOf": "Vorschau von {table}: die ersten 100 Zeilen"
+  "schemaPreviewOf": "Vorschau von {table}: die ersten 100 Zeilen",
+  "pivotRowLabels": "Zeilenbeschriftungen"
  }
 }

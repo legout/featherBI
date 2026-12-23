@@ -208,6 +208,12 @@ function tableSummaryDrawChart(host, { rows, column, kind, stats, bins, values, 
   }
 }
 
+// A heatmap cell's background (spec 0021 §4 and §7), for a table column and a pivot: primary over the surface, a quarter
+// at the most, so the text on it keeps 4.5:1 in the light and the dark scheme.
+export const tableHeat = ratio => `color-mix(in oklab, var(--color-primary) ${Math.round(Math.max(0, Math.min(1, ratio)) * 25)}%, var(--color-base-100))`;
+// A sorted header's direction, by shape; its cell carries aria-sort.
+export const tableSortMark = direction => Object.assign(el("span", "text-xs", direction === "asc" ? "▲" : direction === "desc" ? "▼" : ""), { ariaHidden: "true" });
+
 // A `source:` table pages the source's rows under the filters (snapshot rows keep "__row" as their hidden tie-breaker; a live
 // view has none); a `sql:` table pages the tile's result in its own column order. Every sort or page change is one query.
 export function mountTable(tile, handle) {
@@ -1322,7 +1328,7 @@ export function mountTable(tile, handle) {
       button.type = "button";
       button.append(el("span", "", labelOf(column.id)));
       // Direction by shape, order by number: never by colour alone.
-      button.append(Object.assign(el("span", "text-xs", direction === "asc" ? "▲" : direction === "desc" ? "▼" : ""), { ariaHidden: "true" }));
+      button.append(tableSortMark(direction));
       if (direction && sorted > 1) {
         const n = column.getSortIndex() + 1;
         button.append(Object.assign(el("span", "badge badge-ghost badge-xs tabular-nums", String(n)), { ariaHidden: "true" }), el("span", "sr-only", say("tableSortOrder", { n })));
@@ -1438,7 +1444,7 @@ export function mountTable(tile, handle) {
           inner.prepend(bar);
         }
         // A solid tint, at most a quarter primary, so the text keeps its contrast and a pinned cell covers what scrolls under it.
-        if (span && field.heatmap) td.style.backgroundColor = `color-mix(in oklab, var(--color-primary) ${Math.round((span.hi > span.lo ? (Number(value) - span.lo) / (span.hi - span.lo) : 1) * 25)}%, var(--color-base-100))`;
+        if (span && field.heatmap) td.style.backgroundColor = tableHeat(span.hi > span.lo ? (Number(value) - span.lo) / (span.hi - span.lo) : 1);
         tr.append(td);
       }
       if (clickable) {

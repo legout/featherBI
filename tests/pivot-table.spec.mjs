@@ -98,7 +98,7 @@ test("pivot renders SQL totals and clicking a data row filters the dashboard", a
   const eu = pivot.getByRole("row", { name: /^EU/ });
   await expect(eu.getByRole("cell").nth(1)).toHaveText("$300.00");
   await expect(pivot.getByRole("button", { name: /^(EU|US)$/ })).toHaveCount(2);
-  await expect(pivot.getByRole("button", { name: "Total", exact: true })).toHaveCount(0);
+  await expect(pivot.locator("tbody").getByRole("button", { name: "Total", exact: true })).toHaveCount(0); // the Total row filters nothing; its column header sorts
 
   await pivot.getByRole("button", { name: "EU", exact: true }).click();
   await expect(tile(page, "Revenue").getByText("$850.00", { exact: true })).toBeVisible();
@@ -106,6 +106,92 @@ test("pivot renders SQL totals and clicking a data row filters the dashboard", a
   await expect(pivot.getByRole("row", { name: /^US/ })).toHaveCount(0);
   await expect(pivot.getByRole("row", { name: /^EU/ }).getByRole("cell").nth(1)).toHaveText("$300.00");
   expect(errors).toEqual([]);
+});
+
+// WCAG contrast of a text colour on a background colour, as the browser paints them.
+const contrast = (page, text, background) => page.evaluate(([text, background]) => {
+  const pixel = colors => {
+    const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+    for (const color of colors) Object.assign(c, { fillStyle: color }).fillRect(0, 0, 1, 1);
+    return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  };
+  const [a, b] = [pixel([background, text]), pixel([background])].sort((x, y) => y - x);
+  return (a + 0.05) / (b + 0.05);
+}, [text, background]);
+
+// Spec 0021 §7 and acceptance 8. README: EU 250.00, 300.00, 300.00 (850.00); US 450.00, 490.00, 470.50 (1,410.50).
+test("pivot: a header sorts the rows by pointer and keyboard with totals pinned, heatmap cells keep 4.5:1, Download saves the rows as CSV", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pivot-upgrade-"));
+  try {
+    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), fs.readFileSync(path.join(root, "fixtures/hand/pivot-table.yaml"), "utf8").replace("    click: region\n", "    click: region\n    heatmap: true\n"));
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", "page.html"]), { cwd: dir, stdio: "pipe" });
+    const errors = [];
+    page.on("pageerror", e => errors.push(String(e)));
+    page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await page.goto(pathToFileURL(path.join(dir, "page.html")).href);
+    const pivot = tile(page, "Region × month");
+    const labels = pivot.locator("tbody tr th");
+    const headers = pivot.getByRole("columnheader");
+    const cell = (row, at) => pivot.getByRole("row", { name: new RegExp(`^${row}`) }).getByRole("cell").nth(at);
+    await expect(labels).toHaveText(["EU", "US", "Total"]);
+    await expect(headers).toHaveText(["region", "2025-01", "2025-02", "2025-03", "Total"]);
+
+    // 2025-02: EU $300.00 before US $490.00, then the reverse, then the SQL's order; Total stays last both ways.
+    const february = pivot.getByRole("columnheader", { name: "2025-02" });
+    await february.click();
+    await expect(february).toHaveAttribute("aria-sort", "ascending");
+    await expect(labels).toHaveText(["EU", "US", "Total"]);
+    await february.click();
+    await expect(february).toHaveAttribute("aria-sort", "descending");
+    await expect(labels).toHaveText(["US", "EU", "Total"]);
+    await expect(cell("US", 1)).toHaveText("$490.00");
+    await expect(headers).toHaveText(["region", "2025-01", /^2025-02/, "2025-03", "Total"]);
+    await expect(pivot.locator("tbody tr").last().getByRole("cell")).toHaveText(["$700.00", "$790.00", "$770.50", "$2,260.50"]);
+    await february.click();
+    await expect(february).not.toHaveAttribute("aria-sort");
+    await expect(labels).toHaveText(["EU", "US", "Total"]);
+
+    // The corner sorts by the row label, from the keyboard; the focus stays on the header's button through each redraw.
+    const corner = pivot.getByRole("columnheader", { name: "region" });
+    await corner.getByRole("button").focus();
+    await page.keyboard.press("Enter");
+    await expect(corner).toHaveAttribute("aria-sort", "ascending");
+    await page.keyboard.press("Enter");
+    await expect(corner).toHaveAttribute("aria-sort", "descending");
+    await expect(labels).toHaveText(["US", "EU", "Total"]);
+    await expect(corner.getByRole("button")).toBeFocused();
+    // A filter redraws the pivot under the sort: the one row left, the total after it.
+    await pivot.getByRole("button", { name: "US", exact: true }).click();
+    await expect(labels).toHaveText(["US", "Total"]);
+    await expect(corner).toHaveAttribute("aria-sort", "descending");
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(labels).toHaveText(["US", "EU", "Total"]);
+
+    // Heatmap: the least cell (EU 2025-01, $250.00) and the greatest (US 2025-02, $490.00) differ, totals are not tinted,
+    // and the greatest keeps its text at 4.5:1 in both schemes.
+    const color = (locator, property = "color") => locator.evaluate((node, property) => getComputedStyle(node)[property], property);
+    const [least, greatest] = [cell("EU", 0), cell("US", 1)];
+    await expect(least).toHaveText("$250.00");
+    expect(await color(least, "backgroundColor")).not.toBe(await color(greatest, "backgroundColor"));
+    expect(await pivot.locator("tbody td").evaluateAll(cells => cells.filter(c => c.style.backgroundColor).map(c => c.textContent))).toEqual(["$450.00", "$490.00", "$470.50", "$250.00", "$300.00", "$300.00"]);
+    for (const scheme of ["light", "dark"]) {
+      if (scheme === "dark") await page.getByRole("checkbox", { name: /dark/i }).check();
+      expect(await contrast(page, await color(greatest), await color(greatest, "backgroundColor")), scheme).toBeGreaterThanOrEqual(4.5);
+    }
+
+    // Download: the pivot's rows as the SQL gives them.
+    const saved = page.waitForEvent("download", { timeout: 20000 });
+    await pivot.getByRole("combobox", { name: /download region × month/i }).selectOption("csv");
+    const lines = fs.readFileSync(await (await saved).path(), "utf8").trim().split(/\r?\n/);
+    expect(lines[0]).toBe("r,c,v,r_total,c_total");
+    expect(lines).toHaveLength(13); // 2 regions × 3 months, 2 region totals, 3 month totals, the grand total
+    expect(lines).toContain("EU,2025-02,300.00,false,false");
+    expect(lines).toContain("Total,Total,2260.50,true,true");
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("table drops a delayed page after a newer sort intent", async ({ page }) => {

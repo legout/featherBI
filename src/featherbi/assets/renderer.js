@@ -1904,18 +1904,93 @@ async function vegaWrite(view, link, param, data) {
   await view.runAsync();
 }
 
-// Pivot totals arrive from SQL as r_total/c_total markers; the renderer only lays them out.
+// Pivot totals arrive from SQL as r_total/c_total markers; the renderer only lays them out. A header sorts the rows that
+// are not totals (spec 0021 §7): ascending, descending, then the SQL's order again; totals stay last and at the right.
+const PIVOT_CORNER = Symbol("row label");
 function mountPivot(tile, handle) {
   const body = handle.host;
+  downloadButton(handle, tile);
+  const format = formatter(tile.format);
+  let sort = null; // { by: a column's value or PIVOT_CORNER, direction: "asc" | "desc" }
+  let data = null; // { columns, entries } of the last rows, in the SQL's order
+  const sorted = () => {
+    if (!sort) return data.entries;
+    const key = ([label, entry]) => (sort.by === PIVOT_CORNER ? label : entry.cells.get(sort.by));
+    const way = sort.direction === "asc" ? 1 : -1;
+    // An empty cell sorts last in both directions; a label compares as the page's language does.
+    const compare = (a, b) => (a == null || b == null ? (a == null) - (b == null) : way * (sort.by === PIVOT_CORNER ? String(a).localeCompare(String(b), config.locale, { numeric: true }) : (a > b) - (a < b)));
+    return [...data.entries.filter(([, entry]) => !entry.total).sort((a, b) => compare(key(a), key(b))), ...data.entries.filter(([, entry]) => entry.total)];
+  };
+  function draw() {
+    const { columns } = data;
+    // The header that sorted keeps the focus through the redraw.
+    const focused = body.contains(document.activeElement) ? document.activeElement.closest("thead th") : null;
+    const focusAt = focused ? [...focused.parentElement.children].indexOf(focused) : -1;
+    const table = el("table", "table w-full");
+    const header = table.appendChild(el("thead", "")).appendChild(el("tr", ""));
+    const head = (by, label, className, name) => {
+      const cell = header.appendChild(el("th", `cursor-pointer font-semibold ${className}`));
+      cell.scope = "col";
+      const direction = sort?.by === by ? sort.direction : false;
+      if (direction) cell.setAttribute("aria-sort", direction === "asc" ? "ascending" : "descending");
+      const button = cell.appendChild(el("button", "inline-flex min-h-6 min-w-6 cursor-pointer items-center gap-1"));
+      button.type = "button";
+      button.append(el("span", "", label));
+      if (direction) button.append(tableSortMark(direction));
+      if (name) button.setAttribute("aria-label", name);
+      // The whole header cell is the pointer target; the button is the keyboard one, and its click bubbles here.
+      cell.onclick = () => {
+        sort = !direction ? { by, direction: "asc" } : direction === "asc" ? { by, direction: "desc" } : null;
+        draw();
+      };
+      return cell;
+    };
+    head(PIVOT_CORNER, tile.click ?? "", "", tile.click ? null : say("pivotRowLabels"));
+    for (const column of columns) {
+      const cell = head(column.value, column.value, column.total ? "bg-base-200" : "");
+      cell.style.textAlign = "right";
+      cell.style.whiteSpace = "nowrap";
+    }
+    // Heatmap (spec 0021 §7): each cell that is no total is tinted by its place between the least and the greatest of them.
+    const plain = tile.heatmap ? data.entries.filter(([, entry]) => !entry.total).flatMap(([, entry]) => columns.filter(c => !c.total).map(c => entry.cells.get(c.value))).filter(v => v != null).map(Number) : [];
+    const [low, high] = [Math.min(...plain), Math.max(...plain)];
+    const tbody = table.appendChild(el("tbody", ""));
+    for (const [label, entry] of sorted()) {
+      const tr = tbody.appendChild(el("tr", entry.total ? "font-semibold bg-base-200" : ""));
+      const th = el("th", entry.total ? "font-semibold" : "font-medium");
+      th.scope = "row";
+      if (tile.click && !entry.total) {
+        const button = el("button", "link cursor-pointer", label);
+        button.type = "button";
+        const activate = event => pick([tile.click], [asOption(tile.click, label)], event.ctrlKey || event.metaKey);
+        button.onclick = activate;
+        button.onkeydown = event => {
+          if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+          event.preventDefault(); // the native click would otherwise activate the row a second time
+          activate(event);
+        };
+        th.append(button);
+      } else th.textContent = label;
+      tr.append(th);
+      for (const column of columns) {
+        const value = entry.cells.get(column.value);
+        const td = el("td", column.total ? "font-semibold bg-base-200" : "", value == null ? "–" : format.format(value));
+        td.style.textAlign = "right";
+        td.style.whiteSpace = "nowrap";
+        if (plain.length && !entry.total && !column.total && value != null) td.style.backgroundColor = tableHeat(high > low ? (Number(value) - low) / (high - low) : 1);
+        tr.append(td);
+      }
+    }
+    body.replaceChildren(table);
+    if (focusAt >= 0) header.children[focusAt]?.querySelector("button").focus();
+  }
   return async (engine, current) => {
     try {
       if (!engine) return;
       const rows = await run(engine, tile, tile.sql);
       if (!current()) return;
-      body.replaceChildren();
       handle.update({ empty: rows.length ? null : NO_DATA });
-      if (!rows.length) return;
-      const format = formatter(tile.format);
+      if (!rows.length) return void body.replaceChildren();
       const columns = [];
       const seenColumns = new Set();
       const byRow = new Map();
@@ -1930,45 +2005,10 @@ function mountPivot(tile, handle) {
         }
       }
       columns.sort((a, b) => Number(a.total) - Number(b.total));
-      const entries = [...byRow.entries()].sort((a, b) => Number(a[1].total) - Number(b[1].total));
-      const table = el("table", "table w-full");
-      const head = table.appendChild(el("thead", ""));
-      const header = head.appendChild(el("tr", ""));
-      header.append(el("th", "font-semibold", tile.click ?? ""));
-      for (const column of columns) {
-        const cell = el("th", column.total ? "font-semibold bg-base-200" : "font-semibold", column.value);
-        cell.scope = "col";
-        cell.style.textAlign = "right";
-        cell.style.whiteSpace = "nowrap";
-        header.append(cell);
-      }
-      const tbody = table.appendChild(el("tbody", ""));
-      for (const [label, entry] of entries) {
-        const tr = tbody.appendChild(el("tr", entry.total ? "font-semibold bg-base-200" : ""));
-        const th = el("th", entry.total ? "font-semibold" : "font-medium");
-        th.scope = "row";
-        if (tile.click && !entry.total) {
-          const button = el("button", "link cursor-pointer", label);
-          button.type = "button";
-          const activate = event => pick([tile.click], [asOption(tile.click, label)], event.ctrlKey || event.metaKey);
-          button.onclick = activate;
-          button.onkeydown = event => {
-            if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
-            event.preventDefault(); // the native click would otherwise activate the row a second time
-            activate(event);
-          };
-          th.append(button);
-        } else th.textContent = label;
-        tr.append(th);
-        for (const column of columns) {
-          const value = entry.cells.get(column.value);
-          const td = el("td", column.total ? "font-semibold bg-base-200" : "", value == null ? "–" : format.format(value));
-          td.style.textAlign = "right";
-          td.style.whiteSpace = "nowrap";
-          tr.append(td);
-        }
-      }
-      body.append(table);
+      // A sort by a column the new rows no longer have goes back to the SQL's order.
+      if (sort && sort.by !== PIVOT_CORNER && !seenColumns.has(sort.by)) sort = null;
+      data = { columns, entries: [...byRow.entries()].sort((a, b) => Number(a[1].total) - Number(b[1].total)) };
+      draw();
     } finally {
       if (current()) handle.update({ busy: false });
     }

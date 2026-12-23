@@ -978,6 +978,47 @@ test("activating a bar under a visible title scrolls nothing at 1440 px, and kee
   expect(errors).toEqual([]);
 });
 
+// A slow machine handles a scroll event a frame or more after the scroll, when the table may have grown already: what
+// grew is told apart from what the reader scrolled. Each step below does both in one task, so no frame comes between.
+test("a scroll event that arrives after the table has grown does not give the focused control up", async ({ page }) => {
+  const errors = watch(page);
+  await page.setViewportSize({ width: 320, height: 844 });
+  const table = tile(page, "Shipments");
+  const bin = deskSummary(table, "packed").getByRole("button").first();
+  const loaded = async () => {
+    await open(page, "desk-pair");
+    await expect(rows(table)).toHaveCount(9);
+    await summariesLoaded(table);
+  };
+  // The table's own scroll to the bar that takes the focus, and all text doubled before that scroll's event.
+  await loaded();
+  await bin.evaluate(node => {
+    node.focus();
+    document.documentElement.style.fontSize = "32px";
+  });
+  await summariesLoaded(table);
+  await expect(bin).toBeFocused();
+  expect.soft(await focusPlace(page), "the table's own scroll").toBe("visible in the table");
+  expect.soft(await wholeInWindow(bin), "the table's own scroll").toBe("whole in the window");
+
+  // The reader's scroll that leaves the bar at the window's bottom edge, and its filter pill above the table before that scroll's event.
+  await loaded();
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await summariesLoaded(table);
+  await bin.focus();
+  await bin.evaluate(node => {
+    window.scrollBy(0, node.getBoundingClientRect().bottom - window.innerHeight + 4);
+    node.click();
+  });
+  await expect(rows(table)).toHaveCount(8);
+  await summariesLoaded(table);
+  await expect(titleButton(table, "packed")).toBeFocused();
+  expect.soft(await focusPlace(page), "the reader's scroll").toBe("visible in the table");
+  expect.soft(await wholeInWindow(titleButton(table, "packed")), "the reader's scroll").toBe("whole in the window");
+
+  expect(errors).toEqual([]);
+});
+
 test("a kept summary size ends with the window width, the text size or the Summaries toggle that it was measured under", async ({ page }) => {
   const errors = watch(page);
   const table = tile(page, "Shipments");

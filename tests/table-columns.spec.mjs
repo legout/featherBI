@@ -862,6 +862,20 @@ for (const [pointer, hasTouch] of [["mouse", false], ["touch", true]]) {
     await expect(headers(phone).last()).toHaveAttribute("aria-sort", /./);
     await press(phone, headers(phone).last().getByRole("button", { name: /rows$/ }).first(), "right");
     await expect(phone.getByRole("button", { name: "Clear filters", exact: true })).toBeVisible();
+    if (!hasTouch) {
+      // A press on the focused control that ends outside the table gives no focus and no click: it is over all the same,
+      // and the next focus is brought into sight like any other.
+      const title = headers(phone).last().getByRole("button", { name: "Rev", exact: true });
+      await title.focus();
+      const box = await title.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(5, 5);
+      await page.mouse.up();
+      await scroller(phone).evaluate(node => { node.scrollLeft = 0; });
+      await cells(phone, 0).last().evaluate(node => node.focus());
+      expect(await focusSeen(page)).toBe("seen");
+    }
     expect(errors).toEqual([]);
     await context.close();
   });

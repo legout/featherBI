@@ -266,6 +266,10 @@ export function mountTable(tile, handle) {
   // strips the sticky header, the footer and the pinned columns cover. `reveal` scrolls the least that gets it there and
   // into the window. `settle` runs after everything that moves the table's parts, and reveals the focused control while
   // the reader has it in sight (`kept`): a scroll of theirs that takes it away holds until they focus or use a control.
+  // A scroll is the reader's when it alone moved the control: `note` keeps the control's box and the scroll positions the
+  // rule last saw, and `look` compares. A box that moved otherwise was moved by the layout (a pill, a summary, larger
+  // text), with or without a scroll that the page or the browser made of it: that gives nothing up, whenever its scroll
+  // event arrives. Known limit: a scroll of the reader's in the same frame as such a change is not told apart from it.
   // A pointer is the exception (`pointing`): what the reader presses they see, and a scroll under the pointer would take
   // the click away from it. That focus scrolls nothing; once the click is through, the control counts as used.
   let pinCells = new Map(); // pinned column -> its header, body and footer cells
@@ -302,28 +306,45 @@ export function mountTable(tile, handle) {
     node.scrollIntoView({ block: "nearest", inline: "nearest" });
     Object.assign(view, { scrollLeft, scrollTop });
   };
+  let noted = {}; // the focused control, its box and the scroll positions of the viewport and the window
+  const note = () => {
+    const node = held();
+    noted = { node, box: node?.getBoundingClientRect(), at: [view.scrollLeft, view.scrollTop, scrollX, scrollY] };
+  };
   const look = () => {
     const node = held();
-    kept = !node || seen(node);
+    if (node && node === noted.node) {
+      const [vx, vy, wx, wy] = [view.scrollLeft, view.scrollTop, scrollX, scrollY].map((to, i) => to - noted.at[i]);
+      const box = node.getBoundingClientRect();
+      // Moved by the scrolls alone; a pinned header, footer or column stays where it is under the viewport's scroll.
+      const scrolled = (moved, page, viewport) => Math.abs(moved + page) < 2 || Math.abs(moved + page + viewport) < 2;
+      if ((vx || vy || wx || wy) && scrolled(box.left - noted.box.left, wx, vx) && scrolled(box.top - noted.box.top, wy, vy)) kept = seen(node);
+    }
+    note();
   };
   const settle = () => {
     if (drawing) return;
+    look(); // a scroll whose event is still on its way
     const node = held();
-    if (node && kept) reveal(node);
-    look();
+    if (node && (kept ||= seen(node))) reveal(node);
+    note();
   };
   view.addEventListener("focusin", event => {
     const pressed = pointing;
     pointing = false;
     if (drawing || event.target === view) return;
-    if (pressed) return look();
-    reveal(event.target);
-    kept = true;
+    if (pressed) kept = seen(event.target);
+    else {
+      reveal(event.target);
+      kept = true;
+    }
+    note();
   });
   view.addEventListener("pointerdown", () => void (pointing = true), true);
-  // A touch gives its focus after its pointerup; every other pointer has given it by then.
-  view.addEventListener("pointerup", event => void (pointing &&= event.pointerType === "touch"), true);
-  view.addEventListener("pointercancel", () => void (pointing = false), true);
+  // A touch gives its focus after its pointerup; every other pointer has given it by then. A press may end outside the table.
+  const released = event => void (pointing &&= event.type === "pointerup" && event.pointerType === "touch");
+  addEventListener("pointerup", released, true);
+  addEventListener("pointercancel", released, true);
   // Using a control brings it back; the click of a summary bar or a checkbox never bubbles this far, so on the way down.
   const used = event => {
     pointing = false;
@@ -1729,6 +1750,8 @@ export function mountTable(tile, handle) {
     refit.disconnect();
     document.removeEventListener("pointerdown", closeMenuOutside);
     removeEventListener("scroll", look);
+    removeEventListener("pointerup", released, true);
+    removeEventListener("pointercancel", released, true);
     removeEventListener("resize", settle);
     clearTimeout(pickTimer);
     tableResets.splice(tableResets.indexOf(resetLocal), 1);

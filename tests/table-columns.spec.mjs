@@ -36,9 +36,11 @@ sources:
   exact: {read: "read_parquet('exact.parquet')"}
   times: {read: "(${TIMES})"}
   ids: {read: "(SELECT * FROM (VALUES (1), (2)) t(id))"}
+  refs: {read: "(SELECT * FROM (VALUES (3::BIGINT), (9007199254740993::BIGINT)) t(ref))"}
 dims:
   region: {col: region}
   id: {col: id}
+  ref: {col: ref}
   moment: {col: moment}
   h: {col: h}
 ranges:
@@ -76,6 +78,8 @@ tiles:
   - {type: table, title: Pins, source: sales, columns: [order_date, region, channel, revenue], fields: {region: {freeze: left}, channel: {freeze: left}, order_date: {freeze: right}}, footer: {revenue: sum}}
   - {type: table, title: Blank, sql: 'SELECT region, channel AS " ", revenue FROM sales ORDER BY ALL', fields: {region: {label: ""}}}
   - {type: table, title: Ties, sql: "SELECT * FROM (VALUES (1, 'a'), (2, 'a'), (3, 'z'), (4, 'a')) t(id, txt)", selection: multi, page_size: 2}
+  - {type: table, title: Decimal refs, sql: "SELECT ref::DECIMAL(20,0) AS ref FROM refs ORDER BY ref", selection: multi, click: ref, exclude: [ref]}
+  - {type: table, title: Nocase, sql: "SELECT region COLLATE NOCASE AS region FROM (VALUES ('EU'), ('eu'), ('US')) t(region)", selection: multi, click: region, exclude: [region]}
   - {type: table, title: Text ids, sql: "SELECT * FROM (VALUES ('1'), ('01'), ('2'), ('Other')) t(id)", selection: multi, click: id, exclude: [id]}
   - {type: table, title: Base name, sql: "SELECT * FROM (VALUES (NULL, 'A'), (NULL, 'B')) t(__fb_base, txt)", selection: single}
   - {type: table, title: Rowclick, sql: "SELECT region, channel, '[1, 2]' AS doc FROM sales ORDER BY ALL", click: region, exclude: [region]}
@@ -1165,6 +1169,43 @@ test("a click: table counts and copies exactly its checked rows when the column 
   await expect(tile.getByText("Copied 2 rows with headers", { exact: true })).toBeVisible();
   expect(await clipboard(page)).toBe("id\n1\n2");
   await expect(tile.getByRole("alert")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// #449 (#420's final review): the row's option, its check, the count and the copy are one rule. An integer beyond 2^53
+// in a DECIMAL column is its exact digits everywhere, and a text column's collation makes 'eu' no 'EU' anywhere.
+test("a click: table's checks, count and copy agree for a large DECIMAL id and under a NOCASE collation", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const errors = await open(page);
+  const refs = table(page, "Decimal refs");
+  await expect(rows(refs)).toHaveCount(2);
+  await refs.getByRole("checkbox", { name: "Select all rows on this page" }).check();
+  await expect(copy(refs)).toContainText("2 selected");
+  await expect(refs.locator("tbody").getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await copy(refs).click();
+  await expect(refs.getByText("Copied 2 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("ref\n3\n9007199254740993");
+
+  const tile = table(page, "Nocase");
+  const all = tile.getByRole("checkbox", { name: "Select all rows on this page" });
+  await expect(rows(tile)).toHaveCount(3);
+  await expect(check(tile, 2)).toBeDisabled(); // 'eu' is no option
+  await check(tile, 1).check();
+  await expect(copy(tile)).toContainText("1 selected");
+  await expect(check(tile, 1)).toBeChecked();
+  await expect(check(tile, 2)).not.toBeChecked();
+  await expect(all).toHaveJSProperty("indeterminate", true); // EU of EU and US
+  await copy(tile).click();
+  await expect(tile.getByText("Copied 1 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("region\nEU");
+  await all.check(); // adds US, the other enabled row
+  await expect(copy(tile)).toContainText("2 selected");
+  await expect(check(tile, 3)).toBeChecked();
+  await expect(check(tile, 2)).not.toBeChecked();
+  await expect(all).toBeChecked();
+  await copy(tile).click();
+  await expect(tile.getByText("Copied 2 rows with headers", { exact: true })).toBeVisible();
+  expect(await clipboard(page)).toBe("region\nEU\nUS");
   expect(errors).toEqual([]);
 });
 

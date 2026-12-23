@@ -174,7 +174,9 @@ function tableSummaryDrawChart(host, { rows, column, kind, stats, bins, values, 
     for (let i = 0; i < 12; i++) {
       const bin = occupied.get(i);
       const n = bin ? Number(bin.n) : 0;
-      const label = bin ? say("tableSummaryBin", { min: tableSummaryValue(rows, column, bin.lo), max: tableSummaryValue(rows, column, bin.hi), n: PLAIN.format(n) }) : say("tableSummaryEmptyBin", { bin: i + 1 });
+      // A timestamp bin announces the exact text it filters by: a JavaScript Date would round both ends to a millisecond.
+      const [min, max] = !bin ? [] : kind === "timestamp" ? [bin.lo_text, bin.hi_text] : [tableSummaryValue(rows, column, bin.lo), tableSummaryValue(rows, column, bin.hi)];
+      const label = bin ? say("tableSummaryBin", { min, max, n: PLAIN.format(n) }) : say("tableSummaryEmptyBin", { bin: i + 1 });
       chart.append(tableSummaryVisual({ label, ratio: n / peak, key: `${column}:bin:${i}`, activate: bin ? () => onFilter("between", kind === "timestamp" ? [bin.lo_text, bin.hi_text] : [tableSummaryFilterValue(kind, bin.lo), tableSummaryFilterValue(kind, bin.hi)]) : null }));
     }
   } else if (kind === "text") {
@@ -221,7 +223,6 @@ export function mountTable(tile, handle) {
   let summariesVisible = initialSummaries !== false;
   let summaryObserver = null;
   let summaryEpoch = 0;
-  let summaryRefocus = null;
   const summaryValueMemory = new Map();
 
   // The scroll viewport is a tab stop; its ring is drawn by the frame over the sticky header (tools/app.css).
@@ -409,7 +410,6 @@ export function mountTable(tile, handle) {
     summariesVisible = !summariesVisible;
     summaryEpoch++;
     summaryObserver?.disconnect();
-    summaryRefocus = null;
     summaryToggle.setAttribute("aria-pressed", String(summariesVisible));
     if (!shown) return;
     const scrollTop = view.scrollTop;
@@ -651,6 +651,9 @@ export function mountTable(tile, handle) {
       const [summaryRows, chartRows] = await Promise.all([engine.query(statsQuery.sql, statsQuery.params, true), chartQuery ? engine.query(chartQuery.sql, chartQuery.params, true) : null]);
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
       const stats = summaryRows[0];
+      // Drawing a summary can widen its column: a focused header control keeps its place while columns before it grow.
+      const held = thead.contains(document.activeElement) ? document.activeElement : null;
+      const heldLeft = held?.getBoundingClientRect().left;
       tableSummaryDrawStats(statsNode, { rows: shown.rows, column, kind, stats, sampled: count > 100000 });
       const bins = chartQuery && kind !== "text" ? chartRows : [];
       let values = chartQuery && kind === "text" ? chartRows : [];
@@ -664,11 +667,7 @@ export function mountTable(tile, handle) {
           onFilter: (op, value) => summaryFilter(column, kind, op, value),
         });
       }
-      if (summaryRefocus?.column === column) {
-        const controls = [...host.querySelectorAll("button[data-summary-key]")];
-        (controls.find(control => control.dataset.summaryKey === summaryRefocus.key) ?? controls[0])?.focus({ preventScroll: true });
-        summaryRefocus = null;
-      }
+      if (held?.isConnected) view.scrollLeft += held.getBoundingClientRect().left - heldLeft;
       pin();
     } catch (error) {
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
@@ -710,11 +709,10 @@ export function mountTable(tile, handle) {
     syncCore();
     const sorted = want.sorting.length;
     summaryObserver?.disconnect();
-    // A header button that held focus keeps it in its new row (the old row is replaced below). Summary controls are
-    // painted after their lazy query, so their exact control (or the column's first one) is restored there instead.
+    // Focus in the header stays in its column's new row (the old row is replaced below), on the title button: a summary
+    // control is drawn only after its lazy query, so its focus moves to the title, one Tab before the column's new bars.
     const focused = thead.contains(document.activeElement) ? document.activeElement.closest("th")?.dataset.column : undefined;
-    const focusedSummary = thead.contains(document.activeElement) ? document.activeElement.closest("[data-summary-key]")?.dataset.summaryKey : undefined;
-    summaryRefocus = focusedSummary ? { column: focused, key: focusedSummary } : null;
+    const focusedSummary = thead.contains(document.activeElement) && document.activeElement.closest("[data-summary-key]") != null;
     let refocus = null;
     const headers = core.getHeaderGroups()[0]?.headers ?? [];
     const headRow = el("tr", "");
@@ -759,7 +757,7 @@ export function mountTable(tile, handle) {
         summary._summary = { column: column.id, kind, statsNode };
         summary.onclick = event => event.stopPropagation();
       }
-      if (!focusedSummary && column.id === focused) refocus = button;
+      if (column.id === focused) refocus = button;
       headRow.append(th);
     }
     thead.replaceChildren(headRow);
@@ -800,6 +798,8 @@ export function mountTable(tile, handle) {
     view.scrollTop = 0;
     pager.hidden = false;
     pin();
+    // The rebuilt columns have other widths: a title that took a summary control's focus is brought back into view.
+    if (focusedSummary) refocus?.scrollIntoView({ block: "nearest", inline: "nearest" });
     observeSummaries();
   }
 

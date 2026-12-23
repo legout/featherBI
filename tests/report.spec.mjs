@@ -110,9 +110,9 @@ for (const key of ["Enter", "Space"]) test(`@firefox Shift+${key} adds a seconda
   const sales = tile(page, "Sales rows");
   const region = sales.getByRole("columnheader", { name: /region/i });
   const revenue = sales.getByRole("columnheader", { name: /revenue/i });
-  await region.getByRole("button").click();
+  await region.getByRole("button", { name: "region", exact: true }).click();
   await expect(region).toHaveAttribute("aria-sort", "ascending");
-  await revenue.getByRole("button").focus();
+  await revenue.getByRole("button", { name: "revenue", exact: true }).focus();
   await page.keyboard.press(`Shift+${key}`);
   await expect(region).toContainText("1", { timeout: 10000 });
   await expect(revenue).toContainText("2");

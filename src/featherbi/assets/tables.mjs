@@ -718,7 +718,7 @@ export function mountTable(tile, handle) {
   viewer.setAttribute("role", "dialog");
   viewer.setAttribute("aria-label", say("tableRowViewer"));
   const viewerHead = viewer.appendChild(el("div", "flex min-w-0 flex-wrap items-center gap-1"));
-  const viewerTitle = viewerHead.appendChild(el("h2", "min-w-0 grow font-semibold wrap-anywhere"));
+  const viewerTitle = viewerHead.appendChild(el("h3", "min-w-0 grow font-semibold wrap-anywhere"));
   const rowStep = (label, direction) => {
     const button = viewerHead.appendChild(pagerButton(label, direction));
     // At an end the button stays focusable and says so: a disabled one would drop the focus it holds.

@@ -29,13 +29,13 @@ const table = page => page.getByRole("group", { name: /^Sales( ·|$)/ });
 
 test("sort activation preserves keyboard focus", async ({ page }) => dashboard(page, sales, async () => {
   const header = table(page).getByRole("columnheader", { name: /region/i });
-  const button = header.getByRole("button");
+  const button = header.getByRole("button", { name: "region", exact: true });
   await expect(table(page).locator("tbody tr")).toHaveCount(10);
   await button.focus();
   await page.keyboard.press("Enter");
   await expect(header).toHaveAttribute("aria-sort", "ascending");
-  await expect(header.getByRole("button")).toBeFocused();
-  const focusStyle = await header.getByRole("button").evaluate(el => {
+  await expect(button).toBeFocused();
+  const focusStyle = await button.evaluate(el => {
     const style = getComputedStyle(el);
     return style.outlineStyle !== "none" || style.boxShadow !== "none";
   });

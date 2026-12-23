@@ -266,10 +266,13 @@ export function mountTable(tile, handle) {
   // strips the sticky header, the footer and the pinned columns cover. `reveal` scrolls the least that gets it there and
   // into the window. `settle` runs after everything that moves the table's parts, and reveals the focused control while
   // the reader has it in sight (`kept`): a scroll of theirs that takes it away holds until they focus or use a control.
+  // A pointer is the exception (`pointing`): what the reader presses they see, and a scroll under the pointer would take
+  // the click away from it. That focus scrolls nothing; once the click is through, the control counts as used.
   let pinCells = new Map(); // pinned column -> its header, body and footer cells
   let pins = { left: 0, right: 0 }; // the widths the pinned columns cover now, by `place`
   let kept = true;
   let drawing = false; // a redraw places the focus itself and settles once, at its end
+  let pointing = false; // from a pointer's press to the focus it gives, or its release
   const held = () => (view.contains(document.activeElement) && document.activeElement !== view ? document.activeElement : null);
   // How far the viewport has to scroll for a control to be in sight: [0, 0] when it is.
   const miss = node => {
@@ -310,12 +313,20 @@ export function mountTable(tile, handle) {
     look();
   };
   view.addEventListener("focusin", event => {
+    const pressed = pointing;
+    pointing = false;
     if (drawing || event.target === view) return;
+    if (pressed) return look();
     reveal(event.target);
     kept = true;
   });
+  view.addEventListener("pointerdown", () => void (pointing = true), true);
+  // A touch gives its focus after its pointerup; every other pointer has given it by then.
+  view.addEventListener("pointerup", event => void (pointing &&= event.pointerType === "touch"), true);
+  view.addEventListener("pointercancel", () => void (pointing = false), true);
   // Using a control brings it back; the click of a summary bar or a checkbox never bubbles this far, so on the way down.
   const used = event => {
+    pointing = false;
     if (event.type === "click" || event.key === "Enter" || event.key === " ") kept = true;
   };
   view.addEventListener("keydown", used, true);

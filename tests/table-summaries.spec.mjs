@@ -671,7 +671,7 @@ test("only a date-only timestamp pill is offered to the dashboard, keeps its row
   await expect(ids).toHaveText(["1", "2", "3"]);
   // The form's plain days mean whole days on both sides: 5 January holds rows 1 and 2.
   await events.getByRole("button", { name: "+ Filter", exact: true }).click();
-  await events.getByLabel(/^Column/).selectOption("moment");
+  await events.getByRole("combobox", { name: "Column", exact: true }).selectOption("moment");
   await events.getByLabel(/^Operator/).selectOption({ label: "between" });
   for (const field of await events.locator("input[type=date]").all()) await field.fill("2025-01-05");
   await events.getByRole("button", { name: "Add", exact: true }).click();

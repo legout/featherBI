@@ -819,6 +819,54 @@ for (const [size, text] of [[390], [320], [320, "32px"]]) {
   });
 }
 
+// What the reader presses they see: a scroll at the press would move the control from under the pointer and lose the click.
+for (const [pointer, hasTouch] of [["mouse", false], ["touch", true]]) {
+  test(`a ${pointer} press on a control that the table's edge cuts off scrolls nothing and acts on it`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 320, height: 844 }, hasTouch });
+    const page = await context.newPage();
+    const errors = await open(page);
+    // Scrolls the table until its edge cuts the control in half, presses the half in sight and returns the scroll
+    // positions before the press and when the press gave the focus.
+    const press = async (tile, control, side) => {
+      await expect(rows(tile).first()).toBeVisible();
+      await control.scrollIntoViewIfNeeded();
+      const point = await control.evaluate((node, side) => {
+        const view = node.closest("table").parentElement;
+        const [box, frame] = [node.getBoundingClientRect(), view.getBoundingClientRect()];
+        const edge = side === "left" ? frame.left + view.clientLeft : frame.left + view.clientLeft + view.clientWidth;
+        view.scrollLeft += box.left + box.width / 2 - edge;
+        const now = node.getBoundingClientRect();
+        const [x, y] = [edge + (side === "left" ? 1 : -1) * Math.min(4, now.width / 4), now.top + now.height / 2];
+        window.before = [view.scrollLeft, view.scrollTop];
+        window.atFocus = null;
+        document.addEventListener("focusin", () => { window.atFocus = [view.scrollLeft, view.scrollTop]; }, { once: true });
+        return { x, y, cut: now.left < edge - 2 && now.right > edge + 2, hit: node.contains(document.elementFromPoint(x, y)) || node.closest("label")?.contains(document.elementFromPoint(x, y)) };
+      }, side);
+      expect(point, await control.getAttribute("aria-label") ?? await control.textContent()).toMatchObject({ cut: true, hit: true });
+      await (hasTouch ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y));
+      const [before, atFocus] = await page.evaluate(() => [window.before, window.atFocus]);
+      if (atFocus) expect(atFocus).toEqual(before); // (some browsers give a pressed button no focus)
+    };
+    const local = table(page, "Local");
+    await press(local, check(local, 1), "left");
+    await expect(check(local, 1)).toBeChecked();
+    await press(local, local.getByRole("button", { name: "Inspect row 2", exact: true }), "left");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    const phone = table(page, "Phone");
+    const cell = cells(phone, 1).last();
+    await press(phone, cell, "right");
+    await expect(cell).toBeFocused();
+    expect(await scroller(phone).evaluate(node => [node.scrollLeft, node.scrollTop])).toEqual(await page.evaluate(() => window.before));
+    await press(phone, headers(phone).last().getByRole("button", { name: "Rev", exact: true }), "right");
+    await expect(headers(phone).last()).toHaveAttribute("aria-sort", /./);
+    await press(phone, headers(phone).last().getByRole("button", { name: /rows$/ }).first(), "right");
+    await expect(phone.getByRole("button", { name: "Clear filters", exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+}
+
 test("a focused header control stays visible through a resize and a text change, unless the reader scrolled away from it", async ({ page }) => {
   const errors = await open(page);
   await page.setViewportSize({ width: 390, height: 844 });

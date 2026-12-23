@@ -99,6 +99,28 @@ tiles:
       UNION ALL SELECT TIMESTAMP '2025-01-06 10:00:00.250'
 `;
 
+// Rows 1 and 2 share a day; row 1 keeps microseconds (and nanoseconds in `ns`) a millisecond Date would lose.
+// A 25-hour span puts the three rows in bins 1, 3 and 12 of every column, one row each.
+const STAMP_ROWS = `SELECT * FROM (VALUES
+      (1, TIMESTAMP '2025-01-05 09:00:00.500900', TIMESTAMP_NS '2025-01-05 09:00:00.500900123'),
+      (2, TIMESTAMP '2025-01-05 15:00:00', TIMESTAMP_NS '2025-01-05 15:00:00.000000001'),
+      (3, TIMESTAMP '2025-01-06 10:00:00', TIMESTAMP_NS '2025-01-06 10:00:00')) t(id, moment, ns)`;
+const STAMPS = `title: Exact timestamp bins
+query: false
+sources:
+  events: {read: "(SELECT id, moment FROM (${STAMP_ROWS.replace(/\s+/g, " ")}))"}
+date: {col: moment, default: all}
+tiles:
+  - {type: table, title: Events, source: events, columns: [id, moment], summaries: charts}
+  - type: table
+    title: Stamp types
+    summaries: charts
+    sql: >-
+      SELECT id, CAST(moment AS TIMESTAMP_S) AS s, CAST(moment AS TIMESTAMP_MS) AS ms, ns, CAST(moment AS TIMESTAMPTZ) AS tz
+      FROM (${STAMP_ROWS})
+      ORDER BY id
+`;
+
 function build(name, yaml) {
   fs.writeFileSync(path.join(dir, `${name}.yaml`), yaml);
   execFileSync(cliCommand, cliArgs(["build", `${name}.yaml`, "--out", `${name}.html`]), { cwd: dir, stdio: "pipe" });
@@ -115,6 +137,7 @@ test.beforeAll(() => {
   build("sampling", SAMPLING);
   build("instants", INSTANTS);
   build("fractional-instants", FRACTIONAL_INSTANTS);
+  build("stamps", STAMPS);
   for (const design of ["market-desk", "timetable-board"]) build(design, EXPLORER.replace("design: explorer", `design: ${design}`).replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}"));
   build("visible-grid", EXPLORER.replace("design: explorer", "design: visible-grid").replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true, search: false, filters: false}"));
   build("german", `locale: de-DE\n${CLASSIC.replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}")}`);
@@ -366,7 +389,7 @@ test("a timestamp bin filters its exact instant and writes a legible between pil
   await expect(moment).toContainText("TIME");
   await moment.getByRole("button", { name: "2025-01-05 09:00:00.000 – 2025-01-05 09:00:00.000: 1 rows", exact: true }).click();
   await expect(rows(table)).toHaveCount(1);
-  await expect(pills(table)).toContainText("moment between 2025-01-05T09:00:00.000 – 2025-01-05T09:00:00.000");
+  await expect(pills(table)).toContainText("moment between 2025-01-05 09:00:00 – 2025-01-05 09:00:00");
   await expect(table).toContainText("1 rows (filtered)");
   expect(errors).toEqual([]);
 });
@@ -381,13 +404,83 @@ test("a fractional timestamp bin preserves its filter bounds, selected row and C
   await expect(bin).toBeVisible({ timeout: 5000 });
   await bin.click();
   await expect(rows(table)).toHaveCount(1, { timeout: 5000 });
-  await expect(pills(table)).toContainText("moment between 2025-01-05T09:00:00.500 – 2025-01-05T09:00:00.500", { timeout: 5000 });
+  await expect(pills(table)).toContainText("moment between 2025-01-05 09:00:00.5 – 2025-01-05 09:00:00.5", { timeout: 5000 });
   await expect(table).toContainText("1 rows (filtered)", { timeout: 5000 });
   const download = page.waitForEvent("download");
   await table.getByRole("combobox", { name: /Download Fractional instants/i }).selectOption("csv");
   await (await download).saveAs(path.join(dir, "summary-fractional-instant.csv"));
   const csv = fs.readFileSync(path.join(dir, "summary-fractional-instant.csv"), "utf8").trim().split(/\r?\n/);
   expect(csv).toEqual(["moment", "2025-01-05 09:00:00.5"]);
+  expect(errors).toEqual([]);
+});
+
+// Clicks each occupied bin of `column` in turn: the bin announces one row, and the table then shows exactly that fixture row.
+async function expectBinsSelectTheirRows(table, column) {
+  const bins = summary(table, column).getByRole("button");
+  for (const [i, id] of [1, 2, 3].entries()) {
+    await expect(bins).toHaveCount(3);
+    await expect(bins.nth(i)).toHaveAccessibleName(/: 1 rows$/);
+    await bins.nth(i).click();
+    await expect(table).toContainText("1 rows (filtered)");
+    await expect(rows(table).locator("td:first-child")).toHaveText([String(id)]);
+    await table.getByRole("button", { name: "Clear filters", exact: true }).click();
+    await expect(rows(table)).toHaveCount(3);
+  }
+}
+
+for (const timezoneId of ["UTC", "America/New_York", "Asia/Kolkata"]) {
+  test(`every timestamp type's bins select the rows they announce in ${timezoneId}`, async ({ browser }) => {
+    const context = await browser.newContext({ timezoneId });
+    const page = await context.newPage();
+    const errors = watch(page);
+    await open(page, "stamps");
+    const events = tile(page, "Events");
+    await expect(rows(events)).toHaveCount(3);
+    await expectBinsSelectTheirRows(events, "moment");
+    const types = tile(page, "Stamp types");
+    await expect(rows(types)).toHaveCount(3);
+    for (const column of ["s", "ms", "ns", "tz"]) {
+      await expect(summary(types, column)).toContainText("TIME");
+      await expectBinsSelectTheirRows(types, column);
+    }
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+}
+
+test("only a date-only timestamp pill is offered to the dashboard, keeps its rows and survives its link", async ({ page, context }) => {
+  const errors = watch(page);
+  await open(page, "stamps");
+  const events = tile(page, "Events");
+  const ids = rows(events).locator("td:first-child");
+  const promote = events.getByRole("button", { name: /^Apply to dashboard/ });
+  await expect(ids).toHaveText(["1", "2", "3"]);
+  const initialHash = new URL(page.url()).hash;
+  // The 15:00 bin names an instant: the dashboard's date filter means whole days, so the pill is not offered to it.
+  await summary(events, "moment").getByRole("button").nth(1).click();
+  await expect(ids).toHaveText(["2"]);
+  await expect(pills(events)).toContainText("moment between ");
+  await expect(promote).toHaveCount(0);
+  await expect(pills(events)).toContainText("moment between 2025-01-05 15:00:00 – 2025-01-05 15:00:00");
+  expect(new URL(page.url()).hash).toBe(initialHash);
+  await events.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await expect(ids).toHaveText(["1", "2", "3"]);
+  // The form's plain days mean whole days on both sides: 5 January holds rows 1 and 2.
+  await events.getByRole("button", { name: "+ Filter", exact: true }).click();
+  await events.getByLabel("Column", { exact: true }).selectOption("moment");
+  await events.getByLabel("Operator", { exact: true }).selectOption({ label: "between" });
+  for (const field of await events.locator("input[type=date]").all()) await field.fill("2025-01-05");
+  await events.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(pills(events)).toContainText("moment between 2025-01-05 – 2025-01-05");
+  await expect(ids).toHaveText(["1", "2"]);
+  await promote.click();
+  await expect(pills(events)).toBeHidden();
+  await expect(ids).toHaveText(["1", "2"]);
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toContain("date=2025-01-05..2025-01-05");
+  const fresh = await context.newPage();
+  await fresh.goto(page.url());
+  await expect(rows(tile(fresh, "Events")).locator("td:first-child")).toHaveText(["1", "2"]);
+  expect(decodeURIComponent(new URL(fresh.url()).hash)).toContain("date=2025-01-05..2025-01-05");
   expect(errors).toEqual([]);
 });
 

@@ -236,6 +236,29 @@ test("summary histogram has twelve hand-derived singleton bins", async () => {
   assert.deepEqual(executeRows(result), Array.from({ length: 12 }, (_, i) => [i, 1, i, i]));
 });
 
+// Three rows a day apart land in bins 0, 2 and 11; each column type keeps digits a millisecond Date would lose.
+const STAMP_TYPES = `SELECT id, us, CAST(us AS TIMESTAMP_S) AS s, CAST(us AS TIMESTAMP_MS) AS ms, ns, CAST(us AS TIMESTAMPTZ) AS tz FROM (VALUES
+  (1, TIMESTAMP '2025-01-05 09:00:00.500900', TIMESTAMP_NS '2025-01-05 09:00:00.500900123'),
+  (2, TIMESTAMP '2025-01-05 15:00:00', TIMESTAMP_NS '2025-01-05 15:00:00.000000001'),
+  (3, TIMESTAMP '2025-01-06 10:00:00', TIMESTAMP_NS '2025-01-06 10:00:00')
+) t(id, us, ns)`;
+for (const column of ["us", "s", "ms", "ns", "tz"]) {
+  test(`timestamp histogram bounds of ${column} are exact text and select the rows their bin counts`, async () => {
+    const { buildSummaryHistogramQuery, buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+    const histogram = buildSummaryHistogramQuery({ sql: STAMP_TYPES, column, kind: "timestamp", count: 3 });
+    const bins = executeRows({ sql: `SELECT bin, n, lo_text, hi_text FROM (${histogram.sql})`, params: histogram.params });
+    assert.deepEqual(bins.map(([bin, n]) => [bin, n]), [[0, 1], [2, 1], [11, 1]]);
+    if (column === "us") assert.deepEqual(bins[0].slice(2), ["2025-01-05 09:00:00.5009", "2025-01-05 09:00:00.5009"]);
+    if (column === "ns") assert.deepEqual(bins[0].slice(2), ["2025-01-05 09:00:00.500900123", "2025-01-05 09:00:00.500900123"]);
+    for (const [i, [, , lo, hi]] of bins.entries()) {
+      const result = buildTableQuery({ sql: STAMP_TYPES, filters: [{ column, type: "timestamp", op: "between", value: [lo, hi], exact: true }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 });
+      assert.deepEqual(execute(result), [i + 1]);
+      assert.deepEqual(result.params.slice(0, 2), [lo, hi]);
+      assert.equal(result.sql.includes(lo), false);
+    }
+  });
+}
+
 test("summary text values bind their limit and quote identifiers", async () => {
   const { buildSummaryValuesQuery } = await import("../src/featherbi/assets/table-sql.mjs");
   const quoted = buildSummaryValuesQuery({ sql: "SELECT 'EU' AS \"a\"\"b\"", column: 'a"b', kind: "text", count: 1 });

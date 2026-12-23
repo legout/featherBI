@@ -416,6 +416,15 @@ export function mountTable(tile, handle) {
     paint();
     view.scrollTop = scrollTop;
   };
+  // A redrawn summary keeps its predecessor's size (see paint) while this table is as wide and its text as large (the
+  // toggle is sized by the text) as when that was drawn; after a change the columns take their natural size again.
+  const summaryFit = () => `${view.offsetWidth} ${summaryToggle.offsetWidth} ${summaryToggle.offsetHeight}`;
+  let keptFit = "";
+  const refit = new ResizeObserver(() => {
+    if (summaryFit() !== keptFit) for (const host of thead.querySelectorAll("[data-summary-column]")) host.style.minWidth = host.style.minHeight = "";
+  });
+  refit.observe(view);
+  refit.observe(summaryToggle);
   // Summary-created pills stay visible and removable even when the form's + Filter control is disabled by the author.
   const pillList = top.appendChild(el("ul", "flex min-w-0 flex-wrap items-center gap-1"));
   pillList.setAttribute("aria-label", say("tableFilters"));
@@ -651,9 +660,6 @@ export function mountTable(tile, handle) {
       const [summaryRows, chartRows] = await Promise.all([engine.query(statsQuery.sql, statsQuery.params, true), chartQuery ? engine.query(chartQuery.sql, chartQuery.params, true) : null]);
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
       const stats = summaryRows[0];
-      // Drawing a summary can widen its column: a focused header control keeps its place while columns before it grow.
-      const held = thead.contains(document.activeElement) ? document.activeElement : null;
-      const heldLeft = held?.getBoundingClientRect().left;
       tableSummaryDrawStats(statsNode, { rows: shown.rows, column, kind, stats, sampled: count > 100000 });
       const bins = chartQuery && kind !== "text" ? chartRows : [];
       let values = chartQuery && kind === "text" ? chartRows : [];
@@ -667,7 +673,6 @@ export function mountTable(tile, handle) {
           onFilter: (op, value) => summaryFilter(column, kind, op, value),
         });
       }
-      if (held?.isConnected) view.scrollLeft += held.getBoundingClientRect().left - heldLeft;
       pin();
     } catch (error) {
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
@@ -714,6 +719,11 @@ export function mountTable(tile, handle) {
     const focused = thead.contains(document.activeElement) ? document.activeElement.closest("th")?.dataset.column : undefined;
     const focusedSummary = thead.contains(document.activeElement) && document.activeElement.closest("[data-summary-key]") != null;
     let refocus = null;
+    // Each summary is emptied here and drawn again after its lazy query: until then it keeps the size it had, so the
+    // header neither narrows nor grows back, and a focused title or the reader's scroll position stays where it is.
+    const fit = summaryFit();
+    const sizes = new Map(fit === keptFit ? [...thead.querySelectorAll("[data-summary-column]")].map(host => [host.dataset.summaryColumn, host.getBoundingClientRect()]) : []);
+    keptFit = fit;
     const headers = core.getHeaderGroups()[0]?.headers ?? [];
     const headRow = el("tr", "");
     for (const header of headers) {
@@ -750,6 +760,8 @@ export function mountTable(tile, handle) {
         const { code, kind } = tableSummaryType(rows.types[column.id]);
         const summary = th.appendChild(el("div", "fb-table-summary mt-1 min-w-0 max-w-full cursor-default text-left text-xs font-normal"));
         summary.dataset.summaryColumn = column.id;
+        const size = sizes.get(column.id);
+        if (size) Object.assign(summary.style, { minWidth: `${size.width}px`, minHeight: `${size.height}px` });
         summary.setAttribute("role", "group");
         summary.setAttribute("aria-label", say("tableSummaryFor", { column: column.id }));
         summary.append(el("span", "badge badge-ghost badge-xs max-w-full", code));

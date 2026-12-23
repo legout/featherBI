@@ -873,6 +873,75 @@ test("activating a bar under a visible title scrolls nothing at 1440 px, and kee
   expect(errors).toEqual([]);
 });
 
+test("a kept summary size ends with the window width, the text size or the Summaries toggle that it was measured under", async ({ page }) => {
+  const errors = watch(page);
+  const table = tile(page, "Shipments");
+  const switchSummaries = () => table.getByRole("button", { name: "Spaltenübersichten", exact: true }).click();
+  const sizes = async () => (await headerBoxes(table)).map(([, width, height]) => [width, height]);
+  const sortTier = async () => {
+    await expect(rows(table)).toHaveCount(9);
+    await summariesLoaded(table);
+    await titleButton(table, "tier").click();
+    await expect(header(table, "tier")).toHaveAttribute("aria-sort", "ascending");
+    await summariesLoaded(table);
+  };
+  // Switched off and on, the summaries have no predecessor to take a size from: the sorted table's natural sizes.
+  const natural = async () => {
+    await sortTier();
+    await switchSummaries();
+    await expect(deskSummary(table, "tier")).toHaveCount(0);
+    await switchSummaries();
+    await summariesLoaded(table);
+    return sizes();
+  };
+  // Two columns share the wide table; on the phone they are as narrow as their summaries again.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "desk-pair");
+  const phone = await natural();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, "desk-pair");
+  await sortTier();
+  expect((await sizes())[0][0]).toBeGreaterThan(phone[0][0] + 100);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(sizes).toEqual(phone);
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(page, "desk-pair");
+  const small = await natural();
+  await open(page, "desk-pair");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await sortTier();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect((await sizes())[1][0]).toBeGreaterThan(small[1][0] + 100);
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+  // The summaries let go at once; each column's own floor of 6.25rem is measured when the header is drawn, so by the next sort.
+  await expect.poll(async () => (await sizes())[1][0]).toBe(small[1][0]);
+  await titleButton(table, "tier").click();
+  await expect(header(table, "tier")).toHaveAttribute("aria-sort", "descending");
+  await summariesLoaded(table);
+  expect(await sizes()).toEqual(small);
+
+  // A column far outside the scroll area is not asked for again: it keeps its drawn size through a sort, until the toggle.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "desk");
+  await expect(rows(table)).toHaveCount(9);
+  await summariesLoaded(table);
+  const drawn = (await sizes())[0][0];
+  await titleButton(table, "packed").focus();
+  await summariesLoaded(table);
+  await page.keyboard.press("Enter");
+  await expect(header(table, "packed")).toHaveAttribute("aria-sort", "ascending");
+  await summariesLoaded(table);
+  expect((await sizes())[0][0]).toBe(drawn);
+  await switchSummaries();
+  await expect(deskSummary(table, "packed")).toHaveCount(0);
+  await switchSummaries();
+  await summariesLoaded(table);
+  // An unloaded summary is as wide as its column's floor of 6.25rem.
+  expect((await sizes())[0][0]).toBe(100);
+  expect(errors).toEqual([]);
+});
+
 test("summary value and track keep 3:1 contrast in every built-in design and theme", async ({ page }) => {
   const errors = watch(page);
   for (const name of ["classic", "explorer", "visible-grid", "market-desk", "timetable-board", "report"]) {

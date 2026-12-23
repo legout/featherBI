@@ -97,6 +97,31 @@ tiles:
     sql: >-
       SELECT TIMESTAMP '2025-01-05 09:00:00.500' AS moment
       UNION ALL SELECT TIMESTAMP '2025-01-06 10:00:00.250'
+  - type: table
+    title: Microseconds
+    summaries: charts
+    sql: >-
+      SELECT 501 AS id, TIMESTAMP '2024-11-03 05:15:00.500000' AS moment
+      UNION ALL SELECT 502, TIMESTAMP '2024-11-03 05:15:00.500001'
+      UNION ALL SELECT 503, TIMESTAMP '2024-11-03 05:15:00.500002'
+`;
+// Six columns, four of them histograms: wider than a phone, so a rebuilt header can leave a column outside the table's
+// scroll area. units 93 and 94 share bin 10 of 12 (range 0–120); label b holds ids 4–6; flag is true for the odd ids.
+const FOCUS_ROWS = `SELECT * FROM (VALUES
+      (1, TIMESTAMP '2025-01-05 09:00:00', 0, DATE '2025-01-01', 'a', true),
+      (2, TIMESTAMP '2025-01-05 15:00:00', 11, DATE '2025-01-02', 'a', false),
+      (3, TIMESTAMP '2025-01-06 10:00:00', 12, DATE '2025-01-03', 'a', true),
+      (4, TIMESTAMP '2025-01-07 10:00:00', 25, DATE '2025-01-04', 'b', false),
+      (5, TIMESTAMP '2025-01-08 10:00:00', 54, DATE '2025-01-05', 'b', true),
+      (6, TIMESTAMP '2025-01-09 10:00:00', 93, DATE '2025-01-06', 'b', false),
+      (7, TIMESTAMP '2025-01-10 10:00:00', 94, DATE '2025-01-07', 'c', true),
+      (8, TIMESTAMP '2025-01-11 10:00:00', 120, DATE '2025-01-08', 'c', false)) t(id, moment, units, worked, label, flag)`;
+const FOCUS = `title: Summary focus
+query: false
+sources:
+  work: {read: "(${FOCUS_ROWS.replace(/\s+/g, " ")})"}
+tiles:
+  - {type: table, title: Work, source: work, columns: [id, moment, units, worked, label, flag], summaries: charts}
 `;
 
 // Rows 1 and 2 share a day; row 1 keeps microseconds (and nanoseconds in `ns`) a millisecond Date would lose.
@@ -138,6 +163,7 @@ test.beforeAll(() => {
   build("instants", INSTANTS);
   build("fractional-instants", FRACTIONAL_INSTANTS);
   build("stamps", STAMPS);
+  build("focus", FOCUS);
   for (const design of ["market-desk", "timetable-board"]) build(design, EXPLORER.replace("design: explorer", `design: ${design}`).replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}"));
   build("visible-grid", EXPLORER.replace("design: explorer", "design: visible-grid").replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true, search: false, filters: false}"));
   build("german", `locale: de-DE\n${CLASSIC.replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}")}`);
@@ -157,6 +183,49 @@ function watch(page) {
   page.on("console", message => message.type() === "error" && errors.push(message.text()));
   page.on("pageerror", error => errors.push(String(error)));
   return errors;
+}
+
+const titleButton = (table, column) => header(table, column).getByRole("button", { name: column, exact: true });
+// Where keyboard focus is, judged by its bounding box against the table's scroll area (the part of the table one can see).
+const focusPlace = page => page.evaluate(() => {
+  const node = document.activeElement;
+  if (!node || node === document.body) return "BODY";
+  const view = node.closest("table")?.parentElement;
+  if (!view) return "outside the table";
+  const [box, frame] = [node.getBoundingClientRect(), view.getBoundingClientRect()];
+  const [left, top] = [frame.left + view.clientLeft, frame.top + view.clientTop];
+  const inside = box.width > 0 && box.height > 0 && box.left >= left - 1 && box.right <= left + view.clientWidth + 1 && box.top >= top - 1 && box.bottom <= top + view.clientHeight + 1;
+  return inside ? "visible in the table" : `clipped at x ${Math.round(box.left)}–${Math.round(box.right)}, table x ${Math.round(left)}–${Math.round(left + view.clientWidth)}`;
+});
+const scrolls = table => table.getByRole("table").evaluate(node => [node.parentElement.scrollLeft, node.parentElement.scrollTop, window.scrollX, window.scrollY]);
+
+// Activates one summary bar and follows the focus: at once on the column's title button, visible, then by Tab on the first new bar.
+async function expectFocusFollowsActivation(page, table, { column, bar, how, kept }) {
+  await summary(table, column).scrollIntoViewIfNeeded();
+  const control = summary(table, column).getByRole("button", { name: bar, exact: true });
+  await control.scrollIntoViewIfNeeded();
+  if (how === "pointer") await control.click();
+  else {
+    await control.focus();
+    await page.keyboard.press(how);
+  }
+  await expect(rows(table)).toHaveCount(kept);
+  // The rows and the header are painted together: focus is placed by then, not after the lazy summary query.
+  expect.soft(await focusPlace(page)).toBe("visible in the table");
+  const title = titleButton(table, column);
+  await expect.soft(title).toBeFocused({ timeout: 5000 });
+  await expect(title).toBeInViewport({ timeout: 5000 });
+  if (how !== "pointer") expect(await title.evaluate(node => node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none")).toBe(true);
+  expect(await header(table, column).getAttribute("aria-sort")).toBeNull();
+  const first = summary(table, column).getByRole("button").first();
+  await expect(first).toBeVisible();
+  expect(await focusPlace(page)).toBe("visible in the table");
+  await expect(title).toBeFocused({ timeout: 5000 });
+  await page.keyboard.press("Tab");
+  await expect(first).toBeFocused({ timeout: 5000 });
+  expect(await focusPlace(page)).toBe("visible in the table");
+  await table.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await expect(rows(table)).toHaveCount(8);
 }
 
 async function expectCaptionsContained(table, column, labels) {
@@ -387,7 +456,7 @@ test("a timestamp bin filters its exact instant and writes a legible between pil
   await expect(rows(table)).toHaveCount(3);
   const moment = summary(table, "moment");
   await expect(moment).toContainText("TIME");
-  await moment.getByRole("button", { name: "2025-01-05 09:00:00.000 – 2025-01-05 09:00:00.000: 1 rows", exact: true }).click();
+  await moment.getByRole("button", { name: "2025-01-05 09:00:00 – 2025-01-05 09:00:00: 1 rows", exact: true }).click();
   await expect(rows(table)).toHaveCount(1);
   await expect(pills(table)).toContainText("moment between 2025-01-05 09:00:00 – 2025-01-05 09:00:00");
   await expect(table).toContainText("1 rows (filtered)");
@@ -400,7 +469,7 @@ test("a fractional timestamp bin preserves its filter bounds, selected row and C
   const table = tile(page, "Fractional instants");
   await expect(rows(table)).toHaveCount(2);
   const moment = summary(table, "moment");
-  const bin = moment.getByRole("button", { name: "2025-01-05 09:00:00.500 – 2025-01-05 09:00:00.500: 1 rows", exact: true });
+  const bin = moment.getByRole("button", { name: "2025-01-05 09:00:00.5 – 2025-01-05 09:00:00.5: 1 rows", exact: true });
   await expect(bin).toBeVisible({ timeout: 5000 });
   await bin.click();
   await expect(rows(table)).toHaveCount(1, { timeout: 5000 });
@@ -411,6 +480,18 @@ test("a fractional timestamp bin preserves its filter bounds, selected row and C
   await (await download).saveAs(path.join(dir, "summary-fractional-instant.csv"));
   const csv = fs.readFileSync(path.join(dir, "summary-fractional-instant.csv"), "utf8").trim().split(/\r?\n/);
   expect(csv).toEqual(["moment", "2025-01-05 09:00:00.5"]);
+  // Three instants one microsecond apart: each bin names its own instant in title and accessible name, and selects that row.
+  const micro = tile(page, "Microseconds");
+  await expect(rows(micro)).toHaveCount(3);
+  for (const [id, instant] of [[501, "2024-11-03 05:15:00.5"], [502, "2024-11-03 05:15:00.500001"], [503, "2024-11-03 05:15:00.500002"]]) {
+    const own = summary(micro, "moment").getByRole("button", { name: `${instant} – ${instant}: 1 rows`, exact: true });
+    await expect(own).toHaveCount(1);
+    await expect(own).toHaveAttribute("title", `${instant} – ${instant}: 1 rows`);
+    await own.click();
+    await expect(rows(micro).locator("td:first-child")).toHaveText([String(id)]);
+    await micro.getByRole("button", { name: "Clear filters", exact: true }).click();
+    await expect(rows(micro)).toHaveCount(3);
+  }
   expect(errors).toEqual([]);
 });
 
@@ -530,8 +611,14 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   await header(table, "revenue").getByRole("button", { name: "revenue", exact: true }).focus();
   for (let i = 0; i < 12 && !(await bin.evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
   await expect(bin).toBeFocused({ timeout: 5000 });
+  const title = titleButton(table, "revenue");
+  expect(await focusPlace(page)).toBe("visible in the table");
+  const before = await scrolls(table);
   await page.keyboard.press("Space");
   await expect(rows(table)).toHaveCount(2);
+  // Focus moves to the column's title in the same paint; that title was visible already, so nothing scrolls.
+  await expect(title).toBeFocused({ timeout: 5000 });
+  expect(await scrolls(table)).toEqual(before);
   await expect(pills(table)).toContainText("revenue between 230.5 – 240");
   await expect(pills(table).getByRole("button", { name: /Remove revenue between/ })).toHaveCount(1);
   expect(await header(table, "revenue").getAttribute("aria-sort")).toBeNull();
@@ -543,7 +630,9 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
     "240.00 – 240.00: 1 rows",
   ]);
   const firstBin = summary(table, "revenue").getByRole("button", { name: "230.50 – 230.50: 1 rows", exact: true });
-  await expect(firstBin).toBeFocused({ timeout: 5000 });
+  await expect(title).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(firstBin).toBeFocused();
   const secondBin = summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true });
   await page.keyboard.press("Tab");
   await expect(secondBin).toBeFocused({ timeout: 5000 });
@@ -555,7 +644,18 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   await expect(summary(table, "revenue").getByRole("button")).toHaveCount(1);
   const remainingBin = summary(table, "revenue").getByRole("button", { name: "240.00 – 240.00: 1 rows", exact: true });
   await expect(remainingBin).toBeVisible();
-  await expect(remainingBin).toBeFocused({ timeout: 5000 });
+  await expect(title).toBeFocused();
+  expect(await header(table, "revenue").getAttribute("aria-sort")).toBeNull();
+  await page.keyboard.press("Tab");
+  await expect(remainingBin).toBeFocused();
+  // Sorting by the title button keeps focus on it, as before.
+  await title.focus();
+  await page.keyboard.press("Enter");
+  await expect(header(table, "revenue")).toHaveAttribute("aria-sort", "ascending");
+  await expect(title).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(header(table, "revenue")).not.toHaveAttribute("aria-sort");
   await table.getByRole("button", { name: "Clear filters", exact: true }).click();
   await expect(rows(table)).toHaveCount(12);
 
@@ -580,6 +680,64 @@ test("numeric keyboard bins, global filter updates and page Reset preserve the s
   await expect(rows(table)).toHaveCount(12);
   await expect(pills(table)).toBeHidden();
   await expect(summary(table, "region")).toContainText("2 unique");
+  expect(errors).toEqual([]);
+});
+
+// Histogram, Top-K and boolean bars by Enter, Space and pointer: each viewport rotates the pairing, so all nine are covered.
+const FOCUS_BARS = [{ column: "units", bar: "93 – 94: 2 rows", kept: 2 }, { column: "label", bar: "b: 3 rows", kept: 3 }, { column: "flag", bar: "True: 4 rows", kept: 4 }];
+for (const [i, { name, viewport, rootText }] of [{ name: "1440x900", viewport: { width: 1440, height: 900 } }, { name: "390x844", viewport: { width: 390, height: 844 } }, { name: "320x844 with 200% root text", viewport: { width: 320, height: 844 }, rootText: "32px" }].entries()) {
+  test(`activating a summary bar moves focus to its visible column title at ${name}`, async ({ page }) => {
+    const errors = watch(page);
+    await page.setViewportSize(viewport);
+    await open(page, "focus");
+    if (rootText) await page.evaluate(size => { document.documentElement.style.fontSize = size; }, rootText);
+    const table = tile(page, "Work");
+    await expect(rows(table)).toHaveCount(8);
+    for (const [j, bar] of FOCUS_BARS.entries()) await expectFocusFollowsActivation(page, table, { ...bar, how: ["Enter", "Space", "pointer"][(i + j) % 3] });
+    expect(errors).toEqual([]);
+  });
+}
+
+test("focus is on the visible column title while the rebuilt column's bars are not loaded yet", async ({ page }) => {
+  const errors = watch(page);
+  // Holds back the lazy summary loads on request, so the state between the rebuild and its bars can be observed.
+  await page.addInitScript(() => {
+    const Real = window.IntersectionObserver;
+    const held = [];
+    window.IntersectionObserver = class extends Real {
+      constructor(callback, options) {
+        super((entries, observer) => (window.holdSummaries ? held.push(() => callback(entries, observer)) : callback(entries, observer)), options);
+      }
+    };
+    window.releaseSummaries = () => {
+      window.holdSummaries = false;
+      held.splice(0).forEach(run => run());
+    };
+  });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(page, "focus");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  const table = tile(page, "Work");
+  await expect(rows(table)).toHaveCount(8);
+  const bin = summary(table, "moment").getByRole("button").first();
+  await bin.scrollIntoViewIfNeeded();
+  await bin.focus();
+  await page.evaluate(() => { window.holdSummaries = true; });
+  await page.keyboard.press("Space");
+  await expect(rows(table)).toHaveCount(2);
+  expect(await focusPlace(page)).toBe("visible in the table");
+  const title = titleButton(table, "moment");
+  await expect(title).toBeFocused({ timeout: 5000 });
+  await expect(summary(table, "moment").getByRole("button")).toHaveCount(0);
+  await expect(title).toBeInViewport({ timeout: 5000 });
+  await page.evaluate(() => window.releaseSummaries());
+  const first = summary(table, "moment").getByRole("button").first();
+  await expect(first).toBeVisible();
+  expect(await focusPlace(page)).toBe("visible in the table");
+  await expect(title).toBeFocused({ timeout: 5000 });
+  await page.keyboard.press("Tab");
+  await expect(first).toBeFocused({ timeout: 5000 });
+  expect(await focusPlace(page)).toBe("visible in the table");
   expect(errors).toEqual([]);
 });
 

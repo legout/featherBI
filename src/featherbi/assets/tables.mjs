@@ -537,11 +537,13 @@ export function mountTable(tile, handle) {
 
   const opText = op => (TABLE_OP_LABELS[op] ? say(TABLE_OP_LABELS[op]) : op);
   // Exact digits as a dashboard range holds them (spec 0008 §1): a number, or the digits of an integer beyond a double.
-  // Undefined for a DECIMAL that is neither: a range would round it.
+  // Undefined for a DECIMAL that is neither: a range would round it. The number must be the typed digits as the link
+  // writes it, not only the double nearest to them: the range is read back from that text (#449).
   const asRangeEnd = v => {
     if (typeof v !== "string") return v;
     const n = numeral(v);
-    return typeof n === "string" || (Math.abs(n) < 2 ** 53 && n.toFixed(v.split(".")[1]?.length ?? 0) === v) ? n : undefined;
+    const scale = v.split(".")[1]?.length ?? 0;
+    return typeof n === "string" || (Math.abs(n) < 2 ** 53 && onGrid(n, scale, true).text === onGrid(v, scale, true).text) ? n : undefined;
   };
   const pillText = ({ column, op, value }) => [labelOf(column), opText(op), ...(value === undefined ? [] : [op === "between" ? value.map(v => v ?? "…").join(" – ") : [].concat(value).join(", ")])].join(" ");
   // What a pill would set on the dashboard, or null: an equality or a set of a declared dimension's options, endpoints of a

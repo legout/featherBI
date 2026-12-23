@@ -78,6 +78,70 @@ const toDouble = (v, lower) => {
   return (lower ? off < 0n : off > 0n) ? nextDouble(d, lower) : d;
 };
 
+// The one scanner of SQL text (#447, #449; filters.py keeps the build's copy): where its comments are, where its last
+// token ends, and whether anything is left open. Strings, quoted identifiers, dollar-quoted text and comments are
+// skipped as the engine reads them.
+// shortcut: an E'...' string's backslash-escaped quote is read as the string's end, teach the scanner when one is reported.
+// Harmless meanwhile: what follows is a comment to the engine as well, or lies inside that string, which the engine rejects.
+function scanSql(sql) {
+  const comments = []; // [start, end) of each
+  let end = 0; // after the last token
+  let i = 0;
+  let open = false;
+  const skipTo = (close, from) => {
+    const at = sql.indexOf(close, from);
+    if (at < 0) open = true;
+    return at < 0 ? sql.length : at + close.length;
+  };
+  while (i < sql.length && !open) {
+    const two = sql.slice(i, i + 2);
+    const start = i;
+    if (two === "--") i = sql.indexOf("\n", i) < 0 ? sql.length : sql.indexOf("\n", i) + 1; // the text's end closes a line comment
+    else if (two === "/*") {
+      // Block comments nest.
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth) {
+        const pair = sql.slice(i, i + 2);
+        depth += pair === "/*" ? 1 : pair === "*/" ? -1 : 0;
+        i += pair === "/*" || pair === "*/" ? 2 : 1;
+      }
+      open = depth > 0;
+    } else if (/[;\s]/.test(sql[i])) i++; // a semicolon between statements stays: only a token moves the end
+    else {
+      const quote = sql[i] === "'" || sql[i] === '"' ? sql[i] : /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i, i + 66))?.[0];
+      if (!quote) i++;
+      else if (quote.length > 1) i = skipTo(quote, i + quote.length);
+      else {
+        // A doubled quote is a quote inside.
+        for (i = skipTo(quote, i + 1); sql[i] === quote; i = skipTo(quote, i + 1));
+      }
+      end = i;
+    }
+    if (two === "--" || two === "/*") comments.push([start, i]);
+  }
+  return { comments, end, open };
+}
+// A typed statement as another statement can wrap it: without the comments, blanks and semicolons after its last token.
+// A text with anything left open (a block comment, a string, a quoted name, a dollar quote) is returned whole: the scanner
+// decides nothing about it, the engine reports it (#447).
+export function statementBody(text) {
+  const { end, open } = scanSql(String(text));
+  return open ? String(text) : String(text).slice(0, end);
+}
+// SQL with `code` applied to each stretch outside its comments and `comment` to each comment (#449): a placeholder
+// inside a comment is the comment's text.
+const outsideComments = (sql, code, comment = text => text) => {
+  let [out, at] = ["", 0];
+  for (const [start, end] of scanSql(sql).comments) {
+    out += code(sql.slice(at, start)) + comment(sql.slice(start, end));
+    at = end;
+  }
+  return out + code(sql.slice(at));
+};
+// SQL without its comments, for a look at what it names: a table, a filter or a parameter.
+export const uncommented = sql => outsideComments(String(sql), text => text, () => " ");
+
 // Pure: (sql, state, dims, date, tableColumns, exclude, ranges) -> {sql, params}. state = {dims: {name: [value, …]}, from, to}:
 // a dimension holds a set of values, and an empty or missing set is All (spec 0007 §1).
 // Every value is a numbered parameter ($1, $2, ...) in text order: one value is `col = $n`, several are `col IN ($n, $m, …)`.
@@ -100,7 +164,7 @@ export const isParamValue = (spec, v) =>
 const paramFromText = (spec, text) => (spec.type === "number" ? (/^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(text) ? Number(text) : undefined) : spec.options.find(o => String(o) === text));
 
 // Spec 0018 §1: whether SQL names a parameter, matched as `expand` matches it (the keyword in any case, the name exactly).
-export const namesParam = (sql, name) => [...String(sql).matchAll(new RegExp(PARAM.source, "gi"))].some(m => m[1] === name);
+export const namesParam = (sql, name) => [...uncommented(sql).matchAll(new RegExp(PARAM.source, "gi"))].some(m => m[1] === name);
 
 // A group's passes with a scope (spec 0018 §1): `widen(which)` asks for the tiles `which` selects, `widen(null)` for all,
 // before `change()`. Requests add up until a pass that saw them ends as the newest; only then is the scope cleared. So a
@@ -130,7 +194,7 @@ export const readable = (sql, params) => sql.replace(/'(?:[^']|'')*'|"(?:[^"]|""
 export function expand(sql, state, dims, date, tableColumns, exclude = [], ranges = {}, parameters = { params: {}, values: {} }) {
   const params = [];
   const bind = v => `$${params.push(v)}`;
-  const out = sql.replace(new RegExp(`${PARAM.source}|${PLACEHOLDER.source}`, "gi"), (whole, param, table, alias) => {
+  const each = text => text.replace(new RegExp(`${PARAM.source}|${PLACEHOLDER.source}`, "gi"), (whole, param, table, alias) => {
     if (param !== undefined) {
       const declared = parameters.params ?? {};
       if (!Object.hasOwn(declared, param)) throw new Error(`unknown placeholder ${whole}: no parameter "${param}" in \`params\``);
@@ -177,8 +241,12 @@ export function expand(sql, state, dims, date, tableColumns, exclude = [], range
     }
     return preds.length ? preds.join(" AND ") : "TRUE";
   });
-  const left = out.match(/\{\{[^}]*\}\}/);
-  if (left) throw new Error(`unknown placeholder ${left[0]}`);
+  const out = outsideComments(sql, text => {
+    const code = each(text);
+    const left = code.match(/\{\{[^}]*\}\}/);
+    if (left) throw new Error(`unknown placeholder ${left[0]}`);
+    return code;
+  });
   return { sql: out, params };
 }
 

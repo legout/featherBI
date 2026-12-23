@@ -95,8 +95,44 @@ def to_double(v, lower):
     return math.nextafter(d, math.inf if lower else -math.inf) if (off < 0 if lower else off > 0) else d
 
 
+_DOLLAR = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$", re.ASCII)
+
+
+def comments(sql):
+    """The (start, end) of every SQL comment, as assets/filters.mjs's scanSql finds them: `--` to its line's end and `/* */`,
+    which nests; a comment sign inside a string, a quoted identifier or dollar-quoted text is none. What is left open runs to the end."""
+    found, i, n = [], 0, len(sql)
+
+    def skip_to(close, start):
+        at = sql.find(close, start)
+        return n if at < 0 else at + len(close)
+
+    while i < n:
+        two, start = sql[i : i + 2], i
+        if two == "--":
+            i = skip_to("\n", i)
+        elif two == "/*":
+            depth, i = 1, i + 2
+            while i < n and depth:
+                pair = sql[i : i + 2]
+                depth += 1 if pair == "/*" else -1 if pair == "*/" else 0
+                i += 2 if pair in ("/*", "*/") else 1
+        elif sql[i] in "'\"":
+            quote = sql[i]
+            i = skip_to(quote, i + 1)
+            while i < n and sql[i] == quote and sql[i - 1] == quote:  # a doubled quote is a quote inside
+                i = skip_to(quote, i + 1)
+        elif m := _DOLLAR.match(sql, i):
+            i = skip_to(m[0], m.end())
+        else:
+            i += 1
+        if two in ("--", "/*"):
+            found.append((start, i))
+    return found
+
+
 def expand(sql, state, dims, date, table_columns, exclude=(), ranges=None, parameters=None):
-    """(sql, params): each placeholder becomes its active predicates with numbered parameters in text order.
+    """(sql, params): each placeholder outside a comment becomes its active predicates with numbered parameters in text order.
     `parameters` (spec 0018 §1) = {"params": the config's `params`, "values": {name: value}}: `{{param:<name>}}` binds the value, or
     the parameter's default when `values` has none; filters and parameters share one numbering.
     state["ranges"] = {name: {min, max}}: both endpoints are `col BETWEEN $n AND $m`, one alone `col >= $n` or `col <= $n`."""
@@ -166,11 +202,19 @@ def expand(sql, state, dims, date, table_columns, exclude=(), ranges=None, param
                 preds.append(f"{col} <= {end(hi, False)}")
         return " AND ".join(preds) if preds else "TRUE"
 
-    out = ANY_PLACEHOLDER.sub(one, sql)
-    left = re.search(r"\{\{[^}]*\}\}", out)
-    if left:
-        raise ValueError(f"unknown placeholder {left.group(0)}")
-    return out, params
+    def code(text):
+        out = ANY_PLACEHOLDER.sub(one, text)
+        left = re.search(r"\{\{[^}]*\}\}", out)
+        if left:
+            raise ValueError(f"unknown placeholder {left.group(0)}")
+        return out
+
+    # A placeholder inside a comment is the comment's text: it binds nothing (#449).
+    out, at = "", 0
+    for start, end in comments(sql):
+        out += code(sql[at:start]) + sql[start:end]
+        at = end
+    return out + code(sql[at:]), params
 
 
 def default_range(date, bounds):

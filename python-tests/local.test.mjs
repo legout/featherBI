@@ -26,6 +26,10 @@ test("filters.py and filters.mjs expand {{param:…}} with the filters alike", a
     ["SELECT SUM(revenue) * (1 + {{param:growth}} / 100.0) FROM sales WHERE {{filters:sales}}", { dims: { region: ["EU", "US"] }, from: null, to: null }, { growth: 20 }],
     ["SELECT {{ param: scenario }}, {{param:growth}} + {{param:growth}} WHERE {{filters:sales}}", { dims: {}, from: null, to: null }, {}],
     ["SELECT {{param:scenario}}", { dims: {}, from: null, to: null }, { scenario: "x'; DROP TABLE sales; --" }],
+    // #449: a placeholder inside a comment is left as text, on both sides alike.
+    ["-- {{param:growth}} {{filters:nope}}\nSELECT {{param:growth}} /* a /* {{bogus}} */ {{filters:sales}} */ FROM sales WHERE {{filters:sales}} -- {{param:nope}}", { dims: { region: ["EU"] }, from: null, to: null }, { growth: 20 }],
+    ["SELECT '-- {{param:growth}}', \"/* {{param:growth}}\", $$ -- {{param:growth}} $$, $t$ /* $$ {{param:growth}} $t$ -- {{param:growth}}", { dims: {}, from: null, to: null }, {}],
+    ["SELECT 'it''s -- {{param:growth}}' /* {{param:growth}}", { dims: {}, from: null, to: null }, {}],
   ];
   const script = `import json, sys
 from featherbi.filters import expand
@@ -37,6 +41,8 @@ for sql, state, values in json.load(sys.stdin):
   const python = r.stdout.trim().split("\n").map(line => JSON.parse(line));
   const js = cases.map(([sql, state, values]) => { const x = expand(sql, state, dims, null, tableColumns, [], {}, { params, values }); return [x.sql, x.params]; });
   assert.deepEqual(python, js);
+  assert.deepEqual(js[3], ['-- {{param:growth}} {{filters:nope}}\nSELECT $1 /* a /* {{bogus}} */ {{filters:sales}} */ FROM sales WHERE "region" = $2 -- {{param:nope}}', [20, "EU"]]);
+  assert.deepEqual(js[4], ["SELECT '-- $1', \"/* $2\", $$ -- $3 $$, $t$ /* $$ $4 $t$ -- {{param:growth}}", [10, 10, 10, 10]]);
   assert.deepEqual(js[0], ['SELECT SUM(revenue) * (1 + $1 / 100.0) FROM sales WHERE "region" IN ($2, $3)', [20, "EU", "US"]]);
 });
 

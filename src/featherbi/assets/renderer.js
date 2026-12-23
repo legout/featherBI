@@ -2469,7 +2469,8 @@ const NOT_OPENED = say("notOpened");
 const sourceName = name => new RegExp(`(?:\\b(?:from|join)\\s+"?${name}"?(?![\\w"])|\\{\\{\\s*filters:\\s*${name}\\b)`, "i");
 // Sources that start empty and have not been opened: the tiles that read one show NOT_OPENED, not an empty chart.
 const unopened = new Set(Object.entries(config.open ?? {}).filter(([, o]) => o.start === "empty").map(([name]) => name));
-const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {}), ...Object.values(tile.values ?? {}).map(value => value.sql)].filter(sql => typeof sql === "string");
+// Without their comments: what a comment names, the tile does not read.
+const reads = tile => [tile.sql, tile.compare, tile.spark, ...Object.values(tile.queries ?? {}), ...Object.values(tile.values ?? {}).map(value => value.sql)].filter(sql => typeof sql === "string").map(uncommented);
 // Spec 0018 §1: a tile runs again for a parameter only when one of its queries names it.
 const naming = (tile, name) => reads(tile).some(sql => namesParam(sql, name));
 // The table references of every FROM clause, split at its top-level commas (`FROM a, b` reads both), ending at the clause's
@@ -3266,7 +3267,7 @@ async function buildQueryPanel() {
       last = next;
       toolbar.append(tools);
       problem.hidden = true;
-      const source = (text.match(/\{\{filters:([^}]+)\}\}/) ?? [])[1];
+      const source = (uncommented(text).match(/\{\{filters:([^}]+)\}\}/) ?? [])[1];
       info.textContent = source ? say("runsFiltered", { table: source }) : say("runsUnfiltered");
       const numeric = rows.columns.filter(c => Object.hasOwn(rows.numbers, c));
       const fill = (f, options) => f.node.replaceChildren(...options.map(o => new Option(o || say("noneOption"), o)));

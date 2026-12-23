@@ -174,6 +174,40 @@ test("namesParam finds a parameter by its exact name, the keyword in any case", 
   assert.equal(namesParam("SELECT 1", "growth"), false);
 });
 
+// #449 (spec 0012 §2, spec 0018 §1): a placeholder inside a SQL comment is the comment's text: it binds nothing, names
+// no table or parameter and is no error, wherever the comment stands. Inside a string or a quoted name it is expanded
+// as before. Expected statements are written by hand.
+test("a placeholder inside a comment is left as text and binds nothing", () => {
+  const parameters = { params: { growth: { type: "number", default: 10 } }, values: { growth: 20 } };
+  const eu = { dims: { region: ["EU"] }, from: null, to: null };
+  const run = sql => expand(sql, eu, dims, null, tableColumns, [], {}, parameters);
+  for (const [sql, expected, params] of [
+    // The reviewer's statement (#420): a commented-out WHERE at the end.
+    ["SELECT COUNT(*) FROM sales -- WHERE {{filters:sales}}", "SELECT COUNT(*) FROM sales -- WHERE {{filters:sales}}", []],
+    ["SELECT COUNT(*) FROM sales /* WHERE {{filters:sales}} */", "SELECT COUNT(*) FROM sales /* WHERE {{filters:sales}} */", []],
+    // Start, middle and end; filters and parameters; the numbering counts only what is bound.
+    ["-- {{param:growth}} {{filters:sales}}\nSELECT {{param:growth}} FROM sales /* {{filters:sales}} */ WHERE {{filters:sales}} -- {{param:growth}}", '-- {{param:growth}} {{filters:sales}}\nSELECT $1 FROM sales /* {{filters:sales}} */ WHERE "region" = $2 -- {{param:growth}}', [20, "EU"]],
+    // Block comments nest; a line comment ends at its line.
+    ["SELECT 1 /* a /* {{param:growth}} */ {{filters:sales}} */ + {{param:growth}}", "SELECT 1 /* a /* {{param:growth}} */ {{filters:sales}} */ + $1", [20]],
+    ["SELECT 1 -- {{param:growth}}\n + {{param:growth}}", "SELECT 1 -- {{param:growth}}\n + $1", [20]],
+    // What would be an error in the statement is none in a comment: an unknown table, parameter or placeholder.
+    ["SELECT 1 -- {{filters:nope}} {{param:nope}} {{bogus}}", "SELECT 1 -- {{filters:nope}} {{param:nope}} {{bogus}}", []],
+    // A comment sign inside a string or a quoted name is no comment: the placeholder there is expanded as before.
+    ["SELECT '-- {{param:growth}}', \"/* {{param:growth}}\", $$ -- {{param:growth}} $$ FROM sales WHERE {{filters:sales}}", "SELECT '-- $1', \"/* $2\", $$ -- $3 $$ FROM sales WHERE \"region\" = $4", [20, 20, 20, "EU"]],
+    ["SELECT 'it''s -- {{param:growth}}' /* {{param:growth}} */", "SELECT 'it''s -- $1' /* {{param:growth}} */", [20]],
+    // A comment left open is one to its end; the engine reports it.
+    ["SELECT {{param:growth}} /* {{param:growth}}", "SELECT $1 /* {{param:growth}}", [20]],
+  ]) assert.deepEqual(run(sql), { sql: expected, params }, sql);
+  assert.throws(() => run("SELECT 1 /* x */ WHERE {{filters:nope}}"), /not a source/);
+  assert.throws(() => run("SELECT 1 -- x\n{{bogus}}"), /unknown placeholder \{\{bogus\}\}/);
+});
+test("namesParam does not find a parameter inside a comment", () => {
+  assert.equal(namesParam("SELECT 1 -- {{param:growth}}", "growth"), false);
+  assert.equal(namesParam("SELECT 1 /* {{param:growth}} /* x */ {{param:growth}} */", "growth"), false);
+  assert.equal(namesParam("/* x */ SELECT {{param:growth}} -- y", "growth"), true);
+  assert.equal(namesParam("SELECT '-- {{param:growth}}'", "growth"), true);
+});
+
 // Review of #353: a pass's scope lives per group, and it is consumed only by a pass that finished current. A group's full
 // refresh stays full until it ran, whatever another group or a later narrow request does.
 const held = () => {

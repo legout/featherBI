@@ -388,7 +388,7 @@ test("clipboard rows are tab-separated and quote what would break a cell", async
 
 // #441: the Query panel wraps the typed statement, so what follows its last token must go and nothing else.
 test("statementBody drops trailing comments and semicolons, never text inside strings, identifiers or the statement", async () => {
-  const { statementBody } = await import("../src/featherbi/assets/table-sql.mjs");
+  const { statementBody } = await import("../src/featherbi/assets/filters.mjs");
   for (const [typed, body] of [
     ["SELECT 2 AS a -- end", "SELECT 2 AS a"],
     ["SELECT 2 AS a; -- end", "SELECT 2 AS a"],
@@ -406,7 +406,8 @@ test("statementBody drops trailing comments and semicolons, never text inside st
 // #447: what the scanner cannot close it leaves alone, whole, for the engine to reject. Never a shortened statement: the
 // joint review's `SELECT ... FROM sales /* add adjustment\nWHERE region='EU'` ran without its WHERE.
 test("statementBody returns a text with an open comment, string, quoted name or dollar quote whole, and DuckDB rejects it", async () => {
-  const { statementBody, buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const { statementBody } = await import("../src/featherbi/assets/filters.mjs");
+  const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
   const open = [
     "SELECT SUM(revenue) AS total FROM sales /* add adjustment\nWHERE region='EU'",
     "SELECT 1 AS a /* one /* nested */ still open\n, 2 AS b",
@@ -634,9 +635,9 @@ test("columns named like the table's internal names change no result", async () 
     const sorting = [{ id: b, desc: true }];
     const queries = [
       sqlOf.buildTableQuery({ sql, sorting, key: true, limit: 10, offset: 0 }),
-      sqlOf.buildTableQuery({ sql, sorting, search, filters, columns: [e, a], mark: { column: a, values: [2] }, limit: 2, offset: 1 }),
-      sqlOf.buildTableQuery({ sql, sorting, chosen: { column: b, values: ["y"] } }),
-      sqlOf.buildCountQuery({ sql, search, filters, chosen: { column: a, values: [2, 3] } }),
+      sqlOf.buildTableQuery({ sql, sorting, search, filters, columns: [e, a], option: a, limit: 2, offset: 1 }),
+      sqlOf.buildTableQuery({ sql, sorting, chosen: { column: b, names: ["y"] } }),
+      sqlOf.buildCountQuery({ sql, search, filters, chosen: { column: a, names: ["2", "3"] } }),
       sqlOf.buildFooterQuery({ sql, filters, footer: { [c]: "sum", [a]: "max", [d]: "avg" }, spans: [c, d] }),
       sqlOf.buildValuesQuery({ sql, column: e }),
       sqlOf.buildValuesQuery({ sql, column: a, search: "2" }),

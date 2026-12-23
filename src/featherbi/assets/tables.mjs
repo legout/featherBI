@@ -70,6 +70,143 @@ function pagerButton(label, direction) {
   return button;
 }
 
+// Arrow's type names, rather than SQL text, stay available even when a page has no rows. The eight badges are stable,
+// language-neutral codes; the kind selects statistics and the local filter operator family.
+function tableSummaryType(type) {
+  if (/^(Int|Uint|UHugeInt|HugeInt)/.test(type)) return { code: "INT", kind: "numeric" };
+  if (/^Decimal/.test(type)) return { code: "DEC", kind: "numeric" };
+  if (/^Float/.test(type)) return { code: "NUM", kind: "numeric" };
+  if (/^Date/.test(type)) return { code: "DATE", kind: "date" };
+  if (/^Timestamp/.test(type)) return { code: "TIME", kind: "timestamp" };
+  if (/^Time/.test(type)) return { code: "TIME", kind: "time" };
+  if (/^Bool/.test(type)) return { code: "BOOL", kind: "boolean" };
+  if (/^(List|FixedSizeList|Struct|Map)/.test(type)) return { code: "LIST/STRUCT", kind: "nested" };
+  return { code: "TEXT", kind: "text" };
+}
+
+function tableSummaryValue(rows, column, value) {
+  if (value == null) return "—";
+  if (Object.hasOwn(rows.stamps, column)) {
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) return config.locale ? new Intl.DateTimeFormat(config.locale, { dateStyle: "short", timeStyle: "medium", timeZone: "UTC" }).format(date) : date.toISOString().replace("T", " ").replace(/Z$/, "");
+  }
+  return String(cellText(rows, column, value));
+}
+
+function tableSummaryFilterValue(kind, value) {
+  if (typeof value === "bigint") return String(value);
+  if (kind === "date") return new Date(value).toISOString().slice(0, 10);
+  return value;
+}
+
+// One native button (or a display-only span) with its own inline SVG. Theme tokens paint both track and value; there is
+// no animation, and the text/accessible name carries the value and count independently of colour or bar geometry.
+function tableSummaryVisual({ label, ratio, horizontal = false, text, key, activate }) {
+  const node = el(activate ? "button" : "span", `fb-summary-bar relative block ${activate ? "min-h-6 min-w-6" : "min-w-0"} flex-1 rounded-sm`);
+  if (activate) node.type = "button";
+  else node.setAttribute("role", "img");
+  node.setAttribute("aria-label", label);
+  node.title = label;
+  if (key) node.dataset.summaryKey = key;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 100 100");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("class", text ? "block h-5 w-full" : "block h-7 w-full");
+  svg.setAttribute("aria-hidden", "true");
+  const track = svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "rect"));
+  Object.entries({ x: 0, y: 0, width: 100, height: 100, fill: "var(--color-base-200)" }).forEach(([k, v]) => track.setAttribute(k, v));
+  const share = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
+  const bar = svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "rect"));
+  const attrs = horizontal ? { x: 0, y: 0, width: share * 100, height: 100 } : { x: 0, y: 100 - share * 100, width: 100, height: share * 100 };
+  Object.entries({ ...attrs, fill: "var(--color-primary)" }).forEach(([k, v]) => bar.setAttribute(k, v));
+  node.append(svg);
+  if (text != null) node.append(el("span", "block truncate px-0.5 text-left text-[0.625rem] leading-4", text));
+  if (activate) node.onclick = event => {
+    event.stopPropagation();
+    activate();
+  };
+  return node;
+}
+
+function tableSummaryDrawStats(node, { rows, column, kind, stats, sampled }) {
+  const total = Number(stats.total);
+  const nonNull = Number(stats.non_null);
+  const nulls = Number(stats.null_count);
+  const distinct = stats.distinct_count == null ? null : Number(stats.distinct_count);
+  const percent = (n, d) => PLAIN.format(d ? 100 * n / d : 0);
+  const parts = [];
+  if (["numeric", "date", "timestamp", "time"].includes(kind)) {
+    parts.push(nonNull ? say("tableSummaryRange", { min: tableSummaryValue(rows, column, stats.min), max: tableSummaryValue(rows, column, stats.max) }) : say("noRows"));
+  } else if (kind === "text") parts.push(say("tableSummaryUnique", { n: PLAIN.format(distinct) }));
+  else if (kind === "boolean") parts.push(say("tableSummaryTrue", { n: percent(Number(stats.true_count), nonNull) }));
+  else parts.push(say("tableSummaryNonNull", { n: percent(nonNull, total) }));
+  if (nulls > 0) parts.push(say("tableSummaryNull", { n: percent(nulls, total) }));
+  node.textContent = parts.join(" · ");
+  const tooltip = [];
+  if (["numeric", "date", "timestamp"].includes(kind)) tooltip.push(say("tableSummaryAvg", { value: tableSummaryValue(rows, column, stats.avg) }));
+  if (distinct != null) tooltip.push(say("tableSummaryDistinct", { n: PLAIN.format(distinct) }));
+  tooltip.push(say("tableSummaryNulls", { n: PLAIN.format(nulls), pct: percent(nulls, total) }));
+  if (kind === "boolean") tooltip.push(say("tableSummaryTrueBar", { n: PLAIN.format(Number(stats.true_count)) }), say("tableSummaryFalseBar", { n: PLAIN.format(Number(stats.false_count)) }));
+  if (kind === "nested") tooltip.push(say("tableSummaryNonNullBar", { n: PLAIN.format(nonNull) }));
+  if (sampled) tooltip.push(say("tableSummarySampled", { n: PLAIN.format(50000) }));
+  node.title = tooltip.join("\n");
+}
+
+function tableSummaryMergeValues(previous = [], current = []) {
+  const active = new Set(current.map(value => value.value));
+  const merged = [...current];
+  for (const value of previous) if (!active.has(value.value) && merged.length < 7) merged.push({ ...value, n: 0 });
+  return merged;
+}
+
+function tableSummaryDrawChart(host, { rows, column, kind, stats, bins, values, onFilter }) {
+  host._chart?.remove();
+  const chart = el("div", `fb-table-summary-chart mt-1 flex min-w-0 items-end gap-px ${["numeric", "date", "timestamp"].includes(kind) ? "min-w-[19rem]" : ""}`);
+  chart.setAttribute("role", "group");
+  chart.setAttribute("aria-label", say("tableSummaryChartFor", { column }));
+  host._chart = chart;
+  host.append(chart);
+  const nonNull = Number(stats.non_null);
+  const total = Number(stats.total);
+  if (["numeric", "date", "timestamp"].includes(kind)) {
+    const occupied = new Map(bins.map(bin => [Number(bin.bin), bin]));
+    const peak = Math.max(1, ...bins.map(bin => Number(bin.n)));
+    for (let i = 0; i < 12; i++) {
+      const bin = occupied.get(i);
+      const n = bin ? Number(bin.n) : 0;
+      // A timestamp bin announces the exact text it filters by: a JavaScript Date would round both ends to a millisecond.
+      const [min, max] = !bin ? [] : kind === "timestamp" ? [bin.lo_text, bin.hi_text] : [tableSummaryValue(rows, column, bin.lo), tableSummaryValue(rows, column, bin.hi)];
+      const label = bin ? say("tableSummaryBin", { min, max, n: PLAIN.format(n) }) : say("tableSummaryEmptyBin", { bin: i + 1 });
+      chart.append(tableSummaryVisual({ label, ratio: n / peak, key: `${column}:bin:${i}`, activate: bin ? () => onFilter("between", kind === "timestamp" ? [bin.lo_text, bin.hi_text] : [tableSummaryFilterValue(kind, bin.lo), tableSummaryFilterValue(kind, bin.hi)]) : null }));
+    }
+  } else if (kind === "text") {
+    const distinct = Number(stats.distinct_count);
+    if (distinct > 12) {
+      const top = values[0];
+      const n = top ? Number(top.n) : 0;
+      chart.append(tableSummaryVisual({ label: say("tableSummaryTopShare", { value: top?.value ?? say("emptyValue"), pct: PLAIN.format(nonNull ? 100 * n / nonNull : 0) }), ratio: nonNull ? n / nonNull : 0, horizontal: true }));
+    } else {
+      const top = values.slice(0, 6);
+      const other = values.length > 6 ? Math.max(0, nonNull - top.reduce((sum, value) => sum + Number(value.n), 0)) : 0;
+      const peak = Math.max(1, ...top.map(value => Number(value.n)), other);
+      for (const value of top) {
+        const n = Number(value.n);
+        chart.append(tableSummaryVisual({ label: say("tableSummaryValue", { value: value.value, n: PLAIN.format(n) }), ratio: n / peak, text: value.value, key: `${column}:value:${value.value}`, activate: () => onFilter("equals", value.value) }));
+      }
+      if (other) chart.append(tableSummaryVisual({ label: say("tableSummaryValue", { value: say("tableSummaryOther"), n: PLAIN.format(other) }), ratio: other / peak, text: say("tableSummaryOther") }));
+    }
+  } else if (kind === "boolean") {
+    for (const [op, field, labelKey, shortKey] of [[TABLE_OPS.boolean[0], "true_count", "tableSummaryTrueBar", "tableSummaryTrueShort"], [TABLE_OPS.boolean[1], "false_count", "tableSummaryFalseBar", "tableSummaryFalseShort"]]) {
+      const n = Number(stats[field]);
+      chart.append(tableSummaryVisual({ label: say(labelKey, { n: PLAIN.format(n) }), ratio: nonNull ? n / nonNull : 0, horizontal: true, text: say(shortKey), key: `${column}:${op}`, activate: () => onFilter(op) }));
+    }
+  } else if (kind === "nested") {
+    for (const [n, labelKey, shortKey] of [[nonNull, "tableSummaryNonNullBar", "tableSummaryNonNullShort"], [Number(stats.null_count), "tableSummaryNullBar", "tableSummaryNullShort"]]) {
+      chart.append(tableSummaryVisual({ label: say(labelKey, { n: PLAIN.format(n) }), ratio: total ? n / total : 0, horizontal: true, text: say(shortKey) }));
+    }
+  }
+}
+
 // A `source:` table pages the source's rows under the filters (snapshot rows keep "__row" as their hidden tie-breaker; a live
 // view has none); a `sql:` table pages the tile's result in its own column order. Every sort or page change is one query.
 export function mountTable(tile, handle) {
@@ -81,14 +218,21 @@ export function mountTable(tile, handle) {
   downloadButton(handle, { ...tile, statement: () => buildTableQuery({ ...filtered(base, excluded(tile)), sorting: want.sorting, snapshot, ...localQuery(), columns: columnIds ?? undefined }) });
   const dateColumn = isSource && filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
   const defaultSize = tile.page_size ?? (boot.design === "explorer" ? 50 : 25);
+  const initialSummaries = tile.summaries ?? (boot.design === "explorer" ? "charts" : false);
+  const summaryKind = initialSummaries === "stats" ? "stats" : "charts";
+  let summariesVisible = initialSummaries !== false;
+  let summaryObserver = null;
+  let summaryEpoch = 0;
+  const summaryValueMemory = new Map();
 
   // The scroll viewport is a tab stop; its ring is drawn by the frame over the sticky header (tools/app.css).
   const root = handle.host.appendChild(el("div", "flex h-full min-h-0 min-w-0 flex-col gap-2"));
   // Table filters (spec 0021 §2): a search and typed column filters over this table only, until a pill is promoted.
   let local = { search: "", pills: [] };
   const localQuery = () => ({ search: { text: local.search, columns: columnIds ?? [] }, filters: local.pills });
-  const top = tile.search !== false || tile.filters !== false ? root.appendChild(el("div", "@container flex min-w-0 shrink-0 flex-col gap-2 text-sm")) : null;
-  const bar = top?.appendChild(el("div", "flex min-w-0 flex-wrap items-center gap-2 print:hidden"));
+  // Every table has a top bar because Summaries remains available even with search and filters disabled.
+  const top = root.appendChild(el("div", "@container flex min-w-0 shrink-0 flex-col gap-2 text-sm"));
+  const bar = top.appendChild(el("div", "flex min-w-0 flex-wrap items-center gap-2 print:hidden"));
   const frame = root.appendChild(el("div", "fb-table relative min-h-0 min-w-0 flex-1 rounded-box border border-base-300 bg-base-100"));
   const view = frame.appendChild(el("div", "fb-table-view @container size-full overflow-auto rounded-box"));
   view.tabIndex = 0;
@@ -178,7 +322,8 @@ export function mountTable(tile, handle) {
   }
 
   // A change of the local filters: the first page and a new count, for this table alone.
-  const localChanged = () => {
+  const localChanged = ({ preserveSummaries = false } = {}) => {
+    if (!preserveSummaries) summaryValueMemory.clear();
     if (!core || !columnIds) return; // before a `sql:` table's first page, which then asks again under the search
     countPending = true;
     return intend({ pagination: { ...want.pagination, pageIndex: 0 } });
@@ -252,16 +397,47 @@ export function mountTable(tile, handle) {
       const range = named(filters.ranges);
       return range !== undefined && isRange(min, max) ? () => put(state.ranges, range, { min, max }) : null;
     }
+    // The dashboard's date range means whole days: a timestamp pill fits it only when both endpoints are plain days.
+    if (pill.type === "timestamp" && ![min, max].every(v => /^\d{4}-\d{2}-\d{2}$/.test(v))) return null;
     return filters.date && colOf(filters.date, tile.source) === pill.column && min && max && min <= max ? () => Object.assign(state, { from: min, to: max }) : null;
   };
 
   const addButton = tile.filters === false ? null : bar.appendChild(el("button", "btn btn-sm", say("tableAddFilter")));
-  const pillList = addButton && top.appendChild(el("ul", "flex min-w-0 flex-wrap items-center gap-1"));
+  const summaryToggle = bar.appendChild(el("button", "btn btn-sm h-auto min-h-8 max-w-full whitespace-normal print:hidden", say("tableSummaries")));
+  summaryToggle.type = "button";
+  summaryToggle.setAttribute("aria-pressed", String(summariesVisible));
+  summaryToggle.onclick = () => {
+    summariesVisible = !summariesVisible;
+    summaryEpoch++;
+    summaryObserver?.disconnect();
+    summaryToggle.setAttribute("aria-pressed", String(summariesVisible));
+    if (!shown) return;
+    const scrollTop = view.scrollTop;
+    paint();
+    view.scrollTop = scrollTop;
+  };
+  // A redrawn summary keeps its predecessor's size (see paint) while this table is as wide and its text as large (the
+  // toggle is sized by the text) as when that was drawn; after a change the columns take their natural size again,
+  // which the next redraw keeps like any other.
+  const summaryFit = () => `${view.offsetWidth} ${summaryToggle.offsetWidth} ${summaryToggle.offsetHeight}`;
+  let keptFit = "";
+  const refit = new ResizeObserver(() => {
+    const fit = summaryFit();
+    if (fit === keptFit) return;
+    keptFit = fit;
+    for (const th of thead.querySelectorAll("th[data-column]")) th.style.minWidth = `${columnMin()}px`;
+    for (const host of thead.querySelectorAll("[data-summary-column]")) host.style.minWidth = host.style.minHeight = "";
+  });
+  refit.observe(view);
+  refit.observe(summaryToggle);
+  // Summary-created pills stay visible and removable even when the form's + Filter control is disabled by the author.
+  const pillList = top.appendChild(el("ul", "flex min-w-0 flex-wrap items-center gap-1"));
+  pillList.setAttribute("aria-label", say("tableFilters"));
+  pillList.hidden = true;
   let form = null;
   let reload = null; // asks the open value picker's choices again: a pass changed the rows they are counted over
   // `focus`: where the focus goes when the control that held it is gone: an element, or the index of the removed pill.
   function drawPills(focus) {
-    if (!pillList) return;
     const drop = pill => void (local.pills = local.pills.filter(p => p !== pill));
     const items = local.pills.map((pill, i) => {
       const text = pillText(pill);
@@ -303,7 +479,7 @@ export function mountTable(tile, handle) {
     }
     pillList.replaceChildren(...items);
     pillList.hidden = !items.length;
-    if (typeof focus === "number") ([...pillList.querySelectorAll("[data-remove]")].at(Math.min(focus, local.pills.length - 1)) ?? addButton).focus();
+    if (typeof focus === "number") ([...pillList.querySelectorAll("[data-remove]")].at(Math.min(focus, local.pills.length - 1)) ?? addButton ?? summaryToggle)?.focus();
     else focus?.focus();
   }
   function closeForm(focus = true) {
@@ -456,16 +632,70 @@ export function mountTable(tile, handle) {
     addButton.disabled = true; // until the first page names the columns and their types
     addButton.setAttribute("aria-expanded", "false");
     addButton.onclick = () => (form ? closeForm() : openForm());
-    pillList.setAttribute("aria-label", say("tableFilters"));
-    pillList.hidden = true;
   }
-  if (top) {
-    tableResets.push(() => {
-      clearSearch();
-      local = { search: "", pills: [] };
-      closeForm(false);
-      drawPills();
-    });
+  tableResets.push(() => {
+    clearSearch();
+    local = { search: "", pills: [] };
+    closeForm(false);
+    drawPills();
+  });
+
+  const summaryFilter = (column, kind, op, value) => {
+    const rows = shown.rows;
+    const active = local.pills.filter(pill => pill.column === column && pill.op === op);
+    const same = op !== "between" && active.some(pill => op !== "equals" || String(pill.value) === String(value));
+    const rest = local.pills.filter(pill => !(pill.column === column && (TABLE_OPS.boolean.includes(op) ? TABLE_OPS.boolean.includes(pill.op) : pill.op === op)));
+    const pill = { column, type: kind, op, ...(value === undefined ? {} : { value }), ...(rows.types[column] === "Float32" ? { float: true } : {}), ...(kind === "timestamp" && op === "between" ? { exact: true } : {}) };
+    local.pills = same ? rest : [...rest, pill];
+    drawPills();
+    localChanged({ preserveSummaries: op === "between" || op === "equals" });
+  };
+
+  async function loadSummary(host) {
+    const { column, kind, statsNode } = host._summary;
+    const engine = live.engine;
+    const current = live.current;
+    if (!engine) return;
+    const mine = seq;
+    const epoch = summaryEpoch;
+    const options = { ...filtered(base, excluded(tile)), ...localQuery(), column, kind, count };
+    const statsQuery = buildSummaryQuery(options);
+    const chartQuery = summaryKind === "charts" && ["numeric", "date", "timestamp"].includes(kind) ? buildSummaryHistogramQuery(options) : summaryKind === "charts" && kind === "text" ? buildSummaryValuesQuery(options) : null;
+    try {
+      const [summaryRows, chartRows] = await Promise.all([engine.query(statsQuery.sql, statsQuery.params, true), chartQuery ? engine.query(chartQuery.sql, chartQuery.params, true) : null]);
+      if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
+      const stats = summaryRows[0];
+      tableSummaryDrawStats(statsNode, { rows: shown.rows, column, kind, stats, sampled: count > 100000 });
+      const bins = chartQuery && kind !== "text" ? chartRows : [];
+      let values = chartQuery && kind === "text" ? chartRows : [];
+      if (chartQuery && kind === "text" && Number(stats.distinct_count) <= 12) {
+        values = tableSummaryMergeValues(summaryValueMemory.get(column), values);
+        summaryValueMemory.set(column, values);
+      } else if (chartQuery && kind === "text") summaryValueMemory.delete(column);
+      if (summaryKind === "charts" && kind !== "time") {
+        tableSummaryDrawChart(host, {
+          rows: shown.rows, column, kind, stats, bins, values,
+          onFilter: (op, value) => summaryFilter(column, kind, op, value),
+        });
+      }
+      pin();
+    } catch (error) {
+      if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
+      statsNode.textContent = firstLine(error);
+      statsNode.title = firstLine(error);
+    }
+  }
+
+  function observeSummaries() {
+    if (!summariesVisible || !live.engine) return;
+    summaryObserver ??= new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        summaryObserver.unobserve(entry.target);
+        loadSummary(entry.target);
+      }
+    }, { root: view, rootMargin: "0px 200px 0px 200px" });
+    for (const host of thead.querySelectorAll("[data-summary-column]")) summaryObserver.observe(host);
   }
 
   // A row of a `sql:` table with `click` sets the dimension to its first column's value; the same value again clears it.
@@ -488,9 +718,17 @@ export function mountTable(tile, handle) {
     const rows = shown.rows;
     syncCore();
     const sorted = want.sorting.length;
-    // A header button that held focus keeps it in its new row (the old row is replaced below).
+    summaryObserver?.disconnect();
+    // Focus in the header stays in its column's new row (the old row is replaced below), on the title button: a summary
+    // control is drawn only after its lazy query, so its focus moves to the title, one Tab before the column's new bars.
     const focused = thead.contains(document.activeElement) ? document.activeElement.closest("th")?.dataset.column : undefined;
+    const focusedSummary = thead.contains(document.activeElement) && document.activeElement.closest("[data-summary-key]") != null;
     let refocus = null;
+    // Each summary is emptied here and drawn again after its lazy query: until then it keeps the size it had, so the
+    // header neither narrows nor grows back, and a focused title or the reader's scroll position stays where it is.
+    const fit = summaryFit();
+    const sizes = new Map(fit === keptFit ? [...thead.querySelectorAll("[data-summary-column]")].map(host => [host.dataset.summaryColumn, host.getBoundingClientRect()]) : []);
+    keptFit = fit;
     const headers = core.getHeaderGroups()[0]?.headers ?? [];
     const headRow = el("tr", "");
     for (const header of headers) {
@@ -523,6 +761,19 @@ export function mountTable(tile, handle) {
         keyShift = false;
         toggle({ shiftKey });
       };
+      if (summariesVisible) {
+        const { code, kind } = tableSummaryType(rows.types[column.id]);
+        const summary = th.appendChild(el("div", "fb-table-summary mt-1 min-w-0 max-w-full cursor-default text-left text-xs font-normal"));
+        summary.dataset.summaryColumn = column.id;
+        const size = sizes.get(column.id);
+        if (size) Object.assign(summary.style, { minWidth: `${size.width}px`, minHeight: `${size.height}px` });
+        summary.setAttribute("role", "group");
+        summary.setAttribute("aria-label", say("tableSummaryFor", { column: column.id }));
+        summary.append(el("span", "badge badge-ghost badge-xs max-w-full", code));
+        const statsNode = summary.appendChild(el("div", "fb-table-summary-stats mt-0.5 min-w-0 whitespace-normal tabular-nums"));
+        summary._summary = { column: column.id, kind, statsNode };
+        summary.onclick = event => event.stopPropagation();
+      }
       if (column.id === focused) refocus = button;
       headRow.append(th);
     }
@@ -564,6 +815,9 @@ export function mountTable(tile, handle) {
     view.scrollTop = 0;
     pager.hidden = false;
     pin();
+    // The rebuilt columns have other widths: a title that took a summary control's focus is brought back into view.
+    if (focusedSummary) refocus?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    observeSummaries();
   }
 
   // One page (and with a filter change the count) for the newest intent; an older answer is dropped unpainted.
@@ -641,6 +895,7 @@ export function mountTable(tile, handle) {
       live = { engine, current: () => mine === generation };
       // The statement shown is the one the table pages through (spec 0018 §4).
       noteSql(tile, "", filtered(base, excluded(tile)));
+      summaryValueMemory.clear();
       countPending = true;
       want = { ...want, pagination: { ...want.pagination, pageIndex: 0 } };
       reload?.();
@@ -649,6 +904,10 @@ export function mountTable(tile, handle) {
       if (current()) handle.update({ busy: false });
     }
   };
-  fill.invalidate = fill.hide = () => void generation++;
+  fill.invalidate = fill.hide = () => {
+    generation++;
+    summaryEpoch++;
+    summaryObserver?.disconnect();
+  };
   return fill;
 }

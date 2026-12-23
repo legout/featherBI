@@ -130,6 +130,53 @@ for (const [type, value] of [["numeric", ["9007199254740992", "9007199254740993"
     assert.match(r.sql, /BETWEEN|>=/i);
   });
 }
+test("timestamp between compares exact instants without casting the column to a day", async () => {
+  const value = ["2025-01-05T09:00:00", "2025-01-05T09:00:00"];
+  const r = await localQuery({ filters: [{ column: "moment", type: "timestamp", op: "between", value }] });
+  assert.match(r.sql, /"moment"\s*>=\s*\$1::TIMESTAMP\s+AND\s+"moment"\s*<=\s*\$2::TIMESTAMP/i);
+  assert.doesNotMatch(r.sql, /CAST\s*\(\s*"moment"\s+AS\s+DATE\s*\)/i);
+  assert.deepEqual(r.params.slice(0, 2), value);
+});
+test("timestamp between date-only endpoints includes the whole end day", async () => {
+  const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = `SELECT * FROM (VALUES
+    (1, TIMESTAMP '2025-01-05 09:00:00'),
+    (2, TIMESTAMP '2025-01-05 23:59:59.123456'),
+    (3, TIMESTAMP '2025-01-06 00:00:00')
+  ) t(id, moment)`;
+  const value = ["2025-01-05", "2025-01-05"];
+  const result = buildTableQuery({ sql, filters: [{ column: "moment", type: "timestamp", op: "between", value }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 });
+  assert.deepEqual(execute(result), [1, 2]);
+  assert.match(result.sql, /"moment"\s*>=\s*\$1::TIMESTAMP\s+AND\s+"moment"\s*<\s*\(\s*CAST\(\$2 AS DATE\)\s*\+\s*INTERVAL 1 DAY\s*\)/i);
+  assert.deepEqual(result.params.slice(0, 2), value);
+  const predicate = result.sql.slice(result.sql.lastIndexOf(" WHERE "));
+  for (const endpoint of value) assert.equal(predicate.includes(endpoint), false);
+
+  const openStart = buildTableQuery({ sql, filters: [{ column: "moment", type: "timestamp", op: "between", value: [null, value[1]] }], limit: 25, offset: 0 });
+  assert.doesNotMatch(openStart.sql, /"moment"\s*>=/i);
+  assert.match(openStart.sql, /"moment"\s*<\s*\(\s*CAST\(\$1 AS DATE\)\s*\+\s*INTERVAL 1 DAY\s*\)/i);
+  assert.deepEqual(openStart.params.slice(0, 1), [value[1]]);
+  const openEnd = buildTableQuery({ sql, filters: [{ column: "moment", type: "timestamp", op: "between", value: [value[0], null] }], limit: 25, offset: 0 });
+  assert.match(openEnd.sql, /"moment"\s*>=\s*\$1::TIMESTAMP/i);
+  assert.doesNotMatch(openEnd.sql, /"moment"\s*<=?/i);
+  assert.deepEqual(openEnd.params.slice(0, 1), [value[0]]);
+});
+test("timestamp between full fractional endpoints compares exact instants", async () => {
+  const { buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = `SELECT * FROM (VALUES
+    (1, TIMESTAMP '2025-01-05 09:00:00.499999'),
+    (2, TIMESTAMP '2025-01-05 09:00:00.500000'),
+    (3, TIMESTAMP '2025-01-05 09:00:00.500001')
+  ) t(id, moment)`;
+  const value = ["2025-01-05T09:00:00.500", "2025-01-05T09:00:00.500"];
+  const result = buildTableQuery({ sql, filters: [{ column: "moment", type: "timestamp", op: "between", value }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 });
+  assert.deepEqual(execute(result), [2]);
+  assert.match(result.sql, /"moment"\s*>=\s*\$1::TIMESTAMP\s+AND\s+"moment"\s*<=\s*\$2::TIMESTAMP/i);
+  assert.doesNotMatch(result.sql, /CAST\s*\(\s*\$\d+ AS DATE\s*\)|INTERVAL/i);
+  assert.deepEqual(result.params.slice(0, 2), value);
+  const predicate = result.sql.slice(result.sql.lastIndexOf(" WHERE "));
+  for (const endpoint of value) assert.equal(predicate.includes(endpoint), false);
+});
 for (const [value, pattern] of [[[150, null], />=\s*\$\d+/], [[null, 220], /<=\s*\$\d+/]]) {
   test(`open numeric bound ${JSON.stringify(value)} binds its endpoint`, async () => {
     const r = await localQuery({ filters: [{ column: "n", type: "numeric", op: "between", value }] });
@@ -142,4 +189,81 @@ test("multi-value IN binds values separately", async () => {
   assert.match(r.sql, /IN\s*\(\s*\$\d+\s*,\s*\$\d+\s*\)/i);
   assert.ok(r.params.includes("EU") && r.params.includes("O'Reilly"));
   assert.doesNotMatch(r.sql, /O'Reilly/);
+});
+
+// Column summaries: hand-derived values over four rows and twelve consecutive integers.
+const executeRows = result => JSON.parse(execFileSync("uv", ["run", "--locked", "python", "-c", [
+  "import sys,json,duckdb",
+  "q=json.load(sys.stdin)",
+  "print(json.dumps(duckdb.connect().execute(q['sql'],q['params']).fetchall()))",
+].join(";")], { input: JSON.stringify(result), encoding: "utf8", timeout: 30000 }));
+
+test("summary statistics execute with independent numeric, text and boolean expectations", async () => {
+  const { buildSummaryQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const sql = "SELECT * FROM (VALUES (1, 'EU', true), (2, 'EU', false), (3, 'US', NULL), (4, NULL, NULL)) t(n, label, flag)";
+  assert.deepEqual(executeRows(buildSummaryQuery({ sql, column: "n", kind: "numeric", count: 4 })), [[4, 4, 0, 4, 1, 4, 2.5]]);
+  assert.deepEqual(executeRows(buildSummaryQuery({ sql, column: "label", kind: "text", count: 4 })), [[4, 3, 1, 2]]);
+  assert.deepEqual(executeRows(buildSummaryQuery({ sql, column: "flag", kind: "boolean", count: 4 })), [[4, 2, 2, 2, 1, 1]]);
+});
+
+test("summary source reuses bound base and local predicates", async () => {
+  const { buildSummaryQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const result = buildSummaryQuery({
+    sql: 'SELECT * FROM range(12) t(id) WHERE id >= $1', params: [2], count: 6,
+    column: 'id"local', kind: "numeric", filters: [{ column: "id", type: "numeric", op: ">=", value: 6 }],
+  });
+  // The deliberately unknown quoted name proves identifier quoting without executing this shape.
+  assert.match(result.sql, /"id""local"/);
+  assert.deepEqual(result.params, [2, 6]);
+  const executed = buildSummaryQuery({ sql: "SELECT * FROM range(12) t(id)", count: 6, column: "id", kind: "numeric", filters: [{ column: "id", type: "numeric", op: ">=", value: 6 }] });
+  assert.deepEqual(executeRows(executed), [[6, 6, 0, 6, 6, 11, 8.5]]);
+});
+
+test("summary sampling starts only above 100,000 filtered rows", async () => {
+  const { buildSummaryQuery, buildSummaryHistogramQuery, buildSummaryValuesQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  for (const build of [buildSummaryQuery, buildSummaryHistogramQuery, buildSummaryValuesQuery]) {
+    for (const [count, sampled] of [[100000, false], [100001, true]]) {
+      const result = build({ sql: "SELECT id FROM range(100001) t(id)", column: "id", kind: "numeric", count });
+      assert.equal(result.sql.includes("USING SAMPLE 50000 ROWS (reservoir, 42)"), sampled);
+      assert.match(result.sql, /__fb_filtered[\s\S]*__fb_summary/);
+    }
+  }
+});
+
+test("summary histogram has twelve hand-derived singleton bins", async () => {
+  const { buildSummaryHistogramQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const result = buildSummaryHistogramQuery({ sql: "SELECT id FROM range(12) t(id)", column: "id", kind: "numeric", count: 12 });
+  assert.deepEqual(executeRows(result), Array.from({ length: 12 }, (_, i) => [i, 1, i, i]));
+});
+
+// Three rows a day apart land in bins 0, 2 and 11; each column type keeps digits a millisecond Date would lose.
+const STAMP_TYPES = `SELECT id, us, CAST(us AS TIMESTAMP_S) AS s, CAST(us AS TIMESTAMP_MS) AS ms, ns, CAST(us AS TIMESTAMPTZ) AS tz FROM (VALUES
+  (1, TIMESTAMP '2025-01-05 09:00:00.500900', TIMESTAMP_NS '2025-01-05 09:00:00.500900123'),
+  (2, TIMESTAMP '2025-01-05 15:00:00', TIMESTAMP_NS '2025-01-05 15:00:00.000000001'),
+  (3, TIMESTAMP '2025-01-06 10:00:00', TIMESTAMP_NS '2025-01-06 10:00:00')
+) t(id, us, ns)`;
+for (const column of ["us", "s", "ms", "ns", "tz"]) {
+  test(`timestamp histogram bounds of ${column} are exact text and select the rows their bin counts`, async () => {
+    const { buildSummaryHistogramQuery, buildTableQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+    const histogram = buildSummaryHistogramQuery({ sql: STAMP_TYPES, column, kind: "timestamp", count: 3 });
+    const bins = executeRows({ sql: `SELECT bin, n, lo_text, hi_text FROM (${histogram.sql})`, params: histogram.params });
+    assert.deepEqual(bins.map(([bin, n]) => [bin, n]), [[0, 1], [2, 1], [11, 1]]);
+    if (column === "us") assert.deepEqual(bins[0].slice(2), ["2025-01-05 09:00:00.5009", "2025-01-05 09:00:00.5009"]);
+    if (column === "ns") assert.deepEqual(bins[0].slice(2), ["2025-01-05 09:00:00.500900123", "2025-01-05 09:00:00.500900123"]);
+    for (const [i, [, , lo, hi]] of bins.entries()) {
+      const result = buildTableQuery({ sql: STAMP_TYPES, filters: [{ column, type: "timestamp", op: "between", value: [lo, hi], exact: true }], sorting: [{ id: "id", desc: false }], limit: 25, offset: 0 });
+      assert.deepEqual(execute(result), [i + 1]);
+      assert.deepEqual(result.params.slice(0, 2), [lo, hi]);
+      assert.match(result.sql.slice(result.sql.lastIndexOf(" WHERE ")), new RegExp(`^ WHERE "${column}" >= \\$1 AND "${column}" <= \\$2 ORDER BY`));
+    }
+  });
+}
+
+test("summary text values bind their limit and quote identifiers", async () => {
+  const { buildSummaryValuesQuery } = await import("../src/featherbi/assets/table-sql.mjs");
+  const quoted = buildSummaryValuesQuery({ sql: "SELECT 'EU' AS \"a\"\"b\"", column: 'a"b', kind: "text", count: 1 });
+  assert.match(quoted.sql, /CAST\("a""b" AS VARCHAR\)/);
+  assert.equal(quoted.params.at(-1), 7);
+  const result = buildSummaryValuesQuery({ sql: "SELECT * FROM (VALUES ('EU'), ('EU'), ('US'), (NULL)) t(label)", column: "label", kind: "text", count: 4 });
+  assert.deepEqual(executeRows(result), [["EU", 2], ["US", 1]]);
 });

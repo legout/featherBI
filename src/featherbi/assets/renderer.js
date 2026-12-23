@@ -2938,7 +2938,7 @@ if (config.query && !expired) {
         opening = undefined;
         return fail(say("queryPanelFailed"), error);
       }
-    }
+    } else panel.refresh();
     view.query("open");
     if (focus) panel.focus();
   };
@@ -2971,19 +2971,44 @@ async function buildQueryPanel() {
   ]);
   tableCore ??= core;
   echarts ??= charts;
-  const names = [...Object.keys(tables), ...Object.keys(config.live ?? {}).filter(name => !failedLive.has(name))];
-  const projection = name => Object.hasOwn(tables, name) ? "* EXCLUDE (__row)" : "*";
+  const tableNames = () => [...Object.keys(tables).filter(name => !unopened.has(name)), ...Object.keys(config.live ?? {}).filter(name => !failedLive.has(name))];
+  const names = tableNames();
+  // Each table's columns with their DuckDB types, without a snapshot table's internal __row. A table the engine cannot
+  // describe now is left out.
+  const describe = async () => {
+    const found = [];
+    for (const table of tableNames()) {
+      try {
+        // pi-lens-ignore: no-sql-in-code-js
+        const columns = await engine.query(`SELECT column_name AS name, column_type AS type FROM (DESCRIBE ${ident(table)})`);
+        found.push({ table, columns: columns.filter(c => !(Object.hasOwn(tables, table) && c.name === "__row")).map(c => ({ name: String(c.name), type: String(c.type) })) });
+      } catch (error) {
+        console.error(error);
+      }
+    }
+    return found;
+  };
+  const described = await describe();
   const escapePattern = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const concealRow = text => Object.keys(tables).reduce((sql, name) => [name, ident(name)].reduce((part, tableName) => {
     const table = escapePattern(tableName);
     return part.replace(new RegExp(`(SELECT\\s+\\*)\\s+(FROM\\s+${table})(?=\\s|$|;)`, "gi"), "$1 EXCLUDE (__row) $2");
   }, sql), text);
   const firstTable = config.live ? ident(names[0]) : names[0];
-  const schema = {};
-  // pi-lens-ignore: no-sql-in-code-js
-  for (const table of names) schema[table] = (await engine.query(`SELECT ${projection(table)} FROM ${ident(table)} LIMIT 0`)).columns;
+  const schema = Object.fromEntries(described.map(({ table, columns }) => [table, columns.map(c => c.name)]));
 
-  const root = view.queryHost.appendChild(el("div", "flex h-full min-h-0 flex-col gap-2 p-3"));
+  // The schema browser (spec 0021 §6) is a strip beside the statement in a wide pane and a block above it in the dock.
+  const frame = view.queryHost.appendChild(el("div", "@container h-full min-h-0"));
+  const layout = frame.appendChild(el("div", "flex h-full min-h-0 flex-col gap-2 p-3 @3xl:flex-row @3xl:gap-3"));
+  const browser = layout.appendChild(el("details", "min-w-0 shrink-0 text-sm @3xl:flex @3xl:max-h-full @3xl:w-60 @3xl:flex-col"));
+  browser.hidden = !described.length;
+  browser.open = matchMedia("(min-width: 64rem)").matches; // collapsed on a narrow screen
+  const browserTitle = browser.appendChild(el("summary", "btn btn-ghost btn-sm w-full justify-start gap-1 px-1"));
+  const browserMark = browserTitle.appendChild(el("span", "flex")); // open or closed by shape
+  browserTitle.append(say("schema"));
+  const schemaList = browser.appendChild(el("ul", "mt-1 flex max-h-40 min-h-0 flex-col gap-1 overflow-auto p-0.5 @3xl:max-h-none"));
+  schemaList.setAttribute("aria-label", say("schema"));
+  const root = layout.appendChild(el("div", "flex min-h-0 min-w-0 flex-1 flex-col gap-2"));
   const editorNode = root.appendChild(el("div", "rounded-box border border-base-300"));
   const bar = root.appendChild(el("div", "flex flex-wrap items-center gap-2"));
   const runButton = bar.appendChild(el("button", "btn btn-sm btn-primary", say("run")));
@@ -2992,7 +3017,7 @@ async function buildQueryPanel() {
   const tableMode = modes.appendChild(el("button", "btn btn-sm join-item btn-active", say("table")));
   const chartMode = modes.appendChild(el("button", "btn btn-sm join-item", say("chart")));
   const controls = bar.appendChild(el("div", "flex flex-wrap items-center gap-2"));
-  const toolbar = bar.appendChild(el("div", "ml-auto flex items-center gap-2"));
+  const toolbar = bar.appendChild(el("div", "ml-auto flex min-w-0 flex-wrap items-center gap-2"));
   const keepButton = toolbar.appendChild(el("button", "btn btn-sm", say("keepAsTile")));
   const tableTools = toolbar.appendChild(el("span", "flex items-center gap-2")); // the result table's Download
   const info = root.appendChild(el("p", "text-xs text-base-content/80"));
@@ -3044,6 +3069,70 @@ async function buildQueryPanel() {
   });
   editor.contentDOM.setAttribute("aria-label", say("sqlStatement"));
 
+  // A table or column name goes into the statement as a quoted identifier, at the cursor; the editor takes the focus.
+  const insert = name => {
+    editor.dispatch(editor.state.replaceSelection(ident(name)));
+    editor.focus();
+  };
+  const expanded = new Set(names.slice(0, 1)); // the first table shows its columns
+  const SCHEMA_ITEM = "btn btn-ghost btn-xs text-sm h-auto min-h-6 min-w-0 justify-start py-0.5 text-left font-normal wrap-anywhere";
+  function drawSchema(list) {
+    browser.hidden = !list.length;
+    schemaList.replaceChildren(...list.map(({ table, columns }) => {
+      const item = el("li", "flex min-w-0 flex-col gap-0.5");
+      const row = item.appendChild(el("div", "flex min-w-0 items-start gap-1"));
+      const toggle = row.appendChild(el("button", "btn btn-ghost btn-xs btn-square shrink-0"));
+      toggle.type = "button";
+      toggle.setAttribute("aria-label", say("schemaColumnsOf", { table }));
+      toggle.title = say("schemaColumnsOf", { table });
+      const name = row.appendChild(el("button", `${SCHEMA_ITEM} flex-1 font-medium`, table));
+      name.type = "button";
+      name.title = say("schemaInsert", { name: table });
+      name.onclick = () => insert(table);
+      const preview = row.appendChild(el("button", "btn btn-xs shrink-0", say("preview")));
+      preview.type = "button";
+      preview.setAttribute("aria-label", say("schemaPreviewOf", { table }));
+      preview.onclick = () => {
+        editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: `SELECT * FROM ${ident(table)} LIMIT 100` } });
+        run();
+      };
+      const fields = item.appendChild(el("ul", "ml-7 flex min-w-0 flex-col gap-0.5"));
+      fields.setAttribute("aria-label", say("schemaColumnsOf", { table }));
+      for (const column of columns) {
+        // The type stands beside the button, so the button's name is the column's alone.
+        const line = fields.appendChild(el("li", "flex min-w-0 flex-wrap items-baseline justify-between gap-x-2"));
+        const field = line.appendChild(el("button", SCHEMA_ITEM, column.name));
+        field.type = "button";
+        field.title = say("schemaInsert", { name: column.name });
+        field.onclick = () => insert(column.name);
+        line.append(el("span", "min-w-0 px-1 text-xs text-base-content/80 wrap-anywhere", column.type));
+      }
+      const set = open => {
+        expanded[open ? "add" : "delete"](table);
+        fields.hidden = !open;
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.replaceChildren(toolIcon(open ? "M6 9l6 6 6-6" : "M9 6l6 6-6 6"));
+      };
+      toggle.onclick = () => set(fields.hidden);
+      set(expanded.has(table));
+      return item;
+    }));
+  }
+  drawSchema(described);
+  // A source opened since (spec 0015) is listed the next time the panel or the browser opens.
+  const refreshSchema = async () => {
+    const list = await describe();
+    // A redraw replaces the list: the focus inside it moves to the browser's own title, which stays.
+    if (schemaList.contains(document.activeElement)) browserTitle.focus();
+    drawSchema(list);
+  };
+  const markBrowser = () => browserMark.replaceChildren(toolIcon(browser.open ? "M6 9l6 6 6-6" : "M9 6l6 6-6 6"));
+  markBrowser();
+  browser.addEventListener("toggle", () => {
+    markBrowser();
+    if (browser.open) refreshSchema();
+  });
+
   async function run() {
     const text = editor.state.doc.toString().trim().replace(/;+\s*$/, "");
     if (!text) return;
@@ -3092,8 +3181,10 @@ async function buildQueryPanel() {
 
   function show(mode) {
     shown = mode;
-    tableMode.classList.toggle("btn-active", mode === "table");
-    chartMode.classList.toggle("btn-active", mode === "chart");
+    for (const [button, on] of [[tableMode, mode === "table"], [chartMode, mode === "chart"]]) {
+      button.classList.toggle("btn-active", on);
+      button.setAttribute("aria-pressed", String(on)); // the shown view is said, not only tinted
+    }
     for (const f of fields) f.wrap.hidden = mode !== "chart";
     draw();
   }
@@ -3164,5 +3255,5 @@ async function buildQueryPanel() {
   chartMode.onclick = () => show("chart");
   new ResizeObserver(() => chart?.resize()).observe(result);
   await run();
-  return { focus: () => editor.focus() };
+  return { focus: () => editor.focus(), refresh: refreshSchema };
 }

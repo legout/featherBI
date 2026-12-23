@@ -180,6 +180,82 @@ test("--offline Query result is the shared table: summaries, search, 1,500 rows 
   }
 });
 
+// Spec 0021 §6 and acceptance 7: the schema browser lists each table with its columns and DuckDB types (never __row),
+// a name goes into the statement as a quoted identifier, and Preview runs the table's first 100 rows.
+test("the schema browser lists tables and columns, inserts quoted identifiers by pointer and keyboard, and previews a table", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-schema-"));
+  try {
+    fs.copyFileSync(path.join(root, "fixtures/hand/sales.parquet"), path.join(dir, "sales.parquet"));
+    // A second table whose column name carries a quote and markup: text in the list, a quoted identifier in the statement.
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), CONFIG.replace("dims:", `  odd: {read: "(SELECT 1 AS \\"a\\"\\"b<i>x</i>\\")"}\ndims:`));
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const errors = [];
+    page.on("pageerror", e => errors.push(String(e)));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pathToFileURL(html).href);
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    const pane = page.getByRole("region", { name: "Query" });
+    const editor = pane.getByRole("textbox", { name: "SQL statement" });
+    await expect(pane.locator("tbody tr")).toHaveCount(12);
+    const columns = pane.getByRole("list", { name: "Columns of orders" });
+    await expect(columns.getByRole("listitem")).toHaveText(["order_dateDATE", "regionVARCHAR", "channelVARCHAR", /^revenueDECIMAL\(\d+,2\)$/]);
+    await expect(pane.getByRole("list", { name: "Schema" })).not.toContainText("__row");
+
+    // A click on a column: its quoted identifier at the cursor, and the editor has the focus.
+    await editor.click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("Delete");
+    await columns.getByRole("button", { name: "revenue", exact: true }).click();
+    await expect(editor).toHaveText('"revenue"');
+    await expect(editor).toBeFocused();
+    // By keyboard: Enter on the table's name inserts it; Space on its toggle hides the columns and says so.
+    await pane.getByRole("button", { name: "orders", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(editor).toHaveText('"revenue""orders"');
+    const toggle = pane.getByRole("button", { name: "Columns of orders" });
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await toggle.focus();
+    await page.keyboard.press("Space");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toBeFocused();
+    await expect(columns).toBeHidden();
+
+    // Untrusted names: shown as text, inserted with the quote doubled.
+    await page.keyboard.press("ControlOrMeta+A");
+    await pane.getByRole("button", { name: "Columns of odd" }).click();
+    await editor.click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await pane.getByRole("list", { name: "Columns of odd" }).getByRole("button").click();
+    await expect(editor).toHaveText('"a""b<i>x</i>"');
+    await expect(pane.locator("i")).toHaveCount(0);
+
+    // Preview fills the statement and runs it.
+    await pane.getByRole("button", { name: "Preview orders" }).click();
+    await expect(editor).toHaveText('SELECT * FROM "orders" LIMIT 100');
+    await expect(pane.locator("thead th[data-column]")).toHaveCount(4); // without __row
+    await expect(pane.locator("tbody tr")).toHaveCount(12);
+    await pane.getByRole("button", { name: "Preview odd" }).click();
+    await expect(pane.locator("tbody tr")).toHaveCount(1);
+    await expect(pane.getByRole("alert")).toBeHidden();
+    expect(errors).toEqual([]);
+
+    // Below `lg` the browser starts collapsed; the keyboard opens it.
+    await page.setViewportSize({ width: 800, height: 900 });
+    await page.reload();
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    await expect(editor).toBeVisible();
+    const title = pane.locator("summary");
+    await expect(title).toHaveText("Schema");
+    await expect(pane.getByRole("button", { name: "orders", exact: true })).toBeHidden();
+    await title.focus();
+    await page.keyboard.press("Enter");
+    await expect(pane.getByRole("button", { name: "orders", exact: true })).toBeVisible();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 for (const placement of ["default", "dock"]) {
   test(`${placement} Query is a non-modal desktop side pane while Dashboard stays operable`, async ({ page }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-dock-"));

@@ -229,7 +229,6 @@ export function mountTable(tile, handle) {
   const ownKeys = selecting && tile.click == null; // each page then carries its rows' keys as its last column
   let picked = new Set();
   let checkedCount = 0; // a `click:` table's checked rows on every page, as its count query found them
-  let types = null; // the columns' types, from the newest page
   const dateColumn = isSource && filters.date && (filters.date.cols?.[tile.source] ?? filters.date.col);
   const defaultSize = tile.page_size ?? (boot.design === "explorer" ? 50 : 25);
   const initialSummaries = tile.summaries ?? (boot.design === "explorer" ? "charts" : false);
@@ -1264,16 +1263,16 @@ export function mountTable(tile, handle) {
   // The column `click` reads: on a `source:` table the dimension's column, on a `sql:` table the result column named like
   // the dimension or its `col`, else the first (spec 0021 §5).
   const clickColumn = rows => (isSource ? colOf(filters.dims[tile.click], tile.source) : [tile.click, filters.dims[tile.click]?.col].find(name => rows.columns.includes(name)) ?? rows.columns[0]);
-  // A row's value as the dimension's own filter option, undefined without one (NULL, or a value the filter does not offer).
-  const rowOption = (rows, row) => {
-    const column = clickColumn(rows);
-    const value = row?.[column];
-    if (value == null) return undefined;
-    // The form the filter options have: a DATE, TIMESTAMP or TIME as the engine's text, which is what the cell shows.
-    // A DECIMAL as the double nearest to its digits, which is what the engine compares for the count and the copy.
-    const type = rows.types[column];
-    return optionOf(tile.click, asOption(tile.click, /^(Date|Time)/.test(type) ? rows.text(rows.indexOf(row), column) : /^Decimal/.test(type) ? Number(rows.text(rows.indexOf(row), column)) : value));
+  // The dimension's options by their names (see tableRowName), made once for each list of options.
+  let named = null;
+  const optionNames = () => {
+    const options = filters.options[tile.click] ?? [];
+    if (named?.options !== options) named = { options, byName: tableOptionNames(options, filters.zoned?.includes(tile.click)) };
+    return named.byName;
   };
+  // The option a row stands for, undefined for none (NULL, or a value the filter does not offer): the one of the name
+  // the engine gave the row. Every answer about a `click:` row follows from it (#449).
+  const rowOption = (rows, row) => optionNames().get(rows.names?.[rows.indexOf(row)]);
   // A row of a table with `click` and no checkboxes sets the dimension to its value; the same value again clears it.
   const pickRow = (rows, row, event) => {
     const value = rowOption(rows, row);
@@ -1281,8 +1280,8 @@ export function mountTable(tile, handle) {
   };
   const clickable = tile.click != null && !selecting;
   const keyOf = (rows, row) => rows.keys[rows.indexOf(row)];
-  // A `click:` table's row is checked when the engine says so, with the predicate that counts and copies (#447).
-  const isChecked = (rows, row) => (tile.click == null ? picked.has(keyOf(rows, row)) : Boolean(rows.chosen?.[rows.indexOf(row)]));
+  // A `click:` table's row is checked when its option is in the dimension's set.
+  const isChecked = (rows, row) => (tile.click == null ? picked.has(keyOf(rows, row)) : selected(state.dims, tile.click).includes(rowOption(rows, row)));
   // Checking rows: with `click` the dimension's set becomes the checked rows' values and every tile follows; without, the
   // table's own selection changes. `single` keeps one.
   const checkRows = (rows, list, on) => {
@@ -1316,13 +1315,11 @@ export function mountTable(tile, handle) {
     selectedBadge.textContent = say("tableSelected", { n: PLAIN.format(n) });
     offerSelected?.(tile.click == null && picked.size > 0);
   }
-  // The rows a `click:` table shows as checked, for the engine: those of the dimension's selected values.
-  // `as`: how the column's values meet the options (see tableChosen), by its type.
+  // The rows a `click:` table shows as checked, for the engine: those named like an option of the dimension's set.
   const chosen = () => {
-    if (!selecting || tile.click == null || !columnIds || !types) return undefined;
-    const column = clickColumn({ columns: columnIds });
-    const type = types[column] ?? "";
-    return { column, values: selected(state.dims, tile.click), as: /^Float/.test(type) ? "number" : /^Decimal/.test(type) ? "decimal" : /^Timestamp<[^>]*,/.test(type) ? "instant" : undefined };
+    if (!selecting || tile.click == null || !columnIds) return undefined;
+    const set = new Set(selected(state.dims, tile.click));
+    return { column: clickColumn({ columns: columnIds }), names: [...optionNames()].filter(([, option]) => set.has(option)).map(([name]) => name) };
   };
   // What is checked, on every page, as the statement that finds it again; null for nothing.
   const selection = () => (!selecting || !shown ? null : tile.click == null ? (picked.size ? { keys: [...picked] } : null) : checkedCount ? { chosen: chosen() } : null);
@@ -1544,7 +1541,7 @@ export function mountTable(tile, handle) {
       if (selecting) {
         const box = checkbox(say("tableSelectRow", { n: PLAIN.format(page * size + row.index + 1) }));
         box.dataset.rowControl = "select";
-        // A row without a filter option (NULL) cannot be part of the dimension's set.
+        // A row that stands for no filter option cannot be part of the dimension's set.
         box.disabled = tile.click != null && rowOption(rows, row.original) === undefined;
         box.onchange = () => checkRows(rows, [row.original], box.checked);
         tools.append(box.parentElement);
@@ -1676,8 +1673,8 @@ export function mountTable(tile, handle) {
     const lq = localQuery();
     const narrowed = Boolean((lq.search.text && lq.search.columns.length) || lq.filters.length);
     const first = columnIds == null; // a `sql:` table learns its columns from its first page
-    const mark = chosen(); // undefined until a page has named the columns and their types
-    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize, key: ownKeys, mark });
+    const option = tile.click != null && columnIds ? clickColumn({ columns: columnIds }) : undefined; // undefined until a page has named the columns
+    const q = buildTableQuery({ sql: x.sql, params: x.params, sorting: want.sorting, snapshot, ...lq, limit: pageSize, offset: pageIndex * pageSize, key: ownKeys, option });
     table.setAttribute("aria-busy", "true");
     let beyond = false;
     try {
@@ -1696,15 +1693,14 @@ export function mountTable(tile, handle) {
         beyond = want.pagination.pageIndex >= pages();
       }
       if (!beyond) {
-        // The key, or whether the row is checked, is the page's last column, by position: a result column may have any name.
+        // The key, or the row's name among the options, is the page's last column, by position: a result column may have any name.
         if (ownKeys) rows.keys = rows.map((_, index) => rows.exact(index, rows.columns.length - 1));
-        if (mark) rows.chosen = rows.map((_, index) => rows.exact(index, rows.columns.length - 1));
-        if (!isSource) columnIds = ownKeys || mark ? rows.columns.slice(0, -1) : rows.columns;
-        types = rows.types;
+        if (option !== undefined) rows.names = rows.map((_, index) => rows.exact(index, rows.columns.length - 1));
+        if (!isSource) columnIds = ownKeys || option !== undefined ? rows.columns.slice(0, -1) : rows.columns;
         initColumns();
-        // A search typed before the columns were known, also while this page was on its way, runs now; so do the checked
-        // rows and their count, which need the column `click` reads and its type.
-        if ((first && local.search) || (!mark && chosen()?.values.length)) {
+        // A search typed before the columns were known, also while this page was on its way, runs now; so do the rows'
+        // names and the count of the checked ones, which need the column `click` reads.
+        if ((first && local.search) || (tile.click != null && option === undefined)) {
           countPending = true;
           return request(engine, current);
         }

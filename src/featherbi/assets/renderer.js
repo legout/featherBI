@@ -364,13 +364,6 @@ function customResult(result, columns) {
   return { columns, rows };
 }
 
-// A TIMESTAMP WITH TIME ZONE text (`2025-01-05 13:00:00.5+01`) as its instant, null for any other text. The options of such a
-// dimension carry the offset of the machine that built the page, a chart's categories are in UTC.
-const zoned = text => {
-  const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(\.\d+)?([+-])(\d\d)(?::(\d\d))?(?::(\d\d))?$/.exec(text);
-  return m && `${Date.parse(`${m[1]}T${m[2]}Z`) / 1000 - Number(`${m[4]}1`) * (m[5] * 3600 + (m[6] ?? 0) * 60 + Number(m[7] ?? 0))}${m[3] ?? ""}`;
-};
-
 // Number and date formats (spec 0005 §2): `Intl` in the config's `locale`; without one en-US, as before `locale` existed.
 const number = options => new Intl.NumberFormat(config.locale ?? "en-US", options);
 const fixed = digits => ({ minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -403,11 +396,12 @@ function cellText(rows, field, value, isDate = rows.dates.includes(field)) {
 // (the build's filter options), while a tile's rows carry it as a number, or as a BigInt in a SQL table.
 // shortcut: two such ids that round to the same number pick the option with the number's exact digits, else the first;
 // upgrade when chart and pivot rows keep BigInt.
-// A TIMESTAMP WITH TIME ZONE text as the option of the same instant, whatever offset that one is written with; else undefined.
+// A TIMESTAMP WITH TIME ZONE text as the option of the same instant (table-sql.mjs's tableInstant), whatever offset that one is
+// written with; else undefined. A chart's categories are in UTC, the options in the offset of the machine that built the page.
 const sameInstant = (dim, value) => {
   const options = filters.options[dim] ?? [];
-  const instant = zoned(value);
-  return instant != null && !options.includes(value) ? options.find(o => typeof o === "string" && zoned(o) === instant) : undefined;
+  const instant = tableInstant(value);
+  return instant != null && !options.includes(value) ? options.find(o => typeof o === "string" && tableInstant(o) === instant) : undefined;
 };
 const asOption = (dim, value, exactIdentity = false) => {
   if (exactIdentity) return (typeof value === "string" && filters.zoned?.includes(dim) && sameInstant(dim, value)) || value;

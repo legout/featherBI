@@ -332,17 +332,17 @@ test("selected rows are found again by their keys: equal rows apart, under the f
 });
 
 // #440: the checked rows of a `click:` table are the rows whose column holds one of the dimension's selected values, on
-// every page. The values are the filter options: the engine's text of a TIMESTAMP or TIME, compared as the column's type.
+// every page. The values are named as the filter options are: the engine's text of a TIMESTAMP or TIME.
 test("the rows of a dimension's selected values are found and counted over every page", async () => {
   const { buildTableQuery, buildCountQuery } = await import("../src/featherbi/assets/table-sql.mjs");
   const sql = `SELECT * FROM (VALUES (1, TIMESTAMP '2025-01-03 04:05:06.123456', TIME '12:34:56.789', 'EU'), (2, TIMESTAMP '2025-01-03 04:05:06.123457', TIME '12:34:56.789', 'US'),
     (3, TIMESTAMP '2025-01-03 04:05:06.123456', TIME '01:02:03', 'EU'), (4, NULL, NULL, NULL)) t(id, moment, h, region)`;
   const ids = chosen => executeRows(buildTableQuery({ sql, sorting: [{ id: "id", desc: true }], columns: ["id"], chosen })).flat();
-  assert.deepEqual(ids({ column: "moment", values: ["2025-01-03 04:05:06.123456"] }), [3, 1]);
-  assert.deepEqual(ids({ column: "h", values: ["12:34:56.789", "01:02:03"] }), [3, 2, 1]);
-  assert.deepEqual(ids({ column: "region", values: ["' OR 1=1 --"] }), []);
-  assert.deepEqual(ids({ column: "region", values: [] }), []);
-  const count = buildCountQuery({ sql, filters: [{ column: "id", type: "numeric", op: ">=", value: 2 }], chosen: { column: "region", values: ["EU", "US"] } });
+  assert.deepEqual(ids({ column: "moment", names: ["2025-01-03 04:05:06.123456"] }), [3, 1]);
+  assert.deepEqual(ids({ column: "h", names: ["12:34:56.789", "01:02:03"] }), [3, 2, 1]);
+  assert.deepEqual(ids({ column: "region", names: ["' OR 1=1 --"] }), []);
+  assert.deepEqual(ids({ column: "region", names: [] }), []);
+  const count = buildCountQuery({ sql, filters: [{ column: "id", type: "numeric", op: ">=", value: 2 }], chosen: { column: "region", names: ["EU", "US"] } });
   assert.deepEqual(count.params, [2, "EU", "US"]);
   assert.deepEqual(executeRows(count), [[3, 4, 2]]); // under the filter, without it, and the checked rows under it
 });
@@ -491,36 +491,106 @@ for (const [name, sql, columns, sorting, size, snapshot] of [
   });
 }
 
-// #447: a `click:` table's checkbox, count and copy are one predicate, and it is the page's rule for a row's option: the
-// same print. Expected ids are worked out by hand from that rule. `as` is what the table derives from the column's type.
-for (const [name, rows, as, values, expected] of [
-  ["text column, number options: '01' is not 1, 'Other' is no error", "(1, '1'), (2, '01'), (3, '2'), (4, 'Other'), (5, NULL)", undefined, [1, 2], [1, 3]],
-  ["text column, text options", "(1, 'EU'), (2, 'eu'), (3, 'US'), (4, NULL)", undefined, ["EU", "' OR 1=1 --"], [1]],
-  ["integer column, text options", "(1, 1), (2, 10), (3, 2), (4, NULL)", undefined, ["1", "01", "2.0", "Other"], [1]],
-  ["BIGINT column, exact digits", "(1, 9007199254740993::BIGINT), (2, 9007199254740992::BIGINT), (3, NULL)", undefined, ["9007199254740993"], [1]],
-  ["DOUBLE column, number options", "(1, 1.0::DOUBLE), (2, 1.5::DOUBLE), (3, 2.5::DOUBLE), (4, NULL)", "number", [1, 1.5], [1, 2]],
-  ["DOUBLE column, text options: only the print of a double", "(1, 1.0::DOUBLE), (2, 1.5::DOUBLE), (3, 2.5::DOUBLE), (4, NULL)", "number", ["1", "1.50", "2.5", "Other"], [1, 3]],
-  ["DECIMAL column, number options", "(1, 1.50::DECIMAL(9,2)), (2, 2.00::DECIMAL(9,2)), (3, 2.01::DECIMAL(9,2)), (4, NULL)", "decimal", [1.5, 2], [1, 2]],
-  ["DECIMAL column, text options", "(1, 1.50::DECIMAL(9,2)), (2, 2.00::DECIMAL(9,2)), (3, 2.01::DECIMAL(9,2)), (4, NULL)", "decimal", ["1.5", "2.00", "2.01", "x"], [1, 3]],
-  ["DATE column", "(1, DATE '2025-01-03'), (2, DATE '2025-01-04'), (3, NULL)", undefined, ["2025-01-03", "Other", 20250104], [1]],
-  ["TIMESTAMP column: its exact text, not a day or another writing", "(1, TIMESTAMP '2025-01-03 00:00:00'), (2, TIMESTAMP '2025-01-03 04:05:06.1'), (3, TIMESTAMP '2025-01-03 04:05:06.123456'), (4, NULL)", undefined, ["2025-01-03", "2025-01-03 04:05:06.1", "2025-01-03T04:05:06.123456", "Other"], [2]],
-  ["TIMESTAMP WITH TIME ZONE column: the same instant in any offset", "(1, TIMESTAMPTZ '2025-01-05 12:00:00.5+00'), (2, TIMESTAMPTZ '2025-01-05 13:00:00.5+00'), (3, NULL)", "instant", ["2025-01-05 13:00:00.5+01", "2025-01-05", "Other"], [1]],
-  ["BOOLEAN column", "(1, true), (2, false), (3, NULL)", undefined, [true], [1]],
-  ["BOOLEAN column, text options", "(1, true), (2, false), (3, NULL)", undefined, ["false", "FALSE", "0"], [2]],
-  ["nothing selected", "(1, 'EU'), (2, NULL)", undefined, [], []],
-]) {
-  test(`checked rows, their count and their copy agree: ${name}`, async () => {
-    const { buildTableQuery, buildCountQuery } = await import("../src/featherbi/assets/table-sql.mjs");
-    const sql = `SELECT * FROM (VALUES ${rows}) t(id, v)`;
-    const chosen = { column: "v", values, as };
-    const sorting = [{ id: "id", desc: false }];
-    const [page, copy, [count]] = executeAll([buildTableQuery({ sql, sorting, columns: ["id"], mark: chosen, limit: 25, offset: 0 }), buildTableQuery({ sql, sorting, columns: ["id"], chosen }), buildCountQuery({ sql, chosen })]);
-    assert.deepEqual(page.filter(row => row[1] === true).map(row => row[0]), expected); // the checkboxes
-    assert.ok(page.every(row => typeof row[1] === "boolean")); // a NULL is unchecked, not unknown
-    assert.deepEqual(copy.flat(), expected);
-    assert.equal(count.at(-1), expected.length);
+// #449 (spec 0021 §5): one rule answers for a `click:` table's row whether its checkbox is enabled, whether it is checked,
+// whether it counts and whether it is copied. Generated over every pair of a dimension's type and a column's type.
+//
+// The rule, stated here apart from the product: every value has a name, and a row stands for the option of the same
+// name, character by character. A value's name is what the build writes for an option of its type: DuckDB's text of
+// the value; a FLOAT or DOUBLE is the double it holds (an integral one as its digits); a TIMESTAMP WITH TIME ZONE is
+// its instant, written in UTC. NULL has no name. Enabled: the row's name is the name of an offered option. Checked,
+// counted and copied: it is the name of a selected option. Every name below is written by hand from that statement.
+// Per type: the column's DDL, then [literal, name] in the type's own order, each distinct.
+const RULE_TYPES = [
+  ["VARCHAR", "VARCHAR", ["'01'", "'1'", "'1.0'", "'1.50'", "'2025-01-05'", "'2025-01-05 00:00:00'", "'2025-01-05 12:00:00.5+00'", "'2025-01-05 13:00:00.5+01'", "'3'", "'3.00'", "'9007199254740993'", "'EU'", "'eu'", "'true'"].map(v => [v, v.slice(1, -1)])],
+  ["VARCHAR NOCASE", "VARCHAR COLLATE NOCASE", [["'1'", "1"], ["'EU'", "EU"], ["'eu'", "eu"], ["'US'", "US"]]],
+  ["BOOLEAN", "BOOLEAN", [["false", "false"], ["true", "true"]]],
+  ["SMALLINT", "SMALLINT", [["-1", "-1"], ["1", "1"], ["3", "3"]]],
+  ["BIGINT", "BIGINT", [["1", "1"], ["3", "3"], ["9007199254740992", "9007199254740992"], ["9007199254740993", "9007199254740993"]]],
+  ["HUGEINT", "HUGEINT", [["3", "3"], ["9007199254740993", "9007199254740993"], ["170141183460469231731687303715884105727", "170141183460469231731687303715884105727"]]],
+  ["FLOAT", "FLOAT", [["0.1", "0.10000000149011612"], ["1.5", "1.5"], ["3", "3"]]],
+  ["DOUBLE", "DOUBLE", [["0.00009", "9e-05"], ["0.0001", "0.0001"], ["0.1", "0.1"], ["1", "1"], ["1.5", "1.5"], ["3", "3"], ["9007199254740992", "9007199254740992"]]],
+  ["DECIMAL(18,2)", "DECIMAL(18,2)", [["0.10", "0.10"], ["1.00", "1.00"], ["1.50", "1.50"], ["3.00", "3.00"]]],
+  ["DECIMAL(20,0)", "DECIMAL(20,0)", [["3", "3"], ["9007199254740992", "9007199254740992"], ["9007199254740993", "9007199254740993"]]],
+  ["DECIMAL(38,10)", "DECIMAL(38,10)", [["1.5", "1.5000000000"], ["3", "3.0000000000"], ["9007199254740993", "9007199254740993.0000000000"], ["12345678901234567890.0123456789", "12345678901234567890.0123456789"]]],
+  ["DATE", "DATE", [["'2025-01-05'", "2025-01-05"], ["'2025-01-06'", "2025-01-06"]]],
+  ["TIMESTAMP", "TIMESTAMP", [["'2025-01-03 04:05:06.123456'", "2025-01-03 04:05:06.123456"], ["'2025-01-05 00:00:00'", "2025-01-05 00:00:00"], ["'2025-01-05 12:00:00.5'", "2025-01-05 12:00:00.5"]]],
+  ["TIMESTAMP_NS", "TIMESTAMP_NS", [["'2025-01-03 04:05:06.123456'", "2025-01-03 04:05:06.123456"], ["'2025-01-03 04:05:06.123456789'", "2025-01-03 04:05:06.123456789"], ["'2025-01-05 00:00:00'", "2025-01-05 00:00:00"]]],
+  ["TIMESTAMPTZ", "TIMESTAMPTZ", [["'2025-01-05 00:00:00+00'", "2025-01-05 00:00:00+00"], ["'2025-01-05 13:00:00.5+01'", "2025-01-05 12:00:00.5+00"], ["'2025-07-01 14:00:00+02'", "2025-07-01 12:00:00+00"]]],
+  ["TIME", "TIME", [["'00:00:00'", "00:00:00"], ["'12:34:56'", "12:34:56"], ["'12:34:56.789'", "12:34:56.789"]]],
+];
+// One table per type: its values in the order above as ids 1, 2, …, then a NULL row.
+const ruleTables = RULE_TYPES.map(([, ddl, values], i) => `CREATE TABLE r${i} (id INTEGER, v ${ddl}); INSERT INTO r${i} VALUES ${[...values.map(([literal], k) => `(${k + 1}, ${literal})`), `(${values.length + 1}, NULL)`].join(", ")}`);
+const python = (lines, input) => JSON.parse(execFileSync("uv", ["run", "--locked", "python", "-c", lines.join("\n")], { input: JSON.stringify(input), encoding: "utf8", timeout: 120000, maxBuffer: 64 * 1024 * 1024 }));
+test("a click: table's enabled, checked, counted and copied rows are one rule over every pair of dimension and column type", async () => {
+  const { buildTableQuery, buildCountQuery, tableOptionNames } = await import("../src/featherbi/assets/table-sql.mjs");
+  // What each type offers as a dimension: the build's own options (filters.py), on a machine east of UTC.
+  const built = python([
+    "import sys,json,duckdb",
+    "from featherbi.filters import build_model",
+    "from featherbi.sources import rows",
+    "c=duckdb.connect()",
+    "c.execute(\"SET TimeZone='Europe/Berlin'\")",
+    "out=[]",
+    "for i,sql in enumerate(json.load(sys.stdin)):",
+    "  c.execute(sql)",
+    "  m,_=build_model({'dims':{'d':{'col':'v'}}},{f'r{i}':['v']},lambda q:rows(c,q))",
+    "  out.append({'options':m['options']['d'],'zoned':'d' in m.get('zoned',[])})",
+    "print(json.dumps(out))",
+  ], ruleTables);
+  const dims = RULE_TYPES.map(([type, , values], i) => {
+    const { options, zoned } = built[i];
+    // The build offers each distinct value once, in the type's order; under NOCASE 'EU' and 'eu' are one value.
+    const offered = type === "VARCHAR NOCASE" ? values.filter(([, name]) => options.includes(name)) : values;
+    assert.equal(options.length, offered.length, `${type}: ${JSON.stringify(options)}`);
+    return { type, options, zoned, names: offered.map(([, name]) => name) }; // names[k] is the name of options[k]
   });
-}
+  const picks = options => [[], options.slice(0, 1), options.filter((_, k) => k % 2 === 1), options];
+  // Every statement the page would run, in one engine west of UTC: per column its page, per case its count and its copy.
+  const queries = [];
+  const cases = [];
+  RULE_TYPES.forEach(([column, , values], c) => {
+    const sql = `SELECT * FROM r${c}`;
+    const sorting = [{ id: "id", desc: false }];
+    const page = queries.push(buildTableQuery({ sql, sorting, columns: ["id"], option: "v", limit: 25, offset: 0 })) - 1;
+    for (const dim of dims) {
+      const byName = tableOptionNames(dim.options, dim.zoned);
+      picks(dim.options).forEach((selected, s) => {
+        // The page's own step: the names of the options in the set.
+        const chosen = { column: "v", names: [...byName].filter(([, option]) => selected.includes(option)).map(([name]) => name) };
+        const count = queries.push(buildCountQuery({ sql, chosen })) - 1;
+        const copy = queries.push(buildTableQuery({ sql, sorting, columns: ["id"], chosen })) - 1;
+        const named = picked => new Set(dim.names.filter((_, k) => picked.includes(dim.options[k])));
+        const rowsOf = names => values.map(([, name], k) => (names.has(name) ? k + 1 : 0)).filter(Boolean);
+        cases.push({ label: `${dim.type} options, ${column} column, selection ${s}`, dim, byName, selected, page, count, copy, enabled: rowsOf(named(dim.options)), chosen: rowsOf(named(selected)) });
+      });
+    }
+  });
+  const results = python([
+    "import sys,json,duckdb",
+    "tables,queries=json.load(sys.stdin)",
+    "c=duckdb.connect(config={'threads':1})",
+    "c.execute(\"SET TimeZone='America/New_York'\")",
+    "for sql in tables: c.execute(sql)",
+    "print(json.dumps([c.execute(q['sql'],q['params']).fetchall() for q in queries],default=str))",
+  ], [ruleTables, queries]);
+  assert.equal(cases.length, RULE_TYPES.length ** 2 * 4);
+  const failed = [];
+  for (const { label, dim, byName, selected, page, count, copy, enabled, chosen } of cases) {
+    try {
+      const rows = results[page].map(([id, name]) => ({ id, option: byName.get(name) })); // the page reads the row's option
+      const able = rows.filter(row => row.option !== undefined);
+      assert.ok(able.every(row => dim.options.includes(row.option)), "a written option is one the dimension offers");
+      assert.deepEqual(able.map(row => row.id), enabled, "enabled");
+      assert.deepEqual(rows.filter(row => selected.includes(row.option)).map(row => row.id), chosen, "checked");
+      assert.deepEqual(able.filter(row => selected.includes(row.option)).map(row => row.id), chosen, "enabled and chosen");
+      assert.deepEqual(results[copy].flat(), chosen, "copied");
+      assert.equal(results[count][0].at(-1), chosen.length, "counted");
+    } catch (error) {
+      failed.push(`${label}: ${error.message.split("\n")[0]}`);
+    }
+  }
+  assert.equal(failed.length, 0, `${failed.length} of ${cases.length} cases failed:\n${failed.slice(0, 40).join("\n")}`);
+});
 
 // #447 (older defect of the joint review): digits typed into a filter on a DECIMAL column compare as exactly those digits.
 // The form hands them over as text (tests/table-interactive.spec.mjs); each expectation is the plain comparison by hand.

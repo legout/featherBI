@@ -284,3 +284,49 @@ tiles:
     await page.getByLabel("gas minimum").press("Tab");
     await expect(kpi(page, "Gas")).toHaveText("950"); // 450 + 500
   }));
+
+// #441 (joint review of #417 to #419): an opened source is known to the open Query panel and to every table's selection.
+test("an opened source is listed in the open schema browser at once, and a replaced one ends the selection of its rows", async ({ page }) =>
+  scratch(async (dir, build) => {
+    fs.writeFileSync(path.join(dir, "a.csv"), "id\n1\n2\n3\n");
+    fs.writeFileSync(path.join(dir, "b.csv"), "id\n8\n9\n");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(build(`title: Ids
+name: ids
+sources:
+  ids:
+    open: {sample: a.csv, label: Ids}
+    read: (SELECT id::INTEGER AS id FROM read_csv({{file}}))
+  late:
+    open: {sample: a.csv, start: empty, label: Late}
+    read: (SELECT id::INTEGER AS id FROM read_csv({{file}}))
+query: dock
+tiles:
+  - {type: table, title: Rows, source: ids, columns: [id], selection: multi}
+`));
+    const tile = page.getByRole("group", { name: /^Rows(?: ·|$)/ });
+    await expect(tile.locator("tbody tr")).toHaveCount(3);
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    const pane = page.getByRole("region", { name: "Query" });
+    const schema = pane.getByRole("list", { name: "Schema" });
+    await expect(pane.locator("tbody tr")).toHaveText(["1", "2", "3"]);
+    await expect(schema.getByRole("button", { name: "ids", exact: true })).toBeVisible();
+    await expect(schema.getByRole("button", { name: "late", exact: true })).toHaveCount(0);
+    await chooser(page, "Late").setInputFiles(path.join(dir, "b.csv"));
+    await expect(schema.getByRole("button", { name: "late", exact: true })).toBeVisible(); // no fold and reopen
+    await page.getByRole("button", { name: "Close" }).click();
+
+    // The table's statement and its parameters stay as they were; its rows do not.
+    await tile.getByRole("checkbox", { name: "Select row 3", exact: true }).check();
+    await expect(tile.getByText("1 selected")).toBeVisible();
+    const download = tile.getByRole("combobox", { name: "Download Rows" });
+    await expect(download.locator("optgroup")).toHaveCount(1);
+    await chooser(page, "Ids").setInputFiles(path.join(dir, "b.csv"));
+    await expect(tile.locator("tbody tr")).toHaveText(["8", "9"]);
+    await expect(tile.getByText("1 selected")).toBeHidden();
+    await expect(download.locator("optgroup")).toHaveCount(0);
+    await expect(tile.getByRole("checkbox", { checked: true })).toHaveCount(0);
+    // The Query result over that source is its new rows too, as its download would be.
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    await expect(pane.locator("tbody tr")).toHaveText(["8", "9"]);
+  }));

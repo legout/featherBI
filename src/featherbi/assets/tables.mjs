@@ -718,9 +718,10 @@ export function mountTable(tile, handle) {
     event.preventDefault();
     items[to].focus();
   };
-  document.addEventListener("pointerdown", event => {
+  const closeMenuOutside = event => {
     if (menuColumn != null && !columnMenu.contains(event.target) && !event.target.closest?.("[data-column-menu]")) closeMenu(false);
-  });
+  };
+  document.addEventListener("pointerdown", closeMenuOutside);
   // A value as the engine holds it, as text: what a cell shows and a copy carries. NULL is empty, a list or struct is JSON.
   const exactText = (rows, index, id) => rows.text(index, id) ?? "";
 
@@ -1644,11 +1645,17 @@ export function mountTable(tile, handle) {
     summaryEpoch++;
     summaryObserver?.disconnect();
   };
-  // A table that leaves the page (the Query panel's, at its next run) stops observing and answering page Reset.
+  // The source's rows were replaced under an unchanged statement (an opened file): the next pass starts at the first
+  // page, without a selection of the rows that are gone.
+  fill.replaced = () => (statementStamp = null);
+  // A table that leaves the page (the Query panel's, when a run replaces it or fails) stops observing, listening and
+  // answering page Reset: nothing outside its own nodes holds it.
   fill.dispose = () => {
     fill.hide();
     resized.disconnect();
     placer.disconnect();
+    refit.disconnect();
+    document.removeEventListener("pointerdown", closeMenuOutside);
     tableResets.splice(tableResets.indexOf(resetLocal), 1);
   };
   return fill;

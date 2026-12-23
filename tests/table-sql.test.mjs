@@ -384,3 +384,21 @@ test("clipboard rows are tab-separated and quote what would break a cell", async
   assert.equal(tableTsv([["ab\tcd\nef"]]), '"ab\tcd\nef"'); // one cell is one field (#440)
   assert.equal(tableTsv([["a", "b"], ["1", "x\ty"], ['say "hi"', "two\nlines"], ["", "9007199254740993"]]), 'a\tb\n1\t"x\ty"\n"say ""hi"""\t"two\nlines"\n\t9007199254740993');
 });
+
+// #441: the Query panel wraps the typed statement, so what follows its last token must go and nothing else.
+test("statementBody drops trailing comments and semicolons, never text inside strings, identifiers or the statement", async () => {
+  const { statementBody } = await import("../src/featherbi/assets/table-sql.mjs");
+  for (const [typed, body] of [
+    ["SELECT 2 AS a -- end", "SELECT 2 AS a"],
+    ["SELECT 2 AS a; -- end", "SELECT 2 AS a"],
+    ["SELECT 2 AS a -- end;\n", "SELECT 2 AS a"],
+    ["SELECT 2 AS a /* one /* nested */ ; */ ;; ", "SELECT 2 AS a"],
+    ["SELECT 1 -- first\n, 2 -- second", "SELECT 1 -- first\n, 2"],
+    ["SELECT 'it''s -- not; a comment'", "SELECT 'it''s -- not; a comment'"],
+    ['SELECT 1 AS "a -- ""b"; --', 'SELECT 1 AS "a -- ""b"'],
+    ["SELECT $$ -- ; $$ AS a, $t$ /* $t$ AS b; /* open", "SELECT $$ -- ; $$ AS a, $t$ /* $t$ AS b"],
+    ["SELECT 'open -- ;", "SELECT 'open -- ;"],
+    ["SELECT 7 - -1;", "SELECT 7 - -1"],
+    ["-- only a comment", ""],
+  ]) assert.equal(statementBody(typed), body, typed);
+});

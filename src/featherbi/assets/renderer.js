@@ -79,7 +79,9 @@ self.fetch = (url, init) => { const b64 = __fbExt[url] ?? __fbLate.get(url); ret
     },
     async query(sql, params = [], exact = false) {
       const result = await this.arrow(sql, params);
-      const rows = result.toArray().map(row => Object.fromEntries(result.schema.fields.map(f => [f.name, plain(row[f.name], f.type, exact)])));
+      // A value from its column: a row object read by name answers `__proto__` with its prototype (#441).
+      const vectors = result.schema.fields.map(f => result.getChild(f.name));
+      const rows = Array.from({ length: result.numRows }, (_, r) => Object.fromEntries(result.schema.fields.map((f, i) => [f.name, plain(vectors[i].get(r), f.type, exact)])));
       rows.columns = result.schema.fields.map(f => f.name); // in SQL order, also when there are no rows
       rows.dates = result.schema.fields.filter(f => String(f.type).startsWith("Date")).map(f => f.name); // DATE columns
       // The TIMESTAMP columns, each with a function that returns its values as exact text, row by row.
@@ -2393,6 +2395,7 @@ const hideOtherTabs = n => {
 // User gestures from the shell. Each is checked: only declared dimensions and their options, declared ranges with numbers, dates, in-range tabs.
 let openQuery = () => {};
 let closeQuery = () => {};
+let queryPanel = null; // the Query panel once it is built
 const actions = Object.freeze({
   // Replaces the dimension's set; an empty array is All.
   dim(name, values) {
@@ -2439,6 +2442,7 @@ const actions = Object.freeze({
     Object.assign(state, filters.range);
     zoomResets.forEach(reset => reset());
     tableResets.forEach(reset => reset()); // local table filters are not filter state either (spec 0021 §2)
+    queryPanel?.reload(); // its table is no tile of a pass: it shows its run again, without the local filters
     state.zoom = {};
     changed();
   },
@@ -2836,6 +2840,10 @@ async function openData(name, files) {
       throw named(files, firstLine(error));
     }
     unopened.delete(name);
+    // Other rows under statements that did not change: a table's selection of them ends, and the Query panel learns
+    // the source and shows its last run over the new rows.
+    for (const [tile, , fill] of groups.flat()) if (dependsOn(tile, [name])) fill.replaced?.();
+    queryPanel?.replaced();
     const opened = files.length === 1 ? files[0].name : say("nFiles", { n: files.length });
     updateData(next, opened, files.length === 1 ? say("openedOne", { label, rows }) : say("openedMany", { n: files.length, label, rows }));
     await changed();
@@ -3025,7 +3033,7 @@ if (config.query && !expired) {
   openQuery = async (focus = true) => {
     if (!panel) {
       try {
-        panel = await (opening ??= buildQueryPanel());
+        panel = queryPanel = await (opening ??= buildQueryPanel());
       } catch (error) {
         opening = undefined;
         return fail(say("queryPanelFailed"), error);
@@ -3111,19 +3119,17 @@ async function buildQueryPanel() {
   const controls = bar.appendChild(el("div", "flex flex-wrap items-center gap-2"));
   const toolbar = bar.appendChild(el("div", "ml-auto flex min-w-0 flex-wrap items-center gap-2"));
   const keepButton = toolbar.appendChild(el("button", "btn btn-sm", say("keepAsTile")));
-  const tableTools = toolbar.appendChild(el("span", "flex items-center gap-2")); // the result table's Download
   const info = root.appendChild(el("p", "text-xs text-base-content/80"));
   const problem = root.appendChild(el("p", "text-sm text-error"));
   problem.setAttribute("role", "alert");
   problem.hidden = true;
   const result = root.appendChild(el("div", "min-h-0 flex-1 overflow-auto max-lg:min-h-64"));
-  const tableHost = result.appendChild(el("div", "h-full min-h-0"));
   const chartHost = result.appendChild(el("div", "h-full"));
 
-  let last = null; // the last successful run
-  let lastSql = "SELECT 1";
+  // The last successful run: its statement as bound (`x`), the chart's rows, its mounted table with that table's host
+  // and Download. They are replaced together, when a newer run has its first page and count, or not at all (#441).
+  let last = null;
   let shown = "table";
-  let resultTable = null; // the mounted table of the last successful run
   let runs = 0;
   let chart = null;
 
@@ -3212,8 +3218,11 @@ async function buildQueryPanel() {
   }
   drawSchema(described);
   // A source opened since (spec 0015) is listed the next time the panel or the browser opens.
+  let schemaAsked = 0;
   const refreshSchema = async () => {
+    const mine = ++schemaAsked;
     const list = await describe();
+    if (mine !== schemaAsked) return; // a later look at the tables answers
     // A redraw replaces the list: the focus inside it moves to the browser's own title, which stays.
     if (schemaList.contains(document.activeElement)) browserTitle.focus();
     drawSchema(list);
@@ -3226,11 +3235,12 @@ async function buildQueryPanel() {
   });
 
   async function run() {
-    const text = editor.state.doc.toString().trim().replace(/;+\s*$/, "");
+    const text = statementBody(editor.state.doc.toString()); // another statement wraps it: no trailing comment or semicolon
     if (!text) return;
     const internalSql = concealRow(text);
     const x = filtered(internalSql, []);
     const mine = ++runs; // only the newest run's result is shown
+    let next = null;
     try {
       // pi-lens-ignore: no-sql-in-code-js
       await engine.arrow(`EXPLAIN ${x.sql}`, x.params); // the statement alone, so a syntax error names the author's text
@@ -3238,20 +3248,25 @@ async function buildQueryPanel() {
       // pi-lens-ignore: no-sql-in-code-js
       const rows = await engine.query(`SELECT * FROM (${x.sql}) LIMIT 1001`, x.params, true);
       if (mine !== runs) return;
+      // The table keeps its columns' settings by name in plain objects, where this name is the prototype's.
+      if (rows.columns.includes("__proto__")) throw new Error(say("queryColumnName", { name: "__proto__" }));
       // The result table is the page's own table (spec 0021 §6): summaries on, every row paged by the engine, under the
-      // filters this run had. A statement that fails later (a page, a sort) says so in the panel's alert.
-      resultTable?.dispose();
-      tableHost.replaceChildren();
-      tableTools.replaceChildren();
+      // filters this run had. It is mounted out of sight, beside the last result, which stays until this one has its
+      // first page and count. A statement that fails later (a page, a sort) says so in the panel's alert.
+      const host = result.appendChild(el("div", "h-full min-h-0"));
+      host.hidden = true;
+      const tools = el("span", "flex items-center gap-2"); // the result table's Download
       const tile = { type: "table", title: say("query"), sql: internalSql, bound: x, summaries: "charts" };
-      resultTable = mountTable(tile, { host: tableHost, toolbar: tableTools, update: ({ error }) => error && showProblem(error) });
-      await resultTable(engine, () => mine === runs);
+      const table = mountTable(tile, { host, toolbar: tools, update: ({ error }) => error && last === next && showProblem(error) });
+      next = { sql: internalSql, x, rows, table, host, tools };
+      await table(engine, () => mine === runs);
       if (mine !== runs) return;
-      last = rows;
-      lastSql = internalSql;
+      release(last);
+      last = next;
+      toolbar.append(tools);
       problem.hidden = true;
-      const table = (text.match(/\{\{filters:([^}]+)\}\}/) ?? [])[1];
-      info.textContent = table ? say("runsFiltered", { table }) : say("runsUnfiltered");
+      const source = (text.match(/\{\{filters:([^}]+)\}\}/) ?? [])[1];
+      info.textContent = source ? say("runsFiltered", { table: source }) : say("runsUnfiltered");
       const numeric = rows.columns.filter(c => Object.hasOwn(rows.numbers, c));
       const fill = (f, options) => f.node.replaceChildren(...options.map(o => new Option(o || say("noneOption"), o)));
       fill(category, rows.columns);
@@ -3264,6 +3279,29 @@ async function buildQueryPanel() {
     } catch (error) {
       // The engine's first line names the problem; the last result stays.
       if (mine === runs) showProblem(String(error.message ?? error).split("\n")[0]);
+    } finally {
+      if (next !== last) release(next); // it failed or a newer run overtook it
+    }
+  }
+  // A run's table leaves the page with everything it holds.
+  function release(run) {
+    run?.table.dispose();
+    run?.host.remove();
+    run?.tools.remove();
+  }
+  // The last run again, as bound: its table from the first page, and with `rows` (the source's rows were replaced) the
+  // chart's rows too. A page Reset has cleared the table's local filters and an opened file its selection.
+  async function reload(rows = false) {
+    const run = last;
+    if (!run) return;
+    try {
+      // pi-lens-ignore: no-sql-in-code-js
+      const [fresh] = await Promise.all([rows ? engine.query(`SELECT * FROM (${run.x.sql}) LIMIT 1001`, run.x.params, true) : run.rows, run.table(engine, () => run === last)]);
+      if (run !== last) return;
+      run.rows = fresh;
+      if (rows) draw();
+    } catch (error) {
+      if (run === last) showProblem(String(error.message ?? error).split("\n")[0]);
     }
   }
   function showProblem(text) {
@@ -3286,11 +3324,11 @@ async function buildQueryPanel() {
     chart?.dispose();
     chart = null;
     chartHost.replaceChildren();
-    tableHost.hidden = shown !== "table"; // the table keeps its page, sort and filters under the chart
+    last.host.hidden = shown !== "table"; // the table keeps its page, sort and filters under the chart
     chartHost.hidden = shown === "table";
     if (shown === "chart") {
       chart = echarts.init(chartHost.appendChild(el("div", "h-full min-h-64 w-full")), chartTheme());
-      chart.setOption(chartOption(last));
+      chart.setOption(chartOption(last.rows));
     }
   }
 
@@ -3330,8 +3368,8 @@ async function buildQueryPanel() {
     const asChart = shown === "chart";
     const [cat, val, ser, type] = [category.node.value, value.node.value, series.node.value, kind.node.value];
     const tile = asChart
-      ? { type: "echarts", title, sql: lastSql, option: { series: [type === "area" ? { type: "line", areaStyle: {} } : { type }] }, bind: type === "pie" ? { name: cat, value: val } : { x: cat, y: val, ...(ser ? { color: ser } : {}) } }
-      : { type: "table", title, sql: lastSql };
+      ? { type: "echarts", title, sql: last.sql, option: { series: [type === "area" ? { type: "line", areaStyle: {} } : { type }] }, bind: type === "pie" ? { name: cat, value: val } : { x: cat, y: val, ...(ser ? { color: ser } : {}) } }
+      : { type: "table", title, sql: last.sql };
     try {
       const res = await fetch("/__featherbi/tile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ config: window.__fbPreview.config, tile, ...(tabbed ? { tab: state.tab } : {}) }) });
       if (!res.ok) throw new Error((await res.json()).error);
@@ -3347,5 +3385,14 @@ async function buildQueryPanel() {
   chartMode.onclick = () => show("chart");
   new ResizeObserver(() => chart?.resize()).observe(result);
   await run();
-  return { focus: () => editor.focus(), refresh: refreshSchema };
+  return {
+    focus: () => editor.focus(),
+    refresh: refreshSchema,
+    reload: () => reload(),
+    replaced() {
+      if (browser.open) refreshSchema();
+      last?.table.replaced();
+      return reload(true);
+    },
+  };
 }

@@ -188,6 +188,188 @@ test("--offline Query result is the shared table: summaries, search, 1,500 rows 
   }
 });
 
+// #441 (joint review of #417 to #419): a run, its statement, its table and that table's local state change together or
+// not at all, so the panel shows and downloads the same result.
+async function openPanel(page, dir, extra = "") {
+  const html = build(dir, extra, "--offline");
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(pathToFileURL(html).href);
+  await page.getByRole("button", { name: "Query", exact: true }).click();
+  const pane = page.getByRole("region", { name: "Query" });
+  const editor = pane.getByRole("textbox", { name: "SQL statement" });
+  const type = async sql => {
+    await editor.click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.insertText(sql);
+    await page.keyboard.press("ControlOrMeta+Enter");
+  };
+  const csv = async () => {
+    const saved = page.waitForEvent("download");
+    await pane.getByRole("combobox", { name: "Download Query" }).selectOption("csv");
+    const target = path.join(dir, "result.csv");
+    await (await saved).saveAs(target);
+    return fs.readFileSync(target, "utf8").trim().split(/\r?\n/);
+  };
+  await expect(pane.locator("tbody tr")).toHaveCount(12);
+  return { pane, rows: pane.locator("tbody tr"), type, csv, errors };
+}
+
+test("a statement that fails late, or loses to a newer one, leaves the last result shown, sortable and downloadable", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-late-"));
+  try {
+    const { pane, rows, type, csv, errors } = await openPanel(page, dir);
+    await type("SELECT * FROM (VALUES (42, 'x'), (7, 'y')) t(good, tag)");
+    await expect(rows).toHaveText(["42x", "7y"]);
+    // The first rows of this one arrive; its count fails.
+    await type("SELECT i FROM range(100000) t(i) WHERE IF(i = 50000, error('late'), true)");
+    await expect(pane.getByRole("alert")).toContainText("late");
+    await expect(rows).toHaveText(["42x", "7y"]);
+    await expect(pane.getByText("1–2 of 2 rows")).toBeVisible();
+    expect(await csv()).toEqual(["good,tag", "42,x", "7,y"]);
+    // The kept result still sorts and searches, and the chart draws its rows.
+    await pane.locator("thead").getByRole("button", { name: "good", exact: true }).click();
+    await expect(rows).toHaveText(["7y", "42x"]);
+    await pane.getByRole("searchbox").fill("x");
+    await expect(rows).toHaveText(["42x"]);
+    expect(await csv()).toEqual(["good,tag", "42,x"]);
+    await pane.getByRole("button", { name: "Chart", exact: true }).click();
+    await expect(pane.locator("canvas")).toHaveCount(1);
+    await pane.getByRole("button", { name: "Table", exact: true }).click();
+    await expect(rows).toHaveText(["42x"]);
+
+    // Two runs at once, the slow one first and then the slow one last: the newest statement's result is the one shown.
+    const slow = "SELECT count(*) AS slow FROM range(30000000) t(i) WHERE i % 7 = 3";
+    for (const [first, second, shown] of [[slow, "SELECT 1 AS quick", "1"], ["SELECT 2 AS quick", slow, "4,285,714"]]) {
+      await type(first);
+      await type(second);
+      await expect(rows).toHaveText([shown]);
+      await expect(pane.getByRole("alert")).toBeHidden();
+      await expect(pane.locator("thead th[scope=col]")).toHaveCount(1);
+      expect((await csv())[1].replaceAll(/\D/g, "")).toBe(shown.replaceAll(",", ""));
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("after a dashboard Reset the Query result's rows, search field, count and download agree", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-reset-"));
+  try {
+    const { pane, rows, type, csv, errors } = await openPanel(page, dir);
+    await type("SELECT region, channel, revenue FROM orders");
+    await expect(pane.locator("thead th[scope=col]")).toHaveCount(3);
+    await expect(pane.getByText("1–12 of 12 rows")).toBeVisible();
+    await pane.getByRole("searchbox").fill("Retail");
+    await expect(rows).toHaveCount(6); // README: six Retail rows
+    await pane.locator("thead").getByRole("button", { name: "revenue", exact: true }).click();
+    await expect(rows.first()).toContainText("150.00"); // the smallest Retail revenue (README)
+    await page.getByRole("button", { name: "Close" }).click();
+    await setFilter(page, "region", "EU");
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    // Reset clears a table's local search (spec 0021 §2); the result is then every row of its run again, in its sort.
+    await expect(pane.getByRole("searchbox")).toHaveValue("");
+    await expect(rows).toHaveCount(12);
+    await expect(pane.getByText("1–12 of 12 rows")).toBeVisible();
+    await expect(rows.first()).toContainText("100.00"); // the smallest of all twelve
+    expect(await csv()).toHaveLength(13);
+
+    // A Reset while a statement runs: that run's result arrives whole.
+    await pane.getByRole("searchbox").fill("Online");
+    await expect(rows).toHaveCount(6);
+    await page.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    await type("SELECT count(*) AS slow FROM range(30000000) t(i) WHERE i % 7 = 3");
+    await page.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await page.getByRole("button", { name: "Query", exact: true }).click();
+    await expect(rows).toHaveText(["4,285,714"]);
+    await expect(pane.getByRole("searchbox")).toHaveValue("");
+    expect(await csv()).toHaveLength(2);
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("repeated runs release the tables they replace: no listener or observer of an old result stays", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-release-"));
+  try {
+    // What a mounted table holds on to outside its own nodes, counted as it is registered and released.
+    await page.addInitScript(() => {
+      const held = (window.__held = { pointerdown: new Set(), observers: new Set() });
+      const [add, remove] = [document.addEventListener, document.removeEventListener];
+      document.addEventListener = function (type, listener, ...rest) {
+        if (type === "pointerdown") held.pointerdown.add(listener);
+        return add.call(this, type, listener, ...rest);
+      };
+      document.removeEventListener = function (type, listener, ...rest) {
+        if (type === "pointerdown") held.pointerdown.delete(listener);
+        return remove.call(this, type, listener, ...rest);
+      };
+      for (const name of ["ResizeObserver", "IntersectionObserver"]) {
+        const Base = window[name];
+        window[name] = class extends Base {
+          observe(...args) {
+            held.observers.add(this);
+            return super.observe(...args);
+          }
+          disconnect() {
+            held.observers.delete(this);
+            return super.disconnect();
+          }
+        };
+      }
+    });
+    const { pane, rows, type, errors } = await openPanel(page, dir);
+    const statement = n => `SELECT i AS a, i + ${n} AS b FROM range(80) t(i)`;
+    const held = () => page.evaluate(() => [window.__held.pointerdown.size, window.__held.observers.size]);
+    await type(statement(1));
+    await expect(rows.first()).toHaveText("01");
+    await expect(pane.getByRole("group", { name: "Summary for a" })).toContainText("0 – 79");
+    const before = await held();
+    for (const n of [2, 3, 4, 5]) {
+      await type(statement(n));
+      await expect(rows.first()).toHaveText(`0${n}`);
+    }
+    // A failed run mounts a table too, and gives it back.
+    await type("SELECT i FROM range(100000) t(i) WHERE IF(i = 50000, error('late'), true)");
+    await expect(pane.getByRole("alert")).toContainText("late");
+    await expect(pane.getByRole("group", { name: "Summary for a" })).toContainText("0 – 79");
+    expect(await held()).toEqual(before);
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a statement ending in a -- comment runs, and a column named __proto__ gets a message that says what to do", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "query-names-"));
+  try {
+    const { pane, rows, type, csv, errors } = await openPanel(page, dir);
+    for (const [sql, value] of [["SELECT 2 AS a -- end", "2"], ["SELECT 3 AS a; -- end", "3"], ["SELECT 4 AS a -- end;", "4"], ["SELECT '5 -- ;' AS a /* end */ ; -- end", "5 -- ;"]]) {
+      await type(sql);
+      await expect(rows).toHaveText([value]);
+      await expect(pane.getByRole("alert")).toBeHidden();
+    }
+    expect(await csv()).toEqual(["a", "5 -- ;"]);
+
+    // The page cannot keep a column of this name: it says so and how to go on, and the last result stays.
+    await type(`SELECT 1 AS "__proto__", 2 AS b`);
+    await expect(pane.getByRole("alert")).toHaveText("A result column cannot be named __proto__. Give it another name with AS.");
+    await expect(rows).toHaveText(["5 -- ;"]);
+    await type(`SELECT 1 AS proto, 2 AS b`);
+    await expect(rows).toHaveText(["12"]);
+    await expect(pane.getByRole("alert")).toBeHidden();
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Spec 0021 §6 and acceptance 7: the schema browser lists each table with its columns and DuckDB types (never __row),
 // a name goes into the statement as a quoted identifier, and Preview runs the table's first 100 rows.
 test("the schema browser lists tables and columns, inserts quoted identifiers by pointer and keyboard, and previews a table", async ({ page }) => {

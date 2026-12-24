@@ -24,6 +24,9 @@ sources:
   calendar: {read: "(SELECT (DATE '2025-02-20' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 19) t(i))"}
   points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
   quantities: {read: "(VALUES (10), (20), (30), (40), (NULL)) t(qty)"}
+  categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4)) t(category, amount)"}
+dims:
+  category: {col: category}
 date: {col: day, default: all}
 ranges:
   x: {col: x}
@@ -94,6 +97,16 @@ tiles:
       mark: point
       encoding:
         x: {field: qty, type: quantitative}
+  - {type: kpi, title: Category total, sql: "SELECT SUM(amount) AS value FROM categories WHERE {{filters:categories}}"}
+  - type: vega
+    title: Category points
+    select: {x: category}
+    sql: "SELECT category, amount FROM categories WHERE {{filters:categories}} ORDER BY category"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: category, type: nominal}
+        y: {field: amount, type: quantitative}
 `);
     file = path.join(dir, "out.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
@@ -289,6 +302,23 @@ tiles:
       expect.soft(bounds[1] - bounds[0]).toBe(BigInt(high - low));
     });
   }
+  test("a single category on a Vega point scale moves to the next category", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#category=B");
+    const chart = tile(page, "Category points");
+    await expect(tile(page, "Category total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4, { timeout: 5000 });
+    const [b, c] = await Promise.all([1, 2].map(i => marks.nth(i).boundingBox()));
+    const x = box => box.x + box.width / 2;
+    const y = b.y + b.height / 2;
+    await page.mouse.move(x(b), y);
+    await page.mouse.down();
+    await page.mouse.move(x(c), y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(new URL(page.url()).hash).toBe("#category=C");
+    await expect.soft(tile(page, "Category total").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
   test("Vega ignores null coordinates when clamping a moved range", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#qty=10..30");
     const chart = tile(page, "Quantities");

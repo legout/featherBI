@@ -197,14 +197,20 @@ tiles:
       const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
       const cdp = await context.newCDPSession(page);
       await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y, id: 1 }] });
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to, y, id: 1 }] });
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: to, y, id: 1 }, { x: to + 30, y, id: 2 }] });
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      await page.getByRole("heading", { name: "Editable Vega" }).tap();
-      await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
-      expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-03..2025-01-05");
-      expect.soft(await hashWrites(page)).toBe(0);
+      for (const second of ["plot", "header"]) {
+        await page.evaluate(() => { location.hash = "date=2025-01-03..2025-01-05"; window.rangeChanges = []; });
+        await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+        const heading = await page.getByRole("heading", { name: "Editable Vega" }).boundingBox();
+        const other = second === "plot" ? { x: to + 30, y, id: 2 } : { x: heading.x + heading.width / 2, y: heading.y + heading.height / 2, id: 2 };
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y, id: 1 }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to, y, id: 1 }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: to, y, id: 1 }, other] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await page.getByRole("heading", { name: "Editable Vega" }).tap();
+        await expect.soft(tile(page, "Sales").getByText("12", { exact: true }), second).toBeVisible({ timeout: 5000 });
+        expect.soft(new URL(page.url()).hash, second).toBe("#date=2025-01-03..2025-01-05");
+        expect.soft(await hashWrites(page), second).toBe(0);
+      }
     } finally { await context.close(); }
   });
   test("Vega rectangle moves both axes atomically", async ({ page }) => {

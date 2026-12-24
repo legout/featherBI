@@ -1053,6 +1053,18 @@ test("editable rectangle: moving and resizing a corner commits both ranges toget
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("editable range: dragging outside the span replaces it", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  await expect(tile(page, "Daily sales").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await marked(page, "Daily sales", ["2025-01-04", 6]).toBe(true);
+  await drag(page, "Daily sales", ["2025-01-07", 6], ["2025-01-09", 6]);
+  await expect(tile(page, "Sales").getByText("24", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect(hash(page)).toBe("#date=2025-01-07..2025-01-09");
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
 test("editable range: a newer external filter wins over a held move", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days", "#date=2025-01-03..2025-01-05");

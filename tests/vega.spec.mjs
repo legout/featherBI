@@ -126,6 +126,30 @@ tiles:
     expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-08..2025-01-09");
     expect.soft(await hashWrites(page)).toBe(0);
   });
+  test("cancelled Vega moves stay cancelled after an unrelated click", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+    const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
+    await page.evaluate(() => document.addEventListener("pointerdown", event => { window.brushPointer = event.pointerId; }, true));
+    for (const cancel of ["return", "Escape", "pointercancel"]) {
+      await page.evaluate(() => { location.hash = "date=2025-01-03..2025-01-05"; window.rangeChanges = []; });
+      await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+      await page.mouse.move(from, y);
+      await page.mouse.down();
+      await page.mouse.move(to, y, { steps: 8 });
+      if (cancel === "return") await page.mouse.move(from, y, { steps: 8 });
+      if (cancel === "Escape") await page.keyboard.press("Escape");
+      if (cancel === "pointercancel") await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent("pointercancel", { pointerId: window.brushPointer, pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, bubbles: true })), { x: to, y });
+      await page.mouse.up();
+      await page.getByRole("heading", { name: "Editable Vega" }).click();
+      await expect.soft(tile(page, "Sales").getByText("12", { exact: true }), cancel).toBeVisible({ timeout: 5000 });
+      expect.soft(new URL(page.url()).hash, cancel).toBe("#date=2025-01-03..2025-01-05");
+      expect.soft(await hashWrites(page), cancel).toBe(0);
+    }
+  });
   test("ordinary Vega date selection reaches the intended days", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href);

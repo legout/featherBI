@@ -1112,6 +1112,27 @@ test("selection form applies both rectangle axes in one change", async ({ page }
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("selection form uses ordered category endpoints", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-bars", "#name=B&name=C");
+  const chart = tile(page, "Bars");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  const min = form.getByLabel("name minimum", { exact: true });
+  const max = form.getByLabel("name maximum", { exact: true });
+  await expect(min).toHaveValue("B");
+  await expect(max).toHaveValue("C");
+  if (await max.evaluate(node => node.tagName === "SELECT")) await max.selectOption({ label: "D" });
+  else await max.fill("D");
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.soft(tile(page, "Total").getByText("1,110", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
 test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days");

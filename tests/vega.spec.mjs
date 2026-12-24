@@ -21,6 +21,7 @@ test.describe("editable Vega selections", () => {
 name: editable-vega
 sources:
   sales: {read: "(SELECT (DATE '2025-01-01' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 10) t(i))"}
+  calendar: {read: "(SELECT (DATE '2025-02-20' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 19) t(i))"}
   points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
 date: {col: day, default: all}
 ranges:
@@ -32,6 +33,16 @@ tiles:
     title: Daily sales
     select: {x: date}
     sql: "SELECT day, amount FROM sales WHERE {{filters:sales}} ORDER BY day"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: day, type: temporal, scale: {type: utc}}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Calendar total, sql: "SELECT SUM(amount) AS value FROM calendar WHERE {{filters:calendar}}"}
+  - type: vega
+    title: Calendar days
+    select: {x: date}
+    sql: "SELECT day, amount FROM calendar WHERE {{filters:calendar}} ORDER BY day"
     spec:
       mark: {type: line, point: true}
       encoding:
@@ -211,6 +222,44 @@ tiles:
     await page.mouse.up();
     await expect.soft(tile(page, "Sales").getByText("19", { exact: true })).toBeVisible({ timeout: 5000 });
     expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-09..2025-01-10");
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  });
+  test("ordinary Vega month selection reaches the intended days", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href);
+    const chart = tile(page, "Calendar days");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Calendar total").getByText("190", { exact: true })).toBeVisible({ timeout: 5000 });
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(19);
+    const boxes = await Promise.all([4, 8].map(i => marks.nth(i).boundingBox()));
+    const line = await chart.locator("g.mark-line path").first().boundingBox();
+    const y = line.y + line.height / 2;
+    const quarterDay = (boxes[1].x - boxes[0].x) / 16;
+    await page.mouse.move(boxes[0].x + boxes[0].width / 2 + quarterDay, y);
+    await page.mouse.down();
+    await page.mouse.move(boxes[1].x + boxes[1].width / 2 + quarterDay, y, { steps: 8 });
+    await page.mouse.up();
+    await expect(tile(page, "Calendar total").getByText("35", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test("Vega date selection moves across a month in whole days", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-02-24..2025-02-28");
+    const chart = tile(page, "Calendar days");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Calendar total").getByText("35", { exact: true })).toBeVisible({ timeout: 5000 });
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(19);
+    const boxes = await Promise.all([6, 13].map(i => marks.nth(i).boundingBox()));
+    const line = await chart.locator("g.mark-line path").first().boundingBox();
+    const y = line.y + line.height / 2;
+    await page.mouse.move(boxes[0].x + boxes[0].width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(boxes[1].x + boxes[1].width / 2, y, { steps: 8 });
+    await page.mouse.up();
+    await expect.soft(tile(page, "Calendar total").getByText("70", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(new URL(page.url()).hash).toBe("#date=2025-03-03..2025-03-07");
     await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
   });
   test("ordinary Vega rectangle selects the intended points", async ({ page }) => {

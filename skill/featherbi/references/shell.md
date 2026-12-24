@@ -68,7 +68,7 @@ Read-only plain values. Strings are **text**, never HTML. `null` means absent. E
 
 **Range value.** Every range bound and endpoint, in `page.ranges`, `view.filters` and `actions.range`, is `number | string | null`. It is a number, except for an integer JavaScript cannot hold exactly (outside ±(2^53 − 1), such as a BIGINT counter): that one is a **string of its exact decimal digits** (`"9007199254740993"`, an optional leading `-`, no other characters). `null` is an open end or a missing bound. Show a string as it is, compare two values exactly (`BigInt(value)` for a string compares correctly with a number), and never pass one through `Number()` or an input's `valueAsNumber`, which round it.
 
-No source paths, SQL, signed URLs, engine or library objects reach a shell.
+No source paths, SQL, signed URLs, engine or library objects reach a shell. That holds for every message too: an engine line passes one filter before `update({error})`, `alert` or any text the renderer writes itself, which replaces an address of any scheme and a credential parameter with `…`; the browser console keeps the whole error.
 
 ### `actions`
 
@@ -118,7 +118,7 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
   - `title: string` replaces the heading (a table's row count and the SQL cap arrive preformatted).
   - `busy: boolean` loading state and `aria-busy`. Every tile starts busy except `control` and a `text` tile without `values`.
   - `empty: string | null` shows or clears the no-data text, outside the host.
-  - `error: string | null` sets or clears the tile's error. The text is the tile's name, what the reader can do and the first line of the engine's message: untrusted, so show it as text. The default shell shows it as an alert inside the tile, under its title; the renderer does not also send a page alert.
+  - `error: string | null` sets or clears the tile's error. The text is the page's `tileFailed` or `tileQueryFailed` label (the tile's name and what the reader can do) followed by the first line of the engine's message, in which `…` stands for every source address and everything that looks like a credential: untrusted and of any length, so show it as text that wraps (`overflow-wrap: anywhere`). The default shell shows it as an alert inside the tile, under its title; the renderer does not also send a page alert.
   - `kpi: {value, delta, points}` replaces all KPI results: `value` and `delta` are formatted text (`–` for no value, an empty delta when there is none); `points` is an SVG polyline `points` string in a `0 0 100 24` viewBox, empty for no line. The KPI's `note` comes from `page`.
 
 ## Order and failures

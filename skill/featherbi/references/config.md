@@ -49,7 +49,7 @@ tiles:
 
 `locale` picks the language of the page's own words as well as its number and date formats: `de-DE`, `de-AT`, `de-CH` and any other `de-*` give German texts, every other language English with that locale's formats (`fr-FR`: English texts, French numbers). Without `locale` the page is English as before. Author text (titles, dimension and parameter names, notes, Markdown, option values) is never translated.
 
-`labels:` replaces single texts by key, after the language's table. A text with slots in braces keeps exactly those slots; `{n}` is a count, `{name}` a name, and so on.
+`labels:` replaces single texts by key, after the language's table. A text with slots in braces keeps exactly those slots; `{n}` is a count, `{name}` a name, and so on. The page shows `tileFailed` and `tileQueryFailed` followed by the first line of the engine's message; that line has no slot, and it never carries a source's address or anything that looks like a credential (shown as `…`). The whole error is in the browser console.
 
 | Key | English | German |
 |---|---|---|
@@ -248,8 +248,8 @@ tiles:
 | `tableFooterMax` | Maximum | Maximum |
 | `tableFooterCount` | Count | Anzahl |
 | `rows` | {n} rows | {n} Zeilen |
-| `tileFailed` | Tile “{name}” could not be computed. Change the filters or reload the page. If that does not help, send this message to the dashboard's author: {reason} | Kachel „{name}“ konnte nicht berechnet werden. Ändern Sie die Filter oder laden Sie die Seite neu. Hilft das nicht, senden Sie diese Meldung an die Autorin oder den Autor des Dashboards: {reason} |
-| `tileQueryFailed` | Tile “{name}”, query “{query}” could not be computed. Change the filters or reload the page. If that does not help, send this message to the dashboard's author: {reason} | Kachel „{name}“, Abfrage „{query}“ konnte nicht berechnet werden. Ändern Sie die Filter oder laden Sie die Seite neu. Hilft das nicht, senden Sie diese Meldung an die Autorin oder den Autor des Dashboards: {reason} |
+| `tileFailed` | Tile “{name}” could not be computed. Change the filters or reload the page. If that does not help, send this message to the dashboard's author: | Kachel „{name}“ konnte nicht berechnet werden. Ändern Sie die Filter oder laden Sie die Seite neu. Hilft das nicht, senden Sie diese Meldung an die Autorin oder den Autor des Dashboards: |
+| `tileQueryFailed` | Tile “{name}”, query “{query}” could not be computed. Change the filters or reload the page. If that does not help, send this message to the dashboard's author: | Kachel „{name}“, Abfrage „{query}“ konnte nicht berechnet werden. Ändern Sie die Filter oder laden Sie die Seite neu. Hilft das nicht, senden Sie diese Meldung an die Autorin oder den Autor des Dashboards: |
 | `tileNumber` | tile {n} | Kachel {n} |
 | `tableFailed` | Table “{table}” could not be loaded ({status}). Tiles that use it show an error. | Tabelle „{table}“ konnte nicht geladen werden ({status}). Kacheln, die sie verwenden, zeigen einen Fehler. |
 | `dataAsOf` | Data as of | Stand |

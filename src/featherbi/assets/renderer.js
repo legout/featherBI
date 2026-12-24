@@ -2249,8 +2249,8 @@ function tileFailed(tile, handle, error) {
   const name = [tile.title, tile.id].find(value => typeof value === "string" && value.trim()) ?? say("tileNumber", { n: config.tiles.indexOf(tile) + 1 });
   const cause = query == null ? error : error.cause;
   console.error(cause);
-  const reason = engineLine(cause);
-  handle.update({ error: query == null ? say("tileFailed", { name, reason }) : say("tileQueryFailed", { name, query, reason }) });
+  // The engine's line follows the page's text, also one an author wrote without a place for it.
+  handle.update({ error: `${query == null ? say("tileFailed", { name }) : say("tileQueryFailed", { name, query })} ${engineLine(cause)}` });
 }
 
 // Remote snapshot (spec 0002): every table is downloaded whole, in parallel, under one progress bar.

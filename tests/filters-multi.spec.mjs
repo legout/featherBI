@@ -273,14 +273,19 @@ tiles:
 `);
   // The issue's statement: the page's engine has no TIMESTAMPTZ arithmetic, the build's has.
   const zoned = "SELECT TIMESTAMPTZ '2025-01-05 09:00:00+02' + i * INTERVAL '1 hour' AS v FROM range(3) t(i)";
+  // Its author wrote these two texts before the engine's line was shown: they have no place for it, and need none.
   fs.writeFileSync(path.join(dir, "zoned.yaml"), `title: Zoned
 name: zoned
+labels:
+  tileFailed: "{name} is broken, ask Ada."
+  tileQueryFailed: "{name} is broken at {query}, ask Ada."
 sources:
   sales: {read: "read_parquet('sales.parquet')"}
 tiles:
   - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales"}
   - {type: kpi, title: Figure, sql: "SELECT max(v) AS value FROM (${zoned})"}
   - {type: table, title: Rows, sql: "${zoned}"}
+  - {type: custom, title: Own, entry: ./tile.mjs, queries: {q: "${zoned}"}}
 `);
   for (const name of ["failing", "zoned"]) execFileSync(cliCommand, cliArgs(["build", `${name}.yaml`, "--offline", "--out", `${name}.html`]), { cwd: dir, stdio: "pipe" });
   const url = name => pathToFileURL(path.join(dir, `${name}.html`)).href;
@@ -338,10 +343,13 @@ tiles:
   await set("20");
   await works();
 
-  // The issue's statement on the first run: the table and the KPI each carry the engine's line.
+  // The issue's statement on the first run: the table, the KPI and the custom tile each carry the engine's line, after
+  // the author's own words.
   await page.goto(url("zoned"));
   await revenueIs(page, "$2,260.50");
-  for (const title of ["Figure", "Rows"]) await expect(any(page, title).getByRole("alert")).toHaveText(new RegExp(`^Tile “${title}”${advice.replace(/[.]/g, "\\.")}Binder Error: No function matches .*TIMESTAMP WITH TIME ZONE, INTERVAL.*$`));
+  for (const [title, own] of [["Figure", "Figure is broken, ask Ada."], ["Rows", "Rows is broken, ask Ada."], ["Own", "Own is broken at q, ask Ada."]]) {
+    await expect(any(page, title).getByRole("alert")).toHaveText(new RegExp(`^${own.replace(/[.]/g, "\\.")} Binder Error: No function matches .*TIMESTAMP WITH TIME ZONE, INTERVAL.*$`));
+  }
 });
 
 test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click toggle", async ({ page }) => {

@@ -1563,6 +1563,14 @@ test("a short large-integer interval can be edited", async ({ page }) => {
   expect.soft(bounds[1] - bounds[0]).toBe(11n);
 });
 
+test("a single selected bar band moves to the next band", async ({ page }) => {
+  await open(page, "editable-bars", "#name=B");
+  await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, "Bars", ["B", 1], ["C", 1]);
+  await expect.soft(tile(page, "Total").getByText("100", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#name=C");
+});
+
 test("descending dates move in chronological order", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days-desc", "#date=2025-01-03..2025-01-05");

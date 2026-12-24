@@ -269,6 +269,7 @@ tiles:
     await expect(tile(page, "Sales").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
     await page.mouse.move(nine, y, { steps: 8 });
     await page.mouse.up();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-01..2025-01-02");
     expect.soft(await hashWrites(page)).toBe(0);
   });

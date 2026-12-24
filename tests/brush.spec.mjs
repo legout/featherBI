@@ -1216,6 +1216,38 @@ test("German selection editor remains usable at narrow width and doubled text", 
     expect.soft(box.x).toBeGreaterThanOrEqual(0);
     expect.soft(box.x + box.width).toBeLessThanOrEqual(320);
   }
+  for (const bound of ["Minimum", "Maximum"]) {
+    const field = form.getByLabel(`date ${bound}`, { exact: true });
+    const widths = await field.evaluate(node => {
+      const clone = node.cloneNode();
+      Object.assign(clone.style, { position: "absolute", visibility: "hidden", width: "max-content", minWidth: "0", maxWidth: "none" });
+      node.parentElement.append(clone);
+      const style = getComputedStyle(node);
+      const chrome = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth) + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const result = { available: node.getBoundingClientRect().width - chrome, needed: clone.getBoundingClientRect().width - chrome };
+      clone.remove();
+      return result;
+    });
+    expect.soft(widths.available, `${bound}: ${JSON.stringify(widths)}`).toBeGreaterThanOrEqual(widths.needed);
+  }
+  expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await open(page, "hand-de", "#date=2025-02-01..2025-02-28&amount=0..1000");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  const rectangle = tile(page, "Orders by day and amount");
+  await expect(tile(page, "Orders").getByText("4", { exact: true })).toBeVisible({ timeout: 5000 });
+  await rectangle.getByRole("button", { name: "Auswahl bearbeiten", exact: true }).click();
+  const rectangleForm = rectangle.getByRole("group", { name: "Auswahl bearbeiten", exact: true });
+  for (const control of [
+    ...["date", "amount"].flatMap(axis => ["Minimum", "Maximum"].map(bound => rectangleForm.getByLabel(`${axis} ${bound}`, { exact: true }))),
+    rectangleForm.getByRole("button", { name: "Anwenden", exact: true }),
+    rectangleForm.getByRole("button", { name: "Abbrechen", exact: true }),
+  ]) {
+    await control.focus();
+    await expect.soft(control).toBeFocused({ timeout: 5000 });
+    const box = await control.boundingBox();
+    expect.soft(box.x).toBeGreaterThanOrEqual(0);
+    expect.soft(box.x + box.width).toBeLessThanOrEqual(320);
+  }
   expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 

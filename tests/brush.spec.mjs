@@ -1150,6 +1150,28 @@ test("selection editor is unavailable without a contiguous selection", async ({ 
   await unavailable();
 });
 
+test("selection form does not overwrite a newer external filter", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const chart = tile(page, "Daily sales");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await page.evaluate(() => { location.hash = "date=2025-01-08..2025-01-09"; });
+  await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
+  if (await form.isVisible()) {
+    await expect(form.getByLabel("date minimum", { exact: true })).toHaveValue("2025-01-08");
+    await expect(form.getByLabel("date maximum", { exact: true })).toHaveValue("2025-01-09");
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+  }
+  await expect.soft(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible();
+  expect.soft(hash(page)).toBe("#date=2025-01-08..2025-01-09");
+  expect.soft(await hashWrites(page)).toBe(0);
+});
+
 test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days");

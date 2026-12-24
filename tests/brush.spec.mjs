@@ -1193,6 +1193,23 @@ test("selection form does not overwrite a newer external filter", async ({ page 
   await expect.soft(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible();
   expect.soft(hash(page)).toBe("#date=2025-01-08..2025-01-09");
   expect.soft(await hashWrites(page)).toBe(0);
+
+  await open(page, "editable-regions", "#name=B&name=C&name=D");
+  const bars = tile(page, "Bars");
+  await expect(bars.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+  await bars.getByRole("button", { name: "Edit selection", exact: true }).click();
+  const categoryForm = bars.getByRole("group", { name: "Edit selection", exact: true });
+  const maximum = categoryForm.getByLabel("name maximum", { exact: true });
+  const selected = () => maximum.evaluate(node => node.tagName === "SELECT" ? node.selectedOptions[0]?.label : node.value);
+  expect(await selected()).toBe("D");
+  await page.evaluate(() => { location.hash = "#name=B&name=C&name=D&region=NL"; });
+  await expect.poll(async () => chartPoint(page, "Bars", ["D", 1]).then(p => Number.isFinite(p.x)), { timeout: 5000 }).toBe(false);
+  if (await categoryForm.isVisible()) {
+    expect.soft(await selected()).not.toBe("D");
+    await categoryForm.getByRole("button", { name: "Apply", exact: true }).click();
+    expect.soft(new URLSearchParams(new URL(page.url()).hash.slice(1)).getAll("name")).not.toContain("D");
+  }
 });
 
 test("report printing hides the entire selection form but keeps the chart", async ({ page }) => {

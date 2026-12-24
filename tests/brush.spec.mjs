@@ -1265,10 +1265,10 @@ test("report printing hides the entire selection form but keeps the chart", asyn
 });
 
 for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) {
-  test(`${design} empty selection fields have visible boundaries in light and dark`, async ({ page }) => {
+  test(`${design} empty and refused selection fields have visible boundaries in light and dark`, async ({ page }) => {
     await open(page, `editable-scatter-${design}`, "#x=1..2&y=1..2");
     const chart = tile(page, "Points");
-    await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible();
     for (const scheme of ["light", "dark"]) {
       const dark = page.getByRole("checkbox", { name: "Dark theme" });
       if (scheme === "dark") await dark.check();
@@ -1278,7 +1278,7 @@ for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-g
       await expect(field).toHaveValue("2", { timeout: 5000 });
       await field.fill("");
       await page.keyboard.press("Tab");
-      const ratio = await field.evaluate(node => {
+      const boundaryContrast = () => field.evaluate(node => {
         // Adapted from the canvas compositing contrast helper in pivot-table.spec.mjs.
         const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
         const context = canvas.getContext("2d");
@@ -1297,7 +1297,16 @@ for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-g
         const borderVisible = parseFloat(style.borderTopWidth) > 0 && !["none", "hidden"].includes(style.borderTopStyle);
         return Math.max(contrast(field), borderVisible ? contrast(border) : 1);
       });
-      expect.soft(ratio, `${design} ${scheme}`).toBeGreaterThanOrEqual(3);
+      expect.soft(await boundaryContrast(), `${design} ${scheme} empty`).toBeGreaterThanOrEqual(3);
+      await form.getByRole("button", { name: "Apply", exact: true }).click();
+      await expect(field).toHaveAttribute("aria-invalid", "true", { timeout: 5000 });
+      const ids = await field.getAttribute("aria-errormessage") || await field.getAttribute("aria-describedby");
+      expect(ids).toBeTruthy();
+      const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
+      await expect.soft(message).toBeVisible({ timeout: 5000 });
+      await page.keyboard.press("Tab");
+      expect.soft(await boundaryContrast(), `${design} ${scheme} refused`).toBeGreaterThanOrEqual(3);
+      await expect.soft(message).toBeVisible({ timeout: 5000 });
       await form.getByRole("button", { name: "Cancel", exact: true }).click();
     }
   });

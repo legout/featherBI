@@ -340,6 +340,41 @@ tiles:
       }
     } finally { await context.close(); }
   });
+  test("Vega moving a decimal range retains inclusive endpoints", async ({ page }) => {
+    fs.writeFileSync(path.join(dir, "decimal.yaml"), `title: Decimal ticks
+sources:
+  ticks: {read: "(SELECT i / 10.0 AS tick, i AS value FROM generate_series(0, 10) t(i) UNION ALL SELECT 1.2345678901234567, 12)"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - type: vega
+    title: Ticks
+    select: {x: tick}
+    sql: "SELECT tick, value FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
+    spec:
+      mark: point
+      encoding:
+        x: {field: tick, type: quantitative, scale: {domain: [0, 1]}}
+        y: {field: value, type: quantitative}
+`);
+    execFileSync(cliCommand, cliArgs(["build", "decimal.yaml", "--offline", "--out", "decimal.html"]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(path.join(dir, "decimal.html")).href + "#tick=0.4..0.6");
+    const chart = tile(page, "Ticks");
+    await expect(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("#tick=0.4..0.6");
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(12, { timeout: 5000 });
+    const [a, b] = await Promise.all([5, 7].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.getByLabel("Vega visualization").boundingBox();
+    const y = plot.y + plot.height / 2;
+    await page.mouse.move(a.x + a.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(new URL(page.url()).hash).toBe("#tick=0.6..0.8");
+    await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
   for (const { limit, low, high, from, to } of [
     { limit: 1000, low: 111, high: 226, from: 168, to: 188 },
     { limit: 50, low: 11, high: 22, from: 16, to: 18 },

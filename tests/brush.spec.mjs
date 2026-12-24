@@ -179,6 +179,15 @@ tiles:
     sql: "SELECT tick AS x, value AS y FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
     option: {xAxis: {min: 1000000000000000, max: ${1000000000000000 + limit}}}
 `);
+  fs.writeFileSync(path.join(tmp, "decimal-ticks.yaml"), `title: Decimal ticks
+sources:
+  ticks: {read: "(SELECT i / 10.0 AS tick, i AS value FROM generate_series(0, 10) t(i) UNION ALL SELECT 1.2345678901234567, 12)"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - {type: echarts, preset: scatter, title: Ticks, brush: tick, sql: "SELECT tick AS x, value AS y FROM ticks WHERE {{filters:ticks}} ORDER BY tick", option: {xAxis: {min: 0, max: 1}}}
+`);
   fs.writeFileSync(path.join(tmp, "editable-bars.yaml"), `title: Editable bars
 name: editable-bars
 sources:
@@ -1394,6 +1403,15 @@ for (const fixture of [
     await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
   });
 }
+
+test("moving a decimal range retains inclusive endpoints", async ({ page }) => {
+  await open(page, "decimal-ticks", "#tick=0.4..0.6");
+  await expect(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible();
+  expect(hash(page)).toBe("#tick=0.4..0.6");
+  await drag(page, "Ticks", [0.5, 5], [0.7, 5]);
+  expect.soft(hash(page)).toBe("#tick=0.6..0.8");
+  await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+});
 
 test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {
   await countHashWrites(page);

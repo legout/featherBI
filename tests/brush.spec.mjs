@@ -1053,6 +1053,57 @@ test("editable rectangle: moving and resizing a corner commits both ranges toget
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("editable range: moving at the boundary keeps width and resizing cannot cross", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-08..2025-01-09");
+  const line = "Daily sales";
+  await expect(tile(page, line).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
+  await marked(page, line, ["2025-01-08", 6]).toBe(true);
+  const eight = await chartPoint(page, line, ["2025-01-08", 6]);
+  const nine = await chartPoint(page, line, ["2025-01-09", 6]);
+  const ten = await chartPoint(page, line, ["2025-01-10", 6]);
+  await page.mouse.move((eight.x + nine.x) / 2, eight.y);
+  await page.mouse.down();
+  await page.mouse.move(ten.x, ten.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.soft(tile(page, "Sales").getByText("19", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#date=2025-01-09..2025-01-10");
+  await page.evaluate(() => { location.hash = "#date=2025-01-03..2025-01-05"; });
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.evaluate(() => { window.rangeChanges = []; });
+  await drag(page, line, ["2025-01-03", 6], ["2025-01-07", 6]);
+  await expect.soft(tile(page, "Sales").getByText("5", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#date=2025-01-05..2025-01-05");
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("editable range: moving across a month preserves whole days", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "hand", "#date=2025-02-20..2025-02-28");
+  const line = "Daily revenue";
+  await expect(tile(page, line).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Revenue").getByText("$270.00", { exact: true })).toBeVisible({ timeout: 5000 });
+  await marked(page, line, ["2025-02-24", 137]).toBe(true);
+  await drag(page, line, ["2025-02-24", 137], ["2025-03-03", 137]);
+  await expect.soft(tile(page, "Revenue").getByText("$380.00", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#date=2025-02-27..2025-03-07");
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("editable range: ordered category spans move by whole categories", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "hand", "#day=2025-01-15&day=2025-01-25&day=2025-02-05");
+  const chart = "Revenue by sales day";
+  await expect(tile(page, chart).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Revenue").getByText("$740.00", { exact: true })).toBeVisible({ timeout: 5000 });
+  await marked(page, chart, ["2025-01-25", 350]).toBe(true);
+  await drag(page, chart, ["2025-01-25", 350], ["2025-02-05", 350]);
+  await expect.soft(tile(page, "Revenue").getByText("$770.00", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect.soft(chips(page)).toHaveText(["day: 2025-01-25×", "day: 2025-02-05×", "day: 2025-02-15×"], { timeout: 5000 });
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
 test("editable range: dragging outside the span replaces it", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days", "#date=2025-01-03..2025-01-05");

@@ -1172,6 +1172,28 @@ test("selection form does not overwrite a newer external filter", async ({ page 
   expect.soft(await hashWrites(page)).toBe(0);
 });
 
+test("German selection editor remains usable at narrow width and doubled text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await open(page, "hand-de", "#date=2025-02-01..2025-02-28");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  const chart = tile(page, "Revenue by day and region");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Orders").getByText("4", { exact: true })).toBeVisible({ timeout: 5000 });
+  const edit = chart.getByRole("button", { name: "Auswahl bearbeiten", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Auswahl bearbeiten", exact: true });
+  for (const control of [form.getByLabel("date Minimum", { exact: true }), form.getByLabel("date Maximum", { exact: true }), form.getByRole("button", { name: "Anwenden", exact: true }), form.getByRole("button", { name: "Abbrechen", exact: true })]) {
+    await expect.soft(control).toBeVisible();
+    await control.focus();
+    await expect.soft(control).toBeFocused();
+    const box = await control.boundingBox();
+    expect.soft(box.x).toBeGreaterThanOrEqual(0);
+    expect.soft(box.x + box.width).toBeLessThanOrEqual(320);
+  }
+  expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
 test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days");

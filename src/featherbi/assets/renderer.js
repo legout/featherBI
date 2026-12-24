@@ -2412,8 +2412,12 @@ const actions = Object.freeze({
   // Adds one option to the dimension's set, or removes it.
   toggle(name, value) {
     if (!Object.hasOwn(filters.dims, name) || !filters.options[name].includes(value)) return;
+    // A chip or a checkbox said what it does when it was drawn (#450): removing a value never adds it, and the reverse,
+    // also when a waiting click, applied first, has already taken the value out or put it in.
+    const remove = selected(state.dims, name).includes(value);
     settleClick(true);
-    setDim(name, toggled(name, value));
+    const now = selected(state.dims, name);
+    setDim(name, remove ? now.filter(v => v !== value) : [...new Set([...now, value])]);
     changed();
   },
   date(key, value) {

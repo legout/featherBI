@@ -1301,10 +1301,10 @@ export function mountTable(tile, handle) {
       else for (const row of list) picked[on ? "add" : "delete"](keyOf(rows, row));
       return syncSelection();
     }
-    settleClick(true); // a row click that waits came first
+    settleClick(true); // a row click that waits came first; unchecking takes out the rows' values only, whatever that left
     const values = list.map(row => rowOption(rows, row)).filter(value => value !== undefined);
     const now = selected(state.dims, tile.click);
-    setDim(tile.click, tile.selection === "single" ? (on ? values.slice(0, 1) : []) : on ? [...new Set([...now, ...values])] : now.filter(value => !values.includes(value)));
+    setDim(tile.click, tile.selection === "single" && on ? values.slice(0, 1) : on ? [...new Set([...now, ...values])] : now.filter(value => !values.includes(value)));
     changed();
   };
   // The checkboxes as the state has them, the count on the Copy button, and Download selected while this table has its own selection.

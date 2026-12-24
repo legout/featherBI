@@ -1282,6 +1282,32 @@ test("quick clicks on different rows apply in order; a click that waits is not l
   expect(region()).toBe("US");
   await reset.click();
   await expect(kpi(page)).toContainText("$2,260.50");
+  // A control that says what it does keeps its word after the waiting click (spec 0007 §5): with US selected, an EU
+  // cell and at once US's chip leave EU alone; the chip removed US and nothing else, it did not put US back.
+  // Both clicks in one turn of the page: the two controls are a screen apart, and the second is gone once the first
+  // click has been applied, so a pointer that scrolls between them can come too late.
+  const quickly = async (first, second) => page.evaluate(nodes => nodes.forEach(node => node.click()), [await first.elementHandle(), await second.elementHandle()]);
+  await cells(tile, 6).nth(1).click();
+  await expect.poll(region).toBe("US");
+  const chip = page.getByRole("button", { name: "Remove region: US", exact: true });
+  await expect(chip).toBeVisible();
+  await quickly(cells(tile, 0).nth(2), chip);
+  await expect(kpi(page)).toContainText("$850.00");
+  await page.waitForTimeout(500);
+  expect(region()).toBe("EU");
+  await expect(kpi(page)).toContainText("$850.00");
+  await reset.click();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  // The same for the checked row of a single-selection table: unchecking US takes US out, not what came before it.
+  await check(table(page, "Single"), 2).click();
+  await expect.poll(region).toBe("US");
+  await expect(check(table(page, "Single"), 2)).toBeChecked();
+  await quickly(cells(tile, 0).nth(2), check(table(page, "Single"), 2));
+  await expect(kpi(page)).toContainText("$850.00");
+  await page.waitForTimeout(500);
+  expect(region()).toBe("EU");
+  await reset.click();
+  await expect(kpi(page)).toContainText("$2,260.50");
   // The double click still opens the viewer and filters nothing.
   await cells(tile, 6).nth(2).dblclick();
   await expect(viewer(tile)).toBeVisible();

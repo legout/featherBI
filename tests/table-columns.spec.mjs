@@ -1286,7 +1286,13 @@ test("quick clicks on different rows apply in order; a click that waits is not l
   // cell and at once US's chip leave EU alone; the chip removed US and nothing else, it did not put US back.
   // Both clicks in one turn of the page: the two controls are a screen apart, and the second is gone once the first
   // click has been applied, so a pointer that scrolls between them can come too late.
-  const quickly = async (first, second) => page.evaluate(nodes => nodes.forEach(node => node.click()), [await first.elementHandle(), await second.elementHandle()]);
+  const quickly = async (first, second) => {
+    // The page is at rest first, so both nodes are the ones on screen: a redraw would leave a row that is no row any more.
+    await expect(kpi(page)).toContainText("$1,410.50");
+    for (const name of ["Rowclick", "Single"]) await expect(table(page, name).locator("table")).not.toHaveAttribute("aria-busy", "true");
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return page.evaluate(nodes => nodes.forEach(node => node.click()), [await first.elementHandle(), await second.elementHandle()]);
+  };
   await cells(tile, 6).nth(1).click();
   await expect.poll(region).toBe("US");
   const chip = page.getByRole("button", { name: "Remove region: US", exact: true });

@@ -4,6 +4,22 @@ const PLACEHOLDER = /\{\{\s*filters:\s*([A-Za-z_]\w*)(?:\s+AS\s+([A-Za-z_]\w*))?
 // Spec 0018 §1: a parameter's place in SQL, always a bound value.
 const PARAM = /\{\{\s*param:\s*([A-Za-z_]\w*)\s*\}\}/g;
 const colOf = (spec, table) => spec.cols?.[table] ?? spec.col;
+// The line of an engine error that a page shows or announces (#437): its first line, without any address and without
+// anything that looks like a credential. A live or remote source is read through a signed URL, the engine quotes it, and
+// a reader is asked to pass the message on. Every such line comes through here; the console keeps the whole error.
+// An address is `scheme://…` (also percent-encoded), up to its closing quote when it stands in quotes, else up to the
+// next space; a credential is a parameter whose name says so, and a bearer token.
+const ADDRESS = "[a-z][a-z0-9+.-]*(?::|%3a)(?:/|%2f){2}";
+const QUOTED_ADDRESS = new RegExp("([\"'`])" + ADDRESS + ".*?(?:\\1(?![\\w%/?&=-])|$)", "gi");
+const BARE_ADDRESS = new RegExp(ADDRESS + "\\S*?(?=[\"'`)\\].,;:!?]*(?:\\s|$))", "gi");
+const CREDENTIAL = /([\w.-]*(?:(?<![a-z])sig(?![a-z])|signature|token|secret|passw(?:or)?d|pwd|credential|key)[\w.-]*(?:=|%3d))(?:'[^']*'|"[^"]*"|[^\s&'",;)]+)/gi;
+export const engineLine = error =>
+  String(error?.message ?? error)
+    .split("\n")[0]
+    .replace(QUOTED_ADDRESS, (whole, quote) => `${quote}…${whole.length > 1 && whole.endsWith(quote) ? quote : ""}`)
+    .replace(BARE_ADDRESS, "…")
+    .replace(CREDENTIAL, "$1…")
+    .replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 …");
 // Tile `option` keys that bind chart data; rejected at build time and ignored at render time. filters.py keeps the build's copy.
 export const DATA_KEYS = ["data", "dataset", "datasetIndex", "encode", "links", "nodes", "source"];
 

@@ -58,7 +58,7 @@ test("a live Parquet source table pages the twelve sales rows", async ({ page })
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
   const { dir, url } = server;
   const config = {
-    title: "Live table", sources: { sales: { live: { parquet: `${url}/sales.parquet` } } },
+    title: "Live table", sources: { sales: { live: { parquet: `${url}/sales.parquet?sig=REVIEWONLY` } } }, // a signed link
     tiles: [{ type: "table", title: "Sales rows", source: "sales", columns: ["order_date", "region", "channel", "revenue"], page_size: 5 }],
   };
   await page.goto(await buildPage(dir, config));
@@ -70,6 +70,31 @@ test("a live Parquet source table pages the twelve sales rows", async ({ page })
   await table.getByRole("button", { name: /next/i }).click();
   await expect(table.locator("table tbody tr")).toHaveCount(2);
   expect(errors).toEqual([]);
+  // #437: the source fails after it was loaded. Whatever the engine then says, on a sort, a page and in the Query panel,
+  // the page shows it without the source's address and its signature; the rest of the engine's line stays, and the
+  // console keeps the whole error.
+  const { failures } = server;
+  const secret = /REVIEWONLY|127\.0\.0\.1|sales\.parquet|sig=/;
+  const shown = () => page.evaluate(() => document.body.innerText + [...document.querySelectorAll("[title], [aria-label]")].map(node => `${node.title} ${node.ariaLabel}`).join(" "));
+  expect(await shown()).not.toMatch(secret);
+  const failed = async () => {
+    await expect(table.getByRole("alert")).toHaveText(/^Tile “Sales rows” could not be computed\. .* Error: .*…/);
+    expect(await shown()).not.toMatch(secret);
+  };
+  failures.set("/sales.parquet?sig=REVIEWONLY", 503);
+  await table.getByRole("columnheader", { name: /revenue/i }).getByRole("button", { name: "revenue", exact: true }).click();
+  await failed();
+  await table.getByRole("button", { name: /previous/i }).click();
+  await failed();
+  await page.getByRole("button", { name: "Query", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Query" }).getByRole("alert")).toHaveText(/Error: .*…/);
+  expect(await shown()).not.toMatch(secret);
+  expect(errors.join("\n")).toContain("sales.parquet?sig=REVIEWONLY");
+  // The source answers again: the next sort shows the rows and takes the message away.
+  failures.delete("/sales.parquet?sig=REVIEWONLY");
+  await table.getByRole("columnheader", { name: /revenue/i }).getByRole("button", { name: "revenue", exact: true }).click();
+  await expect(table.locator("table tbody tr")).not.toHaveCount(0);
+  await expect(table.getByRole("alert")).toHaveCount(0);
 });
 
 test("Delta applies the delete after the checkpoint, then isolates protocol and log failures", async ({ page }) => {

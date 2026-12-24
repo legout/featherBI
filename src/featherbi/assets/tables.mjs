@@ -1108,7 +1108,7 @@ export function mountTable(tile, handle) {
           found = error;
         }
         if (mine !== asked || !list.isConnected) return;
-        if (!Array.isArray(found) || !found.length) return list.replaceChildren(el("p", "text-base-content/80", Array.isArray(found) ? say("tableNoValues") : firstLine(found)));
+        if (!Array.isArray(found) || !found.length) return list.replaceChildren(el("p", "text-base-content/80", Array.isArray(found) ? say("tableNoValues") : engineLine(found)));
         list.replaceChildren(...found.map(({ value, n }) => {
           const row = el("label", "flex min-w-0 cursor-pointer items-center gap-2");
           const box = row.appendChild(el("input", `checkbox checkbox-sm ${EDGE}`));
@@ -1254,8 +1254,8 @@ export function mountTable(tile, handle) {
       settle(); // the bars widen their column and move the others
     } catch (error) {
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
-      statsNode.textContent = firstLine(error);
-      statsNode.title = firstLine(error);
+      statsNode.textContent = engineLine(error);
+      statsNode.title = engineLine(error);
     }
   }
 
@@ -1345,7 +1345,7 @@ export function mountTable(tile, handle) {
       const rows = await live.engine.query(q.sql, q.params, true);
       await copyText(tableTsv([ids, ...rows.map((_, index) => ids.map(id => exactText(rows, index, id)))]), say("tableCopiedRows", { n: PLAIN.format(rows.length) }));
     } catch (error) {
-      announce(firstLine(error));
+      announce(engineLine(error));
     }
   };
   const copySelection = cell => {

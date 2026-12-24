@@ -172,7 +172,7 @@ function downloadButton(handle, tile) {
   select.onchange = async () => {
     if (!select.value) return;
     select.disabled = true;
-    try { await run(select.value); } catch (e) { fail(say("downloadFailed", { title: tile.title, error: e.message ?? e }), e); }
+    try { await run(select.value); } catch (e) { fail(say("downloadFailed", { title: tile.title, error: engineLine(e) }), e); }
     select.disabled = false;
     select.value = "";
   };
@@ -2249,7 +2249,7 @@ function tileFailed(tile, handle, error) {
   const name = [tile.title, tile.id].find(value => typeof value === "string" && value.trim()) ?? say("tileNumber", { n: config.tiles.indexOf(tile) + 1 });
   const cause = query == null ? error : error.cause;
   console.error(cause);
-  const reason = firstLine(cause);
+  const reason = engineLine(cause);
   handle.update({ error: query == null ? say("tileFailed", { name, reason }) : say("tileQueryFailed", { name, query, reason }) });
 }
 
@@ -2524,6 +2524,7 @@ let openBusy = false;
 let excel = null;
 const quoted = text => `'${text.replaceAll("'", "''")}'`;
 const named = (files, reason) => new Error(`${files.length > 2 ? say("nFiles", { n: files.length }) : files.map(f => f.name).join(", ")}: ${reason}`);
+// The engine's own first line, to tell one failure from another: never shown. What a page shows is `engineLine` (#437).
 const firstLine = error => String(error?.message ?? error).split("\n")[0];
 
 // The opened rows as the contract's table, or an Error that names the file and the reason. Stages live in temporary tables.
@@ -2542,7 +2543,7 @@ async function stageOpened(name, spec, files) {
         // pi-lens-ignore: no-sql-in-code-js
         await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(raw[i])} AS SELECT * FROM ${spec.read.replaceAll("{{file}}", quoted(registered[i]))}`);
       } catch (error) {
-        throw named([file], firstLine(error).replaceAll(registered[i], file.name));
+        throw named([file], engineLine(error).replaceAll(registered[i], file.name));
       }
     }
     const rows = `(${raw.map(table => `SELECT * FROM ${ident(table)}`).join(" UNION ALL BY NAME ")})`;
@@ -2550,7 +2551,7 @@ async function stageOpened(name, spec, files) {
       // pi-lens-ignore: no-sql-in-code-js
       await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(stack)} AS ${spec.combine ? spec.combine.replaceAll("{{rows}}", rows) : `SELECT * FROM ${rows}`}`);
     } catch (error) {
-      throw named(files, firstLine(error));
+      throw named(files, engineLine(error));
     }
     return await checkContract(spec, files, raw, stack);
   } finally {
@@ -2848,7 +2849,7 @@ async function openData(name, files) {
       // pi-lens-ignore: no-sql-in-code-js
       await engine.query(`CREATE OR REPLACE TABLE ${ident(name)} AS SELECT * FROM ${ident(staged)} ORDER BY __row`);
     } catch (error) {
-      throw named(files, firstLine(error));
+      throw named(files, engineLine(error));
     }
     unopened.delete(name);
     // Other rows under statements that did not change: a table's selection of them ends, and the Query panel learns
@@ -2860,7 +2861,7 @@ async function openData(name, files) {
     await changed();
   } catch (error) {
     console.error(error);
-    view.alert("error", firstLine(error));
+    view.alert("error", engineLine(error));
   } finally {
     // pi-lens-ignore: no-sql-in-code-js
     for (const table of ["__fb_open_stage", "__fb_open_next"]) await engine.query(`DROP TABLE IF EXISTS ${ident(table)}`).catch(() => {});
@@ -3294,7 +3295,7 @@ async function buildQueryPanel() {
       show(shown);
     } catch (error) {
       // The engine's first line names the problem; the last result stays.
-      if (mine === runs) showProblem(String(error.message ?? error).split("\n")[0]);
+      if (mine === runs) showProblem(engineLine(error));
     } finally {
       if (next !== last) release(next); // it failed or a newer run overtook it
     }
@@ -3317,7 +3318,7 @@ async function buildQueryPanel() {
       run.rows = fresh;
       if (rows) draw();
     } catch (error) {
-      if (run === last) showProblem(String(error.message ?? error).split("\n")[0]);
+      if (run === last) showProblem(engineLine(error));
     }
   }
   function showProblem(text) {

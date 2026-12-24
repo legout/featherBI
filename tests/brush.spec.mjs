@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { countHashWrites, hashWrites } from "./hash-writes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -209,19 +210,6 @@ const tile = (page, title) => page.getByRole("group", { name: title, exact: true
 const shows = (page, title, text) => expect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
 const chips = page => page.getByLabel("Active filters").locator(":scope > *");
 const hash = page => decodeURIComponent(new URL(page.url()).hash);
-async function countHashWrites(page) {
-  await page.addInitScript(() => {
-    window.rangeChanges = [];
-    const replace = history.replaceState;
-    history.replaceState = function (...args) {
-      const before = location.hash;
-      const result = replace.apply(this, args);
-      if (location.hash !== before) window.rangeChanges.push(location.hash);
-      return result;
-    };
-  });
-}
-const hashWrites = page => page.evaluate(() => window.rangeChanges.length);
 const select = (page, title) => tile(page, title).getByRole("button", { name: "Select range" });
 const clear = (page, title) => tile(page, title).getByRole("button", { name: "Clear selection" });
 

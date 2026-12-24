@@ -23,10 +23,12 @@ sources:
   sales: {read: "(SELECT (DATE '2025-01-01' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 10) t(i))"}
   calendar: {read: "(SELECT (DATE '2025-02-20' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 19) t(i))"}
   points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
+  quantities: {read: "(VALUES (10), (20), (30), (40), (NULL)) t(qty)"}
 date: {col: day, default: all}
 ranges:
   x: {col: x}
   y: {col: y}
+  qty: {col: qty}
 tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - type: vega
@@ -83,6 +85,15 @@ tiles:
         x: {field: x, type: quantitative}
         y: {field: y, type: quantitative}
         opacity: {condition: {param: span, value: 1}, value: 0.3}
+  - {type: kpi, title: Quantity rows, sql: "SELECT COUNT(*) AS value FROM quantities WHERE {{filters:quantities}}"}
+  - type: vega
+    title: Quantities
+    select: {x: qty}
+    sql: "SELECT qty FROM quantities WHERE {{filters:quantities}} ORDER BY qty"
+    spec:
+      mark: point
+      encoding:
+        x: {field: qty, type: quantitative}
 `);
     file = path.join(dir, "out.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
@@ -229,6 +240,24 @@ tiles:
         expect.soft(await hashWrites(page), second).toBe(0);
       }
     } finally { await context.close(); }
+  });
+  test("Vega ignores null coordinates when clamping a moved range", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#qty=10..30");
+    const chart = tile(page, "Quantities");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Quantity rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4, { timeout: 5000 });
+    const [ten, twenty] = await Promise.all([0, 1].map(i => marks.nth(i).boundingBox()));
+    const center = box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    const from = center(twenty), to = center(ten);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(new URL(page.url()).hash).toBe("#qty=10..30");
+    await expect.soft(tile(page, "Quantity rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
   });
   test("Vega rectangle moves both axes atomically", async ({ page }) => {
     await countHashWrites(page);

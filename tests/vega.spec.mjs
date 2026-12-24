@@ -58,6 +58,31 @@ tiles:
       encoding:
         x: {field: x, type: quantitative}
         y: {field: y, type: quantitative}
+  - type: vega
+    title: Authored interval
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.3}
+  - type: vega
+    title: Authored scale
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+        - {name: viewport, select: {type: interval, encodings: [x]}, bind: scales}
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.3}
 `);
     file = path.join(dir, "out.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
@@ -261,6 +286,68 @@ tiles:
     await expect.soft(tile(page, "Calendar total").getByText("70", { exact: true })).toBeVisible({ timeout: 5000 });
     expect.soft(new URL(page.url()).hash).toBe("#date=2025-03-03..2025-03-07");
     await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  });
+  for (const title of ["Authored interval", "Authored scale"]) {
+  test(`${title} moves its linked authored interval`, async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
+    const chart = tile(page, title), total = tile(page, "Total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const [a, b, c] = boxes.map(point);
+    await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2);
+    await page.mouse.down();
+    await page.mouse.move((b.x + c.x) / 2, (b.y + c.y) / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect.soft(total.getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(new URL(page.url()).hash).toBe("#x=2..3&y=2..3");
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+    await expect.soft.poll(() => marks.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity)), { timeout: 5000 }).toEqual(["0.3", "1", "1", "0.3"]);
+  });
+  test(`${title} accepts an ordinary rectangle`, async ({ page }) => {
+    await page.goto(pathToFileURL(file).href);
+    const chart = tile(page, title);
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Total").getByText("1,111", { exact: true })).toBeVisible({ timeout: 5000 });
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const [a, b, c] = boxes.map(point);
+    const dx = (c.x - b.x) * 0.1, dy = (b.y - c.y) * 0.1;
+    await page.mouse.move(a.x - dx, a.y + dy);
+    await page.mouse.down();
+    await page.mouse.move(b.x + dx, b.y - dy, { steps: 8 });
+    await page.mouse.up();
+    await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  }
+  test("authored Vega scale zoom leaves the selection unchanged", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
+    const chart = tile(page, "Authored scale"), total = tile(page, "Total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const mark = marks.nth(1);
+    const before = await mark.boundingBox();
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -300);
+    await page.keyboard.up("Control");
+    await expect.poll(async () => (await mark.boundingBox()).x, { timeout: 5000 }).not.toBe(before.x);
+    await page.getByRole("heading", { name: "Editable Vega" }).click();
+    await expect.soft(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+    expect.soft(params.get("x")).toBe("1..2");
+    expect.soft(params.get("y")).toBe("1..2");
   });
   test("ordinary Vega rectangle selects the intended points", async ({ page }) => {
     await countHashWrites(page);

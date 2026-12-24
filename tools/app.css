@@ -229,3 +229,9 @@
 .fb-row-viewer { position: fixed; inset: 0 0 0 auto; width: min(26rem, 100vw); height: 100dvh; max-width: none; max-height: none; }
 /* A selected row is also tinted; its checked box is what says so. */
 .fb-table tbody tr[data-selected], .fb-table tbody tr[data-selected] > .fb-pin { background-color: var(--color-base-200); }
+/* Editable selections (spec 0022 §2): over a handle the pointer shows what a drag there does, above the chart library's own cursor. */
+[data-edit="move"], [data-edit="move"] * { cursor: move !important; }
+[data-edit="x"], [data-edit="x"] * { cursor: ew-resize !important; }
+[data-edit="y"], [data-edit="y"] * { cursor: ns-resize !important; }
+[data-edit="nwse"], [data-edit="nwse"] * { cursor: nwse-resize !important; }
+[data-edit="nesw"], [data-edit="nesw"] * { cursor: nesw-resize !important; }

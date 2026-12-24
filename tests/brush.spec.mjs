@@ -1133,6 +1133,23 @@ test("selection form uses ordered category endpoints", async ({ page }) => {
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("selection editor is unavailable without a contiguous selection", async ({ page }) => {
+  await open(page, "editable-bars");
+  const chart = tile(page, "Bars");
+  const total = tile(page, "Total");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(total.getByText("1,111", { exact: true })).toBeVisible({ timeout: 5000 });
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  const unavailable = async () => {
+    if (await edit.count()) await expect(edit).toBeDisabled();
+    else await expect(edit).toHaveCount(0);
+  };
+  await unavailable();
+  await page.evaluate(() => { location.hash = "name=A&name=C"; });
+  await expect(total.getByText("101", { exact: true })).toBeVisible({ timeout: 5000 });
+  await unavailable();
+});
+
 test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days");

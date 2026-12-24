@@ -367,8 +367,9 @@ tiles:
   test("a single category on a Vega point scale moves to the next category", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#category=B");
     const chart = tile(page, "Category points");
-    await expect(tile(page, "Category total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
     await chart.scrollIntoViewIfNeeded();
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible({ timeout: 5000 });
+    await expect(tile(page, "Category total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
     const marks = chart.locator("g.mark-symbol path");
     await expect(marks).toHaveCount(4, { timeout: 5000 });
     const [b, c] = await Promise.all([1, 2].map(i => marks.nth(i).boundingBox()));

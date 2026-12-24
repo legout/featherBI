@@ -1150,7 +1150,7 @@ function mountClear(handle, owned) {
   };
   brushTools.push(sync);
   sync();
-  return { bar, clear };
+  return { bar };
 }
 // Spec 0022 §2: one axis of a selection the page can edit, in whole units (a category index, a UTC day, a number), or null
 // when there is none: nothing selected, a sparse set, an open end, a set on a value axis. `names` with `cell(index)` (a
@@ -1205,7 +1205,7 @@ let editors = 0; // for the form's ids
 // `on()` says whether the drag tool is active. Drag inside moves, an edge resizes one bound, a corner two; on a day or
 // category axis the first and last selected value are themselves the handles of their edge. The preview is drawn here and
 // filters nothing; the release applies every axis in one change (`applyBrush`), or none.
-function selectionEditor({ plot, bar, before, handle, targets, read, on = () => true }) {
+function selectionEditor({ plot, bar, handle, targets, read, on = () => true }) {
   const local = event => {
     const box = plot.getBoundingClientRect();
     return [event.clientX - box.left, event.clientY - box.top];
@@ -1254,7 +1254,7 @@ function selectionEditor({ plot, bar, before, handle, targets, read, on = () => 
   let held = ""; // the filter state the gesture or the form began on
   let dragged = false;
   let form = null;
-  const edit = bar ? bar.insertBefore(toolButton(say("editSelection"), toolIcon("M4 20h4L19 9l-4-4L4 16z", "M13 7l4 4")), before ?? null) : null;
+  const edit = bar ? bar.appendChild(toolButton(say("editSelection"), toolIcon("M4 20h4L19 9l-4-4L4 16z", "M13 7l4 4"))) : null; // last: the group's earlier Tab order stays
   edit?.setAttribute("aria-expanded", "false");
   const close = () => {
     if (!form) return;
@@ -1637,7 +1637,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     }
     return { area: rect, axes };
   };
-  const editor = targets.length && !days ? selectionEditor({ plot, bar, before: clear, handle, targets, read: intervals, on: () => active === "select" }) : null;
+  const editor = targets.length && !days ? selectionEditor({ plot, bar, handle, targets, read: intervals, on: () => active === "select" }) : null;
   const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
   // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
   // that clears the selection either.
@@ -2101,8 +2101,8 @@ function mountVega(tile, handle) {
   const intervals = () => {
     const drawing = plot.querySelector("svg, canvas");
     if (!view?.featherbi || !drawing || !rows.length) return null;
-    const [outer, inner, origin] = [frame.getBoundingClientRect(), drawing.getBoundingClientRect(), view.origin()];
-    const off = { x: inner.left - outer.left + origin[0], y: inner.top - outer.top + origin[1] };
+    const [outer, inner, origin, padding] = [frame.getBoundingClientRect(), drawing.getBoundingClientRect(), view.origin(), view.padding()];
+    const off = { x: inner.left - outer.left + padding.left + origin[0], y: inner.top - outer.top + padding.top + origin[1] }; // the plot's corner, as Vega places its own pointer
     const axes = [];
     for (const { role, target, field } of links) {
       if (view.featherbi[role].kind !== "interval") continue;
@@ -2118,7 +2118,7 @@ function mountVega(tile, handle) {
     }
     return axes.length ? { area: { x: off.x, y: off.y, width: view.width(), height: view.height() }, axes } : null;
   };
-  const editor = links.length ? selectionEditor({ plot: frame, bar: actions?.bar, before: actions?.clear, handle, targets: links.map(link => link.target), read: intervals }) : null;
+  const editor = links.length ? selectionEditor({ plot: frame, bar: actions?.bar, handle, targets: links.map(link => link.target), read: intervals }) : null;
   // Before Vega's own streams: a press on the selection is the page's edit, so neither the brush nor an author's scale
   // binding sees it; any other press is Vega's drag, and a second finger ends that one too.
   frame.addEventListener("pointerdown", event => {
@@ -2206,7 +2206,9 @@ function mountVega(tile, handle) {
     zoomUp(embedded);
   };
   // Writes the page's filter state into the view's selections, where they differ; the view is not embedded again.
-  const vegaSync = async (data = false) => {
+  // One at a time: a second write never runs the view between the two axes of the first (Vega-Lite's scale trigger reads both).
+  let writes = Promise.resolve();
+  const vegaSync = (data = false) => (writes = writes.catch(() => {}).then(async () => {
     if (!view?.featherbi) return;
     syncing = true;
     try {
@@ -2217,7 +2219,7 @@ function mountVega(tile, handle) {
       syncing = false;
       editor?.place();
     }
-  };
+  }));
   const fill = async (engine, current) => {
     try {
       if (!engine || !vegaEmbed) return; // their own alerts are already shown

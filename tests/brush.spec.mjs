@@ -1053,6 +1053,30 @@ test("editable rectangle: moving and resizing a corner commits both ranges toget
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("editable range: cancelled moves and an out-and-back leave selection intact", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const line = "Daily sales";
+  await expect(tile(page, line).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await marked(page, line, ["2025-01-04", 6]).toBe(true);
+  const start = await chartPoint(page, line, ["2025-01-04", 6]);
+  const end = await chartPoint(page, line, ["2025-01-06", 6]);
+  for (const cancel of ["return", "escape", "pointercancel"]) {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 8 });
+    if (cancel === "return") await page.mouse.move(start.x, start.y, { steps: 8 });
+    if (cancel === "escape") await page.keyboard.press("Escape");
+    if (cancel === "pointercancel") await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1, isPrimary: true })));
+    await page.mouse.up();
+    await page.getByRole("heading", { name: "Editable days" }).click();
+    await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(hash(page), cancel).toBe("#date=2025-01-03..2025-01-05");
+    expect.soft(await hashWrites(page), cancel).toBe(0);
+  }
+});
+
 test("editable range: moving at the boundary keeps width and resizing cannot cross", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days", "#date=2025-01-08..2025-01-09");

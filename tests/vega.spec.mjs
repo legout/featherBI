@@ -150,6 +150,27 @@ tiles:
       expect.soft(await hashWrites(page), cancel).toBe(0);
     }
   });
+  test("a second finger cancels a Vega selection move", async ({ browser }) => {
+    const context = await browser.newContext({ hasTouch: true });
+    const page = await context.newPage();
+    try {
+      await countHashWrites(page);
+      await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+      await expect(tile(page, "Daily sales").getByLabel("Vega visualization").locator("svg")).toBeVisible();
+      await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+      const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y, id: 1 }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to, y, id: 1 }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: to, y, id: 1 }, { x: to + 30, y, id: 2 }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.getByRole("heading", { name: "Editable Vega" }).tap();
+      await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+      expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-03..2025-01-05");
+      expect.soft(await hashWrites(page)).toBe(0);
+    } finally { await context.close(); }
+  });
   test("ordinary Vega date selection reaches the intended days", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href);

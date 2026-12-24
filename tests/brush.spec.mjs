@@ -999,6 +999,40 @@ test("map: click, Ctrl-click, Lasso and Rectangle select regions of the shared s
   expect([...errors, ...subset]).toEqual([]);
 });
 
+test("selection form rejects reversed and empty bounds without changing filters", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const line = tile(page, "Daily sales");
+  const sales = tile(page, "Sales");
+  await expect(line.getByRole("img")).toBeVisible();
+  await expect(sales.getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  const initial = hash(page);
+  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  await edit.click();
+  const form = line.getByRole("group", { name: "Edit selection", exact: true });
+  const min = form.getByLabel("date minimum", { exact: true });
+  const max = form.getByLabel("date maximum", { exact: true });
+  for (const [low, high] of [["2025-01-06", "2025-01-05"], ["", "2025-01-05"]]) {
+    await min.fill(low);
+    await max.fill(high);
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    const invalid = form.locator('[aria-invalid="true"]');
+    await expect(invalid.first()).toBeVisible({ timeout: 5000 });
+    const ids = await invalid.first().evaluate(node => node.getAttribute("aria-errormessage") || node.getAttribute("aria-describedby"));
+    expect(ids).toBeTruthy();
+    await expect(page.locator(`[id="${ids.trim().split(/\\s+/)[0]}"]`)).toBeVisible();
+    await expect.soft(sales.getByText("12", { exact: true })).toBeVisible();
+    expect.soft(hash(page)).toBe(initial);
+    expect.soft(await hashWrites(page)).toBe(0);
+  }
+  await min.fill("2025-01-05");
+  await max.fill("2025-01-08");
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.soft(sales.getByText("26", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
 test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days");

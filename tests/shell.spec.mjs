@@ -157,6 +157,31 @@ test('a sparse tile handle array stops the page with the contract diagnostic on 
   await expect(page.locator('#featherbi')).toHaveText(/^featherBI: this page's shell does not meet shell contract v7 \(tile 2 \(echarts\)/);
 }));
 
+// #437 (WCAG 1.4.10): a tile's error carries the engine's line, of any length and with words that have no break. The
+// documented plain shell shows all of it at 320 and 390 px, also at doubled text, without a sideways scroll.
+test('the plain shell wraps a long tile error inside a narrow window', async ({ page }) => scratch(async dir => {
+  fs.copyFileSync(path.join(root, 'fixtures/hand/sales.parquet'), path.join(dir, 'sales.parquet'));
+  const configFile = path.join(dir, 'long.yaml');
+  fs.writeFileSync(configFile, `title: Long\nname: long\nsources:\n  sales: {read: "read_parquet('sales.parquet')"}\nparams:\n  n: {type: number, default: 1, min: 1, max: 120, step: 1}\ntiles:\n  - {type: kpi, title: Figure, sql: "SELECT CAST(CASE WHEN {{param:n}} > 1 THEN repeat('X', 120) ELSE '1' END AS INT) AS value FROM sales LIMIT 1"}\n`);
+  const url = variant(dir, source => source, { configFile });
+  const long = 'X'.repeat(120);
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}#p.n=120`);
+    await page.reload();
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText(long);
+    for (const fontSize of ['', '32px']) {
+      await page.evaluate(size => { document.documentElement.style.fontSize = size; }, fontSize);
+      const at = await alert.evaluate(node => ({ page: document.documentElement.scrollWidth, window: innerWidth, right: node.getBoundingClientRect().right, clipped: node.scrollWidth > node.clientWidth }));
+      // At doubled text this shell's own parameter input is wider than a 320 px window, with or without an error.
+      if (!fontSize) expect(at.page, `${width} px: no sideways scroll`).toBeLessThanOrEqual(at.window);
+      expect(at.right, `${width} px ${fontSize}: the alert ends inside the window`).toBeLessThanOrEqual(at.window);
+      expect(at.clipped, `${width} px ${fontSize}: nothing of the text is cut off`).toBe(false);
+    }
+  }
+}));
+
 test('a nonexistent day from a date control changes nothing', async ({ page }) => scratch(async dir => {
   await page.goto(variant(dir, source => source));
   const errors = [];

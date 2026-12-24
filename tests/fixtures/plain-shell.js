@@ -102,6 +102,7 @@ export function mount(root, page, actions) {
       if (tile.note) el('div', card, tile.note);
       if (tile.type === 'control') el('div', card, tile.controls.map(c => c.name).join(', ')); // contract v7: the inputs it lists
       const error = el('div', card), empty = el('div', card);
+      error.style.overflowWrap = 'anywhere'; // the engine's line has words of any length (#437): all of it, inside the window
       const host = value ? null : el('div', card);
       if (host) { host.style.width = '100%'; host.style.height = '320px'; }
       const sql = tile.showSql ? el('pre', card) : null; // contract v7: the statements the tile last ran

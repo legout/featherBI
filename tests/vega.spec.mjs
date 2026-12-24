@@ -340,6 +340,47 @@ tiles:
       }
     } finally { await context.close(); }
   });
+  for (const fixture of [
+    { name: "small", expression: "i * 1e-16", min: "0", max: "1e-15", initial: "2e-16..4e-16", expected: "3e-16..5e-16" },
+    { name: "large", expression: "1000000000000 + i * 0.001", min: "1000000000000", max: "1000000000000.01", initial: "1000000000000.002..1000000000000.004", expected: "1000000000000.003..1000000000000.005" },
+    { name: "tiny", expression: "i * 1e-102", min: "0", max: "1e-101", initial: "2e-102..4e-102", expected: "3e-102..5e-102" },
+  ]) test(`Vega moving ${fixture.name} numeric steps preserves the range`, async ({ page }) => {
+    fs.writeFileSync(path.join(dir, "step.yaml"), `title: Step ticks
+sources:
+  ticks: {read: "(SELECT ${fixture.expression} AS tick, i AS value FROM generate_series(0, 10) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - type: vega
+    title: Ticks
+    select: {x: tick}
+    sql: "SELECT tick, value FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
+    spec:
+      mark: point
+      encoding:
+        x: {field: tick, type: quantitative, scale: {domain: [${fixture.min}, ${fixture.max}]}}
+        y: {field: value, type: quantitative}
+`);
+    execFileSync(cliCommand, cliArgs(["build", "step.yaml", "--offline", "--out", "step.html"]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(path.join(dir, "step.html")).href + `#tick=${fixture.initial}`);
+    const chart = tile(page, "Ticks");
+    await expect(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible();
+    expect(new URL(page.url()).hash).toBe(`#tick=${fixture.initial}`);
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(11, { timeout: 5000 });
+    const [a, b] = await Promise.all([3, 4].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.getByLabel("Vega visualization").boundingBox();
+    const y = plot.y + plot.height / 2;
+    await page.mouse.move(a.x + a.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, y, { steps: 8 });
+    await page.mouse.up();
+    const result = decodeURIComponent(new URL(page.url()).hash).slice(6);
+    if (fixture.name === "tiny") expect.soft([fixture.initial, fixture.expected]).toContain(result);
+    else expect.soft(result).toBe(fixture.expected);
+    await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
   test("Vega moving a decimal range retains inclusive endpoints", async ({ page }) => {
     fs.writeFileSync(path.join(dir, "decimal.yaml"), `title: Decimal ticks
 sources:

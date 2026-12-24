@@ -179,6 +179,15 @@ tiles:
     sql: "SELECT tick AS x, value AS y FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
     option: {xAxis: {min: 1000000000000000, max: ${1000000000000000 + limit}}}
 `);
+  for (const [name, expression, min, max] of [["small", "i * 1e-16", "0", "1e-15"], ["large", "1000000000000 + i * 0.001", "1000000000000", "1000000000000.01"], ["tiny", "i * 1e-102", "0", "1e-101"]]) fs.writeFileSync(path.join(tmp, `step-${name}.yaml`), `title: Step ticks
+sources:
+  ticks: {read: "(SELECT ${expression} AS tick, i AS value FROM generate_series(0, 10) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - {type: echarts, preset: scatter, title: Ticks, brush: tick, sql: "SELECT tick AS x, value AS y FROM ticks WHERE {{filters:ticks}} ORDER BY tick", option: {xAxis: {min: ${min}, max: ${max}}}}
+`);
   fs.writeFileSync(path.join(tmp, "decimal-ticks.yaml"), `title: Decimal ticks
 sources:
   ticks: {read: "(SELECT i / 10.0 AS tick, i AS value FROM generate_series(0, 10) t(i) UNION ALL SELECT 1.2345678901234567, 12)"}
@@ -1403,6 +1412,21 @@ for (const fixture of [
     await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
   });
 }
+
+for (const fixture of [
+  { name: "small", initial: "2e-16..4e-16", from: 3e-16, to: 4e-16, expected: "3e-16..5e-16" },
+  { name: "large", initial: "1000000000000.002..1000000000000.004", from: 1000000000000.003, to: 1000000000000.004, expected: "1000000000000.003..1000000000000.005" },
+  { name: "tiny", initial: "2e-102..4e-102", from: 3e-102, to: 4e-102, expected: "3e-102..5e-102" },
+]) test(`moving ${fixture.name} numeric steps preserves the range`, async ({ page }) => {
+  await open(page, `step-${fixture.name}`, `#tick=${fixture.initial}`);
+  await expect(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible();
+  expect(hash(page)).toBe(`#tick=${fixture.initial}`);
+  await drag(page, "Ticks", [fixture.from, 5], [fixture.to, 5]);
+  const result = decodeURIComponent(new URL(page.url()).hash).slice(6);
+  if (fixture.name === "tiny") expect.soft([fixture.initial, fixture.expected]).toContain(result);
+  else expect.soft(result).toBe(fixture.expected);
+  await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+});
 
 test("moving a decimal range retains inclusive endpoints", async ({ page }) => {
   await open(page, "decimal-ticks", "#tick=0.4..0.6");

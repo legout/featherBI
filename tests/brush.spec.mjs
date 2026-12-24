@@ -1009,7 +1009,9 @@ test("selection form rejects reversed and empty bounds without changing filters"
     await expect(invalid.first()).toBeVisible({ timeout: 5000 });
     const ids = await invalid.first().evaluate(node => node.getAttribute("aria-errormessage") || node.getAttribute("aria-describedby"));
     expect(ids).toBeTruthy();
-    await expect(page.locator(`[id="${ids.trim().split(/\\s+/)[0]}"]`)).toBeVisible();
+    const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
+    await expect(message).toBeVisible();
+    await expect(message).toContainText(/\S/);
     await expect.soft(sales.getByText("12", { exact: true })).toBeVisible();
     expect.soft(hash(page)).toBe(initial);
     expect.soft(await hashWrites(page)).toBe(0);

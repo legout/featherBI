@@ -143,6 +143,16 @@ tiles:
   - {type: echarts, preset: line, title: Daily sales, brush: date, sql: "SELECT day AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY 1"}
 `);
   fs.writeFileSync(path.join(tmp, "editable-days-desc.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("ORDER BY 1\"", "ORDER BY 1 DESC\""));
+  fs.writeFileSync(path.join(tmp, "editable-days-mixed.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 6)").replace("ORDER BY 1\"", "ORDER BY CASE amount WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE amount END\""));
+  fs.writeFileSync(path.join(tmp, "mixed-numbers.yaml"), `title: Mixed numbers
+sources:
+  numbers: {read: "(SELECT i AS tick, i AS amount FROM generate_series(1, 6) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM numbers WHERE {{filters:numbers}}"}
+  - {type: echarts, preset: line, title: Numbers, brush: tick, sql: "SELECT tick AS x, amount AS y FROM numbers WHERE {{filters:numbers}} ORDER BY CASE amount WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE amount END"}
+`);
   fs.writeFileSync(path.join(tmp, "editable-days-30.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)"));
   fs.writeFileSync(path.join(tmp, "editable-scatter.yaml"), `title: Editable scatter
 name: editable-scatter
@@ -1412,6 +1422,29 @@ for (const fixture of [
     await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
   });
 }
+
+for (const fixture of [
+  { config: "editable-days-mixed", title: "Daily sales", total: "Sales", initial: "#date=2025-01-03..2025-01-05", start: "2025-01-04", end: "2025-01-06" },
+  { config: "mixed-numbers", title: "Numbers", total: "Total", initial: "#tick=3..5", start: 4, end: 6 },
+]) test(`nonmonotonic ${fixture.title} axis starts a new selection instead of editing`, async ({ page }) => {
+  await open(page, fixture.config, fixture.initial);
+  const chart = tile(page, fixture.title);
+  await expect(tile(page, fixture.total).getByText("12", { exact: true })).toBeVisible();
+  expect(hash(page)).toBe(fixture.initial);
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
+  const point = await chartPoint(page, fixture.title, [fixture.start, 5]);
+  await page.mouse.move(point.x, point.y);
+  const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, point);
+  expect.soft(cursor).not.toMatch(/move|resize/);
+  await drag(page, fixture.title, [fixture.start, 5], [fixture.end, 5]);
+  const fromInside = hash(page);
+  await page.evaluate(() => { location.hash = ""; });
+  await expect(tile(page, fixture.total).getByText("21", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, fixture.title, [fixture.start, 5], [fixture.end, 5]);
+  await expect.poll(() => hash(page), { timeout: 5000 }).not.toBe("");
+  expect.soft(fromInside).toBe(hash(page));
+});
 
 for (const fixture of [
   { name: "small", initial: "2e-16..4e-16", from: 3e-16, to: 4e-16, expected: "3e-16..5e-16" },

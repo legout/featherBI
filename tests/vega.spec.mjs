@@ -9,8 +9,74 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { cliArgs, cliCommand } from "./cli.mjs";
+import { countHashWrites, hashWrites } from "./hash-writes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+
+test.describe("editable Vega selections", () => {
+  let dir, file;
+  test.beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-editable-"));
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Editable Vega
+name: editable-vega
+sources:
+  sales: {read: "(SELECT (DATE '2025-01-01' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 10) t(i))"}
+  points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
+date: {col: day, default: all}
+ranges:
+  x: {col: x}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+  - type: vega
+    title: Daily sales
+    select: {x: date}
+    sql: "SELECT day, amount FROM sales WHERE {{filters:sales}} ORDER BY day"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: day, type: temporal, scale: {type: utc}}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
+  - type: vega
+    title: Points
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+`);
+    file = path.join(dir, "out.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
+  });
+  test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tile = (page, name) => page.getByRole("group", { name, exact: true });
+  const dayX = async (page, index) => {
+    const marks = tile(page, "Daily sales").locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(10, { timeout: 5000 });
+    const box = await marks.nth(index - 1).boundingBox();
+    return box.x + box.width / 2;
+  };
+  const dayY = async page => {
+    const box = await tile(page, "Daily sales").locator("g.mark-line path").first().boundingBox();
+    return box.y + box.height / 2;
+  };
+  test("ordinary Vega date selection reaches the intended days", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href);
+    await expect(tile(page, "Daily sales").getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("55", { exact: true })).toBeVisible({ timeout: 5000 });
+    const from = await dayX(page, 3), to = await dayX(page, 5), y = await dayY(page);
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 8 });
+    await page.mouse.up();
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  });
+});
 
 test("a vega tile draws over its rows offline, and a click on a bar filters the dashboard", async ({ page }) => {
   const dir = path.join(root, "examples/vega-lite");

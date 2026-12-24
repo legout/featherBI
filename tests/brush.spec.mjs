@@ -142,6 +142,20 @@ tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - {type: echarts, preset: line, title: Daily sales, brush: date, sql: "SELECT day AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-days-tabs.yaml"), `title: Editable tabs
+sources:
+  sales: {read: "(SELECT (DATE '2025-01-01' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 10) t(i))"}
+date: {col: day, default: all}
+layout: tabs
+sections:
+  - title: Overview
+    tiles:
+      - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+      - {type: echarts, preset: line, title: Daily sales, brush: date, sql: "SELECT day AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY 1"}
+  - title: Detail
+    tiles:
+      - {type: kpi, title: Detail sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+`);
   fs.writeFileSync(path.join(tmp, "editable-days-desc.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("ORDER BY 1\"", "ORDER BY 1 DESC\""));
   fs.writeFileSync(path.join(tmp, "editable-days-mixed.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 6)").replace("ORDER BY 1\"", "ORDER BY CASE amount WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE amount END\""));
   fs.writeFileSync(path.join(tmp, "mixed-numbers.yaml"), `title: Mixed numbers
@@ -1503,6 +1517,44 @@ test("editable range: moving a date span previews without filtering and commits 
   await marked(page, line, ["2025-01-01", 1]).toBe(true);
   await marked(page, line, ["2025-01-10", 10]).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("switching dashboard tabs during an edit cancels it and restores hover", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days-tabs", "#date=2025-01-03..2025-01-05");
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
+  await expect(tile(page, "Daily sales").getByText("2025-01-07", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.getByRole("tab", { name: "Detail" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tab", { name: "Detail" })).toHaveAttribute("aria-selected", "true", { timeout: 5000 });
+  await page.mouse.up();
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  const point = await chartPoint(page, "Daily sales", ["2025-01-08", 8]);
+  await page.mouse.move(point.x, point.y);
+  await expect.soft(tile(page, "Daily sales").getByText("2025-01-08", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("date")).toBe("2025-01-03..2025-01-05");
+  const dates = await page.evaluate(() => window.rangeChanges.map(hash => new URLSearchParams(hash.slice(1)).get("date")));
+  expect.soft(dates.every(date => date === "2025-01-03..2025-01-05")).toBe(true);
+});
+
+test("a lost mouse release cancels the edit and restores chart hover", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const chart = tile(page, "Daily sales");
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
+  await expect(chart.getByText("2025-01-07", { exact: true })).toBeVisible({ timeout: 5000 });
+  const point = await chartPoint(page, "Daily sales", ["2025-01-08", 8]);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, button: "none", buttons: 0 });
+  await expect.soft(chart.getByText("2025-01-07", { exact: true })).toBeHidden({ timeout: 5000 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x + 1, y: point.y, button: "none", buttons: 0 });
+  await expect.soft(chart.getByText("2025-01-08", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.mouse.up();
+  expect.soft(hash(page)).toBe("#date=2025-01-03..2025-01-05");
+  expect.soft(await hashWrites(page)).toBe(0);
 });
 
 test("held selection preview endpoints are not covered by a tooltip", async ({ page }) => {

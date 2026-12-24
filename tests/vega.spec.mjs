@@ -171,6 +171,33 @@ tiles:
       expect.soft(await hashWrites(page)).toBe(0);
     } finally { await context.close(); }
   });
+  test("Vega rectangle moves both axes atomically", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
+    const chart = tile(page, "Points"), total = tile(page, "Total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const [a, b, c] = boxes.map(point);
+    await total.evaluate(node => {
+      window.totalValues = [];
+      new MutationObserver(() => window.totalValues.push(node.innerText)).observe(node, { childList: true, subtree: true, characterData: true });
+    });
+    await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2);
+    await page.mouse.down();
+    await page.mouse.move((b.x + c.x) / 2, (b.y + c.y) / 2, { steps: 8 });
+    await expect.soft(total.getByText("11", { exact: true })).toBeVisible();
+    expect.soft(await hashWrites(page)).toBe(0);
+    await page.mouse.up();
+    await expect.soft(total.getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(new URL(page.url()).hash).toBe("#x=2..3&y=2..3");
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+    const values = await page.evaluate(() => window.totalValues);
+    expect.soft(values.every(value => (value.match(/[\d,]+/g) || []).every(number => ["11", "110"].includes(number)))).toBe(true);
+  });
   test("ordinary Vega rectangle selects the intended points", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href);

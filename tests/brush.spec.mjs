@@ -1365,6 +1365,35 @@ test("editable range: moving a date span previews without filtering and commits 
   expect(errors).toEqual([]);
 });
 
+test("held selection preview endpoints are not covered by a tooltip", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, "Daily sales", ["2025-01-04", 9.5], ["2025-01-06", 9.5], { release: false });
+  const chart = tile(page, "Daily sales");
+  const tooltip = chart.getByText("2025-01-06", { exact: true });
+  for (const date of ["2025-01-05", "2025-01-07"]) {
+    const endpoint = chart.getByText(date);
+    await expect(endpoint).toBeVisible({ timeout: 5000 });
+    const tooltipAbove = await endpoint.evaluate((node, date) => {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      let text;
+      while ((text = walker.nextNode()) && !text.data.includes(date)) {}
+      if (!text) throw new Error(`Missing preview endpoint ${date}`);
+      const range = document.createRange(), start = text.data.indexOf(date);
+      range.setStart(text, start);
+      range.setEnd(text, start + date.length);
+      const box = range.getBoundingClientRect();
+      return document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2).some(element => element.textContent.trim() === "2025-01-06");
+    }, date);
+    expect.soft(tooltipAbove, date).toBe(false);
+  }
+  // ECharts' tooltip can have pointer-events: none and be absent from elementsFromPoint.
+  await expect.soft(tooltip).toBeHidden({ timeout: 5000 });
+  await page.mouse.up();
+});
+
 test("editable rectangle: moving and resizing a corner commits both ranges together", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-scatter", "#x=1..2&y=1..2");

@@ -331,3 +331,31 @@ test("a layered vega spec's top-level author `pick` is the one selection and sha
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("editable vega range: the endpoint form applies an inclusive date interval", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-edit-"));
+  try {
+    for (const file of ["make.sql", "vega.yaml"]) fs.copyFileSync(path.join(root, "examples/selection", file), path.join(dir, file));
+    execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql")), stdio: ["pipe", "pipe", "pipe"] });
+    const file = path.join(dir, "out.html");
+    execFileSync(cliCommand, cliArgs(["build", "vega.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(file).href + "#date=2025-02-01..2025-02-28");
+    const check = expect.configure({ timeout: 5000 });
+    const daily = page.getByRole("group", { name: "Daily revenue", exact: true });
+    await expect(daily.getByLabel("Vega visualization", { exact: true }).locator("svg")).toBeVisible();
+    await check(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$790.00", { exact: true })).toBeVisible();
+    await check(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+    await check(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+    const edit = daily.getByRole("button", { name: "Edit selection", exact: true });
+    await check(edit).toBeVisible();
+    await edit.click();
+    const form = daily.getByRole("group", { name: "Edit selection", exact: true });
+    await form.getByLabel("date minimum", { exact: true }).fill("2025-02-01");
+    await form.getByLabel("date maximum", { exact: true }).fill("2025-03-15");
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    await check(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$1,330.00", { exact: true })).toBeVisible();
+    await check(page).toHaveURL(/#date=2025-02-01\.\.2025-03-15$/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

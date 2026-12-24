@@ -132,6 +132,15 @@ tiles:
   - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}" }
   - { type: echarts, preset: line, title: Tick, brush: tick, sql: "SELECT tick AS x, 10 AS y FROM t WHERE {{filters:t}}" }
 `);
+  fs.writeFileSync(path.join(tmp, "editable-days.yaml"), `title: Editable days
+name: editable-days
+sources:
+  sales: {read: "(SELECT (DATE '2025-01-01' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 10) t(i))"}
+date: {col: day, default: all}
+tiles:
+  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+  - {type: echarts, preset: line, title: Daily sales, brush: date, sql: "SELECT day AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY 1"}
+`);
   // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
   fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
 name: cal
@@ -954,4 +963,50 @@ test("map: click, Ctrl-click, Lasso and Rectangle select regions of the shared s
   await expect(chips(page)).toHaveText(["state: Bayern×"]);
   expect(hash(page)).toBe("#state=Bayern");
   expect([...errors, ...subset]).toEqual([]);
+});
+
+test("editable range: moving a date span previews without filtering and commits once", async ({ page }) => {
+  const errors = await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const line = "Daily sales";
+  const check = expect.configure({ timeout: 5000 });
+  await expect(tile(page, line).getByRole("img")).toBeVisible();
+  await check(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  await check(select(page, line)).toHaveAttribute("aria-pressed", "true");
+  await marked(page, line, ["2025-01-01", 1]).toBe(true);
+  await marked(page, line, ["2025-01-10", 10]).toBe(true);
+  const initial = hash(page);
+  await page.evaluate(() => { window.rangeChanges = []; window.addEventListener("hashchange", () => window.rangeChanges.push(location.hash)); });
+  await drag(page, line, ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
+  await check(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  expect(hash(page)).toBe(initial);
+  await check(tile(page, line).getByText(/2025-01-05|01\/05\/2025|Jan(?:uary)? 5,? 2025/)).toBeVisible();
+  await check(tile(page, line).getByText(/2025-01-07|01\/07\/2025|Jan(?:uary)? 7,? 2025/)).toBeVisible();
+  await page.mouse.up();
+  await check(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
+  expect(hash(page)).toBe("#date=2025-01-05..2025-01-07");
+  await check.poll(() => page.evaluate(() => window.rangeChanges.length)).toBe(1);
+  await marked(page, line, ["2025-01-01", 1]).toBe(true);
+  await marked(page, line, ["2025-01-10", 10]).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("editable range: the endpoint form applies an inclusive date interval", async ({ page }) => {
+  const errors = await open(page, "editable-days", "#date=2025-01-05..2025-01-07");
+  const check = expect.configure({ timeout: 5000 });
+  const line = tile(page, "Daily sales");
+  await expect(line.getByRole("img")).toBeVisible();
+  await check(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
+  await check(select(page, "Daily sales")).toHaveAttribute("aria-pressed", "true");
+  await marked(page, "Daily sales", ["2025-01-01", 1]).toBe(true);
+  await marked(page, "Daily sales", ["2025-01-10", 10]).toBe(true);
+  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
+  await check(edit).toBeVisible();
+  await edit.click();
+  const form = line.getByRole("group", { name: "Edit selection", exact: true });
+  await form.getByLabel("date minimum", { exact: true }).fill("2025-01-05");
+  await form.getByLabel("date maximum", { exact: true }).fill("2025-01-08");
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await check(tile(page, "Sales").getByText("26", { exact: true })).toBeVisible();
+  expect(hash(page)).toBe("#date=2025-01-05..2025-01-08");
+  expect(errors).toEqual([]);
 });

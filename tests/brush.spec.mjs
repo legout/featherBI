@@ -154,6 +154,7 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: scatter, title: Points, brush: [x, y], sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-scatter-report.yaml"), `design: report\n${fs.readFileSync(path.join(tmp, "editable-scatter.yaml"), "utf8")}`);
   fs.writeFileSync(path.join(tmp, "editable-bars.yaml"), `title: Editable bars
 name: editable-bars
 sources:
@@ -1168,6 +1169,32 @@ test("selection form does not overwrite a newer external filter", async ({ page 
   await expect.soft(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible();
   expect.soft(hash(page)).toBe("#date=2025-01-08..2025-01-09");
   expect.soft(await hashWrites(page)).toBe(0);
+});
+
+test("report printing hides the entire selection form but keeps the chart", async ({ page }) => {
+  await open(page, "editable-scatter-report", "#x=1..2&y=1..2");
+  const chart = tile(page, "Points");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+  await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await expect(form.getByLabel("x minimum", { exact: true })).toBeVisible();
+  await form.getByLabel("x minimum", { exact: true }).fill("1.5");
+  await form.getByLabel("x maximum", { exact: true }).fill("0");
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  const invalid = form.locator('[aria-invalid="true"]').first();
+  await expect(invalid).toBeVisible({ timeout: 5000 });
+  const ids = await invalid.getAttribute("aria-errormessage") || await invalid.getAttribute("aria-describedby");
+  expect(ids).toBeTruthy();
+  const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
+  await expect(message).toBeVisible({ timeout: 5000 });
+  await page.emulateMedia({ media: "print" });
+  for (const axis of ["x", "y"]) for (const bound of ["minimum", "maximum"]) {
+    await expect.soft(form.getByLabel(`${axis} ${bound}`, { exact: true })).toBeHidden({ timeout: 5000 });
+    await expect.soft(form.getByText(`${axis} ${bound}`, { exact: true })).toBeHidden({ timeout: 5000 });
+  }
+  await expect.soft(message).toBeHidden({ timeout: 5000 });
+  await expect.soft(chart.getByRole("img")).toBeVisible({ timeout: 5000 });
 });
 
 test("German selection editor remains usable at narrow width and doubled text", async ({ page }) => {

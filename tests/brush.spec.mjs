@@ -154,7 +154,7 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: scatter, title: Points, brush: [x, y], sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
-  fs.writeFileSync(path.join(tmp, "editable-scatter-report.yaml"), `design: report\n${fs.readFileSync(path.join(tmp, "editable-scatter.yaml"), "utf8")}`);
+  for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) fs.writeFileSync(path.join(tmp, `editable-scatter-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-scatter.yaml"), "utf8")}`);
   for (const limit of [50, 1000]) fs.writeFileSync(path.join(tmp, `ticks-${limit}.yaml`), `title: Precise ticks
 sources:
   ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
@@ -1210,6 +1210,43 @@ test("report printing hides the entire selection form but keeps the chart", asyn
   await expect.soft(message).toBeHidden({ timeout: 5000 });
   await expect.soft(chart.getByRole("img")).toBeVisible({ timeout: 5000 });
 });
+
+for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) {
+  test(`${design} empty selection fields have visible boundaries in light and dark`, async ({ page }) => {
+    await open(page, `editable-scatter-${design}`, "#x=1..2&y=1..2");
+    const chart = tile(page, "Points");
+    await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    for (const scheme of ["light", "dark"]) {
+      const dark = page.getByRole("checkbox", { name: "Dark theme" });
+      if (scheme === "dark") await dark.check();
+      await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
+      const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+      const field = form.getByLabel("x maximum", { exact: true });
+      await expect(field).toHaveValue("2", { timeout: 5000 });
+      await field.fill("");
+      await page.keyboard.press("Tab");
+      const ratio = await field.evaluate(node => {
+        // Adapted from the canvas compositing contrast helper in pivot-table.spec.mjs.
+        const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+        const context = canvas.getContext("2d");
+        const backgrounds = [];
+        for (let element = node; element; element = element.parentElement) backgrounds.unshift(getComputedStyle(element).backgroundColor);
+        const luminance = colors => {
+          context.clearRect(0, 0, 1, 1);
+          for (const color of colors) { context.fillStyle = color; context.fillRect(0, 0, 1, 1); }
+          return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        };
+        const surface = luminance(backgrounds.slice(0, -1));
+        const field = luminance(backgrounds);
+        const border = luminance([...backgrounds, getComputedStyle(node).borderTopColor]);
+        const contrast = value => (Math.max(surface, value) + 0.05) / (Math.min(surface, value) + 0.05);
+        return Math.max(contrast(field), contrast(border));
+      });
+      expect.soft(ratio, `${design} ${scheme}`).toBeGreaterThanOrEqual(3);
+      await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    }
+  });
+}
 
 test("German selection editor remains usable at narrow width and doubled text", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });

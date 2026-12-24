@@ -1507,6 +1507,11 @@ test("descending dates move in chronological order", async ({ page }) => {
   await expect.soft(tile(page, "Sales").getByText("15", { exact: true })).toBeVisible({ timeout: 5000 });
   expect.soft(hash(page)).toBe("#date=2025-01-04..2025-01-06");
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  await page.evaluate(() => { location.hash = "#date=2025-01-03..2025-01-05"; });
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, line, ["2025-01-05", 6], ["2025-01-06", 6]);
+  await expect.soft(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#date=2025-01-03..2025-01-06");
 });
 
 test("editable range: moving across a month preserves whole days", async ({ page }) => {

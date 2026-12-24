@@ -83,6 +83,7 @@ tiles:
   - {type: table, title: Text ids, sql: "SELECT * FROM (VALUES ('1'), ('01'), ('2'), ('Other')) t(id)", selection: multi, click: id, exclude: [id]}
   - {type: table, title: Base name, sql: "SELECT * FROM (VALUES (NULL, 'A'), (NULL, 'B')) t(__fb_base, txt)", selection: single}
   - {type: table, title: Rowclick, sql: "SELECT region, channel, '[1, 2]' AS doc FROM sales ORDER BY ALL", click: region, exclude: [region]}
+  - {type: table, title: Otherclick, sql: "SELECT region, channel, '[1, 2]' AS doc FROM sales ORDER BY ALL", click: region, exclude: [region]}
 `;
   for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
     fs.writeFileSync(path.join(dir, `${name}.yaml`), prefix + yaml);
@@ -1261,6 +1262,25 @@ test("quick clicks on different rows apply in order; a click that waits is not l
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await page.waitForTimeout(500);
   expect(region()).toBe(null);
+  await expect(kpi(page)).toContainText("$2,260.50");
+  // #450: one reader, one order, also across tables. An inspectable EU cell here, then at once a plain US cell in
+  // another table: US stays.
+  const reset = page.getByRole("button", { name: "Reset", exact: true });
+  await cells(tile, 0).nth(2).click();
+  await cells(table(page, "Otherclick"), 6).nth(1).click();
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await page.waitForTimeout(500);
+  expect(region()).toBe("US");
+  await reset.click();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  await expect(check(table(page, "Single"), 2)).not.toBeChecked();
+  // And before any other change of the filters: the US row checked in a single-selection table replaces EU.
+  await cells(tile, 0).nth(2).click();
+  await check(table(page, "Single"), 2).click();
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await page.waitForTimeout(500);
+  expect(region()).toBe("US");
+  await reset.click();
   await expect(kpi(page)).toContainText("$2,260.50");
   // The double click still opens the viewer and filters nothing.
   await cells(tile, 6).nth(2).dblclick();

@@ -930,6 +930,7 @@ function brushSelection(chart, spans, box, dragEnds = []) {
   return out;
 }
 function applyBrush(selection) {
+  settleClick(true); // a table's row click that waits came first (#450), as before every change of the filters below
   for (const [target, value] of selection) {
     if (brushKind(target) === "date") Object.assign(state, value);
     else if (brushKind(target) === "dim") setDim(target, value);
@@ -1138,6 +1139,7 @@ function mountClear(handle, owned) {
   bar.setAttribute("aria-label", say("chartActions"));
   const clear = bar.appendChild(toolButton(say("clearSelection"), toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6")));
   clear.onclick = () => {
+    settleClick(true);
     owned.forEach(clearBrush);
     changed();
   };
@@ -1226,6 +1228,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     resetZoom();
   });
   const clearSelection = () => {
+    settleClick(true);
     marked.forEach(clearBrush);
     changed();
   };
@@ -1428,6 +1431,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
           if (key !== undefined && inside(shape, at)) keys.add(key);
         }
         if (!keys.size) return; // a lasso around nothing selects nothing
+        settleClick(true);
         setDim(lasso, [...keys]);
         changed();
       };
@@ -1878,6 +1882,7 @@ function vegaRead(view, link, param) {
 }
 // A completed gesture becomes filter state, the way a chart's drag does.
 function vegaApply(link, value) {
+  settleClick(true);
   if (value === null) return clearBrush(link.target), changed();
   if (brushKind(link.target) === "dim") {
     const values = value.map(v => optionOf(link.target, asOption(link.target, v))).filter(v => v !== undefined);
@@ -2323,6 +2328,7 @@ const optionOf = (dim, value) => {
 // numeric dimension): the state holds options only, so the shell's chip and checkbox act on it. No such option: no click.
 // A shift click adds the value to the set (a toggle wins over it). `keep` (a legend entry) replaces also a sole selection: only marks clear.
 function pick(dims, clicked, toggle = false, add = false, keep = false) {
+  settleClick(true); // the waiting click itself is settled before it comes here
   const values = dims.map((dim, i) => optionOf(dim, clicked[i]));
   if (values.includes(undefined)) return;
   const only = dims.every((dim, i) => selected(state.dims, dim).length === 1 && selected(state.dims, dim)[0] === values[i]);
@@ -2399,12 +2405,14 @@ const actions = Object.freeze({
   // Replaces the dimension's set; an empty array is All.
   dim(name, values) {
     if (!Object.hasOwn(filters.dims, name) || !Array.isArray(values) || !values.every(value => filters.options[name].includes(value))) return;
+    settleClick(true);
     setDim(name, values);
     changed();
   },
   // Adds one option to the dimension's set, or removes it.
   toggle(name, value) {
     if (!Object.hasOwn(filters.dims, name) || !filters.options[name].includes(value)) return;
+    settleClick(true);
     setDim(name, toggled(name, value));
     changed();
   },
@@ -2412,6 +2420,7 @@ const actions = Object.freeze({
     if (!filters.date || (key !== "from" && key !== "to")) return;
     // Only the build's own default can bypass ISO-day validation (for example DuckDB's infinity).
     if (value !== filters.range[key] && value !== null && !(typeof value === "string" && isoDate(value))) return;
+    settleClick(true);
     state[key] = value;
     changed();
   },
@@ -2420,6 +2429,7 @@ const actions = Object.freeze({
   range(name, low, high) {
     const [min, max] = [low, high].map(asEndpoint);
     if (!Object.hasOwn(filters.ranges ?? {}, name) || !isRange(min, max)) return;
+    settleClick(true);
     if (min === null && max === null) delete state.ranges[name];
     else put(state.ranges, name, { min, max });
     changed();
@@ -2435,6 +2445,7 @@ const actions = Object.freeze({
   },
   // The global defaults; the open tab stays.
   reset() {
+    settleClick(false); // a Reset after a row click that waits leaves no filter
     state.dims = {};
     state.ranges = {};
     state.params = {};

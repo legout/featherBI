@@ -1296,7 +1296,7 @@ test.describe("editable touch selection", () => {
     await marked(page, chart, ["B", 1]).toBe(true);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
-    for (const cancel of ["return", "touchCancel", "second finger"]) {
+    for (const cancel of ["return", "touchCancel", "second finger", "second finger on header"]) {
       await page.evaluate(() => { location.hash = "#name=B&name=C"; });
       await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
       await page.evaluate(() => { window.rangeChanges = []; });
@@ -1308,6 +1308,10 @@ test.describe("editable touch selection", () => {
       await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [mid] });
       if (cancel === "return") await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [start] });
       if (cancel === "second finger") await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [mid, { x: mid.x + 30, y: mid.y, id: 2 }] });
+      if (cancel === "second finger on header") {
+        const heading = await page.getByRole("heading", { name: "Editable bars" }).boundingBox();
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [mid, { x: heading.x + heading.width / 2, y: heading.y + heading.height / 2, id: 2 }] });
+      }
       await cdp.send("Input.dispatchTouchEvent", { type: cancel === "touchCancel" ? "touchCancel" : "touchEnd", touchPoints: [] });
       await page.getByRole("heading", { name: "Editable bars" }).tap();
       await page.waitForTimeout(600); // the chart defers compatibility clicks for double-click zoom

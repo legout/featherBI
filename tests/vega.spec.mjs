@@ -77,7 +77,7 @@ tiles:
     spec:
       params:
         - {name: span, select: {type: interval, encodings: [x, y]}}
-        - {name: viewport, select: {type: interval, encodings: [x]}, bind: scales}
+        - {name: viewport, select: {type: interval, encodings: [x], translate: false}, bind: scales}
       mark: point
       encoding:
         x: {field: x, type: quantitative}

@@ -1563,6 +1563,15 @@ test("a short large-integer interval can be edited", async ({ page }) => {
   expect.soft(bounds[1] - bounds[0]).toBe(11n);
 });
 
+test("a single day at the plot edge moves without growing", async ({ page }) => {
+  await open(page, "editable-days", "#date=2025-01-10..2025-01-10");
+  await expect(tile(page, "Daily sales").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("10", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, "Daily sales", ["2025-01-10", 6], ["2025-01-09", 6]);
+  expect.soft(hash(page)).toBe("#date=2025-01-09..2025-01-09");
+  await expect.soft(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
 test("a single selected bar band moves to the next band", async ({ page }) => {
   await open(page, "editable-bars", "#name=B");
   await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible({ timeout: 5000 });

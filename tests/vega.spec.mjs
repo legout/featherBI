@@ -198,6 +198,21 @@ tiles:
     const values = await page.evaluate(() => window.totalValues);
     expect.soft(values.every(value => (value.match(/[\d,]+/g) || []).every(number => ["11", "110"].includes(number)))).toBe(true);
   });
+  test("Vega selection moving at the data edge preserves width", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-08..2025-01-09");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
+    const eight = await dayX(page, 8), nine = await dayX(page, 9), ten = await dayX(page, 10), y = await dayY(page);
+    await page.mouse.move((eight + nine) / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(ten, y, { steps: 8 });
+    await page.mouse.up();
+    await expect.soft(tile(page, "Sales").getByText("19", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-09..2025-01-10");
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  });
   test("ordinary Vega rectangle selects the intended points", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href);

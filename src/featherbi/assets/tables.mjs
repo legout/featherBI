@@ -336,6 +336,28 @@ export function mountTable(tile, handle) {
     }
     note();
   };
+  // The reader's columns (#454): a change that widens the columns before the first one that starts in the viewport, or
+  // the one that fills it, leaves that column where it is, measured from the left pins. Taken before the change, after a
+  // `look`; the function it returns runs after it and after `place`, before `settle`. Its scroll is the layout's, not the
+  // reader's: `look` does not count it. A table at its start stays there and one at its end stays at its end, so its last
+  // column does. Pinned columns that scroll with the others (see `place`) are columns like them.
+  const hold = () => {
+    const at = view.scrollLeft;
+    const end = at >= view.scrollWidth - view.clientWidth - 1;
+    const fixed = id => pinCells.has(id) && !table.classList.contains("fb-pins-off");
+    const lo = view.getBoundingClientRect().left + view.clientLeft + pins.left;
+    const lefts = [...heads].filter(([id]) => !fixed(id)).map(([id, th]) => [th, th.getBoundingClientRect().left, id]);
+    const [th, left, id] = lefts.find(([, at]) => at >= lo - 1 && at < lo - pins.left + view.clientWidth - pins.right) ?? lefts.findLast(([, at]) => at < lo) ?? [];
+    const pinned = pins.left;
+    return () => {
+      if (at < 1) return;
+      const dx = end ? view.scrollWidth : th && !fixed(id) ? th.getBoundingClientRect().left - left - (pinned && pins.left ? pins.left - pinned : 0) : 0;
+      if (Math.abs(dx) < 1) return;
+      const from = view.scrollLeft;
+      view.scrollLeft += dx;
+      noted.at[0] += view.scrollLeft - from;
+    };
+  };
   const settle = () => {
     if (drawing) return;
     look(); // a scroll whose event is still on its way
@@ -1240,6 +1262,8 @@ export function mountTable(tile, handle) {
     try {
       const [summaryRows, chartRows] = await Promise.all([engine.query(statsQuery.sql, statsQuery.params, true), chartQuery ? engine.query(chartQuery.sql, chartQuery.params, true) : null]);
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
+      look(); // a scroll on its way is the reader's
+      const stay = hold();
       // The extremes and a number bin's endpoints as the engine holds them: a double would round a DECIMAL or a BIGINT,
       // and a TIME or an INTERVAL is no number. A TIMESTAMP is formatted from its instant; its bins carry their own text.
       const stats = { ...summaryRows[0] };
@@ -1258,7 +1282,9 @@ export function mountTable(tile, handle) {
         });
       }
       pin();
-      settle(); // the bars widen their column and move the others
+      place();
+      stay(); // the bars widen their column and move the others
+      settle();
     } catch (error) {
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
       statsNode.textContent = engineLine(error);

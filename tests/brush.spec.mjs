@@ -1104,6 +1104,23 @@ test("editable range: ordered category spans move by whole categories", async ({
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("selection guards: sparse categories replace and lasso has no editor", async ({ page }) => {
+  await open(page, "hand", "#day=2025-01-15&day=2025-02-05");
+  const chart = "Revenue by sales day";
+  await expect(tile(page, chart).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Revenue").getByText("$490.00", { exact: true })).toBeVisible({ timeout: 5000 });
+  await marked(page, chart, ["2025-01-15", 350]).toBe(true);
+  await drag(page, chart, ["2025-01-15", 350], ["2025-01-25", 350], { pad: 3 });
+  await expect(tile(page, "Revenue").getByText("$400.00", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect(chips(page)).toHaveText(["day: 2025-01-15×", "day: 2025-01-25×"]);
+  await open(page, "lasso-keys");
+  await expect(tile(page, "Big ids").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Big").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+  await lassoAround(page, "Big ids", [[1.9, 2.3], [2.1, 2.3], [2.1, 1.7], [1.9, 1.7]]);
+  await expect(tile(page, "Big").getByText("1", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect(tile(page, "Big ids").getByRole("button", { name: "Edit selection", exact: true })).toHaveCount(0);
+});
+
 test("editable range: dragging outside the span replaces it", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days", "#date=2025-01-03..2025-01-05");

@@ -1217,6 +1217,7 @@ const decimals = v => {
   const [digits, power = 0] = String(v).split("e");
   return Math.max(0, (digits.split(".")[1]?.length ?? 0) - Number(power));
 };
+const FIELD_EDGE = "border-base-content/70"; // an empty field's boundary at 3:1 or more on every design's surface (as a table's controls)
 const HANDLE = 12; // pixels a handle reaches to each side of its edge: a 24 px target (ADR 0007, Floor)
 let editors = 0; // for the form's ids
 // Spec 0022 §2: the page's own editor of a committed interval selection: one gesture, one preview and one form for both
@@ -1301,7 +1302,14 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
     edit.setAttribute("aria-expanded", "false");
     if (inside) edit.focus();
   };
+  // A plot narrower than the form (320 px, doubled text) lends it the whole width of its tile: a date field shows its value.
+  const fit = () => {
+    const [own, tile] = [plot, plot.closest('[role="group"]') ?? plot].map(node => node.getBoundingClientRect());
+    const tight = own.width < 18 * parseFloat(getComputedStyle(document.documentElement).fontSize); // the form's own width (w-72)
+    Object.assign(form.style, { right: tight ? `${own.right - tile.right}px` : "", maxWidth: tight ? `${tile.width}px` : "" });
+  };
   const place = () => {
+    if (form) fit();
     if (!frame.isConnected) plot.append(frame, ...grips.map(([grip]) => grip), band, chip); // the chart library empties its node when it starts
     const now = read();
     if (edit) {
@@ -1429,10 +1437,11 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
     if (!now) return;
     held = heldKey();
     const id = `edit-selection-${++editors}`;
-    form = plot.appendChild(el("form", "absolute right-0 top-0 z-20 flex max-h-full w-72 max-w-full flex-col gap-2 overflow-auto rounded-box border border-base-300 bg-base-100 p-3 text-sm text-base-content shadow-md"));
+    form = plot.appendChild(el("form", "fb-edit-form absolute right-0 top-0 z-20 flex max-h-full w-72 max-w-full flex-col gap-2 overflow-auto rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md"));
     form.setAttribute("role", "group");
     form.setAttribute("aria-label", say("editSelection"));
     form.noValidate = true;
+    fit();
     form.addEventListener("pointerdown", event => event.stopPropagation()); // never a drag on the plot under it
     form.addEventListener("keydown", event => {
       if (event.key !== "Escape") return;
@@ -1446,7 +1455,7 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
       const inputs = [["rangeMinimum", kind === "dim" ? a.low : kind === "date" ? state.from : range.min], ["rangeMaximum", kind === "dim" ? a.high : kind === "date" ? state.to : range.max]].map(([key, value], end) => {
         const field = row.appendChild(el("div", "flex min-w-0 flex-1 basis-28 flex-col gap-1"));
         const label = field.appendChild(el("label", "text-base-content/80", say(key, { name: a.target })));
-        const input = field.appendChild(el(kind === "dim" ? "select" : "input", kind === "dim" ? "select select-sm w-full min-w-0" : "input input-sm w-full min-w-0"));
+        const input = field.appendChild(el(kind === "dim" ? "select" : "input", `${kind === "dim" ? "select" : "input"} ${kind === "dim" ? "select-sm" : "input-sm"} w-full min-w-0 px-2 ${FIELD_EDGE}`));
         label.htmlFor = input.id = `${id}-${i}-${end}`;
         if (kind === "dim") a.labels.forEach((name, at) => input.append(new Option(String(name), at)));
         else if (kind === "date") input.type = "date";
@@ -1492,6 +1501,7 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
         }
         for (const input of inputs) {
           input.classList.toggle("input-error", input === bad?.[0]);
+          input.classList.toggle(FIELD_EDGE, input !== bad?.[0]); // the error's own colour is the refused field's boundary
           for (const attribute of ["aria-invalid", "aria-describedby"]) input.removeAttribute(attribute);
         }
         problem.textContent = bad?.[1] ?? "";

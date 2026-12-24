@@ -25,8 +25,10 @@ sources:
   points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
   quantities: {read: "(VALUES (10), (20), (30), (40), (NULL)) t(qty)"}
   categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4)) t(category, amount)"}
+  region_sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(category, region, amount)"}
 dims:
   category: {col: category}
+  region: {col: region}
 date: {col: day, default: all}
 ranges:
   x: {col: x}
@@ -104,6 +106,16 @@ tiles:
     sql: "SELECT category, amount FROM categories WHERE {{filters:categories}} ORDER BY category"
     spec:
       mark: {type: line, point: true}
+      encoding:
+        x: {field: category, type: nominal}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Region total, sql: "SELECT SUM(amount) AS value FROM region_sales WHERE {{filters:region_sales}}"}
+  - type: vega
+    title: Region bars
+    select: {x: category}
+    sql: "SELECT category, amount FROM region_sales WHERE {{filters:region_sales}} ORDER BY category"
+    spec:
+      mark: bar
       encoding:
         x: {field: category, type: nominal}
         y: {field: amount, type: quantitative}
@@ -205,6 +217,25 @@ tiles:
     await expect.soft(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
     expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-08..2025-01-09");
     expect.soft(await hashWrites(page)).toBe(0);
+
+    await page.goto(pathToFileURL(file).href + "#category=B");
+    const bars = tile(page, "Region bars");
+    await expect(bars.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+    await bars.scrollIntoViewIfNeeded();
+    const marks = bars.locator("g.role-mark.marks path");
+    await expect(marks).toHaveCount(4, { timeout: 5000 });
+    const [b, d] = await Promise.all([1, 3].map(i => marks.nth(i).boundingBox()));
+    const barY = b.y + b.height - 2;
+    await page.mouse.move(b.x + b.width / 2, barY);
+    await page.mouse.down();
+    await page.mouse.move(d.x + d.width / 2, barY, { steps: 8 });
+    await page.evaluate(() => { location.hash = "#category=B&region=NL"; });
+    await expect(marks).toHaveCount(3, { timeout: 5000 });
+    await page.mouse.up();
+    expect.soft(new URL(page.url()).hash).toBe("#category=B&region=NL");
+    expect.soft(await hashWrites(page)).toBe(0);
+    await expect.soft(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
   });
   test("a newer date wins when a held Vega replacement continues moving", async ({ page }) => {
     await countHashWrites(page);

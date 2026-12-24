@@ -2171,7 +2171,15 @@ function mountVega(tile, handle) {
   }
   const embed = async () => {
     const { spec, bound } = vegaSpec(tile, links, rows);
-    const embedded = (await vegaEmbed(plot, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) })).view;
+    const result = await vegaEmbed(plot, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) });
+    const embedded = result.view;
+    // An interval's pixel span is the signal `<param>_<channel>`; Vega-Lite numbers it when a field of that name took the name
+    // first (`x: {field: x}`). The compiled spec says which: the one the data signal inverts.
+    const compiled = JSON.stringify(result.vgSpec ?? "");
+    for (const link of links) {
+      const base = `${bound[link.role].name}_${link.role}`;
+      bound[link.role].span = [base, `${base}_1`, `${base}_2`].find(name => compiled.includes(`invert(\\"${link.role}\\", ${name})`)) ?? base;
+    }
     view = embedded;
     pending.clear();
     drawn = rowsKey(rows);
@@ -2347,7 +2355,7 @@ async function vegaWrite(view, link, param, data) {
       const at = values.map(v => domain.indexOf(v)).filter(i => i >= 0).sort((a, b) => a - b);
       const contiguous = at.every((i, k) => k === 0 || i === at[k - 1] + 1);
       const edges = at.flatMap(i => [scale(domain[i]), scale(domain[i]) + scale.bandwidth()]);
-      view.signal(`${param.name}_${link.role}`, edges.length && contiguous ? [Math.min(...edges) + 1, Math.max(...edges) - 1] : []);
+      view.signal(param.span, edges.length && contiguous ? [Math.min(...edges) + 1, Math.max(...edges) - 1] : []);
       if (!contiguous) {
         await view.runAsync();
         store({ unit: param.unit, fields, values: [at.map(i => domain[i])] });
@@ -2364,7 +2372,7 @@ async function vegaWrite(view, link, param, data) {
     const [low, high] = brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max].map(v => (v == null ? null : Number(v)));
     span = [vegaPixel(scale, low, false), vegaPixel(scale, high, true)].sort((a, b) => a - b);
   }
-  set(`${param.name}_${link.role}`, span); // run by the caller, with the other axis' span
+  set(param.span, span); // run by the caller, with the other axis' span
 }
 
 // Pivot totals arrive from SQL as r_total/c_total markers; the renderer only lays them out. A header sorts the rows that

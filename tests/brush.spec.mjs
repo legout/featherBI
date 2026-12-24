@@ -179,6 +179,16 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-regions.yaml"), `title: Editable regions
+sources:
+  sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(name, region, amount)"}
+dims:
+  name: {col: name}
+  region: {col: region}
+tiles:
+  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+  - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY name"}
+`);
   // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
   fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
 name: cal
@@ -1667,6 +1677,17 @@ test("editable range: a newer external filter wins over a held move", async ({ p
   await expect.soft(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
   expect.soft(hash(page)).toBe("#date=2025-01-08..2025-01-09");
   expect(await hashWrites(page)).toBe(0);
+
+  await open(page, "editable-regions", "#name=B");
+  await expect(tile(page, "Bars").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, "Bars", ["B", 1], ["D", 1], { release: false });
+  await page.evaluate(() => { location.hash = "#name=B&region=NL"; });
+  await expect.poll(async () => chartPoint(page, "Bars", ["D", 1]).then(p => Number.isFinite(p.x)), { timeout: 5000 }).toBe(false);
+  await page.mouse.up();
+  expect.soft(hash(page)).toBe("#name=B&region=NL");
+  expect.soft(await hashWrites(page)).toBe(0);
+  await expect.soft(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
 test("editable range: escape cancels a resize and release commits the next resize", async ({ page }) => {

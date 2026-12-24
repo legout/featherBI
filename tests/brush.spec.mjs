@@ -1221,6 +1221,23 @@ test("selection form does not overwrite a newer external filter", async ({ page 
   }
 });
 
+test("an open selection form never applies a category a newer filter removed", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-regions", "#name=B");
+  const bars = tile(page, "Bars");
+  await expect(bars.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+  await bars.getByRole("button", { name: "Edit selection", exact: true }).click();
+  const form = bars.getByRole("group", { name: "Edit selection", exact: true });
+  await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "D" });
+  await page.evaluate(() => { location.hash = "#name=B&region=NL"; });
+  await expect.poll(async () => chartPoint(page, "Bars", ["D", 1]).then(p => Number.isFinite(p.x)), { timeout: 5000 }).toBe(false);
+  if (await form.isVisible()) await form.getByRole("button", { name: "Apply", exact: true }).click();
+  expect.soft(hash(page)).toBe("#name=B&region=NL");
+  expect.soft(await hashWrites(page)).toBe(0);
+  await expect.soft(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
 test("report printing hides the entire selection form but keeps the chart", async ({ page }) => {
   await open(page, "editable-scatter-report", "#x=1..2&y=1..2");
   const chart = tile(page, "Points");

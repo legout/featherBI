@@ -255,6 +255,22 @@ tiles:
       expect.soft(new URLSearchParams(new URL(page.url()).hash.slice(1)).getAll("category")).not.toContain("D");
     }
   });
+  test("an open Vega selection form never applies a category a newer filter removed", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#category=B");
+    const bars = tile(page, "Region bars");
+    await expect(bars.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+    await bars.getByRole("button", { name: "Edit selection", exact: true }).click();
+    const form = bars.getByRole("group", { name: "Edit selection", exact: true });
+    await form.getByLabel("category maximum", { exact: true }).selectOption({ label: "D" });
+    await page.evaluate(() => { location.hash = "#category=B&region=NL"; });
+    await expect(bars.locator("g.role-mark.marks path")).toHaveCount(3, { timeout: 5000 });
+    if (await form.isVisible()) await form.getByRole("button", { name: "Apply", exact: true }).click();
+    expect.soft(new URL(page.url()).hash).toBe("#category=B&region=NL");
+    expect.soft(await hashWrites(page)).toBe(0);
+    await expect.soft(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
   test("a newer date wins when a held Vega replacement continues moving", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");

@@ -1430,6 +1430,37 @@ test("held selection preview endpoints are not covered by a tooltip", async ({ p
   await page.mouse.up();
 });
 
+test("a clipped selection edge agrees with its visible grip", async ({ page }) => {
+  await open(page, "editable-scatter", "#x=1..3&y=1..3&zoom=tile-2:2..4");
+  const chart = tile(page, "Points");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Total").getByText("111", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect(hash(page)).toContain("zoom=tile-2:2..4");
+  const bottom = await chartPoint(page, "Points", [2, 2]);
+  const top = await chartPoint(page, "Points", [2, 3]);
+  const point = { x: bottom.x + 2, y: (bottom.y + top.y) / 2 };
+  const hasGrip = await chart.locator("i").evaluateAll((nodes, p) => nodes.some(node => {
+    const r = node.getBoundingClientRect(), style = getComputedStyle(node);
+    return r.width > 0 && r.height > r.width && style.visibility === "visible" && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+  }), point);
+  await page.mouse.move(point.x, point.y);
+  const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, point);
+  await page.mouse.down();
+  await page.mouse.move(point.x + 34, point.y, { steps: 8 });
+  await page.mouse.up();
+  const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+  const [low, high] = params.get("x").split("..").map(Number);
+  expect.soft(low).toBeGreaterThan(1);
+  expect.soft(params.get("y")).toBe("1..3");
+  if (cursor === "move") {
+    expect.soft(hasGrip, "a move cursor must not be shown on a visible resize grip").toBe(false);
+    expect.soft(high - low).toBeCloseTo(2, 8);
+  } else {
+    expect.soft(cursor).toMatch(/resize/);
+    expect.soft(high).toBe(3);
+  }
+});
+
 test("editable rectangle: moving and resizing a corner commits both ranges together", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-scatter", "#x=1..2&y=1..2");

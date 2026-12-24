@@ -725,7 +725,7 @@ test("editable vega range: the endpoint form applies an inclusive date interval"
     await form.getByLabel("date minimum", { exact: true }).fill("2025-02-01");
     await form.getByLabel("date maximum", { exact: true }).fill("2025-03-15");
     await form.getByRole("button", { name: "Apply", exact: true }).click();
-    await check(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$1,330.00", { exact: true })).toBeVisible();
+    await check(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$1,170.00", { exact: true })).toBeVisible(); // February 340 + 450, March 15 380
     await check(page).toHaveURL(/#date=2025-02-01\.\.2025-03-15$/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

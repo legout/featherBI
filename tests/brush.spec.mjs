@@ -155,6 +155,20 @@ tiles:
   - {type: echarts, preset: scatter, title: Points, brush: [x, y], sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
   fs.writeFileSync(path.join(tmp, "editable-scatter-report.yaml"), `design: report\n${fs.readFileSync(path.join(tmp, "editable-scatter.yaml"), "utf8")}`);
+  for (const limit of [50, 1000]) fs.writeFileSync(path.join(tmp, `ticks-${limit}.yaml`), `title: Precise ticks
+sources:
+  ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - type: echarts
+    preset: scatter
+    title: Ticks
+    brush: tick
+    sql: "SELECT tick AS x, value AS y FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
+    option: {xAxis: {min: 1000000000000000, max: ${1000000000000000 + limit}}}
+`);
   fs.writeFileSync(path.join(tmp, "editable-bars.yaml"), `title: Editable bars
 name: editable-bars
 sources:
@@ -1457,6 +1471,30 @@ test("editable range: moving at the boundary keeps width and resizing cannot cro
   await expect.soft(tile(page, "Sales").getByText("5", { exact: true })).toBeVisible({ timeout: 5000 });
   expect.soft(hash(page)).toBe("#date=2025-01-05..2025-01-05");
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("moving large integer bounds preserves their exact width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, "ticks-1000", "#tick=1000000000000111..1000000000000226");
+  await expect(tile(page, "Ticks").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Rows").getByText("116", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect(hash(page)).toBe("#tick=1000000000000111..1000000000000226");
+  await drag(page, "Ticks", [1000000000000168, 500], [1000000000000188, 500]);
+  const bounds = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("tick").split("..").map(BigInt);
+  expect.soft(bounds[0]).toBeGreaterThan(1000000000000111n);
+  expect.soft(bounds[1] - bounds[0]).toBe(115n);
+});
+
+test("a short large-integer interval can be edited", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, "ticks-50", "#tick=1000000000000011..1000000000000022");
+  await expect(tile(page, "Ticks").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Rows").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect(tile(page, "Ticks").getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled({ timeout: 5000 });
+  await drag(page, "Ticks", [1000000000000016, 25], [1000000000000018, 25]);
+  const bounds = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("tick").split("..").map(BigInt);
+  expect.soft(bounds[0]).toBeGreaterThan(1000000000000011n);
+  expect.soft(bounds[1] - bounds[0]).toBe(11n);
 });
 
 test("descending dates move in chronological order", async ({ page }) => {

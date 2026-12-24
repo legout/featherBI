@@ -188,6 +188,19 @@ const tile = (page, title) => page.getByRole("group", { name: title, exact: true
 const shows = (page, title, text) => expect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
 const chips = page => page.getByLabel("Active filters").locator(":scope > *");
 const hash = page => decodeURIComponent(new URL(page.url()).hash);
+async function countHashWrites(page) {
+  await page.addInitScript(() => {
+    window.rangeChanges = [];
+    const replace = history.replaceState;
+    history.replaceState = function (...args) {
+      const before = location.hash;
+      const result = replace.apply(this, args);
+      if (location.hash !== before) window.rangeChanges.push(location.hash);
+      return result;
+    };
+  });
+}
+const hashWrites = page => page.evaluate(() => window.rangeChanges.length);
 const select = (page, title) => tile(page, title).getByRole("button", { name: "Select range" });
 const clear = (page, title) => tile(page, title).getByRole("button", { name: "Clear selection" });
 
@@ -965,7 +978,18 @@ test("map: click, Ctrl-click, Lasso and Rectangle select regions of the shared s
   expect([...errors, ...subset]).toEqual([]);
 });
 
+test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days");
+  await expect(tile(page, "Daily sales").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("55", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-03", 6], ["2025-01-05", 6], { pad: 3 });
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
 test("editable range: moving a date span previews without filtering and commits once", async ({ page }) => {
+  await countHashWrites(page);
   const errors = await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
   const line = "Daily sales";
   const check = expect.configure({ timeout: 5000 });
@@ -975,19 +999,38 @@ test("editable range: moving a date span previews without filtering and commits 
   await marked(page, line, ["2025-01-01", 1]).toBe(true);
   await marked(page, line, ["2025-01-10", 10]).toBe(true);
   const initial = hash(page);
-  await page.evaluate(() => { window.rangeChanges = []; window.addEventListener("hashchange", () => window.rangeChanges.push(location.hash)); });
   await drag(page, line, ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
   await check(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
   expect(hash(page)).toBe(initial);
-  await check(tile(page, line).getByText(/2025-01-05|01\/05\/2025|Jan(?:uary)? 5,? 2025/)).toBeVisible();
-  await check(tile(page, line).getByText(/2025-01-07|01\/07\/2025|Jan(?:uary)? 7,? 2025/)).toBeVisible();
+  await expect.soft(tile(page, line).getByText(/2025-01-05|01\/05\/2025|Jan(?:uary)? 5,? 2025/)).toBeVisible({ timeout: 5000 });
+  await expect.soft(tile(page, line).getByText(/2025-01-07|01\/07\/2025|Jan(?:uary)? 7,? 2025/)).toBeVisible({ timeout: 5000 });
   await page.mouse.up();
   await check(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
   expect(hash(page)).toBe("#date=2025-01-05..2025-01-07");
-  await check.poll(() => page.evaluate(() => window.rangeChanges.length)).toBe(1);
+  await check.poll(() => hashWrites(page)).toBe(1);
   await marked(page, line, ["2025-01-01", 1]).toBe(true);
   await marked(page, line, ["2025-01-10", 10]).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("editable range: escape cancels a resize and release commits the next resize", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const line = "Daily sales";
+  await expect(tile(page, line).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await marked(page, line, ["2025-01-04", 6]).toBe(true);
+  const initial = hash(page);
+  await drag(page, line, ["2025-01-05", 6], ["2025-01-07", 6], { release: false });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe(initial);
+  expect.soft(await hashWrites(page)).toBe(0);
+  await drag(page, line, ["2025-01-05", 6], ["2025-01-07", 6]);
+  await expect.soft(tile(page, "Sales").getByText("25", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#date=2025-01-03..2025-01-07");
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
 test("editable range: the endpoint form applies an inclusive date interval", async ({ page }) => {

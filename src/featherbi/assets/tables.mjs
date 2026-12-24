@@ -15,6 +15,19 @@ const columnMin = () => Math.round(6.25 * (parseFloat(getComputedStyle(document.
 
 const PAGE_SIZES = [10, 25, 50, 100];
 const tableResets = []; // each table's local search and filter pills, cleared by page Reset (spec 0021 §2)
+// A row click that waits for its second click (see the rows' onclick): { timer, root, rows, index, column, apply }. One
+// for the page (#450): a reader makes one click at a time, in whichever table. It is one action in their order (#447):
+// whatever changes the filters next applies it first (`settleClick(true)`, at the start of every such action here and
+// in renderer.js, before it reads the state), except the second click of a double click on the same cell and a page
+// Reset, which leave nothing of it.
+let waitingClick = null;
+const settleClick = apply => {
+  const click = waitingClick;
+  if (!click) return;
+  waitingClick = null;
+  clearTimeout(click.timer);
+  if (apply) click.apply();
+};
 const CROSS = ["M6 6l12 12", "M18 6L6 18"];
 const COPY_ICON = ["M9 9h11v11H9z", "M5 15V5h10"];
 // A filter control's boundary: 3:1 against the surface it stands on (WCAG 1.4.11), which DaisyUI's 20 % line is not.
@@ -370,6 +383,8 @@ export function mountTable(tile, handle) {
     handle.host.style.setProperty("--fb-table-min", `calc(${pager.offsetHeight + (top ? top.offsetHeight + 8 : 0)}px + 8.5rem)`);
     pin();
     settle();
+    placeMenu(); // the column's button moved with the table (#443)
+    if (columnsPanel.matches(":popover-open")) placeAt(columnsPanel, columnsButton, at => at.left);
   });
   resized.observe(view);
   const range = pager.appendChild(el("span", "tabular-nums"));
@@ -590,12 +605,14 @@ export function mountTable(tile, handle) {
     }
   };
   // A top-layer panel at its button, once it is open (a hidden one has no size), inside the window: under the button
-  // where it fits, else above it, else from the window's top; its classes keep it no taller and no wider than the window.
+  // where it fits, else above it, else from the window's top, and never above the window's top or below its end (its button
+  // can lie there after a resize, #443); its classes keep it no taller and no wider than the window.
   const placeAt = (panel, button, left) => {
     const at = button.getBoundingClientRect();
     const [width, height] = [panel.offsetWidth, panel.offsetHeight];
     const below = at.bottom + 4;
-    Object.assign(panel.style, { inset: "auto", left: `${Math.max(8, Math.min(left(at, width), innerWidth - width - 8))}px`, top: `${below + height <= innerHeight - 8 ? below : Math.max(8, at.top - 4 - height)}px` });
+    Object.assign(panel.style, { inset: "auto", left: `${Math.max(8, Math.min(left(at, width), innerWidth - width - 8))}px`, top: `${Math.max(8, Math.min(below + height <= innerHeight - 8 ? below : at.top - 4 - height, innerHeight - height - 8))}px` });
+    if (panel.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest" }); // in a list taller than the window
   };
   // Column visibility (spec 0021 §4): a checkbox per column in a top-layer list, the count of hidden ones on its button.
   const columnsButton = bar.appendChild(el("button", "btn btn-sm h-auto min-h-8 max-w-full gap-1 px-2 whitespace-normal print:hidden"));
@@ -638,7 +655,11 @@ export function mountTable(tile, handle) {
   columnsPanel.addEventListener("toggle", event => {
     columnsButton.setAttribute("aria-expanded", String(event.newState === "open"));
     if (event.newState !== "open") return;
+    // Reopened after its tile was moved (#443), a reader may be on one of its checkboxes: the same one of the new list.
+    const boxes = () => [...columnsList.querySelectorAll("input")];
+    const at = boxes().indexOf(document.activeElement);
     drawColumns();
+    boxes()[at]?.focus();
     placeAt(columnsPanel, columnsButton, at => at.left);
   });
   columnsPanel.onkeydown = event => {
@@ -733,6 +754,11 @@ export function mountTable(tile, handle) {
     button?.setAttribute("aria-expanded", "false");
     if (focus) button?.focus();
   };
+  // The open menu at its column's button: when it opens, and when the table's viewport changes size under it.
+  const placeMenu = () => {
+    const button = menuColumn != null && columnMenu.matches(":popover-open") && menuButtonOf(menuColumn);
+    if (button) placeAt(columnMenu, button, (at, width) => at.right - width);
+  };
   const openMenu = id => {
     closeMenu(false);
     const column = core.getColumn(id);
@@ -788,7 +814,7 @@ export function mountTable(tile, handle) {
     const button = menuButtonOf(id);
     button.setAttribute("aria-expanded", "true");
     columnMenu.showPopover();
-    placeAt(columnMenu, button, (at, width) => at.right - width);
+    placeMenu();
     columnMenu.querySelector("button").focus();
   };
   // Arrow keys move, Home and End jump, Escape or Tab closes with the focus back on the column's button.
@@ -838,17 +864,6 @@ export function mountTable(tile, handle) {
   viewerStatus.setAttribute("aria-live", "polite");
   const viewerList = viewer.appendChild(el("dl", "flex min-w-0 flex-col"));
   let viewing = null; // { index, column? }: the page row shown, and the cell it was opened from
-  // A row click that waits for its second click (see the rows' onclick): { timer, rows, index, column, apply }. It is
-  // one action in the reader's order (#447): whatever they do next applies it first (`settleClick(true)`), except the
-  // second click of a double click on the same cell and a page Reset, which leave nothing of it.
-  let waiting = null;
-  const settleClick = apply => {
-    const click = waiting;
-    if (!click) return;
-    waiting = null;
-    clearTimeout(click.timer);
-    if (apply) click.apply();
-  };
   const viewerCopy = async (text, done) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -997,6 +1012,7 @@ export function mountTable(tile, handle) {
         promote.setAttribute("aria-label", say("tableApplyPill", { text }));
         // The dashboard filter replaces the pill; every tile, the chips and the URL hash follow it.
         promote.onclick = () => {
+          settleClick(true);
           drop(pill);
           drawPills(addButton);
           apply();
@@ -1099,7 +1115,7 @@ export function mountTable(tile, handle) {
           found = error;
         }
         if (mine !== asked || !list.isConnected) return;
-        if (!Array.isArray(found) || !found.length) return list.replaceChildren(el("p", "text-base-content/80", Array.isArray(found) ? say("tableNoValues") : firstLine(found)));
+        if (!Array.isArray(found) || !found.length) return list.replaceChildren(el("p", "text-base-content/80", Array.isArray(found) ? say("tableNoValues") : engineLine(found)));
         list.replaceChildren(...found.map(({ value, n }) => {
           const row = el("label", "flex min-w-0 cursor-pointer items-center gap-2");
           const box = row.appendChild(el("input", `checkbox checkbox-sm ${EDGE}`));
@@ -1245,8 +1261,8 @@ export function mountTable(tile, handle) {
       settle(); // the bars widen their column and move the others
     } catch (error) {
       if (mine !== seq || epoch !== summaryEpoch || !current() || !host.isConnected) return;
-      statsNode.textContent = firstLine(error);
-      statsNode.title = firstLine(error);
+      statsNode.textContent = engineLine(error);
+      statsNode.title = engineLine(error);
     }
   }
 
@@ -1292,9 +1308,10 @@ export function mountTable(tile, handle) {
       else for (const row of list) picked[on ? "add" : "delete"](keyOf(rows, row));
       return syncSelection();
     }
+    settleClick(true); // a row click that waits came first; unchecking takes out the rows' values only, whatever that left
     const values = list.map(row => rowOption(rows, row)).filter(value => value !== undefined);
     const now = selected(state.dims, tile.click);
-    setDim(tile.click, tile.selection === "single" ? (on ? values.slice(0, 1) : []) : on ? [...new Set([...now, ...values])] : now.filter(value => !values.includes(value)));
+    setDim(tile.click, tile.selection === "single" && on ? values.slice(0, 1) : on ? [...new Set([...now, ...values])] : now.filter(value => !values.includes(value)));
     changed();
   };
   // The checkboxes as the state has them, the count on the Copy button, and Download selected while this table has its own selection.
@@ -1335,7 +1352,7 @@ export function mountTable(tile, handle) {
       const rows = await live.engine.query(q.sql, q.params, true);
       await copyText(tableTsv([ids, ...rows.map((_, index) => ids.map(id => exactText(rows, index, id)))]), say("tableCopiedRows", { n: PLAIN.format(rows.length) }));
     } catch (error) {
-      announce(firstLine(error));
+      announce(engineLine(error));
     }
   };
   const copySelection = cell => {
@@ -1601,7 +1618,7 @@ export function mountTable(tile, handle) {
         // shortcut: a fixed 350 ms, a slower double click filters first; read the system's interval when a browser offers it.
         tr.onclick = event => {
           const td = event.target.closest("td");
-          const again = event.detail > 1 && waiting?.rows === rows && waiting.index === row.index && waiting.column === td?.dataset.column;
+          const again = event.detail > 1 && waitingClick?.rows === rows && waitingClick.index === row.index && waitingClick.column === td?.dataset.column;
           // The second click of a double click on the waiting cell: the viewer opens, nothing filters. Any other click is
           // an action of its own, after the waiting one.
           settleClick(!again);
@@ -1609,7 +1626,7 @@ export function mountTable(tile, handle) {
           if (!td || !inspectable(rows, td)) return pickRow(rows, row.original, event);
           const { ctrlKey, metaKey } = event;
           const apply = () => pickRow(rows, row.original, { ctrlKey, metaKey });
-          if (event.detail < 2) waiting = { rows, index: row.index, column: td.dataset.column, apply, timer: setTimeout(() => settleClick(true), 350) };
+          if (event.detail < 2) waitingClick = { root, rows, index: row.index, column: td.dataset.column, apply, timer: setTimeout(() => settleClick(true), 350) };
         };
         tr.onkeydown = event => {
           if (event.key !== "Enter" || event.target !== tr) return; // Enter in a cell is the cell's
@@ -1786,7 +1803,7 @@ export function mountTable(tile, handle) {
     removeEventListener("pointerup", released, true);
     removeEventListener("pointercancel", released, true);
     removeEventListener("resize", settle);
-    settleClick(false);
+    if (waitingClick?.root === root) settleClick(false);
     tableResets.splice(tableResets.indexOf(resetLocal), 1);
   };
   return fill;

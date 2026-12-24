@@ -83,6 +83,7 @@ tiles:
   - {type: table, title: Text ids, sql: "SELECT * FROM (VALUES ('1'), ('01'), ('2'), ('Other')) t(id)", selection: multi, click: id, exclude: [id]}
   - {type: table, title: Base name, sql: "SELECT * FROM (VALUES (NULL, 'A'), (NULL, 'B')) t(__fb_base, txt)", selection: single}
   - {type: table, title: Rowclick, sql: "SELECT region, channel, '[1, 2]' AS doc FROM sales ORDER BY ALL", click: region, exclude: [region]}
+  - {type: table, title: Otherclick, sql: "SELECT region, channel, '[1, 2]' AS doc FROM sales ORDER BY ALL", click: region, exclude: [region]}
 `;
   for (const [name, prefix] of [["en", ""], ["de", "locale: de-DE\n"]]) {
     fs.writeFileSync(path.join(dir, `${name}.yaml`), prefix + yaml);
@@ -1261,6 +1262,57 @@ test("quick clicks on different rows apply in order; a click that waits is not l
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await page.waitForTimeout(500);
   expect(region()).toBe(null);
+  await expect(kpi(page)).toContainText("$2,260.50");
+  // #450: one reader, one order, also across tables. An inspectable EU cell here, then at once a plain US cell in
+  // another table: US stays.
+  const reset = page.getByRole("button", { name: "Reset", exact: true });
+  await cells(tile, 0).nth(2).click();
+  await cells(table(page, "Otherclick"), 6).nth(1).click();
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await page.waitForTimeout(500);
+  expect(region()).toBe("US");
+  await reset.click();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  await expect(check(table(page, "Single"), 2)).not.toBeChecked();
+  // And before any other change of the filters: the US row checked in a single-selection table replaces EU.
+  await cells(tile, 0).nth(2).click();
+  await check(table(page, "Single"), 2).click();
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await page.waitForTimeout(500);
+  expect(region()).toBe("US");
+  await reset.click();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  // A control that says what it does keeps its word after the waiting click (spec 0007 §5): with US selected, an EU
+  // cell and at once US's chip leave EU alone; the chip removed US and nothing else, it did not put US back.
+  // Both clicks in one turn of the page: the two controls are a screen apart, and the second is gone once the first
+  // click has been applied, so a pointer that scrolls between them can come too late.
+  const quickly = async (first, second) => {
+    // The page is at rest first, so both nodes are the ones on screen: a redraw would leave a row that is no row any more.
+    await expect(kpi(page)).toContainText("$1,410.50");
+    for (const name of ["Rowclick", "Single"]) await expect(table(page, name).locator("table")).not.toHaveAttribute("aria-busy", "true");
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return page.evaluate(nodes => nodes.forEach(node => node.click()), [await first.elementHandle(), await second.elementHandle()]);
+  };
+  await cells(tile, 6).nth(1).click();
+  await expect.poll(region).toBe("US");
+  const chip = page.getByRole("button", { name: "Remove region: US", exact: true });
+  await expect(chip).toBeVisible();
+  await quickly(cells(tile, 0).nth(2), chip);
+  await expect(kpi(page)).toContainText("$850.00");
+  await page.waitForTimeout(500);
+  expect(region()).toBe("EU");
+  await expect(kpi(page)).toContainText("$850.00");
+  await reset.click();
+  await expect(kpi(page)).toContainText("$2,260.50");
+  // The same for the checked row of a single-selection table: unchecking US takes US out, not what came before it.
+  await check(table(page, "Single"), 2).click();
+  await expect.poll(region).toBe("US");
+  await expect(check(table(page, "Single"), 2)).toBeChecked();
+  await quickly(cells(tile, 0).nth(2), check(table(page, "Single"), 2));
+  await expect(kpi(page)).toContainText("$850.00");
+  await page.waitForTimeout(500);
+  expect(region()).toBe("EU");
+  await reset.click();
   await expect(kpi(page)).toContainText("$2,260.50");
   // The double click still opens the viewer and filters nothing.
   await cells(tile, 6).nth(2).dblclick();

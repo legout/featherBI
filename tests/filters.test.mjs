@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultRange, expand, isParamValue, latestWins, namesParam, parseHash, readable, scopedPass, serializeHash } from "../src/featherbi/assets/filters.mjs";
+import { defaultRange, engineLine, expand, isParamValue, latestWins, namesParam, parseHash, readable, scopedPass, serializeHash } from "../src/featherbi/assets/filters.mjs";
 
 // Expected SQL and params are hand-written from spec 0001 §Filters and spec 0007 §2 (a dimension holds a set of values).
 const dims = { region: { col: "region", cols: { targets: "region_code" } }, channel: { col: "channel" } };
@@ -523,4 +523,43 @@ test("readable writes each bound value in as a literal, a quote doubled", () => 
   // The statement round-trips through expand: the region filter as an expanded predicate with its value written in.
   const x = expand("SELECT 1 FROM sales WHERE {{filters:sales}}", { dims: { region: ["EU", "U'S"] } }, { region: { col: "region" } }, null, { sales: ["region"] });
   assert.equal(readable(x.sql, x.params), `SELECT 1 FROM sales WHERE "region" IN ('EU', 'U''S')`);
+});
+
+// #437: the one line of an engine error that a page shows or announces. A live or remote source is read through a signed
+// URL, and readers are asked to forward the message: no address and nothing that looks like a credential is in it, the
+// rest of the sentence is. Expected texts are written by hand; the messages follow DuckDB's shapes.
+test("an engine error's line for the page: its first line without any address or credential", () => {
+  const shapes = [
+    // What a reader needs stays as it is.
+    ["Conversion Error: Could not convert string 'x' to INT32", "Conversion Error: Could not convert string 'x' to INT32"],
+    ["Binder Error: No function matches '+(TIMESTAMP WITH TIME ZONE, INTERVAL)'\nLINE 1: SELECT secret FROM t", "Binder Error: No function matches '+(TIMESTAMP WITH TIME ZONE, INTERVAL)'"],
+    ["Invalid Input Error: boom", "Invalid Input Error: boom"],
+    ["Parser Error: syntax error at or near \"::\"", "Parser Error: syntax error at or near \"::\""],
+    // Quoted, each way an engine quotes; a space or the quote's own character inside the address.
+    ["HTTP Error: HTTP GET error on 'https://acct.blob.core.windows.net/lake/sales.parquet?sv=2024&sig=REVIEWONLY' (HTTP 503)", "HTTP Error: HTTP GET error on '…' (HTTP 503)"],
+    ["IO Error: No files found that match the pattern \"gs://bucket/a/*.parquet\"", "IO Error: No files found that match the pattern \"…\""],
+    ["IO Error: Cannot open file `r2://bucket/key.parquet`: denied", "IO Error: Cannot open file `…`: denied"],
+    ["HTTP Error: HEAD on 'https://host.example/my file.parquet?sig=REVIEWONLY' failed", "HTTP Error: HEAD on '…' failed"],
+    ["HTTP Error: HEAD on 'https://host.example/o'brien.parquet?sig=REVIEWONLY' failed", "HTTP Error: HEAD on '…' failed"],
+    ["IO Error: could not open file: 'abfss://c@acct.dfs.core.windows.net/t', HTTP GET error on 'https://acct.dfs.core.windows.net/c/t' (HTTP 403 Forbidden).", "IO Error: could not open file: '…', HTTP GET error on '…' (HTTP 403 Forbidden)."],
+    // Without quotes, every scheme, in any case, with the punctuation of the sentence around it kept.
+    ["IO Error: Cannot open s3://bucket/key.parquet: Access Denied", "IO Error: Cannot open …: Access Denied"],
+    ["IO Error: az://container/path/file.parquet is not readable.", "IO Error: … is not readable."],
+    ["IO Error: hf://datasets/owner/name/file.parquet not found (see HTTPS://user:pw@host.example/docs)", "IO Error: … not found (see …)"],
+    ["HTTP Error: http://127.0.0.1:8080/sales.parquet?X-Amz-Signature=REVIEWONLY&X-Amz-Credential=AKIA returned 503", "HTTP Error: … returned 503"],
+    // Percent-encoded, as one address is quoted inside another.
+    ["HTTP Error: redirect to https%3A%2F%2Fhost.example%2Fa.parquet%3Fsig%3DREVIEWONLY failed", "HTTP Error: redirect to … failed"],
+    ["HTTP Error: redirect to 'https%3a%2f%2fhost.example%2fa.parquet%3fsig%3dREVIEWONLY' failed", "HTTP Error: redirect to '…' failed"],
+    // Cut by the line's end, inside its quotes and without any.
+    ["HTTP Error: Unable to connect to 'https://host.example/a.parquet?sig=REVIEW\nONLY'", "HTTP Error: Unable to connect to '…"],
+    ["HTTP Error: Unable to connect to https://host.example/a.parquet?sig=REVIEW\nONLY", "HTTP Error: Unable to connect to …"],
+    // A credential parameter on its own, plain and percent-encoded; the parameter's name says what was there.
+    ["Invalid Input Error: option sig=REVIEWONLY&X-Amz-Signature=REVIEWONLY&sv=2024 rejected", "Invalid Input Error: option sig=…&X-Amz-Signature=…&sv=2024 rejected"],
+    ["Invalid Input Error: access_token%3DREVIEWONLY rejected, AWSAccessKeyId=REVIEWONLY, password='REVIEWONLY', design=report", "Invalid Input Error: access_token%3D… rejected, AWSAccessKeyId=…, password=…, design=report"],
+    ["HTTP Error: 401 for header Authorization: Bearer REVIEWONLY.x-y_z", "HTTP Error: 401 for header Authorization: Bearer …"],
+  ];
+  for (const [message, expected] of shapes) {
+    assert.equal(engineLine(new Error(message)), expected);
+    assert.equal(engineLine(message), expected, "a thrown text reads the same");
+  }
 });

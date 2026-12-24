@@ -654,13 +654,19 @@ export function mount(root, page, actions) {
       // One row beside the title as before; the toolbar itself never wraps. On a narrow canvas it scrolls inside the tile.
       // A control tile (spec 0018 §2) has no toolbar: it runs no query, so it has nothing to download.
       const toolbar = tools && tile.type !== "control" ? el("div", "chart-toolbar flex max-w-full min-w-0 items-center gap-1 overflow-x-auto") : null;
-      let error = null; // one alert per tile, at the top of the page
+      // One alert per tile, inside the tile under its title (#437): a reader looking at an empty tile finds the reason
+      // there. Untrusted text, so a text node. The same message again changes nothing, so it is announced once.
+      let error = null;
+      let errorAfter = tools; // a KPI: its figures
       const common = patch => {
         if ("title" in patch) title.textContent = patch.title;
         if ("error" in patch) {
           if (patch.error == null) error = (error?.remove(), null);
-          else if (error) error.textContent = patch.error;
-          else error = notice("error", patch.error);
+          else if (!error) {
+            error = el("div", "alert alert-error col-span-full text-sm wrap-anywhere", patch.error);
+            error.setAttribute("role", "alert");
+            errorAfter.after(error);
+          } else if (error.textContent !== patch.error) error.textContent = patch.error;
         }
         if (patch.busy === true) box.setAttribute("aria-busy", "true");
       };
@@ -669,6 +675,7 @@ export function mount(root, page, actions) {
         const value = el("div", `${D.kpiValue} skeleton w-40 max-w-full text-transparent`, "0");
         const delta = el("div", "stat-desc text-sm text-base-content/80 tabular-nums");
         box.append(title, value, delta);
+        errorAfter = delta;
         if (tile.note != null) box.append(el("div", "text-xs text-base-content/80", tile.note));
         const line = svg("polyline", { fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" });
         if (tile.hasSpark) box.append(svg("svg", { class: "mt-1 h-8 w-full text-primary", viewBox: "0 0 100 24", preserveAspectRatio: "none", "aria-hidden": "true" }, line));
@@ -785,7 +792,13 @@ export function mount(root, page, actions) {
       (kpi ? figures : column).append(box);
     }
   }
+  // Moving a node takes the focus from it and closes its open popovers (#443): a reader on a control in a tile is on it
+  // afterwards, with the menu they had open. `focus` scrolls it into the window; a table's own focus rule follows.
   const place = () => {
+    const active = document.activeElement;
+    const home = slots.flatMap(({ column, boxes }) => (column ? [] : boxes)).find(box => box.contains(active)); // the tile, not a list in it that is a group too
+    const within = home ? active : null;
+    const open = home ? [...home.querySelectorAll(":popover-open")] : [];
     for (const { kpis, lead, tiles, boxes, column } of slots) {
       if (column) continue;
       const grids = [kpis, lead, tiles].filter(Boolean);
@@ -794,6 +807,8 @@ export function mount(root, page, actions) {
       else grids[0].before(...boxes);
     }
     closeRows();
+    for (const popover of open) popover.showPopover();
+    if (within && document.activeElement !== within) within.focus();
   };
   wide.addEventListener("change", place);
   place();
@@ -1080,7 +1095,7 @@ export function mount(root, page, actions) {
         for (const [i, input] of inputs.entries()) {
           const value = i ? range.max : range.min;
           input.value = value ?? "";
-          input.className = `input input-sm w-full min-w-0 tabular-nums placeholder:text-base-content/80${value == null ? "" : D.on}`;
+          input.className = `input input-sm w-full min-w-0 tabular-nums${value == null ? "" : D.on}`;
         }
         settle(null, null);
       },

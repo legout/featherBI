@@ -172,7 +172,7 @@ function downloadButton(handle, tile) {
   select.onchange = async () => {
     if (!select.value) return;
     select.disabled = true;
-    try { await run(select.value); } catch (e) { fail(say("downloadFailed", { title: tile.title, error: e.message ?? e }), e); }
+    try { await run(select.value); } catch (e) { fail(say("downloadFailed", { title: tile.title, error: engineLine(e) }), e); }
     select.disabled = false;
     select.value = "";
   };
@@ -930,6 +930,7 @@ function brushSelection(chart, spans, box, dragEnds = []) {
   return out;
 }
 function applyBrush(selection) {
+  settleClick(true); // a table's row click that waits came first (#450), as before every change of the filters below
   for (const [target, value] of selection) {
     if (brushKind(target) === "date") Object.assign(state, value);
     else if (brushKind(target) === "dim") setDim(target, value);
@@ -1138,6 +1139,7 @@ function mountClear(handle, owned) {
   bar.setAttribute("aria-label", say("chartActions"));
   const clear = bar.appendChild(toolButton(say("clearSelection"), toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6")));
   clear.onclick = () => {
+    settleClick(true);
     owned.forEach(clearBrush);
     changed();
   };
@@ -1226,6 +1228,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     resetZoom();
   });
   const clearSelection = () => {
+    settleClick(true);
     marked.forEach(clearBrush);
     changed();
   };
@@ -1428,6 +1431,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
           if (key !== undefined && inside(shape, at)) keys.add(key);
         }
         if (!keys.size) return; // a lasso around nothing selects nothing
+        settleClick(true);
         setDim(lasso, [...keys]);
         changed();
       };
@@ -1878,6 +1882,7 @@ function vegaRead(view, link, param) {
 }
 // A completed gesture becomes filter state, the way a chart's drag does.
 function vegaApply(link, value) {
+  settleClick(true);
   if (value === null) return clearBrush(link.target), changed();
   if (brushKind(link.target) === "dim") {
     const values = value.map(v => optionOf(link.target, asOption(link.target, v))).filter(v => v !== undefined);
@@ -2237,12 +2242,15 @@ function fail(message, error) {
   console.error(error);
   view.alert("error", message);
 }
-// The engine's own message can quote the tile's SQL, so it goes to the console only.
+// The whole error goes to the console; the tile gets its first line (#437), which the shell shows as text. A reader who
+// cannot change the statement can change the filters, reload, or pass that line on to the author.
 function tileFailed(tile, handle, error) {
   const query = error?.queryName;
   const name = [tile.title, tile.id].find(value => typeof value === "string" && value.trim()) ?? say("tileNumber", { n: config.tiles.indexOf(tile) + 1 });
-  console.error(query == null ? error : error.cause);
-  handle.update({ error: query == null ? say("tileFailed", { name }) : say("tileQueryFailed", { name, query }) });
+  const cause = query == null ? error : error.cause;
+  console.error(cause);
+  // The engine's line follows the page's text, also one an author wrote without a place for it.
+  handle.update({ error: `${query == null ? say("tileFailed", { name }) : say("tileQueryFailed", { name, query })} ${engineLine(cause)}` });
 }
 
 // Remote snapshot (spec 0002): every table is downloaded whole, in parallel, under one progress bar.
@@ -2320,6 +2328,7 @@ const optionOf = (dim, value) => {
 // numeric dimension): the state holds options only, so the shell's chip and checkbox act on it. No such option: no click.
 // A shift click adds the value to the set (a toggle wins over it). `keep` (a legend entry) replaces also a sole selection: only marks clear.
 function pick(dims, clicked, toggle = false, add = false, keep = false) {
+  settleClick(true); // the waiting click itself is settled before it comes here
   const values = dims.map((dim, i) => optionOf(dim, clicked[i]));
   if (values.includes(undefined)) return;
   const only = dims.every((dim, i) => selected(state.dims, dim).length === 1 && selected(state.dims, dim)[0] === values[i]);
@@ -2396,19 +2405,26 @@ const actions = Object.freeze({
   // Replaces the dimension's set; an empty array is All.
   dim(name, values) {
     if (!Object.hasOwn(filters.dims, name) || !Array.isArray(values) || !values.every(value => filters.options[name].includes(value))) return;
+    settleClick(true);
     setDim(name, values);
     changed();
   },
   // Adds one option to the dimension's set, or removes it.
   toggle(name, value) {
     if (!Object.hasOwn(filters.dims, name) || !filters.options[name].includes(value)) return;
-    setDim(name, toggled(name, value));
+    // A chip or a checkbox said what it does when it was drawn (#450): removing a value never adds it, and the reverse,
+    // also when a waiting click, applied first, has already taken the value out or put it in.
+    const remove = selected(state.dims, name).includes(value);
+    settleClick(true);
+    const now = selected(state.dims, name);
+    setDim(name, remove ? now.filter(v => v !== value) : [...new Set([...now, value])]);
     changed();
   },
   date(key, value) {
     if (!filters.date || (key !== "from" && key !== "to")) return;
     // Only the build's own default can bypass ISO-day validation (for example DuckDB's infinity).
     if (value !== filters.range[key] && value !== null && !(typeof value === "string" && isoDate(value))) return;
+    settleClick(true);
     state[key] = value;
     changed();
   },
@@ -2417,6 +2433,7 @@ const actions = Object.freeze({
   range(name, low, high) {
     const [min, max] = [low, high].map(asEndpoint);
     if (!Object.hasOwn(filters.ranges ?? {}, name) || !isRange(min, max)) return;
+    settleClick(true);
     if (min === null && max === null) delete state.ranges[name];
     else put(state.ranges, name, { min, max });
     changed();
@@ -2432,6 +2449,7 @@ const actions = Object.freeze({
   },
   // The global defaults; the open tab stays.
   reset() {
+    settleClick(false); // a Reset after a row click that waits leaves no filter
     state.dims = {};
     state.ranges = {};
     state.params = {};
@@ -2510,6 +2528,7 @@ let openBusy = false;
 let excel = null;
 const quoted = text => `'${text.replaceAll("'", "''")}'`;
 const named = (files, reason) => new Error(`${files.length > 2 ? say("nFiles", { n: files.length }) : files.map(f => f.name).join(", ")}: ${reason}`);
+// The engine's own first line, to tell one failure from another: never shown. What a page shows is `engineLine` (#437).
 const firstLine = error => String(error?.message ?? error).split("\n")[0];
 
 // The opened rows as the contract's table, or an Error that names the file and the reason. Stages live in temporary tables.
@@ -2528,7 +2547,7 @@ async function stageOpened(name, spec, files) {
         // pi-lens-ignore: no-sql-in-code-js
         await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(raw[i])} AS SELECT * FROM ${spec.read.replaceAll("{{file}}", quoted(registered[i]))}`);
       } catch (error) {
-        throw named([file], firstLine(error).replaceAll(registered[i], file.name));
+        throw named([file], engineLine(error).replaceAll(registered[i], file.name));
       }
     }
     const rows = `(${raw.map(table => `SELECT * FROM ${ident(table)}`).join(" UNION ALL BY NAME ")})`;
@@ -2536,7 +2555,7 @@ async function stageOpened(name, spec, files) {
       // pi-lens-ignore: no-sql-in-code-js
       await engine.query(`CREATE OR REPLACE TEMP TABLE ${ident(stack)} AS ${spec.combine ? spec.combine.replaceAll("{{rows}}", rows) : `SELECT * FROM ${rows}`}`);
     } catch (error) {
-      throw named(files, firstLine(error));
+      throw named(files, engineLine(error));
     }
     return await checkContract(spec, files, raw, stack);
   } finally {
@@ -2834,7 +2853,7 @@ async function openData(name, files) {
       // pi-lens-ignore: no-sql-in-code-js
       await engine.query(`CREATE OR REPLACE TABLE ${ident(name)} AS SELECT * FROM ${ident(staged)} ORDER BY __row`);
     } catch (error) {
-      throw named(files, firstLine(error));
+      throw named(files, engineLine(error));
     }
     unopened.delete(name);
     // Other rows under statements that did not change: a table's selection of them ends, and the Query panel learns
@@ -2846,7 +2865,7 @@ async function openData(name, files) {
     await changed();
   } catch (error) {
     console.error(error);
-    view.alert("error", firstLine(error));
+    view.alert("error", engineLine(error));
   } finally {
     // pi-lens-ignore: no-sql-in-code-js
     for (const table of ["__fb_open_stage", "__fb_open_next"]) await engine.query(`DROP TABLE IF EXISTS ${ident(table)}`).catch(() => {});
@@ -3280,7 +3299,7 @@ async function buildQueryPanel() {
       show(shown);
     } catch (error) {
       // The engine's first line names the problem; the last result stays.
-      if (mine === runs) showProblem(String(error.message ?? error).split("\n")[0]);
+      if (mine === runs) showProblem(engineLine(error));
     } finally {
       if (next !== last) release(next); // it failed or a newer run overtook it
     }
@@ -3303,7 +3322,7 @@ async function buildQueryPanel() {
       run.rows = fresh;
       if (rows) draw();
     } catch (error) {
-      if (run === last) showProblem(String(error.message ?? error).split("\n")[0]);
+      if (run === last) showProblem(engineLine(error));
     }
   }
   function showProblem(text) {

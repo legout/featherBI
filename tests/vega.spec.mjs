@@ -98,6 +98,26 @@ tiles:
     file = path.join(dir, "out.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
   });
+  const buildTicks = limit => {
+      fs.writeFileSync(path.join(dir, `ticks-${limit}.yaml`), `title: Precise Vega ticks
+sources:
+  ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - type: vega
+    title: Ticks
+    select: {x: tick}
+    sql: "SELECT tick, value FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
+    spec:
+      mark: point
+      encoding:
+        x: {field: tick, type: quantitative, scale: {domain: [1000000000000000, ${1000000000000000 + limit}]}}
+        y: {field: value, type: quantitative}
+`);
+      execFileSync(cliCommand, cliArgs(["build", `ticks-${limit}.yaml`, "--offline", "--out", `ticks-${limit}.html`]), { cwd: dir, stdio: "pipe" });
+  };
   test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
   const tile = (page, name) => page.getByRole("group", { name, exact: true });
   const dayX = async (page, index) => {
@@ -241,6 +261,34 @@ tiles:
       }
     } finally { await context.close(); }
   });
+  for (const { limit, low, high, from, to } of [
+    { limit: 1000, low: 111, high: 226, from: 168, to: 188 },
+    { limit: 50, low: 11, high: 22, from: 16, to: 18 },
+  ]) {
+    test(`Vega moves large integer bounds exactly over ${limit} ticks`, async ({ page }) => {
+      buildTicks(limit);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const base = 1000000000000000n;
+      await page.goto(pathToFileURL(path.join(dir, `ticks-${limit}.html`)).href + `#tick=${base + BigInt(low)}..${base + BigInt(high)}`);
+      const chart = tile(page, "Ticks");
+      await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+      await expect(tile(page, "Rows").getByText(String(high - low + 1), { exact: true })).toBeVisible({ timeout: 5000 });
+      await expect(chart.getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled({ timeout: 5000 });
+      const marks = chart.locator("g.mark-symbol path");
+      await expect(marks).toHaveCount(limit + 1, { timeout: 5000 });
+      const [a, b] = await Promise.all([from, to].map(i => marks.nth(i).boundingBox()));
+      const x = box => box.x + box.width / 2;
+      const plot = await chart.getByLabel("Vega visualization").boundingBox();
+      const y = plot.y + plot.height / 2;
+      await page.mouse.move(x(a), y);
+      await page.mouse.down();
+      await page.mouse.move(x(b), y, { steps: 8 });
+      await page.mouse.up();
+      const bounds = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("tick").split("..").map(BigInt);
+      expect.soft(bounds[0]).toBeGreaterThan(base + BigInt(low));
+      expect.soft(bounds[1] - bounds[0]).toBe(BigInt(high - low));
+    });
+  }
   test("Vega ignores null coordinates when clamping a moved range", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#qty=10..30");
     const chart = tile(page, "Quantities");

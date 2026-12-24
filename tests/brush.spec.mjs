@@ -1026,9 +1026,9 @@ test("editable range: moving a date span previews without filtering and commits 
   await expect.soft(tile(page, line).getByText(/2025-01-05|01\/05\/2025|Jan(?:uary)? 5,? 2025/)).toBeVisible({ timeout: 5000 });
   await expect.soft(tile(page, line).getByText(/2025-01-07|01\/07\/2025|Jan(?:uary)? 7,? 2025/)).toBeVisible({ timeout: 5000 });
   await page.mouse.up();
-  await check(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
-  expect(hash(page)).toBe("#date=2025-01-05..2025-01-07");
-  await check.poll(() => hashWrites(page)).toBe(1);
+  await expect.soft(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#date=2025-01-05..2025-01-07");
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
   await marked(page, line, ["2025-01-01", 1]).toBe(true);
   await marked(page, line, ["2025-01-10", 10]).toBe(true);
   expect(errors).toEqual([]);

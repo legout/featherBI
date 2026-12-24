@@ -2199,6 +2199,7 @@ function mountVega(tile, handle) {
       });
     }
     view.featherbi = bound;
+    embedded.addResizeListener(resync); // the handles follow a new size
     // One finger edits or draws the interval, as a chart's active tool does; the other direction still scrolls the page.
     const dragged = links.filter(link => bound[link.role].kind === "interval").map(link => link.role);
     if (dragged.length) plot.style.touchAction = dragged.length > 1 ? "none" : dragged[0] === "x" ? "pan-y" : "pan-x";

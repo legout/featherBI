@@ -731,3 +731,57 @@ test("editable vega range: the endpoint form applies an inclusive date interval"
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Spec 0022 §2, §5 (#422): an author's scale binding with Vega's default translation. A drag that starts on the selection
+// edits it and does not also pan the view.
+test("a drag on the selection edits it and does not pan an authored scale binding", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-pan-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Authored pan
+name: authored-pan
+sources:
+  points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
+ranges:
+  x: {col: x}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
+  - type: vega
+    title: Authored pan
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+        - {name: viewport, select: {type: interval, encodings: [x]}, bind: scales}
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.3}
+`);
+    const file = path.join(dir, "out.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
+    const chart = page.getByRole("group", { name: "Authored pan", exact: true });
+    const total = page.getByRole("group", { name: "Total", exact: true });
+    await expect(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    await expect.poll(() => marks.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity)), { timeout: 5000 }).toEqual(["1", "1", "0.3", "0.3"]);
+    const centre = async i => { const b = await marks.nth(i).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+    const [a, b, c] = await Promise.all([0, 1, 2].map(centre));
+    await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2);
+    await page.mouse.down();
+    await page.mouse.move((b.x + c.x) / 2, (b.y + c.y) / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect(total.getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect(new URL(page.url()).hash).toBe("#x=2..3&y=2..3");
+    await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+    // The points stand where they stood: the view did not move with the drag.
+    expect(await Promise.all([0, 1, 2].map(centre))).toEqual([a, b, c]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

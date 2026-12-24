@@ -1649,7 +1649,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   plot.addEventListener("pointerdown", event => {
     if (event.isPrimary) dragged = false;
     // The second finger turns the rectangle gesture into ECharts' pinch; its later primary release applies no selection.
-    if (!event.isPrimary && stop) {
+    if (zoom && !event.isPrimary && stop) {
       multiTouch = true;
       dragged = true;
       stop(); // the shape in progress (box, rectangle or lasso) is dropped, never completed

@@ -766,7 +766,7 @@ tiles:
     await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
     const chart = page.getByRole("group", { name: "Authored pan", exact: true });
     const total = page.getByRole("group", { name: "Total", exact: true });
-    await expect(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(total.getByText("11", { exact: true })).toBeVisible({ timeout: 15000 }); // the engine starts first
     const marks = chart.locator("g.mark-symbol path");
     await expect(marks).toHaveCount(4);
     await expect.poll(() => marks.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity)), { timeout: 5000 }).toEqual(["1", "1", "0.3", "0.3"]);

@@ -141,6 +141,17 @@ tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - {type: echarts, preset: line, title: Daily sales, brush: date, sql: "SELECT day AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-scatter.yaml"), `title: Editable scatter
+name: editable-scatter
+sources:
+  points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
+ranges:
+  x: {col: x}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
+  - {type: echarts, preset: scatter, title: Points, brush: [x, y], sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
+`);
   // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
   fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
 name: cal
@@ -1011,6 +1022,35 @@ test("editable range: moving a date span previews without filtering and commits 
   await marked(page, line, ["2025-01-01", 1]).toBe(true);
   await marked(page, line, ["2025-01-10", 10]).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("editable rectangle: moving and resizing a corner commits both ranges together", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-scatter", "#x=1..2&y=1..2");
+  const chart = "Points";
+  await expect(tile(page, chart).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+  await marked(page, chart, [1, 1]).toBe(true);
+  await tile(page, "Total").evaluate(node => {
+    window.totalValues = [];
+    new MutationObserver(() => window.totalValues.push(node.innerText)).observe(node, { childList: true, subtree: true, characterData: true });
+  });
+  await drag(page, chart, [1.5, 1.5], [2.5, 2.5], { release: false });
+  await expect.soft(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(await hashWrites(page)).toBe(0);
+  await page.mouse.up();
+  await expect.soft(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#x=2..3&y=2..3");
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  const values = await page.evaluate(() => window.totalValues);
+  expect.soft(values.every(value => { const numbers = value.match(/[\d,]+/g) || []; return numbers.every(number => ["11", "110"].includes(number)); })).toBe(true);
+  await page.evaluate(() => { location.hash = "#x=2..3&y=2..3"; });
+  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.evaluate(() => { window.rangeChanges = []; });
+  await drag(page, chart, [3, 3], [4, 4]);
+  await expect.soft(tile(page, "Total").getByText("1,110", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#x=2..4&y=2..4");
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
 test("editable range: escape cancels a resize and release commits the next resize", async ({ page }) => {

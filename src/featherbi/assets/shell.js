@@ -796,8 +796,9 @@ export function mount(root, page, actions) {
   // afterwards, with the menu they had open. `focus` scrolls it into the window; a table's own focus rule follows.
   const place = () => {
     const active = document.activeElement;
-    const within = slots.some(({ column, boxes }) => !column && boxes.some(box => box.contains(active))) ? active : null;
-    const open = within ? [...within.closest("[role=group]").querySelectorAll(":popover-open")] : [];
+    const home = slots.flatMap(({ column, boxes }) => (column ? [] : boxes)).find(box => box.contains(active)); // the tile, not a list in it that is a group too
+    const within = home ? active : null;
+    const open = home ? [...home.querySelectorAll(":popover-open")] : [];
     for (const { kpis, lead, tiles, boxes, column } of slots) {
       if (column) continue;
       const grids = [kpis, lead, tiles].filter(Boolean);

@@ -199,6 +199,55 @@ sections:
     await page.keyboard.press("Escape");
     await expect(sales.getByRole("button", { name: "Options for region", exact: true })).toBeFocused();
   });
+  // The review's case: four KPIs above two tables. In the stacked layout the second table lies far below the window, and
+  // its menu, opened at the last item, is brought back with it: all of the menu inside the window, the item in sight. The
+  // Columns list is placed by the same rule.
+  await test.step("the last item of a menu, and the Columns list, of a second table below four KPIs", async () => {
+    fs.writeFileSync(path.join(tmp, "below.yaml"), `title: Below
+name: below
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+${["Revenue", "Orders", "Smallest", "Largest"].map((title, i) => `  - {type: kpi, title: ${title}, sql: "SELECT ${["SUM(revenue)", "COUNT(*)", "MIN(revenue)", "MAX(revenue)"][i]} AS value FROM sales"}`).join("\n")}
+  - {type: table, title: First, source: sales, columns: [order_date, region, channel, revenue]}
+  - {type: table, title: Second, source: sales, columns: [order_date, region, channel, revenue]}
+`);
+    await page.setViewportSize(wide);
+    await page.goto(built("below.yaml", "--offline"));
+    const second = tile(page, "Second");
+    await expect(second.locator("tbody tr")).toHaveCount(12);
+    const inside = panel => expect.poll(() => panel.evaluate(node => {
+      const at = node.getBoundingClientRect();
+      return at.height > 0 && at.left >= 0 && at.top >= 0 && at.right <= innerWidth && at.bottom <= innerHeight ? "inside" : `${Math.round(at.left)},${Math.round(at.top)} to ${Math.round(at.right)},${Math.round(at.bottom)} in ${innerWidth}×${innerHeight}`;
+    }), { timeout: 10_000 }).toBe("inside");
+    const sizes = [{ width: 390, height: 844 }, { width: 320, height: 844 }, wide];
+    const through = async (panel, control) => {
+      await inside(panel);
+      await inSight(control);
+      for (const size of sizes) {
+        await page.setViewportSize(size);
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); // the layout has followed
+        await inside(panel);
+        await inSight(control);
+      }
+    };
+    await second.getByRole("button", { name: "Options for revenue", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("End");
+    const menu = page.getByRole("menu", { name: "Options for revenue" });
+    await through(menu, menu.getByRole("menuitem").last());
+    await page.keyboard.press("Escape");
+    await second.getByRole("button", { name: "Columns" }).focus();
+    await page.keyboard.press("Enter");
+    const list = second.getByRole("group", { name: "Columns", exact: true });
+    await list.getByRole("checkbox").last().focus();
+    await through(list, list.getByRole("checkbox").last());
+    await page.keyboard.press("Escape");
+    await page.setViewportSize(wide);
+    await page.goto(built("focus.yaml", "--offline"));
+    await revenueIs(page, "$2,260.50");
+    await expect(sales.locator("tbody tr")).toHaveCount(12);
+  });
   await test.step("a collapsed tile's own button", async () => {
     const collapse = sales.getByRole("button", { name: /^(Collapse|Expand) Sales/ });
     await collapse.focus();

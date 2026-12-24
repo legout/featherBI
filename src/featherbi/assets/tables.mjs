@@ -384,6 +384,7 @@ export function mountTable(tile, handle) {
     pin();
     settle();
     placeMenu(); // the column's button moved with the table (#443)
+    if (columnsPanel.matches(":popover-open")) placeAt(columnsPanel, columnsButton, at => at.left);
   });
   resized.observe(view);
   const range = pager.appendChild(el("span", "tabular-nums"));
@@ -604,12 +605,14 @@ export function mountTable(tile, handle) {
     }
   };
   // A top-layer panel at its button, once it is open (a hidden one has no size), inside the window: under the button
-  // where it fits, else above it, else from the window's top; its classes keep it no taller and no wider than the window.
+  // where it fits, else above it, else from the window's top, and never below the window's end (its button can lie
+  // there after a resize, #443); its classes keep it no taller and no wider than the window.
   const placeAt = (panel, button, left) => {
     const at = button.getBoundingClientRect();
     const [width, height] = [panel.offsetWidth, panel.offsetHeight];
     const below = at.bottom + 4;
-    Object.assign(panel.style, { inset: "auto", left: `${Math.max(8, Math.min(left(at, width), innerWidth - width - 8))}px`, top: `${below + height <= innerHeight - 8 ? below : Math.max(8, at.top - 4 - height)}px` });
+    Object.assign(panel.style, { inset: "auto", left: `${Math.max(8, Math.min(left(at, width), innerWidth - width - 8))}px`, top: `${below + height <= innerHeight - 8 ? below : Math.max(8, Math.min(at.top - 4 - height, innerHeight - height - 8))}px` });
+    if (panel.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest" }); // in a list taller than the window
   };
   // Column visibility (spec 0021 §4): a checkbox per column in a top-layer list, the count of hidden ones on its button.
   const columnsButton = bar.appendChild(el("button", "btn btn-sm h-auto min-h-8 max-w-full gap-1 px-2 whitespace-normal print:hidden"));
@@ -652,7 +655,11 @@ export function mountTable(tile, handle) {
   columnsPanel.addEventListener("toggle", event => {
     columnsButton.setAttribute("aria-expanded", String(event.newState === "open"));
     if (event.newState !== "open") return;
+    // Reopened after its tile was moved (#443), a reader may be on one of its checkboxes: the same one of the new list.
+    const boxes = () => [...columnsList.querySelectorAll("input")];
+    const at = boxes().indexOf(document.activeElement);
     drawColumns();
+    boxes()[at]?.focus();
     placeAt(columnsPanel, columnsButton, at => at.left);
   });
   columnsPanel.onkeydown = event => {

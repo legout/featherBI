@@ -1033,6 +1033,34 @@ test("selection form rejects reversed and empty bounds without changing filters"
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("selection form closes on cancel or Escape and restores focus", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const line = tile(page, "Daily sales");
+  await expect(line.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  const initial = hash(page);
+  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  const form = line.getByRole("group", { name: "Edit selection", exact: true });
+  for (const close of ["Cancel", "Escape"]) {
+    await edit.click();
+    await form.getByLabel("date minimum", { exact: true }).fill("2025-01-04");
+    if (close === "Escape") await page.keyboard.press("Escape");
+    else await form.getByRole("button", { name: close, exact: true }).click();
+    await expect.soft(form).toBeHidden();
+    await expect.soft(edit).toBeFocused();
+    await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+    expect.soft(hash(page)).toBe(initial);
+    expect.soft(await hashWrites(page)).toBe(0);
+  }
+  await edit.click();
+  await form.getByLabel("date minimum", { exact: true }).fill("2025-01-04");
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.soft(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+});
+
 test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days");

@@ -213,6 +213,7 @@ tiles:
     const chart = tile(page, "Points"), total = tile(page, "Total");
     await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
     await expect(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    await chart.scrollIntoViewIfNeeded();
     const marks = chart.locator("g.mark-symbol path");
     await expect(marks).toHaveCount(4);
     const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
@@ -355,6 +356,7 @@ tiles:
     const chart = tile(page, "Points");
     await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
     await expect(tile(page, "Total").getByText("1,111", { exact: true })).toBeVisible({ timeout: 5000 });
+    await chart.scrollIntoViewIfNeeded();
     const marks = chart.locator("g.mark-symbol path");
     await expect(marks).toHaveCount(4);
     const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));

@@ -1112,8 +1112,9 @@ test("selection form uses ordered category endpoints", async ({ page }) => {
   const form = chart.getByRole("group", { name: "Edit selection", exact: true });
   const min = form.getByLabel("name minimum", { exact: true });
   const max = form.getByLabel("name maximum", { exact: true });
-  await expect(min).toHaveValue("B");
-  await expect(max).toHaveValue("C");
+  const label = control => control.evaluate(node => node.tagName === "SELECT" ? node.selectedOptions[0]?.label : node.value);
+  expect(await label(min)).toBe("B");
+  expect(await label(max)).toBe("C");
   if (await max.evaluate(node => node.tagName === "SELECT")) await max.selectOption({ label: "D" });
   else await max.fill("D");
   await form.getByRole("button", { name: "Apply", exact: true }).click();

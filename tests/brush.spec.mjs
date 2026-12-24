@@ -1274,9 +1274,11 @@ for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-g
         };
         const surface = luminance(backgrounds.slice(0, -1));
         const field = luminance(backgrounds);
-        const border = luminance([...backgrounds, getComputedStyle(node).borderTopColor]);
+        const style = getComputedStyle(node);
+        const border = luminance([...backgrounds, style.borderTopColor]);
         const contrast = value => (Math.max(surface, value) + 0.05) / (Math.min(surface, value) + 0.05);
-        return Math.max(contrast(field), contrast(border));
+        const borderVisible = parseFloat(style.borderTopWidth) > 0 && !["none", "hidden"].includes(style.borderTopStyle);
+        return Math.max(contrast(field), borderVisible ? contrast(border) : 1);
       });
       expect.soft(ratio, `${design} ${scheme}`).toBeGreaterThanOrEqual(3);
       await form.getByRole("button", { name: "Cancel", exact: true }).click();

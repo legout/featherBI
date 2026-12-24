@@ -108,6 +108,24 @@ tiles:
     expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-03..2025-01-07");
     await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
   });
+  test("a newer external filter wins over a held Vega selection move", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+    const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 8 });
+    await page.evaluate(() => { location.hash = "date=2025-01-08..2025-01-09"; });
+    await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
+    await page.mouse.up();
+    await page.getByRole("heading", { name: "Editable Vega" }).click();
+    await expect.soft(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-08..2025-01-09");
+    expect.soft(await hashWrites(page)).toBe(0);
+  });
   test("ordinary Vega date selection reaches the intended days", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href);

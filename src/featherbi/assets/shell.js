@@ -792,7 +792,12 @@ export function mount(root, page, actions) {
       (kpi ? figures : column).append(box);
     }
   }
+  // Moving a node takes the focus from it and closes its open popovers (#443): a reader on a control in a tile is on it
+  // afterwards, with the menu they had open. `focus` scrolls it into the window; a table's own focus rule follows.
   const place = () => {
+    const active = document.activeElement;
+    const within = slots.some(({ column, boxes }) => !column && boxes.some(box => box.contains(active))) ? active : null;
+    const open = within ? [...within.closest("[role=group]").querySelectorAll(":popover-open")] : [];
     for (const { kpis, lead, tiles, boxes, column } of slots) {
       if (column) continue;
       const grids = [kpis, lead, tiles].filter(Boolean);
@@ -801,6 +806,8 @@ export function mount(root, page, actions) {
       else grids[0].before(...boxes);
     }
     closeRows();
+    for (const popover of open) popover.showPopover();
+    if (within && document.activeElement !== within) within.focus();
   };
   wide.addEventListener("change", place);
   place();

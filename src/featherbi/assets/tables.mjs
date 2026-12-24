@@ -370,6 +370,7 @@ export function mountTable(tile, handle) {
     handle.host.style.setProperty("--fb-table-min", `calc(${pager.offsetHeight + (top ? top.offsetHeight + 8 : 0)}px + 8.5rem)`);
     pin();
     settle();
+    placeMenu(); // the column's button moved with the table (#443)
   });
   resized.observe(view);
   const range = pager.appendChild(el("span", "tabular-nums"));
@@ -733,6 +734,11 @@ export function mountTable(tile, handle) {
     button?.setAttribute("aria-expanded", "false");
     if (focus) button?.focus();
   };
+  // The open menu at its column's button: when it opens, and when the table's viewport changes size under it.
+  const placeMenu = () => {
+    const button = menuColumn != null && columnMenu.matches(":popover-open") && menuButtonOf(menuColumn);
+    if (button) placeAt(columnMenu, button, (at, width) => at.right - width);
+  };
   const openMenu = id => {
     closeMenu(false);
     const column = core.getColumn(id);
@@ -788,7 +794,7 @@ export function mountTable(tile, handle) {
     const button = menuButtonOf(id);
     button.setAttribute("aria-expanded", "true");
     columnMenu.showPopover();
-    placeAt(columnMenu, button, (at, width) => at.right - width);
+    placeMenu();
     columnMenu.querySelector("button").focus();
   };
   // Arrow keys move, Home and End jump, Escape or Tab closes with the focus back on the column's button.

@@ -130,6 +130,99 @@ const FILTERS_AT = {
   "visible-grid": (at, tiles) => expect(at.x + at.width, "in a column left of the tiles").toBeLessThanOrEqual(Math.min(...tiles.map(t => t.x))),
 };
 
+// #443 (WCAG 2.4.7): crossing the layout breakpoint moves every tile to another parent, and a moved node loses the focus.
+// The control the reader was on has it afterwards, in sight; an open menu stays open under it. By element (the same node
+// is the active one) and by geometry (its middle is in the window, and nothing lies over it there). Larger text in the
+// browser crosses the same media query (its rem is the browser's text size, which a test cannot set), so the resize stands for it.
+test("a focused control keeps the focus, in sight, when a resize moves the tiles to the other layout", async ({ page }) => {
+  fs.writeFileSync(path.join(tmp, "focus.yaml"), `title: Focus
+name: focus
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+dims:
+  region: {col: region}
+ranges:
+  revenue: {col: revenue}
+layout: tabs
+sections:
+  - title: Overview
+    tiles:
+      - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"}
+      - {type: table, title: Sales, source: sales, columns: [order_date, region, channel, revenue]}
+      - {type: control, title: Bounds, controls: [revenue]}
+  - title: Detail
+    tiles:
+      - {type: kpi, title: Orders, sql: "SELECT COUNT(*) AS value FROM sales WHERE {{filters:sales}}"}
+`);
+  const errors = watch(page);
+  const [wide, narrow] = [{ width: 1440, height: 900 }, { width: 320, height: 800 }];
+  await page.setViewportSize(wide);
+  await page.goto(built("focus.yaml", "--offline"));
+  await revenueIs(page, "$2,260.50");
+  const sales = tile(page, "Sales");
+  await expect(sales.locator("tbody tr")).toHaveCount(12); // the hand fixture's twelve orders
+  const inSight = locator => expect.poll(() => locator.evaluate(node => {
+    const at = node.getBoundingClientRect();
+    const [x, y] = [at.left + at.width / 2, at.top + at.height / 2];
+    const hit = document.elementFromPoint(x, y);
+    return { active: document.activeElement === node, ring: node.matches(":focus-visible"), inWindow: at.width > 0 && x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight, uncovered: node.contains(hit) };
+  }), { timeout: 10_000 }).toEqual({ active: true, ring: true, inWindow: true, uncovered: true });
+  const layout = () => page.evaluate(() => document.querySelector("[data-kpi]").parentElement.id === "section-0"); // stacked: the tiles lie in the tab panel itself
+  const cross = async (to, stacked) => {
+    await page.setViewportSize(to);
+    await expect.poll(layout).toBe(stacked);
+  };
+  const controls = {
+    "a table header control": sales.getByRole("columnheader", { name: /revenue/ }).getByRole("button").first(),
+    "a table cell": sales.locator("tbody tr").nth(1).locator("td").nth(1),
+    "a range input in a control tile": tile(page, "Bounds").getByRole("spinbutton", { name: "revenue minimum" }),
+  };
+  for (const [name, control] of Object.entries(controls)) {
+    await test.step(name, async () => {
+      await control.focus();
+      await inSight(control);
+      await cross(narrow, true);
+      await inSight(control);
+      await cross(wide, false);
+      await inSight(control);
+    });
+  }
+  await test.step("an open column menu", async () => {
+    await sales.getByRole("button", { name: "Options for region", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const item = page.getByRole("menu", { name: "Options for region" }).getByRole("menuitem", { name: "Sort ascending", exact: true });
+    await inSight(item);
+    await cross(narrow, true);
+    await inSight(item);
+    await cross(wide, false);
+    await inSight(item);
+    await page.keyboard.press("Escape");
+    await expect(sales.getByRole("button", { name: "Options for region", exact: true })).toBeFocused();
+  });
+  await test.step("a collapsed tile's own button", async () => {
+    const collapse = sales.getByRole("button", { name: /^(Collapse|Expand) Sales/ });
+    await collapse.focus();
+    await page.keyboard.press("Enter");
+    await expect(collapse).toHaveAttribute("aria-expanded", "false");
+    await cross(narrow, true);
+    await inSight(collapse);
+    await cross(wide, false);
+    await inSight(collapse);
+    await expect(collapse).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Enter");
+  });
+  await test.step("a reader outside the tiles notices nothing", async () => {
+    await page.evaluate(() => document.activeElement.blur());
+    const outside = () => page.evaluate(() => [document.activeElement === document.body, scrollY]);
+    expect(await outside()).toEqual([true, 0]);
+    await cross(narrow, true);
+    expect(await outside()).toEqual([true, 0]);
+    await cross(wide, false);
+    expect(await outside()).toEqual([true, 0]);
+  });
+  expect(errors).toEqual([]);
+});
+
 // 1024×768 is the narrowest viewport with the filter panel docked.
 for (const [width, height] of [[1440, 900], [1024, 768]]) {
   test(`default design at ${width}×${height}: the KPIs and the filters are in the first viewport, the filters in a side panel; large and wide tiles are larger than a medium one`, async ({ page }) => {

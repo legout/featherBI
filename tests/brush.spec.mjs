@@ -152,6 +152,16 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: scatter, title: Points, brush: [x, y], sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-bars.yaml"), `title: Editable bars
+name: editable-bars
+sources:
+  points: {read: "(VALUES (1, 1, 'A', 1), (2, 2, 'B', 10), (3, 3, 'C', 100), (4, 4, 'D', 1000)) t(x, y, name, id)"}
+dims:
+  name: {col: name}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
+  - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
+`);
   // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
   fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
 name: cal
@@ -1053,6 +1063,68 @@ test("editable rectangle: moving and resizing a corner commits both ranges toget
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test.describe("editable touch selection", () => {
+  test.use({ hasTouch: true });
+
+  test("cancelled touch gestures preserve the selection and the next mark tap works", async ({ page }) => {
+    await countHashWrites(page);
+    await open(page, "editable-bars", "#name=B&name=C");
+    const chart = "Bars";
+    await expect(tile(page, chart).getByRole("img")).toBeVisible();
+    await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+    await marked(page, chart, ["B", 1]).toBe(true);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    for (const cancel of ["return", "touchCancel", "second finger"]) {
+      await page.evaluate(() => { location.hash = "#name=B&name=C"; });
+      await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+      await page.evaluate(() => { window.rangeChanges = []; });
+      const a = await chartPoint(page, chart, ["B", 1]);
+      const c = await chartPoint(page, chart, ["C", 1]);
+      const mid = { x: (a.x + c.x) / 2, y: a.y, id: 1 };
+      const start = { x: a.x, y: a.y, id: 1 };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [mid] });
+      if (cancel === "return") await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [start] });
+      if (cancel === "second finger") await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [mid, { x: mid.x + 30, y: mid.y, id: 2 }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: cancel === "touchCancel" ? "touchCancel" : "touchEnd", touchPoints: [] });
+      await page.getByRole("heading", { name: "Editable bars" }).tap();
+      await page.waitForTimeout(600); // the chart defers compatibility clicks for double-click zoom
+      await expect.soft(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+      expect.soft(hash(page), cancel).toBe("#name=B&name=C");
+      expect.soft(await hashWrites(page), cancel).toBe(0);
+    }
+    await page.evaluate(() => { location.hash = "#name=B&name=C"; });
+    await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+    const b = await chartPoint(page, chart, ["B", 1]);
+    await page.touchscreen.tap(b.x, b.y);
+    await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect(hash(page)).toBe("#name=B");
+  });
+
+  test("one finger moves a category span by one category", async ({ page }) => {
+    await countHashWrites(page);
+    await open(page, "editable-bars", "#name=B&name=C");
+    const chart = "Bars";
+    await expect(tile(page, chart).getByRole("img")).toBeVisible();
+    await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+    await marked(page, chart, ["B", 1]).toBe(true);
+    const b = await chartPoint(page, chart, ["B", 1]);
+    const c = await chartPoint(page, chart, ["C", 1]);
+    const d = await chartPoint(page, chart, ["D", 1]);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: (b.x + c.x) / 2, y: b.y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: (c.x + d.x) / 2, y: b.y }] });
+    await expect.soft(tile(page, "Total").getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await hashWrites(page)).toBe(0);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.soft(tile(page, "Total").getByText("1,100", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(hash(page)).toBe("#name=C&name=D");
+    await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  });
+});
+
 test("editable range: cancelled moves and an out-and-back leave selection intact", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
@@ -1062,13 +1134,14 @@ test("editable range: cancelled moves and an out-and-back leave selection intact
   await marked(page, line, ["2025-01-04", 6]).toBe(true);
   const start = await chartPoint(page, line, ["2025-01-04", 6]);
   const end = await chartPoint(page, line, ["2025-01-06", 6]);
+  await page.evaluate(() => document.addEventListener("pointerdown", event => { window.brushPointer = event.pointerId; }, true));
   for (const cancel of ["return", "escape", "pointercancel"]) {
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(end.x, end.y, { steps: 8 });
     if (cancel === "return") await page.mouse.move(start.x, start.y, { steps: 8 });
     if (cancel === "escape") await page.keyboard.press("Escape");
-    if (cancel === "pointercancel") await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1, isPrimary: true })));
+    if (cancel === "pointercancel") await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent("pointercancel", { pointerId: window.brushPointer, pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, bubbles: true })), end);
     await page.mouse.up();
     await page.getByRole("heading", { name: "Editable days" }).click();
     await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });

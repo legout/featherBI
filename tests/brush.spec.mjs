@@ -142,6 +142,7 @@ tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - {type: echarts, preset: line, title: Daily sales, brush: date, sql: "SELECT day AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-days-desc.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("ORDER BY 1\"", "ORDER BY 1 DESC\""));
   fs.writeFileSync(path.join(tmp, "editable-scatter.yaml"), `title: Editable scatter
 name: editable-scatter
 sources:
@@ -1393,6 +1394,18 @@ test("editable range: moving at the boundary keeps width and resizing cannot cro
   await expect.soft(tile(page, "Sales").getByText("5", { exact: true })).toBeVisible({ timeout: 5000 });
   expect.soft(hash(page)).toBe("#date=2025-01-05..2025-01-05");
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("descending dates move in chronological order", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days-desc", "#date=2025-01-03..2025-01-05");
+  const line = "Daily sales";
+  await expect(tile(page, line).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, line, ["2025-01-04", 6], ["2025-01-05", 6]);
+  await expect.soft(tile(page, "Sales").getByText("15", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#date=2025-01-04..2025-01-06");
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
 test("editable range: moving across a month preserves whole days", async ({ page }) => {

@@ -171,6 +171,24 @@ tiles:
       expect.soft(await hashWrites(page)).toBe(0);
     } finally { await context.close(); }
   });
+  test("ordinary Vega rectangle selects the intended points", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href);
+    const chart = tile(page, "Points");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Total").getByText("1,111", { exact: true })).toBeVisible({ timeout: 5000 });
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const [a, b, c] = boxes.map(point);
+    const dx = (c.x - b.x) * 0.1, dy = (b.y - c.y) * 0.1;
+    await page.mouse.move(a.x - dx, a.y + dy);
+    await page.mouse.down();
+    await page.mouse.move(b.x + dx, b.y - dy, { steps: 8 });
+    await page.mouse.up();
+    await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
   test("ordinary Vega date selection reaches the intended days", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href);

@@ -155,6 +155,15 @@ tiles:
   - {type: echarts, preset: scatter, title: Points, brush: [x, y], sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
   for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) fs.writeFileSync(path.join(tmp, `editable-scatter-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-scatter.yaml"), "utf8")}`);
+  fs.writeFileSync(path.join(tmp, "descending-numbers.yaml"), `title: Descending numbers
+sources:
+  numbers: {read: "(SELECT i AS tick, i AS amount FROM generate_series(1, 10) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM numbers WHERE {{filters:numbers}}"}
+  - {type: echarts, preset: line, title: Numbers, brush: tick, sql: "SELECT tick AS x, amount AS y FROM numbers WHERE {{filters:numbers}} ORDER BY tick DESC"}
+`);
   for (const limit of [50, 1000]) fs.writeFileSync(path.join(tmp, `ticks-${limit}.yaml`), `title: Precise ticks
 sources:
   ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
@@ -1622,6 +1631,20 @@ test("descending dates move in chronological order", async ({ page }) => {
   await drag(page, line, ["2025-01-05", 6], ["2025-01-06", 6]);
   await expect.soft(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible({ timeout: 5000 });
   expect.soft(hash(page)).toBe("#date=2025-01-03..2025-01-06");
+});
+
+test("descending numeric categories move and resize in value order", async ({ page }) => {
+  await open(page, "descending-numbers", "#tick=3..5");
+  await expect(tile(page, "Numbers").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Total").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, "Numbers", ["4", 6], ["5", 6]);
+  expect.soft(hash(page)).toBe("#tick=4..6");
+  await expect.soft(tile(page, "Total").getByText("15", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.evaluate(() => { location.hash = "#tick=3..5"; });
+  await expect(tile(page, "Total").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, "Numbers", ["5", 6], ["6", 6]);
+  expect.soft(hash(page)).toBe("#tick=3..6");
+  await expect.soft(tile(page, "Total").getByText("18", { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
 test("editable range: moving across a month preserves whole days", async ({ page }) => {

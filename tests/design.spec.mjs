@@ -243,6 +243,31 @@ ${["Revenue", "Orders", "Smallest", "Largest"].map((title, i) => `  - {type: kpi
     await list.getByRole("checkbox").last().focus();
     await through(list, list.getByRole("checkbox").last());
     await page.keyboard.press("Escape");
+    // The recheck's case: six more tables below, so the page can be scrolled until the button is above the window while
+    // its list or menu is open. A resize then places the panel again: inside the window, not above it with its button.
+    fs.writeFileSync(path.join(tmp, "above.yaml"), fs.readFileSync(path.join(tmp, "below.yaml"), "utf8").replace("name: below", "name: above") + Array.from({ length: 6 }, (_, i) => `  - {type: table, title: More ${i + 1}, source: sales, columns: [order_date, region, channel, revenue]}\n`).join(""));
+    await page.goto(built("above.yaml", "--offline"));
+    await expect(second.locator("tbody tr")).toHaveCount(12);
+    const buttonAbove = async (button, panel, control) => {
+      await page.setViewportSize(sizes[0]);
+      await button.evaluate(node => scrollBy(0, node.getBoundingClientRect().top - 190));
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await control().focus();
+      await inside(panel);
+      await page.mouse.move(370, 820); // outside the panel: the page scrolls, not the list
+      await page.mouse.wheel(0, 500);
+      await expect.poll(() => button.evaluate(node => node.getBoundingClientRect().bottom)).toBeLessThan(0);
+      for (const size of sizes.slice(1)) {
+        await page.setViewportSize(size);
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        await inside(panel);
+        await inSight(control());
+      }
+      await page.keyboard.press("Escape");
+    };
+    await buttonAbove(second.getByRole("button", { name: "Columns" }), list, () => list.getByRole("checkbox").last());
+    await buttonAbove(second.getByRole("button", { name: "Options for revenue", exact: true }), menu, () => menu.getByRole("menuitem").last());
     await page.setViewportSize(wide);
     await page.goto(built("focus.yaml", "--offline"));
     await revenueIs(page, "$2,260.50");

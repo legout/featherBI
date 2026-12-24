@@ -1080,7 +1080,7 @@ export function mount(root, page, actions) {
         for (const [i, input] of inputs.entries()) {
           const value = i ? range.max : range.min;
           input.value = value ?? "";
-          input.className = `input input-sm w-full min-w-0 tabular-nums placeholder:text-base-content/80${value == null ? "" : D.on}`;
+          input.className = `input input-sm w-full min-w-0 tabular-nums${value == null ? "" : D.on}`;
         }
         settle(null, null);
       },

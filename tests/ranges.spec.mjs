@@ -12,13 +12,14 @@ import { expect, test } from "@playwright/test";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 const DESIGNS = ["classic-bi", "market-desk", "timetable-board", "visible-grid"];
+const ALL_DESIGNS = [...DESIGNS, "report", "explorer"];
 
 let tmp;
 test.beforeAll(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ranges-"));
   execFileSync("duckdb", ["-no-agent"], { cwd: tmp, input: fs.readFileSync(`${root}examples/weather/make.sql`, "utf8"), stdio: ["pipe", "pipe", "pipe"] });
   const yaml = fs.readFileSync(`${root}examples/weather/dashboard.yaml`, "utf8");
-  for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${yaml}`);
+  for (const design of ALL_DESIGNS) fs.writeFileSync(path.join(tmp, `${design}.yaml`), `design: ${design}\n${yaml}`);
   fs.writeFileSync(path.join(tmp, "precision.yaml"), `title: Precision
 name: precision
 sources:
@@ -424,6 +425,39 @@ test("local FLOAT integer bound compares exact value", async ({ page }) => {
       expect.soft(combined.sort(), `${left} / ${right} ${bound} partition`).toEqual(["high", "low"]);
     }
   }
+});
+
+// #433 (ADR 0007 floor, WCAG 1.4.3): the Min and Max placeholders are text a reader needs, so they reach 4.5:1 on what is
+// painted behind them. The ratio is worked from the painted colours: the placeholder's colour at its opacity over the
+// input's and its ancestors' backgrounds, composited by the browser's own canvas.
+const placeholderContrast = input => input.evaluate(node => {
+  const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  const backs = [];
+  for (let n = node; n; n = n.parentElement) backs.unshift(getComputedStyle(n).backgroundColor);
+  const paint = (color, alpha = 1) => Object.assign(c, { globalAlpha: alpha, fillStyle: color }).fillRect(0, 0, 1, 1);
+  const lum = () => [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  paint("#fff"); // the canvas of a page without a background
+  for (const back of backs) paint(back);
+  const behind = lum();
+  const style = getComputedStyle(node, "::placeholder");
+  paint(style.color, Number(style.opacity));
+  const text = lum();
+  return (Math.max(text, behind) + 0.05) / (Math.min(text, behind) + 0.05);
+});
+test("regression: the range placeholders reach 4.5:1 in every built-in design, light and dark", async ({ page }) => {
+  const errors = watch(page);
+  for (const design of ALL_DESIGNS) {
+    await page.goto(built(design));
+    await expect(least(page)).toHaveAttribute("placeholder", "Min 2");
+    await expect(most(page)).toHaveAttribute("placeholder", "Max 23");
+    const dark = page.getByRole("checkbox", { name: "Dark theme", exact: true });
+    for (const scheme of ["light", "dark"]) {
+      await dark.setChecked(scheme === "dark");
+      await expect.poll(() => page.locator("html").getAttribute("data-theme")).toBe(scheme === "dark" ? "night" : "winter");
+      for (const input of [least(page), most(page)]) expect(await placeholderContrast(input), `${design} ${scheme}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+  expect(errors).toEqual([]);
 });
 
 // Spec 0008 revision 3, acceptance 12: only an empty field opens an endpoint.

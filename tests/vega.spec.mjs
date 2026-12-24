@@ -162,6 +162,23 @@ tiles:
     expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-08..2025-01-09");
     expect.soft(await hashWrites(page)).toBe(0);
   });
+  test("a newer date wins when a held Vega replacement continues moving", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+    const seven = await dayX(page, 7), eight = await dayX(page, 8), nine = await dayX(page, 9), y = await dayY(page);
+    await page.mouse.move(seven, y);
+    await page.mouse.down();
+    await page.mouse.move(eight, y, { steps: 8 });
+    await page.evaluate(() => { location.hash = "date=2025-01-01..2025-01-02"; });
+    await expect(tile(page, "Sales").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+    await page.mouse.move(nine, y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-01..2025-01-02");
+    expect.soft(await hashWrites(page)).toBe(0);
+  });
   test("cancelled Vega moves stay cancelled after an unrelated click", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");

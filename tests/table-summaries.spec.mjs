@@ -201,11 +201,13 @@ test.beforeAll(() => {
   build("types", TYPES);
   build("exact", EXACT);
   build("wide", WIDE);
+  build("wide-frozen", WIDE.replace("page_size: 1,", "page_size: 1, fields: {id: {freeze: left}},"));
   build("sampling", SAMPLING);
   build("instants", INSTANTS);
   build("fractional-instants", FRACTIONAL_INSTANTS);
   build("stamps", STAMPS);
   build("focus", FOCUS);
+  build("focus-frozen", FOCUS.replace("summaries: charts}", "summaries: charts, fields: {moment: {freeze: right}, units: {freeze: right}}}"));
   build("desk", DESK);
   build("desk-pair", DESK.replace("columns: [item, scanned, units, sent, tier, paid, packed]", "columns: [tier, packed]"));
   for (const design of ["market-desk", "timetable-board"]) build(design, EXPLORER.replace("design: explorer", `design: ${design}`).replace("columns: [order_date, region, channel, revenue]}", "columns: [order_date, region, channel, revenue], summaries: true}"));
@@ -252,8 +254,30 @@ const holdable = page => page.addInitScript(() => {
       super((entries, observer) => (window.holdSummaries ? held.push(() => callback(entries, observer)) : callback(entries, observer)), options);
     }
   };
-  window.releaseSummaries = () => {
-    window.holdSummaries = false;
+  // `keep`: how many of the first held notices stay held, e.g. 1 for the one from before the first scroll.
+  window.releaseSummaries = (keep = 0) => {
+    window.holdSummaries = keep > 0;
+    for (const run of held.splice(keep)) run();
+  };
+});
+// Holds back the engine's last reply to each query on request (its statement is closed), so that several results can
+// arrive in one task, before the browser looks at the layout again.
+const holdableReplies = page => page.addInitScript(() => {
+  const Real = window.Worker;
+  const closing = new Set();
+  const held = [];
+  window.Worker = class extends Real {
+    postMessage(message, ...rest) {
+      if (message?.type === "CLOSE_PREPARED") closing.add(message.messageId);
+      super.postMessage(message, ...rest);
+    }
+    addEventListener(type, listener, ...rest) {
+      super.addEventListener(type, type !== "message" ? listener : event => (window.holdReplies && closing.has(event.data?.requestId) ? held.push(() => listener(event)) : listener(event)), ...rest);
+    }
+  };
+  window.heldReplies = () => held.length;
+  window.releaseReplies = () => {
+    window.holdReplies = false;
     for (const run of held.splice(0)) run();
   };
 });
@@ -865,6 +889,8 @@ for (const { name, viewport, rootText, file, title, count, column, pin } of [
   { name: "1024x768", viewport: { width: 1024, height: 768 }, file: "wide", title: "Wide", count: 1, column: "c12" },
   { name: "1024x768 past a pinned column", viewport: { width: 1024, height: 768 }, file: "wide", title: "Wide", count: 1, column: "c12", pin: true },
   { name: "1024x768, at the table's start", viewport: { width: 1024, height: 768 }, file: "wide", title: "Wide", count: 1, column: "id" },
+  // Pinned columns that take more than two thirds of the scroll area scroll with the others: they are columns in view.
+  { name: "320x844 with 200% root text, on a pinned column that scrolls", viewport: { width: 320, height: 844 }, rootText: "32px", file: "focus-frozen", title: "Work", count: 8, column: "units" },
 ]) {
   test(`a column scrolled into view stays there while the summaries before it load at ${name}`, async ({ page }) => {
     const errors = watch(page);
@@ -906,6 +932,124 @@ for (const { name, viewport, rootText, file, title, count, column, pin } of [
     await summariesLoaded(table);
     if (column !== "id") expect(await width()).toBeGreaterThan(narrow);
     expect(Math.abs(await left() - before), `pixels ${first}, the first column in view, moved sideways`).toBeLessThanOrEqual(1);
+    expect(await focusPlace(page)).toBe("BODY");
+    expect(errors).toEqual([]);
+  });
+}
+
+// The state of the CI failure (#454): the summaries before the column arrive after the scroll and before the lazy loader
+// has looked at the column, so its own summary is not asked for yet.
+test("a column scrolled into view stays there and loads when the summaries before it arrive first", async ({ page }) => {
+  const errors = watch(page);
+  await holdable(page);
+  await holdableReplies(page);
+  await page.addInitScript(() => {
+    window.holdSummaries = true;
+    document.addEventListener("DOMContentLoaded", () => { document.documentElement.style.fontSize = "32px"; }); // before the table is drawn
+  });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(page, "focus");
+  const table = tile(page, "Work");
+  await expect(rows(table)).toHaveCount(8);
+  await page.evaluate(() => {
+    window.holdReplies = true;
+    window.releaseSummaries();
+  });
+  // Only `id` and `moment` are near the scroll area: two queries each, all four answered and held.
+  await expect.poll(() => page.evaluate(() => window.heldReplies()), { timeout: 10000 }).toBe(4);
+  await expect(table.getByRole("columnheader").getByTitle(/Avg:/)).toHaveCount(0);
+  const head = header(table, "units");
+  const before = await head.evaluate(node => {
+    node.scrollIntoView({ inline: "start", block: "nearest" });
+    const { left } = node.getBoundingClientRect();
+    window.releaseReplies(); // in the task of the scroll
+    return left;
+  });
+  await expect(summary(table, "units").getByRole("button", { name: "93 – 94: 2 rows", exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(summary(table, "id").getByTitle(/Avg:/)).toHaveCount(1);
+  expect(Math.abs((await head.boundingBox()).x - before), "pixels units moved sideways").toBeLessThanOrEqual(1);
+  expect(await focusPlace(page)).toBe("BODY");
+  expect(errors).toEqual([]);
+});
+
+test("a table with a pinned column stays at its start while its first summaries load at 390 px", async ({ page }) => {
+  const errors = watch(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "wide-frozen");
+  const table = tile(page, "Wide");
+  await expect(rows(table)).toHaveCount(1);
+  await expect(summary(table, "id").getByTitle(/Avg:/)).toHaveCount(1, { timeout: 10000 });
+  await summariesLoaded(table);
+  expect((await scrolls(table))[0]).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+// The pinned column widens with its summary: at 390 px it then takes more than two thirds of the scroll area and scrolls
+// with the others; at 600 px it is pinned again.
+test("the first column in view stays while the pinned column before it starts to scroll, and when it is pinned again", async ({ page }) => {
+  const errors = watch(page);
+  await holdable(page);
+  await page.addInitScript(() => { window.holdSummaries = true; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "wide-frozen");
+  const table = tile(page, "Wide");
+  await expect(rows(table)).toHaveCount(1);
+  const view = table.getByRole("table").locator("xpath=..");
+  const x = async column => (await header(table, column).boundingBox()).x;
+  const right = async column => { const box = await header(table, column).boundingBox(); return box.x + box.width; };
+  const width = async column => (await header(table, column).boundingBox()).width;
+  const edge = async () => (await view.boundingBox()).x;
+  // c12 at the pinned column's edge, c11 under it. The columns around c12 load first, so c11 has widened to before the
+  // scroll area when the pinned column's own summary lets go of it: c12 is the first column in view before and after.
+  await view.evaluate((node, by) => { node.scrollLeft += by; }, await x("c12") - await right("id"));
+  expect(Math.abs(await x("id") - await edge()), "id is pinned").toBeLessThanOrEqual(1);
+  const before = await x("c12");
+  await page.evaluate(() => window.releaseSummaries(1));
+  await expect(summary(table, "c11").getByTitle(/Avg:/)).toHaveCount(1, { timeout: 10000 });
+  await expect(summary(table, "c12").getByTitle(/Avg:/)).toHaveCount(1, { timeout: 10000 });
+  await expect(summary(table, "id").getByTitle(/Avg:/)).toHaveCount(0);
+  await page.evaluate(() => window.releaseSummaries());
+  await expect(summary(table, "id").getByTitle(/Avg:/)).toHaveCount(1, { timeout: 10000 });
+  await summariesLoaded(table);
+  expect(await right("id"), "id scrolls with the others").toBeLessThan(await edge());
+  expect(Math.abs(await x("c12") - before), "pixels c12 moved sideways").toBeLessThanOrEqual(1);
+
+  await page.evaluate(() => { window.holdSummaries = true; });
+  await page.setViewportSize({ width: 600, height: 844 });
+  // c18 at the pinned column's edge: the columns before it are under the pinned one, near enough to load.
+  await view.evaluate((node, by) => { node.scrollLeft += by; }, await x("c18") - await edge() - await width("id"));
+  await expect.poll(async () => Math.abs(await x("id") - await edge()), { timeout: 5000 }).toBeLessThanOrEqual(1); // pinned again
+  await expect(summary(table, "c17").getByTitle(/Avg:/)).toHaveCount(0);
+  const [narrow, gap] = [await width("c17"), await x("c18") - await right("id")];
+  await page.evaluate(() => window.releaseSummaries());
+  await expect(summary(table, "c17").getByTitle(/Avg:/)).toHaveCount(1, { timeout: 10000 });
+  await summariesLoaded(table);
+  expect(await width("c17")).toBeGreaterThan(narrow);
+  expect(Math.abs(await x("id") - await edge()), "id is pinned").toBeLessThanOrEqual(1);
+  expect(Math.abs(await x("c18") - await right("id") - gap), "pixels c18 moved from the pinned column").toBeLessThanOrEqual(1);
+  expect(await focusPlace(page)).toBe("BODY");
+  expect(errors).toEqual([]);
+});
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }]) {
+  test(`a table scrolled to its right end stays there while its summaries load at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    const errors = watch(page);
+    await holdable(page);
+    await page.addInitScript(() => { window.holdSummaries = true; });
+    await page.setViewportSize(viewport);
+    await open(page, "wide");
+    const table = tile(page, "Wide");
+    await expect(rows(table)).toHaveCount(1);
+    const view = table.getByRole("table").locator("xpath=..");
+    const toEnd = () => view.evaluate(node => node.scrollWidth - node.clientWidth - node.scrollLeft);
+    await view.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+    expect(await toEnd()).toBeLessThanOrEqual(1);
+    await expect(header(table, "c20")).toBeInViewport({ ratio: 1 });
+    await page.evaluate(() => window.releaseSummaries());
+    await expect(summary(table, "c20").getByTitle(/Avg:/)).toHaveCount(1, { timeout: 10000 });
+    await summariesLoaded(table);
+    expect(await toEnd(), "pixels from the right end").toBeLessThanOrEqual(1);
+    await expect(header(table, "c20")).toBeInViewport({ ratio: 1 });
     expect(await focusPlace(page)).toBe("BODY");
     expect(errors).toEqual([]);
   });

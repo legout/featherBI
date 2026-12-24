@@ -254,7 +254,7 @@ const holdable = page => page.addInitScript(() => {
   };
   window.releaseSummaries = () => {
     window.holdSummaries = false;
-    held.splice(0).forEach(run => run());
+    for (const run of held.splice(0)) run();
   };
 });
 const deskSummary = (table, column) => header(table, column).getByRole("group", { name: `Spaltenübersicht für ${column}`, exact: true });
@@ -856,6 +856,60 @@ test("focus is on the visible column title while the rebuilt column's bars are n
   expect(await focusPlace(page)).toBe("visible in the table");
   expect(errors).toEqual([]);
 });
+
+// Issue #454. The first summaries widen their columns. Nothing in the table has the focus: the reader only scrolled.
+// The column that stays is the first one that starts in the table's scroll area, or the one that fills it: the columns
+// after it in view widen too.
+for (const { name, viewport, rootText, file, title, count, column, pin } of [
+  { name: "320x844 with 200% root text", viewport: { width: 320, height: 844 }, rootText: "32px", file: "focus", title: "Work", count: 8, column: "units" },
+  { name: "1024x768", viewport: { width: 1024, height: 768 }, file: "wide", title: "Wide", count: 1, column: "c12" },
+  { name: "1024x768 past a pinned column", viewport: { width: 1024, height: 768 }, file: "wide", title: "Wide", count: 1, column: "c12", pin: true },
+  { name: "1024x768, at the table's start", viewport: { width: 1024, height: 768 }, file: "wide", title: "Wide", count: 1, column: "id" },
+]) {
+  test(`a column scrolled into view stays there while the summaries before it load at ${name}`, async ({ page }) => {
+    const errors = watch(page);
+    await holdable(page);
+    await page.addInitScript(() => { window.holdSummaries = true; });
+    await page.setViewportSize(viewport);
+    await open(page, file);
+    if (rootText) await page.evaluate(size => { document.documentElement.style.fontSize = size; }, rootText);
+    const table = tile(page, title);
+    await expect(rows(table)).toHaveCount(count);
+    if (pin) {
+      await table.getByRole("button", { name: "Options for id", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Pin left", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => document.activeElement.blur());
+    }
+    const head = header(table, column);
+    await head.scrollIntoViewIfNeeded();
+    await expect(head).toBeInViewport({ timeout: 5000 });
+    const view = table.getByRole("table").locator("xpath=..");
+    // Scrolled past the columns before it, except at the start; no summary is drawn yet.
+    expect(await view.evaluate(node => node.scrollLeft > 0)).toBe(column !== "id");
+    await expect(table.getByRole("columnheader").getByTitle(/Avg:/)).toHaveCount(0);
+    // Where the columns that scroll begin: after the pinned column, which widens too, or at the scroll area's left edge.
+    const start = async () => {
+      const box = await (pin ? header(table, "id") : view).boundingBox();
+      return box.x + (pin ? box.width : 0);
+    };
+    // At doubled text the column scrolled to is wider than the scroll area and fills it.
+    const first = rootText ? column : await table.getByRole("table").evaluate((node, [from, skip]) => [...node.querySelectorAll("thead th[scope=col]")].slice(skip).find(th => th.getBoundingClientRect().left >= from).dataset.column, [await start(), pin ? 1 : 0]);
+    if (column !== "id") expect(first).not.toBe("id");
+    const left = async () => (await header(table, first).boundingBox()).x - await start();
+    const before = await left();
+    const width = async () => (await header(table, "id").boundingBox()).width; // the first column, before the view
+    const narrow = await width();
+    await page.evaluate(() => window.releaseSummaries());
+    // Its own summary loads without another scroll, and so do those of the columns before it, which widen.
+    await expect(summary(table, column).getByTitle(/Avg:/)).toHaveCount(1, { timeout: 10000 });
+    await summariesLoaded(table);
+    if (column !== "id") expect(await width()).toBeGreaterThan(narrow);
+    expect(Math.abs(await left() - before), `pixels ${first}, the first column in view, moved sideways`).toBeLessThanOrEqual(1);
+    expect(await focusPlace(page)).toBe("BODY");
+    expect(errors).toEqual([]);
+  });
+}
 
 // Issue #417, decision A: a redraw empties the header's summaries; the columns keep their place while those load again.
 test("sorting by keyboard at 390 px keeps every focused title visible, also against the reader's own scrolling", async ({ page }) => {

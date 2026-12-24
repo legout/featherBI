@@ -248,8 +248,8 @@ tiles:
 | `tableFooterMax` | Maximum | Maximum |
 | `tableFooterCount` | Count | Anzahl |
 | `rows` | {n} rows | {n} Zeilen |
-| `tileFailed` | Tile “{name}” could not be computed. Details are in the browser console. | Kachel „{name}“ konnte nicht berechnet werden. Details stehen in der Browserkonsole. |
-| `tileQueryFailed` | Tile “{name}”, query “{query}” could not be computed. Details are in the browser console. | Kachel „{name}“, Abfrage „{query}“ konnte nicht berechnet werden. Details stehen in der Browserkonsole. |
+| `tileFailed` | Tile “{name}” could not be computed. Change the filters or reload the page. If that does not help, send this message to the dashboard's author: {reason} | Kachel „{name}“ konnte nicht berechnet werden. Ändern Sie die Filter oder laden Sie die Seite neu. Hilft das nicht, senden Sie diese Meldung an die Autorin oder den Autor des Dashboards: {reason} |
+| `tileQueryFailed` | Tile “{name}”, query “{query}” could not be computed. Change the filters or reload the page. If that does not help, send this message to the dashboard's author: {reason} | Kachel „{name}“, Abfrage „{query}“ konnte nicht berechnet werden. Ändern Sie die Filter oder laden Sie die Seite neu. Hilft das nicht, senden Sie diese Meldung an die Autorin oder den Autor des Dashboards: {reason} |
 | `tileNumber` | tile {n} | Kachel {n} |
 | `tableFailed` | Table “{table}” could not be loaded ({status}). Tiles that use it show an error. | Tabelle „{table}“ konnte nicht geladen werden ({status}). Kacheln, die sie verwenden, zeigen einen Fehler. |
 | `dataAsOf` | Data as of | Stand |

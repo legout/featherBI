@@ -118,7 +118,7 @@ The object `mount` returns. Setters return `undefined`, take effect synchronousl
   - `title: string` replaces the heading (a table's row count and the SQL cap arrive preformatted).
   - `busy: boolean` loading state and `aria-busy`. Every tile starts busy except `control` and a `text` tile without `values`.
   - `empty: string | null` shows or clears the no-data text, outside the host.
-  - `error: string | null` sets or clears the tile's error. The default shell shows it as an alert at the top of the page, as before; the renderer does not also send a page alert.
+  - `error: string | null` sets or clears the tile's error. The text is the tile's name, what the reader can do and the first line of the engine's message: untrusted, so show it as text. The default shell shows it as an alert inside the tile, under its title; the renderer does not also send a page alert.
   - `kpi: {value, delta, points}` replaces all KPI results: `value` and `delta` are formatted text (`–` for no value, an empty delta when there is none); `points` is an SVG polyline `points` string in a `0 0 100 24` viewBox, empty for no line. The KPI's `note` comes from `page`.
 
 ## Order and failures

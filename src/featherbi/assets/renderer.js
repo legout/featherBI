@@ -2237,12 +2237,15 @@ function fail(message, error) {
   console.error(error);
   view.alert("error", message);
 }
-// The engine's own message can quote the tile's SQL, so it goes to the console only.
+// The whole error goes to the console; the tile gets its first line (#437), which the shell shows as text. A reader who
+// cannot change the statement can change the filters, reload, or pass that line on to the author.
 function tileFailed(tile, handle, error) {
   const query = error?.queryName;
   const name = [tile.title, tile.id].find(value => typeof value === "string" && value.trim()) ?? say("tileNumber", { n: config.tiles.indexOf(tile) + 1 });
-  console.error(query == null ? error : error.cause);
-  handle.update({ error: query == null ? say("tileFailed", { name }) : say("tileQueryFailed", { name, query }) });
+  const cause = query == null ? error : error.cause;
+  console.error(cause);
+  const reason = firstLine(cause);
+  handle.update({ error: query == null ? say("tileFailed", { name, reason }) : say("tileQueryFailed", { name, query, reason }) });
 }
 
 // Remote snapshot (spec 0002): every table is downloaded whole, in parallel, under one progress bar.

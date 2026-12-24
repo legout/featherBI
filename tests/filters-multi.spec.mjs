@@ -224,7 +224,9 @@ test("status region: a tab opened with unchanged filters adds no sentence, and a
   await setFilter(page, "region", "EU");
   await expect(tile(page, "Orders").getByText("6", { exact: true })).toBeVisible(); // README: EU, 6 rows
   await expect(status(page)).toHaveText("Filters applied: region EU.");
-  await expect(page.getByRole("alert")).toHaveText("Tile “Breaks” could not be computed. Details are in the browser console.");
+  // In the tile, with the engine's first line (#437).
+  await expect(tile(page, "Breaks").getByRole("alert")).toHaveText("Tile “Breaks” could not be computed. Change the filters or reload the page. If that does not help, send this message to the dashboard's author: Conversion Error: Could not convert string 'x' to INT32");
+  await expect(page.getByRole("alert")).toHaveCount(1);
   await tab("Overview").click();
   await revenueIs(page, "$850.00");
   await page.getByRole("button", { name: "Reset", exact: true }).click();
@@ -238,6 +240,108 @@ test("status region: a tab opened with unchanged filters adds no sentence, and a
   await setFilter(page, "Sales: Channel", "Online");
   await revenueIs(page, "$360.00");
   await expect(status(page)).toHaveText("Filters applied: Sales: Region EU; Sales: Channel Online.");
+});
+
+// #437: a statement that passes the build and fails in the browser. The tile says so itself, where the reader looks for
+// its figures: what happened, what the reader can do, and the engine's first line. Every tile type, on the first run and
+// after a change, announced once, and gone when the next run succeeds. `growth` 50 is the failing state.
+test("a tile whose statement fails in the browser says so inside the tile, once, and recovers", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(tmp, "failing-"));
+  fs.copyFileSync(path.join(tmp, "sales.parquet"), path.join(dir, "sales.parquet"));
+  const n = "CASE WHEN {{param:growth}} = 50 THEN error('boom') ELSE 1 END";
+  fs.writeFileSync(path.join(dir, "tile.mjs"), "export const manifest = {customTile: 1};\nexport function mount(host) { const p = host.appendChild(document.createElement('p')); return {update({results}) { p.textContent = 'own ' + results.q.rows.length; }}; }\n");
+  fs.writeFileSync(path.join(dir, "failing.yaml"), `title: Failing
+name: failing
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+dims:
+  region: {col: region}
+params:
+  growth: {type: number, label: Growth, default: 10, min: 0, max: 50, step: 5}
+tiles:
+  - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"}
+  - {type: kpi, title: Figure, sql: "SELECT ${n} AS value"}
+  - {type: table, title: Rows, sql: "SELECT region, ${n} AS n FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1"}
+  - {type: pivot, title: Cross, sql: "SELECT region AS r, 'all' AS c, ${n} AS v FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1"}
+  - {type: echarts, preset: bar, title: Bars, sql: "SELECT region AS x, ${n} AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1"}
+  - {type: text, title: Words, values: {n: {sql: "SELECT ${n} AS value"}}, markdown: "Count {{value:n}}."}
+  - type: vega
+    title: Marks
+    sql: "SELECT region, ${n} AS n FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1"
+    spec: {mark: bar, encoding: {x: {field: region, type: nominal}, y: {field: n, type: quantitative}}}
+  - {type: custom, title: Own, entry: ./tile.mjs, queries: {q: "SELECT ${n} AS n"}}
+`);
+  // The issue's statement: the page's engine has no TIMESTAMPTZ arithmetic, the build's has.
+  const zoned = "SELECT TIMESTAMPTZ '2025-01-05 09:00:00+02' + i * INTERVAL '1 hour' AS v FROM range(3) t(i)";
+  fs.writeFileSync(path.join(dir, "zoned.yaml"), `title: Zoned
+name: zoned
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+tiles:
+  - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales"}
+  - {type: kpi, title: Figure, sql: "SELECT max(v) AS value FROM (${zoned})"}
+  - {type: table, title: Rows, sql: "${zoned}"}
+`);
+  for (const name of ["failing", "zoned"]) execFileSync(cliCommand, cliArgs(["build", `${name}.yaml`, "--offline", "--out", `${name}.html`]), { cwd: dir, stdio: "pipe" });
+  const url = name => pathToFileURL(path.join(dir, `${name}.html`)).href;
+  const titles = ["Figure", "Rows", "Cross", "Bars", "Words", "Marks", "Own"];
+  const any = (page, title) => page.getByRole("group", { name: new RegExp(`^${title}(?: ·|$)`) }); // a table's title carries its row count
+  const advice = " could not be computed. Change the filters or reload the page. If that does not help, send this message to the dashboard's author: ";
+  const said = title => `Tile “${title}”${title === "Own" ? ", query “q”" : ""}${advice}Invalid Input Error: boom`;
+  const failed = async () => {
+    for (const title of titles) await expect(any(page, title).getByRole("alert"), title).toHaveText(said(title));
+    await expect(page.getByRole("alert")).toHaveCount(titles.length); // each in its tile, none at the top of the page
+  };
+  const works = async (regions = 2) => {
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(any(page, "Figure").getByText("1", { exact: true })).toBeVisible();
+    await expect(any(page, "Rows").locator("tbody tr")).toHaveCount(regions);
+    await expect(any(page, "Cross").getByRole("row", { name: /^EU/ })).toBeVisible();
+    await expect(any(page, "Words")).toContainText("Count 1.");
+    await expect(any(page, "Own")).toContainText("own 1");
+  };
+  const growth = page.getByRole("spinbutton", { name: "Growth", exact: true });
+  const set = async value => {
+    await growth.fill(value);
+    await growth.press("Tab");
+  };
+
+  // After a change: all seven fail, then recover.
+  await page.goto(url("failing"));
+  await revenueIs(page, "$2,260.50");
+  await works();
+  await set("50");
+  await failed();
+  // The message stays in view of its tile: inside the tile's box, with room to read it.
+  for (const title of titles) {
+    const [box, alert] = [await any(page, title).boundingBox(), await any(page, title).getByRole("alert").boundingBox()];
+    expect(alert.x >= box.x && alert.y >= box.y && alert.x + alert.width <= box.x + box.width + 0.5 && alert.y + alert.height <= box.y + box.height + 0.5, `${title} alert inside its tile`).toBe(true);
+  }
+  // Announced once: another failing run under other filters leaves every alert node and its text untouched.
+  await page.evaluate(() => {
+    window.__alerts = 0;
+    new MutationObserver(records => (window.__alerts += records.filter(r => [r.target, ...r.addedNodes, ...r.removedNodes].some(node => (node.nodeType === 1 ? node : node.parentElement)?.closest("[role=alert]"))).length)).observe(document.body, { childList: true, characterData: true, subtree: true });
+  });
+  await setFilter(page, "region", "EU");
+  await revenueIs(page, "$850.00");
+  for (const title of titles) await expect(any(page, title)).not.toHaveAttribute("aria-busy", "true");
+  await failed();
+  expect(await page.evaluate(() => window.__alerts)).toBe(0);
+  await set("20");
+  await works(1); // EU alone is still selected
+
+  // On the first run, and a later good run clears it.
+  await page.goto(`${url("failing")}#p.growth=50`);
+  await page.reload();
+  await revenueIs(page, "$2,260.50");
+  await failed();
+  await set("20");
+  await works();
+
+  // The issue's statement on the first run: the table and the KPI each carry the engine's line.
+  await page.goto(url("zoned"));
+  await revenueIs(page, "$2,260.50");
+  for (const title of ["Figure", "Rows"]) await expect(any(page, title).getByRole("alert")).toHaveText(new RegExp(`^Tile “${title}”${advice.replace(/[.]/g, "\\.")}Binder Error: No function matches .*TIMESTAMP WITH TIME ZONE, INTERVAL.*$`));
 });
 
 test("chart clicks: a plain click replaces or clears, Ctrl+click and Cmd+click toggle", async ({ page }) => {

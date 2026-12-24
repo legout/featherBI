@@ -1588,6 +1588,31 @@ test.describe("editable touch selection", () => {
     expect(hash(page)).toBe("#name=B");
   });
 
+  test("pinching during an edit zooms without changing the selection or logging warnings", async ({ page }) => {
+    await open(page, "editable-scatter", "#x=1..3&y=1..3");
+    const messages = [];
+    page.on("console", message => { if (["warning", "error"].includes(message.type())) messages.push(message.text()); });
+    page.on("pageerror", error => messages.push(String(error)));
+    await expect(tile(page, "Total").getByText("111", { exact: true })).toBeVisible();
+    const p1 = await chartPoint(page, "Points", [2, 2]);
+    const p2 = await chartPoint(page, "Points", [1, 2]);
+    const p3 = await chartPoint(page, "Points", [3, 2]);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    const one = { x: p1.x, y: p1.y, id: 1 }, moved = { x: (p1.x + p3.x) / 2, y: p1.y, id: 1 };
+    const two = { x: p2.x, y: p2.y, id: 2 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [one] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [moved] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [moved, two] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...moved, x: moved.x + 35 }, { ...two, x: two.x - 35 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.soft.poll(async () => (await chartPoint(page, "Points", [2, 2])).x, { timeout: 5000 }).not.toBe(p1.x);
+    const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+    expect.soft(params.get("x")).toBe("1..3");
+    expect.soft(params.get("y")).toBe("1..3");
+    expect.soft(messages).toEqual([]);
+  });
+
   test("one finger moves a category span by one category", async ({ page }) => {
     await countHashWrites(page);
     await open(page, "editable-bars", "#name=B&name=C");

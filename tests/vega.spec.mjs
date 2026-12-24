@@ -302,6 +302,19 @@ tiles:
       expect.soft(bounds[1] - bounds[0]).toBe(BigInt(high - low));
     });
   }
+  test("a single Vega day at the plot edge moves without growing", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-10..2025-01-10");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("10", { exact: true })).toBeVisible({ timeout: 5000 });
+    const from = await dayX(page, 10), to = await dayX(page, 9), y = await dayY(page);
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-09..2025-01-09");
+    await expect.soft(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
   test("a single category on a Vega point scale moves to the next category", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#category=B");
     const chart = tile(page, "Category points");

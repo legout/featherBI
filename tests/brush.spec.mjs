@@ -1088,6 +1088,10 @@ test("selection form applies both rectangle axes in one change", async ({ page }
   const total = tile(page, "Total");
   await expect(chart.getByRole("img")).toBeVisible();
   await expect(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+  await total.evaluate(node => {
+    window.formTotals = [];
+    new MutationObserver(() => window.formTotals.push(node.innerText)).observe(node, { childList: true, subtree: true, characterData: true });
+  });
   const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
   await expect(edit).toBeVisible({ timeout: 5000 });
   await edit.click();
@@ -1100,6 +1104,8 @@ test("selection form applies both rectangle axes in one change", async ({ page }
   await expect.soft(total.getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
   expect.soft(hash(page)).toBe("#x=2..3&y=2..3");
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  const values = await page.evaluate(() => window.formTotals);
+  expect.soft(values.every(value => (value.match(/[\d,]+/g) || []).every(number => ["11", "110"].includes(number)))).toBe(true);
 });
 
 test("selection form uses ordered category endpoints", async ({ page }) => {

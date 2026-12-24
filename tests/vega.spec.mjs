@@ -63,6 +63,36 @@ tiles:
     const box = await tile(page, "Daily sales").locator("g.mark-line path").first().boundingBox();
     return box.y + box.height / 2;
   };
+  test("Vega date selection previews a move and applies a form change once", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+    const chart = tile(page, "Daily sales");
+    const sales = tile(page, "Sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(sales.getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+    const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 8 });
+    await expect.soft(sales.getByText("12", { exact: true })).toBeVisible();
+    expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-03..2025-01-05");
+    expect.soft(await hashWrites(page)).toBe(0);
+    await expect.soft(chart.getByText(/2025-01-05|01\/05\/2025|Jan(?:uary)? 5,? 2025/)).toBeVisible({ timeout: 5000 });
+    await expect.soft(chart.getByText(/2025-01-07|01\/07\/2025|Jan(?:uary)? 7,? 2025/)).toBeVisible({ timeout: 5000 });
+    await page.mouse.up();
+    await expect.soft(sales.getByText("18", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(new URL(page.url()).hash).toBe("#date=2025-01-05..2025-01-07");
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+    await expect(edit).toBeVisible({ timeout: 5000 });
+    await edit.click();
+    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+    await form.getByLabel("date minimum", { exact: true }).fill("2025-01-05");
+    await form.getByLabel("date maximum", { exact: true }).fill("2025-01-08");
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect.soft(sales.getByText("26", { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(2);
+  });
   test("ordinary Vega date selection reaches the intended days", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href);

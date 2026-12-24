@@ -143,6 +143,7 @@ tiles:
   - {type: echarts, preset: line, title: Daily sales, brush: date, sql: "SELECT day AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY 1"}
 `);
   fs.writeFileSync(path.join(tmp, "editable-days-desc.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("ORDER BY 1\"", "ORDER BY 1 DESC\""));
+  fs.writeFileSync(path.join(tmp, "editable-days-30.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)"));
   fs.writeFileSync(path.join(tmp, "editable-scatter.yaml"), `title: Editable scatter
 name: editable-scatter
 sources:
@@ -1457,6 +1458,32 @@ test("held selection preview endpoints are not covered by a tooltip", async ({ p
   await expect.soft(tooltip).toBeHidden({ timeout: 5000 });
   await page.mouse.up();
 });
+
+for (const fixture of [{ width: 320, size: "200%", config: "editable-days", first: 9, last: 10, total: "19" }, { width: 1440, size: "100%", config: "editable-days-30", first: 29, last: 30, total: "59" }]) {
+  test(`visible right grip resizes an edge selection at ${fixture.width}px`, async ({ page }) => {
+    await page.setViewportSize({ width: fixture.width, height: 900 });
+    const date = day => `2025-01-${String(day).padStart(2, "0")}`;
+    await open(page, fixture.config, `#date=${date(fixture.first)}..${date(fixture.last)}`);
+    await page.evaluate(size => { document.documentElement.style.fontSize = size; }, fixture.size);
+    const chart = tile(page, "Daily sales");
+    await expect(tile(page, "Sales").getByText(fixture.total, { exact: true })).toBeVisible();
+    const last = await chartPoint(page, "Daily sales", [date(fixture.last), fixture.last]);
+    const previous = await chartPoint(page, "Daily sales", [date(fixture.first), fixture.first]);
+    const grip = await chart.locator("i").evaluateAll(nodes => nodes.map(node => {
+      const r = node.getBoundingClientRect(), s = getComputedStyle(node);
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, visible: s.visibility === "visible" };
+    }).filter(r => r.visible && r.width > 0 && r.height > r.width).sort((a, b) => b.x - a.x)[0]);
+    expect(grip).toBeTruthy();
+    await page.mouse.move(grip.x, grip.y);
+    const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, grip);
+    await page.mouse.down();
+    await page.mouse.move(grip.x - (last.x - previous.x), grip.y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(cursor).toMatch(/resize/);
+    await expect.soft(tile(page, "Sales").getByText(String(fixture.first), { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(hash(page)).toBe(`#date=${date(fixture.first)}..${date(fixture.first)}`);
+  });
+}
 
 test("a clipped selection edge agrees with its visible grip", async ({ page }) => {
   await open(page, "editable-scatter", "#x=1..3&y=1..3&zoom=tile-2:2..4");

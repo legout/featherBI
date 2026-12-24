@@ -1194,6 +1194,34 @@ test("German selection editor remains usable at narrow width and doubled text", 
   expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
+for (const fixture of [
+  { file: "counters", chart: "Upper counter", kpi: "Reading", initial: "11", filter: "counter", exact: "9007199254740993", lower: "9007199254740992", after: "18" },
+  { file: "float-brush", chart: "Tick", kpi: "Rows", initial: "1", filter: "tick", exact: "1000000000000000128", lower: "1000000000000000000", after: "1" },
+]) {
+  test(`selection form preserves exact ${fixture.filter} bounds`, async ({ page }) => {
+    await countHashWrites(page);
+    await open(page, fixture.file, `#${fixture.filter}=${fixture.exact}..${fixture.exact}`);
+    const chart = tile(page, fixture.chart);
+    await expect(chart.getByRole("img")).toBeVisible();
+    await expect(tile(page, fixture.kpi).getByText(fixture.initial, { exact: true })).toBeVisible({ timeout: 5000 });
+    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+    await expect(edit).toBeVisible({ timeout: 5000 });
+    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+    await edit.click();
+    await expect(form.getByLabel(`${fixture.filter} minimum`, { exact: true })).toHaveValue(fixture.exact);
+    await expect(form.getByLabel(`${fixture.filter} maximum`, { exact: true })).toHaveValue(fixture.exact);
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    expect.soft(await hashWrites(page)).toBe(0);
+    expect.soft(hash(page)).toBe(`#${fixture.filter}=${fixture.exact}..${fixture.exact}`);
+    await edit.click();
+    await form.getByLabel(`${fixture.filter} minimum`, { exact: true }).fill(fixture.lower);
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect.soft(tile(page, fixture.kpi).getByText(fixture.after, { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(hash(page)).toBe(`#${fixture.filter}=${fixture.lower}..${fixture.exact}`);
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  });
+}
+
 test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days");

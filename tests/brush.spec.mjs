@@ -1053,6 +1053,23 @@ test("editable rectangle: moving and resizing a corner commits both ranges toget
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("editable range: a newer external filter wins over a held move", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const line = "Daily sales";
+  await expect(tile(page, line).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await marked(page, line, ["2025-01-04", 6]).toBe(true);
+  await drag(page, line, ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
+  await page.evaluate(() => { location.hash = "#date=2025-01-08..2025-01-09"; });
+  await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.mouse.up();
+  await page.getByRole("heading", { name: "Editable days" }).click();
+  await expect.soft(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(hash(page)).toBe("#date=2025-01-08..2025-01-09");
+  expect(await hashWrites(page)).toBe(0);
+});
+
 test("editable range: escape cancels a resize and release commits the next resize", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days", "#date=2025-01-03..2025-01-05");

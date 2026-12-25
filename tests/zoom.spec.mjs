@@ -27,6 +27,8 @@ let tmp;
 test.beforeAll(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "zoom-"));
   fs.copyFileSync(`${root}fixtures/hand/sales.parquet`, path.join(tmp, "sales.parquet"));
+  fs.copyFileSync(`${root}fixtures/hand/targets.xlsx`, path.join(tmp, "targets.xlsx"));
+  fs.copyFileSync(`${root}fixtures/hand/acceptance.yaml`, path.join(tmp, "acceptance.yaml"));
   const brush = fs.readFileSync(`${root}fixtures/hand/brush.yaml`, "utf8");
   fs.writeFileSync(path.join(tmp, "hand.yaml"), brush);
   const plain = brush.replace(/^    brush:.*\n/gm, "");
@@ -192,6 +194,32 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
   const end = typeof endValue === "number" ? endValue : data.indexOf(endValue);
   return data.slice(start, end + 1);
 });
+
+// Measured from a real origin/main a019f799 build of fixtures/hand/acceptance.yaml in Chromium,
+// at 900px height, after both chart images rendered. Values are tile height, chart top and left relative to tile.
+for (const [width, expected] of [
+  [1920, [[396, 60, 16], [396, 60, 16]]],
+  [1440, [[396, 60, 16], [396, 60, 16]]],
+  [1280, [[396, 60, 16], [396, 60, 16]]],
+  [1024, [[404, 68, 16], [404, 60, 16]]],
+  [390, [[404, 68, 16], [396, 60, 16]]],
+]) {
+  test(`chart tiles retain their original layout at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, "acceptance");
+    await shows(page, "Revenue", "$2,260.50");
+    for (const [index, title] of ["Revenue vs target by region", "Revenue by channel"].entries()) {
+      const chart = tile(page, title);
+      const image = chart.getByRole("img");
+      await expect(image).toBeVisible();
+      const tileBox = await chart.boundingBox();
+      const imageBox = await image.boundingBox();
+      for (const [actual, reference] of [[tileBox.height, expected[index][0]], [imageBox.y - tileBox.y, expected[index][1]], [imageBox.x - tileBox.x, expected[index][2]]]) {
+        expect(Math.abs(actual - reference), `${title} at ${width}px: ${actual} vs ${reference}`).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+}
 
 for (const origin of ["ECharts points", "Vega points"]) {
   test(`${origin} zoom panel opens, stays open, and closes by button, Escape, and outside press`, async ({ page }) => {

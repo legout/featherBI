@@ -887,9 +887,18 @@ const snapped = (value, perPixel) => {
   if (!(perPixel > 0)) return value;
   const power = Math.floor(Math.log10(2 * perPixel));
   const lead = (2 * perPixel) / 10 ** power;
+  const unit = (lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10) * 10 ** power;
+  return Number((Math.round(value / unit) * unit).toFixed(Math.min(100, Math.max(0, -power))));
+};
+// The selection editor's own delta (spec 0022 §2), snapped as `snapped` does but written in decimal: exact at every
+// exponent, from 1e-102 to a step of 1 at 10^15. Used by `editAxis` alone; a newly drawn selection keeps `snapped`.
+const editDelta = (value, perPixel) => {
+  if (!(perPixel > 0)) return value;
+  const power = Math.floor(Math.log10(2 * perPixel));
+  const lead = (2 * perPixel) / 10 ** power;
   const digit = lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10;
   const count = Math.round(value / (digit * 10 ** power)) * digit;
-  return Number.isSafeInteger(count) ? Number(`${count}e${power}`) : value; // written in decimal: exact at every exponent
+  return Number.isSafeInteger(count) ? Number(`${count}e${power}`) : value;
 };
 // The sum of two numbers as they are written, in exact decimal arithmetic: 0.4 + 0.2 is 0.6 and 1e12 + 0.001 keeps its
 // thousandth, at any exponent. NaN when a sum that is not zero has no double but 0.
@@ -1226,8 +1235,8 @@ function editAxis(target, axis, { names, cell, px, perPixel, extent }) {
     min: day ? Math.floor(first / DAY_MS) : first, max: day ? Math.floor(last / DAY_MS) : last,
     // A day span is drawn to the end of its last day (`brushSpan`).
     at: (a, b) => (day ? [px(a * DAY_MS), px((b + 1) * DAY_MS - 1)] : [px(a), px(b)]),
-    // One snapped delta for the gesture: whole days, or the drag's own number precision (`snapped`).
-    step: d => (day ? Math.round((d * per) / DAY_MS) : snapped(d * per, Math.max(per, finest / 2))),
+    // One snapped delta for the gesture: whole days, or the drag's own number precision (`editDelta`).
+    step: d => (day ? Math.round((d * per) / DAY_MS) : editDelta(d * per, Math.max(per, finest / 2))),
     value: (a, b) => (day ? { from: pair(a, b)[0], to: pair(a, b)[1] } : { min: pair(a, b)[0], max: pair(a, b)[1] }),
     texts: (a, b) => pair(a, b).map(x => String(day ? x : numeral(String(x)))), // as `applyBrush` writes them
   };

@@ -20,6 +20,8 @@ Preview on the plot with readable endpoint labels. Move preserves width, clamps 
 
 Offer **Edit selection** with labelled lower/upper values for each applicable axis, Apply and Cancel. Category endpoints use ordered labels. Reject invalid or reversed bounds inline without changing state. This is also the keyboard and single-pointer alternative to dragging.
 
+Note, 2026-12-25 (owner decision): dragging an existing selection (handles, move, resize, preview) moved from #422 to [#458](https://github.com/legout/featherBI/issues/458); #422 delivers **Edit selection**.
+
 ## 3. Navigate without filtering
 
 On Cartesian plots with page-managed continuous zoom, add **Pan**, **Zoom in**, **Zoom out**, **Undo zoom** alongside existing tools. Only one drag tool is active. Pan moves the visible window on each zoomable axis without changing its span. Direction buttons move by a quarter window. Plus halves and minus doubles the span around the midpoint, clamped to the full extent. Disable unavailable actions. Keep plain wheel for page scroll, Ctrl/Cmd wheel for zoom, two fingers for pinch/pan and one finger for the active tool.

@@ -398,8 +398,8 @@ test.describe("pinch history", () => {
   });
 });
 
-for (const origin of ["ECharts points", "Vega points"]) {
-  test(`${origin} restores only its local vertical zoom when the peer undoes`, async ({ page }) => {
+for (const origin of ["ECharts points", "Vega points"]) for (const undoFrom of ["origin", "peer"]) {
+  test(`${origin} restores only its local vertical zoom when ${undoFrom} undoes`, async ({ page }) => {
     const errors = await open(page, "linked-controls");
     await shows(page, "Rows", "21");
     const echartsGap = async () => {
@@ -429,7 +429,7 @@ for (const origin of ["ECharts points", "Vega points"]) {
       await expect.poll(vegaGap).toBeGreaterThan(baseline.v * 1.5);
       await expect.poll(echartsGap).toBeCloseTo(baseline.e, 0);
     }
-    await tile(page, peer).getByRole("button", { name: "Undo zoom", exact: true }).click();
+    await tile(page, undoFrom === "peer" ? peer : origin).getByRole("button", { name: "Undo zoom", exact: true }).click();
     await expect.poll(echartsGap).toBeCloseTo(baseline.e, 0);
     await expect.poll(vegaGap).toBeCloseTo(baseline.v, 0);
     expect(new URL(page.url()).hash).toBe("");

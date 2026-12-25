@@ -16,6 +16,42 @@ function stage(dir) {
   fs.copyFileSync(path.join(example, "dashboard.yaml"), path.join(dir, "dashboard.yaml"));
 }
 
+test("authored dataZoom stays intact and map tiles have no zoom buttons", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-zoom-"));
+  try {
+    stage(dir);
+    const config = path.join(dir, "dashboard.yaml");
+    const yaml = fs.readFileSync(config, "utf8").replace(
+      "option: {series: [{type: bar, itemStyle: {borderRadius: 4}}]}",
+      "option: {series: [{type: bar, itemStyle: {borderRadius: 4}}], dataZoom: [{type: slider, start: 20, end: 80, filterMode: none}]}"
+    );
+    fs.writeFileSync(config, yaml);
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const errors = [];
+    page.on("console", message => message.type() === "error" && errors.push(message.text()));
+    page.on("pageerror", error => errors.push(String(error)));
+    await page.goto(pathToFileURL(html).href);
+    const chart = page.getByRole("group", { name: "Revenue by channel", exact: true });
+    const image = chart.getByRole("img");
+    await expect(image).toBeVisible();
+    const zoom = await image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom;
+    });
+    expect(zoom).toHaveLength(1);
+    expect(zoom[0]).toMatchObject({ type: "slider", start: 20, end: 80, filterMode: "none" });
+    const map = page.getByRole("group", { name: "Revenue by state", exact: true });
+    await expect(map.getByRole("img")).toBeVisible();
+    for (const name of ["Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
+      await expect(map.getByRole("button", { name, exact: true })).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a free tile draws its bound rows with axes and a click on a bar filters the KPI", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-"));
   try {

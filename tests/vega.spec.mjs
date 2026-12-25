@@ -26,6 +26,7 @@ sources:
   quantities: {read: "(VALUES (10), (20), (30), (40), (NULL)) t(qty)"}
   ranked: {read: "(VALUES (1,70,1),(2,60,2),(4,50,3),(NULL,40,4),(3,30,5),(5,20,6),(6,10,7)) t(tick, amount, ord)"}
   ascending: {read: "(VALUES (1,50,1),(2,40,2),(NULL,30,3),(3,20,4),(4,10,5)) t(tick, amount, ord)"}
+  ordinal_dates: {read: "(VALUES (DATE '2025-01-01',50,1),(DATE '2025-01-02',40,2),(NULL,30,3),(DATE '2025-01-03',20,4),(DATE '2025-01-04',10,5)) t(day, amount, ord)"}
   categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4)) t(category, amount)"}
   missing_categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4), (NULL, 5)) t(category, amount)"}
   region_sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(category, region, amount)"}
@@ -113,6 +114,16 @@ tiles:
       mark: {type: line, point: true}
       encoding:
         x: {field: tick, type: ordinal, sort: {field: ord}}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Ordinal date total, sql: "SELECT SUM(amount) AS value FROM ordinal_dates WHERE {{filters:ordinal_dates}}"}
+  - type: vega
+    title: Ordinal dates
+    select: {x: date}
+    sql: "SELECT day, amount, ord FROM ordinal_dates WHERE {{filters:ordinal_dates}} ORDER BY ord"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: day, type: ordinal, sort: {field: ord}}
         y: {field: amount, type: quantitative}
   - {type: kpi, title: Quantity rows, sql: "SELECT COUNT(*) AS value FROM quantities WHERE {{filters:quantities}}"}
   - type: vega
@@ -631,6 +642,29 @@ tiles:
     const marks = chart.locator("g.mark-symbol path");
     await expect(marks).toHaveCount(fixture.count);
     const [a, b] = await Promise.all([1, fixture.target].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.getByLabel("Vega visualization").boundingBox();
+    const from = { x: a.x + a.width / 2, y: plot.y + plot.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, from)).not.toMatch(/move|resize/);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, from.y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
+    await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test("a Vega ordinal date selection with a missing category cannot be edited", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-01..2025-01-02");
+    const chart = tile(page, "Ordinal dates"), total = tile(page, "Ordinal date total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("90", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#date=2025-01-01..2025-01-02");
+    await chart.scrollIntoViewIfNeeded();
+    await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
+    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+    if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(5);
+    const [a, b] = await Promise.all([1, 3].map(i => marks.nth(i).boundingBox()));
     const plot = await chart.getByLabel("Vega visualization").boundingBox();
     const from = { x: a.x + a.width / 2, y: plot.y + plot.height / 2 };
     await page.mouse.move(from.x, from.y);

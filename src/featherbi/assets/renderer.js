@@ -1282,8 +1282,8 @@ function selectionEditor({ plot, bar, handle, read }) {
           else if (exact(min) != exact(range.min) || exact(max) != exact(range.max)) value = { min, max }; // a BigInt and a number compare by value
         }
         for (const input of inputs) {
-          input.classList.toggle("input-error", input === bad?.[0]);
-          input.classList.toggle("border-2", input === bad?.[0]); // refused by more than colour: a heavier boundary, at the same 3:1
+          // Refused by more than colour: a heavier boundary, at the same 3:1. Focus keeps the fields' own ring in the text colour.
+          input.classList.toggle("border-2", input === bad?.[0]);
           for (const attribute of ["aria-invalid", "aria-describedby"]) input.removeAttribute(attribute);
         }
         problem.textContent = bad?.[1] ?? "";

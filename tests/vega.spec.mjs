@@ -453,6 +453,42 @@ tiles:
     expect.soft((await pageHash(page))).toBe("#tick=0.6..0.8");
     await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
   });
+  for (const fixture of [{ name: "decimal", expression: "i / 10.0", max: 1, expected: "0..1" }, { name: "integer", expression: "i", max: 10, expected: "0..10" }]) test(`a new Vega ${fixture.name} selection uses the intended endpoints`, async ({ page }) => {
+    fs.writeFileSync(path.join(dir, "ordinary.yaml"), `title: Ordinary ticks
+sources:
+  ticks: {read: "(SELECT ${fixture.expression} AS tick, i AS value FROM generate_series(0, 10) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - type: vega
+    title: Ticks
+    select: {x: tick}
+    sql: "SELECT tick, value FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
+    spec:
+      mark: point
+      encoding:
+        x: {field: tick, type: quantitative, scale: {domain: [0, ${fixture.max}]}}
+        y: {field: value, type: quantitative}
+`);
+    execFileSync(cliCommand, cliArgs(["build", "ordinary.yaml", "--offline", "--out", "ordinary.html"]), { cwd: dir, stdio: "pipe" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pathToFileURL(path.join(dir, "ordinary.html")).href);
+    const chart = tile(page, "Ticks");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Rows").getByText("11", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("");
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(11);
+    const [a, b] = await Promise.all([0, 10].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.getByLabel("Vega visualization").boundingBox();
+    const y = plot.y + plot.height / 2;
+    await page.mouse.move(a.x + a.width / 2, y); await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, y, { steps: 8 }); await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe(`#tick=${fixture.expected}`);
+    await expect.soft(tile(page, "Rows").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
   for (const width of [1440, 390]) test(`a new Vega large-integer selection snaps to whole rows at ${width}px`, async ({ page }) => {
     buildTicks(100);
     await page.setViewportSize({ width, height: 900 });

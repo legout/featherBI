@@ -231,6 +231,7 @@ tiles:
   - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
   - {type: echarts, preset: scatter, title: Ticks, brush: tick, sql: "SELECT tick AS x, value AS y FROM ticks WHERE {{filters:ticks}} ORDER BY tick", option: {xAxis: {min: 0, max: 1}}}
 `);
+  fs.writeFileSync(path.join(tmp, "integer-ticks.yaml"), fs.readFileSync(path.join(tmp, "decimal-ticks.yaml"), "utf8").replace("i / 10.0 AS tick", "i AS tick").replace(" UNION ALL SELECT 1.2345678901234567, 12", "").replace("max: 1}", "max: 10}"));
   fs.writeFileSync(path.join(tmp, "editable-bars.yaml"), `title: Editable bars
 name: editable-bars
 sources:
@@ -1893,6 +1894,17 @@ test("editable range: moving at the boundary keeps width and resizing cannot cro
   await expect.soft(tile(page, "Sales").getByText("5", { exact: true })).toBeVisible({ timeout: 5000 });
   expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-05..2025-01-05");
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+for (const fixture of [{ config: "decimal-ticks", from: 0.2, to: 0.4, expected: "0.2..0.4", initial: "12" }, { config: "integer-ticks", from: 2, to: 4, expected: "2..4", initial: "11" }]) test(`a new ${fixture.config} selection uses the intended endpoints`, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, fixture.config);
+  await expect(tile(page, "Ticks").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Rows").getByText(fixture.initial, { exact: true })).toBeVisible();
+  expect(await pageHash(page)).toBe("");
+  await drag(page, "Ticks", [fixture.from, 5], [fixture.to, 5]);
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe(`#tick=${fixture.expected}`);
+  await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
 for (const width of [1440, 390]) test(`a new large-integer selection snaps to whole rows at ${width}px`, async ({ page }) => {

@@ -1957,7 +1957,9 @@ function mountVega(tile, handle) {
     }
     return axes.length ? { axes } : null;
   };
-  const editor = links.length && actions ? selectionEditor({ plot: frame, bar: actions.bar, handle, read: intervals }) : null;
+  // Only with an x or y role the spec binds to an interval selection (the resolved binding, which no rows change).
+  const ranged = Object.entries(vegaSpec(tile, links, []).bound).some(([role, param]) => (role === "x" || role === "y") && param.kind === "interval");
+  const editor = ranged && actions ? selectionEditor({ plot: frame, bar: actions.bar, handle, read: intervals }) : null;
   // Before Vega's own streams: a primary press on the view is Vega's drag, and a second finger ends that one.
   let began = ""; // the filter state Vega's drag began on
   document.addEventListener("pointerdown", event => !event.isPrimary && native !== null && abandon(), true); // a second finger, anywhere on the page

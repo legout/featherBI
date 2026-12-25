@@ -421,6 +421,34 @@ test("a link that brings another window, or none, leaves nothing to undo", async
   expect(errors).toEqual([]);
 });
 
+for (const title of ["ECharts points", "Vega points"]) {
+  test(`${title} zoom panel works by keyboard alone`, async ({ page }) => {
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, title);
+    const toggle = chart.getByRole("group", { name: "Chart actions" }).getByRole("button", { name: "Zoom", exact: true });
+    await expect(toggle).toBeVisible();
+    const panel = chart.getByRole("group", { name: "Zoom", exact: true });
+    const tabTo = async control => {
+      for (let i = 0; i < 80 && !(await control.evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+      await expect(control).toBeFocused();
+    };
+    await tabTo(toggle);
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeVisible();
+    const windowValue = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await tabTo(panel.getByRole("button", { name: "Zoom in", exact: true }));
+    await page.keyboard.press("Enter");
+    await expect.poll(windowValue).toBe("numbers:25..75");
+    await tabTo(panel.getByRole("button", { name: "Undo zoom", exact: true }));
+    await page.keyboard.press("Enter");
+    await expect.poll(windowValue).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(toggle).toBeFocused();
+  });
+}
+
 test("German zoom controls remain keyboard reachable at narrow doubled text", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   const errors = await open(page, "linked-controls-de");

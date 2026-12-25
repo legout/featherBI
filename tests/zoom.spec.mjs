@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import { countHashWrites, hashWrites } from "./hash-writes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -74,6 +75,25 @@ tiles:
 `);
   const compat = fs.readFileSync(path.join(tmp, "compat.yaml"), "utf8");
   fs.writeFileSync(path.join(tmp, "auto.yaml"), compat.replace(/  - type: vega\n    id: authored[\s\S]*?(?=  - type: vega\n    id: automatic)/, "") + `  - { type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t" }\n`);
+  fs.writeFileSync(path.join(tmp, "linked-controls.yaml"), `title: Linked controls
+name: linked-controls
+sources:
+  t: {read: "(SELECT i AS x, i AS y FROM range(0, 101, 5) t(i))"}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t"}
+  - type: echarts
+    preset: scatter
+    title: ECharts points
+    zoom: {sync: numbers}
+    sql: "SELECT x, y FROM t ORDER BY x"
+  - type: vega
+    title: Vega points
+    zoom: {sync: numbers}
+    sql: "SELECT x, y FROM t ORDER BY x"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
+`);
   fs.writeFileSync(path.join(tmp, "numeric.yaml"), `title: Numeric categories
 name: numeric-categories
 sources:
@@ -156,6 +176,39 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
   const end = typeof endValue === "number" ? endValue : data.indexOf(endValue);
   return data.slice(start, end + 1);
 });
+
+for (const origin of ["ECharts points", "Vega points"]) {
+  test(`${origin} buttons share linked zoom history with the peer`, async ({ page }) => {
+    await countHashWrites(page);
+    const errors = await open(page, "linked-controls");
+    const peer = origin === "ECharts points" ? "Vega points" : "ECharts points";
+    await shows(page, "Rows", "21");
+    await expect(tile(page, "ECharts points").getByRole("img")).toBeVisible();
+    await expect(tile(page, "Vega points").getByRole("img")).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("");
+    const button = (title, name) => tile(page, title).getByRole("group", { name: "Chart actions" }).getByRole("button", { name, exact: true });
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await expect(button(origin, "Zoom in")).toBeEnabled();
+    await expect(button(origin, "Zoom out")).toBeDisabled();
+    await expect(button(origin, "Undo zoom")).toBeDisabled();
+    await button(origin, "Zoom in").click();
+    await expect.poll(window).toBe("numbers:25..75");
+    expect(await hashWrites(page)).toBe(1);
+    await button(origin, "Move right").click();
+    await expect.poll(window).toBe("numbers:37.5..87.5");
+    expect(await hashWrites(page)).toBe(2);
+    await button(peer, "Undo zoom").click();
+    await expect.poll(window).toBe("numbers:25..75");
+    expect(await hashWrites(page)).toBe(3);
+    await button(origin, "Undo zoom").click();
+    await expect.poll(window).toBeNull();
+    expect(await hashWrites(page)).toBe(4);
+    await expect(button(origin, "Undo zoom")).toBeDisabled();
+    await expect(button(peer, "Undo zoom")).toBeDisabled();
+    await shows(page, "Rows", "21");
+    expect(errors).toEqual([]);
+  });
+}
 
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");

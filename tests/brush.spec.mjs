@@ -1666,6 +1666,34 @@ for (const fixture of [{ width: 320, size: "200%", config: "editable-days", firs
   });
 }
 
+test.describe("presses outside the plot", () => {
+  test.use({ hasTouch: true });
+  for (const input of ["mouse", "touch"]) test(`a ${input} swipe below a scatter plot leaves its selection unchanged`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await countHashWrites(page);
+    await open(page, "editable-scatter", "#x=1..4&y=1..3");
+    await expect(tile(page, "Points").getByRole("img")).toBeVisible();
+    await expect(tile(page, "Total").getByText("111", { exact: true })).toBeVisible();
+    expect(decodeURIComponent(await pageHash(page))).toBe("#x=1..4&y=1..3");
+    const bottom = await chartPoint(page, "Points", [2, 1]);
+    const next = await chartPoint(page, "Points", [2, 2]);
+    const start = { x: Math.round(bottom.x), y: Math.round(bottom.y + 11) };
+    const end = { x: start.x, y: Math.round(start.y - (bottom.y - next.y)) };
+    if (input === "mouse") {
+      await page.mouse.move(start.x, start.y); await page.mouse.down();
+      await page.mouse.move(end.x, end.y, { steps: 8 }); await page.mouse.up();
+    } else {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    expect.soft(decodeURIComponent(await pageHash(page))).toBe("#x=1..4&y=1..3");
+    await expect.soft(tile(page, "Total").getByText("111", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await hashWrites(page)).toBe(0);
+  });
+});
+
 test("a clipped selection edge agrees with its visible grip", async ({ page }) => {
   await open(page, "editable-scatter", "#x=1..3&y=1..3&zoom=tile-2:2..4");
   const chart = tile(page, "Points");

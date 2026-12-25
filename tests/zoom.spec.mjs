@@ -243,6 +243,16 @@ test("a box creates one history step and loading or resetting clears it", async 
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect.poll(window).toBeNull();
   await expect(undo(peer)).toBeDisabled();
+  await boxZoom(page, first, ["2025-02-01", 6], ["2025-02-28", 14]);
+  await expect.poll(window).toBe("days:2025-02-01..2025-02-28");
+  await expect(undo(peer)).toBeEnabled();
+  const point = await chartPoint(page, first, ["2025-02-15", 10]);
+  await page.mouse.dblclick(point.x, point.y);
+  await expect.poll(window).toBeNull();
+  await expect(undo(peer)).toBeDisabled();
+  await page.evaluate(() => { location.hash = "zoom=days:2025-02-01..2025-02-28"; });
+  await expect.poll(window).toBe("days:2025-02-01..2025-02-28");
+  await expect(undo(peer)).toBeDisabled();
   await shows(page, "Readings", "270");
   expect(errors).toEqual([]);
 });

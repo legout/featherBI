@@ -168,6 +168,15 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM numbers WHERE {{filters:numbers}}"}
   - {type: echarts, preset: line, title: Numbers, brush: tick, sql: "SELECT tick AS x, amount AS y FROM numbers WHERE {{filters:numbers}} ORDER BY CASE amount WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE amount END"}
 `);
+  for (const [name, values] of [["mixed", "(1,70,1),(2,60,2),(4,50,3),(NULL,40,4),(3,30,5),(5,20,6),(6,10,7)"], ["ascending", "(1,50,1),(2,40,2),(NULL,30,3),(3,20,4),(4,10,5)"]]) fs.writeFileSync(path.join(tmp, `null-numbers-${name}.yaml`), `title: Numeric categories with a missing value
+sources:
+  numbers: {read: "(VALUES ${values}) t(tick, amount, ord)"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM numbers WHERE {{filters:numbers}}"}
+  - {type: echarts, preset: line, title: Numbers, brush: tick, sql: "SELECT tick AS x, amount AS y FROM numbers WHERE {{filters:numbers}} ORDER BY ord"}
+`);
   fs.writeFileSync(path.join(tmp, "editable-days-30.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)"));
   fs.writeFileSync(path.join(tmp, "editable-scatter.yaml"), `title: Editable scatter
 name: editable-scatter
@@ -1459,6 +1468,27 @@ for (const fixture of [
   await drag(page, fixture.title, [fixture.start, 5], [fixture.end, 5]);
   await expect.poll(async () => decodeURIComponent(await pageHash(page)), { timeout: 5000 }).not.toBe("");
   expect.soft(fromInside).toBe(decodeURIComponent(await pageHash(page)));
+});
+
+for (const [order, initial] of [["mixed", "130"], ["ascending", "90"]]) for (const width of [1440, 390]) test(`numeric ${order} categories with a missing value cannot be edited at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await open(page, `null-numbers-${order}`, "#tick=1..2");
+  const chart = tile(page, "Numbers"), total = tile(page, "Total");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(total.getByText(initial, { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe("#tick=1..2");
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
+  const from = await chartPoint(page, "Numbers", [2, 30]);
+  const to = await chartPoint(page, "Numbers", [3, 30]);
+  await page.mouse.move(from.x, from.y);
+  const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, from);
+  expect.soft(cursor).not.toMatch(/move|resize/);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+  expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
+  await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
 for (const fixture of [

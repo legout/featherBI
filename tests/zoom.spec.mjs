@@ -194,6 +194,42 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
 });
 
 for (const origin of ["ECharts points", "Vega points"]) {
+  test(`${origin} zoom panel opens, stays open, and closes by button, Escape, and outside press`, async ({ page }) => {
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, origin);
+    const actions = chart.getByRole("group", { name: "Chart actions" });
+    const toggle = actions.getByRole("button", { name: "Zoom", exact: true });
+    const panel = chart.getByRole("group", { name: "Zoom", exact: true });
+    const peer = tile(page, origin === "ECharts points" ? "Vega points" : "ECharts points");
+    const peerToggle = peer.getByRole("group", { name: "Chart actions" }).getByRole("button", { name: "Zoom", exact: true });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    for (const name of ["Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Move down", "Move up"]) {
+      await expect(panel.getByRole("button", { name, exact: true })).toBeVisible();
+    }
+    await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await panel.getByRole("button", { name: "Move right", exact: true }).click();
+    await expect(panel).toBeVisible();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(panel).toBeHidden();
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeVisible();
+    await peerToggle.click();
+    await expect(panel).toBeHidden();
+    await expect(peer.getByRole("group", { name: "Zoom", exact: true })).toBeVisible();
+    await page.getByRole("heading", { name: "Linked controls", exact: true }).click();
+    await expect(peer.getByRole("group", { name: "Zoom", exact: true })).toBeHidden();
+  });
+
   test(`${origin} buttons share linked zoom history with the peer`, async ({ page }) => {
     await countHashWrites(page);
     await countWorkerMessages(page);

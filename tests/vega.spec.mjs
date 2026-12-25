@@ -289,7 +289,7 @@ tiles:
     expect.soft(await pageHash(page)).toBe(`#tick=${fixture.expected}`);
     await expect.soft(tile(page, "Rows").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
   });
-  for (const fixture of [{ title: "Ranked numbers", total: "Ranked total", initial: "130", count: 7, target: 4 }, { title: "Ascending numbers", total: "Ascending total", initial: "90", count: 5, target: 3 }]) test(`Vega ${fixture.title} with a missing category: a drag gives a valid range`, async ({ page }) => {
+  for (const fixture of [{ title: "Ranked numbers", total: "Ranked total", initial: "130", count: 7, target: 4 }, { title: "Ascending numbers", total: "Ascending total", initial: "90", count: 5, target: 3 }]) test(`Vega ${fixture.title} with a missing category: a drag does not write NaN`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(pathToFileURL(file).href + "#tick=1..2");
     const chart = tile(page, fixture.title), total = tile(page, fixture.total);
@@ -320,16 +320,16 @@ tiles:
     await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
     const marks = chart.locator("g.mark-symbol path");
     await expect(marks).toHaveCount(5);
-    const [a, b] = await Promise.all([1, 3].map(i => marks.nth(i).boundingBox()));
-    const plot = await chart.getByLabel("Vega visualization").boundingBox();
-    const from = { x: a.x + a.width / 2, y: plot.y + plot.height / 2 };
+    const [a, b] = await Promise.all([3, 4].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.locator("g.role-frame path").first().boundingBox();
+    const from = { x: Math.max(a.x + a.width / 2 - 3, plot.x + 1), y: plot.y + plot.height / 2 };
     await page.mouse.move(from.x, from.y);
     expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, from)).not.toMatch(/move|resize/);
     await page.mouse.down();
-    await page.mouse.move(b.x + b.width / 2, from.y, { steps: 8 });
+    await page.mouse.move(Math.min(b.x + b.width / 2 + 3, plot.x + plot.width - 1), from.y, { steps: 8 });
     await page.mouse.up();
-    expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
-    await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect.soft.poll(async () => decodeURIComponent(await pageHash(page)), { timeout: 5000 }).toBe("#date=2025-01-03..2025-01-04");
+    await expect.soft(total.getByText("30", { exact: true })).toBeVisible({ timeout: 5000 });
   });
   test.describe("Vega presses outside the plot", () => {
     test.use({ hasTouch: true });
@@ -529,6 +529,73 @@ test("a vega tile draws over its rows offline, and a click on a bar filters the 
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
     fs.rmSync(path.join(dir, "revenue.parquet"), { force: true });
+  }
+});
+
+test("authored Vega selections work with an unplotted BIGINT list", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-bigint-list-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Bigint list
+sources:
+  points: {read: "(VALUES ('A',1,1,1),('B',2,2,10),('C',3,3,100),('D',4,4,1000)) t(name,x,y,id)"}
+dims:
+  name: {col: name}
+ranges:
+  x: {col: x}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
+  - type: vega
+    title: Pick
+    select: {x: name}
+    sql: "SELECT name, x, y, [id::BIGINT, 7::BIGINT] AS metrics FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: pick, select: {type: point, fields: [name]}}
+      mark: bar
+      encoding:
+        x: {field: name, type: nominal}
+        y: {field: y, type: quantitative}
+  - type: vega
+    title: Interval
+    select: {x: x, y: y}
+    sql: "SELECT name, x, y, [id::BIGINT, 7::BIGINT] AS metrics FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.3}
+`);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", "out.html"]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(path.join(dir, "out.html")).href);
+    const pick = page.getByRole("group", { name: "Pick", exact: true });
+    const interval = page.getByRole("group", { name: "Interval", exact: true });
+    const total = page.getByRole("group", { name: "Total", exact: true });
+    await expect(total.getByText("1,111", { exact: true })).toBeVisible();
+    await expect.soft(pick.getByText(/Do not know how to serialize a BigInt/)).toHaveCount(0, { timeout: 1000 });
+    await expect.soft(interval.getByText(/Do not know how to serialize a BigInt/)).toHaveCount(0, { timeout: 1000 });
+    const bars = pick.locator("g.mark-rect.role-mark path");
+    await expect(bars).toHaveCount(4);
+    await bars.nth(1).click();
+    await expect(page).toHaveURL(/#name=B$/, { timeout: 5000 });
+    await expect(total.getByText("10", { exact: true })).toBeVisible();
+    await page.evaluate(() => { location.hash = ""; });
+    await expect(total.getByText("1,111", { exact: true })).toBeVisible();
+    await interval.scrollIntoViewIfNeeded();
+    const marks = interval.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const [a, b, c] = boxes.map(box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }));
+    const dx = (c.x - b.x) * 0.1, dy = (b.y - c.y) * 0.1;
+    await page.mouse.move(a.x - dx, a.y + dy); await page.mouse.down();
+    await page.mouse.move(b.x + dx, b.y - dy, { steps: 8 }); await page.mouse.up();
+    await expect(total.getByText("11", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/#x=.*&y=/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

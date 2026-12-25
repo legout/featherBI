@@ -1071,15 +1071,16 @@ for (const [order, initial] of [["mixed", "130"], ["ascending", "90"]]) for (con
   const interior = { x: one.x - pitch / 2, y: one.y };
   await page.mouse.move(interior.x, interior.y);
   expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, interior)).not.toMatch(/move|resize/);
-  const from = { x: one.x + pitch / 2, y: one.y };
+  const from = await chartPoint(page, "Numbers", [3, 30]);
+  const to = await chartPoint(page, "Numbers", [order === "mixed" ? 5 : 4, 30]);
   await page.mouse.move(from.x, from.y);
   const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, from);
   expect.soft(cursor).not.toMatch(/move|resize/);
   await page.mouse.down();
-  await page.mouse.move(from.x + pitch * 2, from.y, { steps: 8 });
+  await page.mouse.move(to.x + 3, to.y, { steps: 8 });
   await page.mouse.up();
-  expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
-  await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe(order === "mixed" ? "#tick=3..5" : "#tick=3..4");
+  await expect.soft(total.getByText(order === "mixed" ? "100" : "30", { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
 test("a date category selection with a missing value: a drag gives a valid range", async ({ page }) => {
@@ -1091,9 +1092,9 @@ test("a date category selection with a missing value: a drag gives a valid range
   const point = await chartPoint(page, "Dates", ["2025-01-02", 30]);
   await page.mouse.move(point.x, point.y);
   expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, point)).not.toMatch(/move|resize/);
-  await drag(page, "Dates", ["2025-01-02", 30], ["2025-01-03", 30]);
-  expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
-  await expect.soft(tile(page, "Total").getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, "Dates", ["2025-01-03", 30], ["2025-01-04", 30]);
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-03..2025-01-04");
+  await expect.soft(tile(page, "Total").getByText("30", { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
 test("hash write counter: an ordinary date drag writes one change", async ({ page }) => {

@@ -27,6 +27,7 @@ sources:
   ranked: {read: "(VALUES (1,70,1),(2,60,2),(4,50,3),(NULL,40,4),(3,30,5),(5,20,6),(6,10,7)) t(tick, amount, ord)"}
   ascending: {read: "(VALUES (1,50,1),(2,40,2),(NULL,30,3),(3,20,4),(4,10,5)) t(tick, amount, ord)"}
   categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4)) t(category, amount)"}
+  missing_categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4), (NULL, 5)) t(category, amount)"}
   region_sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(category, region, amount)"}
 dims:
   category: {col: category}
@@ -127,6 +128,16 @@ tiles:
     title: Category points
     select: {x: category}
     sql: "SELECT category, amount FROM categories WHERE {{filters:categories}} ORDER BY category"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: category, type: nominal}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Missing category total, sql: "SELECT SUM(amount) AS value FROM missing_categories WHERE {{filters:missing_categories}}"}
+  - type: vega
+    title: Categories with null
+    select: {x: category}
+    sql: "SELECT category, amount FROM missing_categories WHERE {{filters:missing_categories}} ORDER BY category"
     spec:
       mark: {type: line, point: true}
       encoding:
@@ -593,6 +604,25 @@ tiles:
     await page.mouse.up();
     expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
     await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test("a Vega text category selection remains editable with a missing category", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#category=B");
+    const chart = tile(page, "Categories with null");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Missing category total").getByText("2", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#category=B");
+    await chart.scrollIntoViewIfNeeded();
+    await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
+    await expect(chart.getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(5);
+    const [b, c] = await Promise.all([1, 2].map(i => marks.nth(i).boundingBox()));
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(c.x + c.width / 2, b.y + b.height / 2, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe("#category=C");
+    await expect.soft(tile(page, "Missing category total").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
   });
   test("Vega ignores null coordinates when clamping a moved range", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#qty=10..30");

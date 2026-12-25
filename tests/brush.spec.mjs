@@ -251,6 +251,7 @@ ${engine === "echarts" ? `  - {type: echarts, preset: bar, title: Bars, select: 
         x: {field: name, type: nominal}
         y: {field: amount, type: quantitative}`}
 `);
+  for (const engine of ["echarts", "vega"]) fs.writeFileSync(path.join(tmp, `pending-row-${engine}.yaml`), fs.readFileSync(path.join(tmp, `replace-regions-${engine}.yaml`), "utf8") + `  - {type: table, title: Rows, click: region, sql: "SELECT name, region, '[1, 2]' AS doc FROM sales ORDER BY name"}\n`);
   // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
   fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
 name: cal
@@ -1353,6 +1354,31 @@ test("a selection editor cannot use categories from a pending chart refresh", as
   }
   expect(decodeURIComponent(await pageHash(page))).toBe("#name=B&region=NL");
   await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+});
+
+for (const engine of ["echarts", "vega"]) test(`${engine} pending row selection is settled before applying the form`, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await open(page, `pending-row-${engine}`, "#name=B");
+  const chart = tile(page, "Bars"), rows = page.getByRole("group", { name: /^Rows(?: ·|$)/ });
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+  await expect(rows).not.toHaveAttribute("aria-busy", "true", { timeout: 5000 });
+  await expect(rows.locator("tbody tr")).toHaveCount(4, { timeout: 5000 });
+  await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "D" });
+  const cell = rows.locator("tbody tr").first().locator("td").nth(2);
+  await expect(cell).toHaveText("[1, 2]");
+  const [a, b] = await Promise.all([cell.boundingBox(), form.getByRole("button", { name: "Apply", exact: true }).boundingBox()]);
+  expect(a && b).toBeTruthy();
+  const start = Date.now();
+  await page.mouse.click(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  expect(Date.now() - start).toBeLessThan(350);
+  await expect.poll(async () => decodeURIComponent(await pageHash(page)), { timeout: 5000 }).toContain("region=NL");
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+  const params = new URLSearchParams((await pageHash(page)).slice(1));
+  expect(params.getAll("name")).toEqual(["B"]);
+  expect(params.getAll("region")).toEqual(["NL"]);
 });
 
 for (const engine of ["echarts", "vega"]) test(`${engine} selection form follows a replaced source file`, async ({ page }) => {

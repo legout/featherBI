@@ -1732,6 +1732,23 @@ test.describe("presses outside the plot", () => {
   });
 });
 
+test("a drag from a line chart axis label leaves its selection unchanged", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-01..2025-01-05");
+  await expect(tile(page, "Daily sales").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("15", { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-01..2025-01-05");
+  const a = await chartPoint(page, "Daily sales", ["2025-01-01", 8]);
+  const b = await chartPoint(page, "Daily sales", ["2025-01-02", 8]);
+  const start = { x: a.x - (b.x - a.x) / 2 - 10, y: a.y };
+  await page.mouse.move(start.x, start.y); await page.mouse.down();
+  await page.mouse.move(start.x + 2 * (b.x - a.x), start.y, { steps: 8 }); await page.mouse.up();
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-01..2025-01-05");
+  await expect.soft(tile(page, "Sales").getByText("15", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(await hashWrites(page)).toBe(0);
+});
+
 test("a clipped selection edge agrees with its visible grip", async ({ page }) => {
   await open(page, "editable-scatter", "#x=1..3&y=1..3&zoom=tile-2:2..4");
   const chart = tile(page, "Points");

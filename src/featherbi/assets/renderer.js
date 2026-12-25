@@ -1149,13 +1149,15 @@ function zoomLink(tile, getChart) {
   // An author's own dataZoom stays as written.
   const steady = (chart, option, window) => {
     const filterMode = tile.preset === "scatter" || (tile.zoomAxis === "y" ? window : own.y) ? "none" : "filter";
-    if (!tile.option?.dataZoom && option?.dataZoom && (option.dataZoom[0].filterMode ?? "filter") !== filterMode) chart.setOption({ dataZoom: [{ filterMode }, { filterMode }, {}] });
+    if (!tile.option?.dataZoom && option?.dataZoom?.[0] && (option.dataZoom[0].filterMode ?? "filter") !== filterMode) chart.setOption({ dataZoom: [{ filterMode }, { filterMode }, {}] });
   };
   // shortcut: an axis' data range is read from the chart library's zoom proxy, which its public API does not expose; upgrade when it does.
   const extent = (chart, option, name) => {
     const index = zoomIndexIn(option, name);
     return index < 0 ? undefined : chart.getModel().getComponent("dataZoom", index)?.getAxisProxy(name, 0)?._extent;
   };
+  // What the chart itself shows on an axis, in the axis' own values.
+  const shown = (chart, option, name) => chart.getModel().getComponent("dataZoom", zoomIndexIn(option, name)).getAxisProxy(name, 0).getWindow().value;
   const member = {
     slot: key,
     axis: tile.zoomAxis,
@@ -1207,7 +1209,8 @@ function zoomLink(tile, getChart) {
         if (!range || (category && !Array.isArray(axis.data))) return [];
         const primary = name === tile.zoomAxis;
         const [lo, hi] = range;
-        const [a, b] = !primary ? own[name] ?? [lo, hi] : zoomNow(key) ? valuesOf(axis, zoomNow(key)) ?? [] : [lo, hi];
+        // The linked window is the page's; without one the chart shows the whole axis, or what its author's dataZoom starts with.
+        const [a, b] = !primary ? own[name] ?? [lo, hi] : zoomNow(key) ? valuesOf(axis, zoomNow(key)) ?? [] : shown(chart, option, name);
         // A linked category axis holds days: its range is its ends. Another one's window is kept by position, so every entry counts.
         return [[name, { lo, hi, a, b, unit: category ? 1 : primary && date ? DAY_MS : 0, flip: Boolean(axis.inverse), range: !category ? range : primary ? [axis.data[0], axis.data.at(-1)] : axis.data }]];
       }));
@@ -2750,6 +2753,7 @@ function setTheme(value) {
   view.theme(dark);
   const theme = chartTheme();
   for (const chart of charts) chart.setTheme(theme);
+  for (const [key, members] of zoomViews) for (const member of members) member.apply(zoomNow(key), {}); // the chart library drops its windows with the theme
   for (const tiles of groups) for (const [, , fill] of tiles) fill.theme?.();
 }
 const hideOtherTabs = n => {

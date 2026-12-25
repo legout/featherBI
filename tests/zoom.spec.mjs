@@ -455,6 +455,46 @@ test("German zoom controls remain keyboard reachable at narrow doubled text", as
   expect(errors).toEqual([]);
 });
 
+for (const title of ["ECharts points", "Vega points"]) for (const [width, doubled] of [[390, false], [320, false], [320, true]]) {
+  test(`${title} controls remain pressable at ${width}px${doubled ? " with doubled text" : ""}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    if (doubled) await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+    const chart = tile(page, title);
+    const press = async control => {
+      await control.scrollIntoViewIfNeeded();
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      expect(await control.evaluate((node, point) => node.contains(document.elementFromPoint(point.x, point.y)), { x, y }), `control centre is covered in ${title}`).toBe(true);
+      await page.mouse.click(x, y);
+    };
+    await press(chart.getByRole("button", { name: `Collapse ${title}` }));
+    await press(chart.getByRole("button", { name: `Expand ${title}` }));
+    const actions = chart.getByRole("group", { name: "Chart actions" });
+    await expect(actions.getByRole("button", { name: "Zoom", exact: true })).toBeVisible();
+    const buttons = actions.getByRole("button");
+    const count = await buttons.count();
+    expect(count).toBeGreaterThan(0);
+    for (let i = 0; i < count; i++) {
+      const button = buttons.nth(i);
+      if (await button.isEnabled()) await press(button);
+    }
+    await press(chart.getByRole("combobox", { name: `Download ${title}` }));
+    await page.keyboard.press("Escape");
+    if (width === 320 && doubled) {
+      const panel = await openZoom(chart);
+      for (const name of ["Zoom in", "Move left", "Move right", "Move up", "Move down", "Zoom out", "Undo zoom"]) {
+        const button = panel.getByRole("button", { name, exact: true });
+        await expect(button).toBeEnabled();
+        await press(button);
+      }
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+}
+
 for (const interruption of ["Undo zoom", "Zoom in"]) {
   test(`wheel zoom after ${interruption} creates a separate undo step`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1100 });

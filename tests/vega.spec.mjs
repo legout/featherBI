@@ -28,6 +28,7 @@ sources:
   ordinal_dates: {read: "(VALUES (DATE '2025-01-01',50,1),(DATE '2025-01-02',40,2),(NULL,30,3),(DATE '2025-01-03',20,4),(DATE '2025-01-04',10,5)) t(day, amount, ord)"}
   missing_categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4), (NULL, 5)) t(category, amount)"}
   region_sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(category, region, amount)"}
+  literal_categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4), ('null', 5)) t(category, amount)"}
 dims:
   category: {col: category}
   region: {col: region}
@@ -138,6 +139,16 @@ ${[["Ascending days", "ascending"], ["Descending days", "descending"], ["Mixed d
     sql: "SELECT category, amount FROM missing_categories WHERE {{filters:missing_categories}} ORDER BY category"
     spec:
       mark: {type: line, point: true}
+      encoding:
+        x: {field: category, type: nominal}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Literal total, sql: "SELECT SUM(amount) AS value FROM literal_categories WHERE {{filters:literal_categories}}"}
+  - type: vega
+    title: Literal categories
+    select: {x: category}
+    sql: "SELECT category, amount FROM literal_categories WHERE {{filters:literal_categories}} ORDER BY category"
+    spec:
+      mark: bar
       encoding:
         x: {field: category, type: nominal}
         y: {field: amount, type: quantitative}
@@ -486,7 +497,40 @@ tiles:
     expect(await pageHash(page)).toBe("#category=B");
     await chart.scrollIntoViewIfNeeded();
     await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
-    await expect(chart.getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled();
+    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+    await expect(edit).toBeEnabled();
+    await page.evaluate(() => { location.hash = "#category=B&category=C"; });
+    await expect(tile(page, "Missing category total").getByText("5", { exact: true })).toBeVisible();
+    await edit.click();
+    let form = chart.getByRole("group", { name: "Edit selection", exact: true });
+    await form.getByLabel("category maximum", { exact: true }).selectOption({ label: "D" });
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(tile(page, "Missing category total").getByText("9", { exact: true })).toBeVisible();
+    await page.evaluate(() => { location.hash = "#category=B&category=C"; });
+    await expect(tile(page, "Missing category total").getByText("5", { exact: true })).toBeVisible();
+    await edit.click();
+    form = chart.getByRole("group", { name: "Edit selection", exact: true });
+    const min = form.getByLabel("category minimum", { exact: true }), max = form.getByLabel("category maximum", { exact: true });
+    if (await min.locator("option").filter({ hasText: /^null$/ }).count()) {
+      await min.selectOption({ label: "null" });
+      await max.selectOption({ label: "null" });
+      await form.getByRole("button", { name: "Apply", exact: true }).click();
+      await expect(form.locator('[aria-invalid="true"]').first()).toBeVisible({ timeout: 5000 });
+    }
+    expect(await pageHash(page)).toBe("#category=B&category=C");
+    await expect(tile(page, "Missing category total").getByText("5", { exact: true })).toBeVisible();
+  });
+  test("a Vega literal null text category remains selectable in the selection form", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#category=B");
+    const chart = tile(page, "Literal categories");
+    await expect(tile(page, "Literal total").getByText("2", { exact: true })).toBeVisible();
+    await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
+    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+    await form.getByLabel("category minimum", { exact: true }).selectOption({ label: "null" });
+    await form.getByLabel("category maximum", { exact: true }).selectOption({ label: "null" });
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(tile(page, "Literal total").getByText("5", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#category=null");
   });
   test.describe("Vega presses outside the plot", () => {
     test.use({ hasTouch: true });

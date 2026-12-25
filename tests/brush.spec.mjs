@@ -216,6 +216,7 @@ tiles:
   - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
   fs.writeFileSync(path.join(tmp, "editable-bars-null.yaml"), fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8").replace("(4, 4, 'D', 1000)", "(4, 4, 'D', 1000), (5, 5, NULL, 7)"));
+  fs.writeFileSync(path.join(tmp, "editable-bars-literal-null.yaml"), fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8").replace("(4, 4, 'D', 1000)", "(4, 4, 'D', 1000), (5, 5, 'null', 7)"));
   for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) fs.writeFileSync(path.join(tmp, `editable-bars-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8")}`);
   fs.writeFileSync(path.join(tmp, "editable-regions.yaml"), `title: Editable regions
 sources:
@@ -1200,7 +1201,41 @@ test("a text category selection remains editable with a missing category", async
   await expect(chart.getByRole("img")).toBeVisible();
   await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible();
   expect(decodeURIComponent(await pageHash(page))).toBe("#name=B");
-  await expect(chart.getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled();
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeEnabled();
+  await page.evaluate(() => { location.hash = "#name=B&name=C"; });
+  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
+  await edit.click();
+  let form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "D" });
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(tile(page, "Total").getByText("1,110", { exact: true })).toBeVisible();
+  await page.evaluate(() => { location.hash = "#name=B&name=C"; });
+  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
+  await edit.click();
+  form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  const min = form.getByLabel("name minimum", { exact: true }), max = form.getByLabel("name maximum", { exact: true });
+  if (await min.locator("option").filter({ hasText: /^null$/ }).count()) {
+    await min.selectOption({ label: "null" });
+    await max.selectOption({ label: "null" });
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(form.locator('[aria-invalid="true"]').first()).toBeVisible({ timeout: 5000 });
+  }
+  expect(decodeURIComponent(await pageHash(page))).toBe("#name=B&name=C");
+  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
+});
+
+test("a literal null text category remains selectable in the selection form", async ({ page }) => {
+  await open(page, "editable-bars-literal-null", "#name=B");
+  const chart = tile(page, "Bars");
+  await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible();
+  await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await form.getByLabel("name minimum", { exact: true }).selectOption({ label: "null" });
+  await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "null" });
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(tile(page, "Total").getByText("7", { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe("#name=null");
 });
 
 test("selection editor is unavailable without a contiguous selection", async ({ page }) => {

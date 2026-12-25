@@ -1635,7 +1635,9 @@ for (const config of ["editable-days", "editable-days-free"]) test(`held selecti
   await page.setViewportSize({ width: 320, height: 900 });
   await open(page, config, "#date=2025-01-03..2025-01-05");
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await expect(tile(page, "Daily sales").getByRole("img")).toBeVisible();
   await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-03..2025-01-05");
   await drag(page, "Daily sales", ["2025-01-04", 9.5], ["2025-01-06", 9.5], { release: false });
   const chart = tile(page, "Daily sales");
   const tooltip = chart.getByText("2025-01-06", { exact: true });

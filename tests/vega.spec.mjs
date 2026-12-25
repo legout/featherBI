@@ -503,18 +503,31 @@ tiles:
       expect.soft((await pageHash(page))).toBe(`#date=${date(fixture.first - 1)}..${date(fixture.last)}`);
     });
   }
-  test("a single Vega day at the plot edge moves without growing", async ({ page }) => {
-    await page.goto(pathToFileURL(file).href + "#date=2025-01-10..2025-01-10");
+  for (const { width, size, last } of [{ width: 1440, size: "100%", last: 10 }, { width: 390, size: "100%", last: 30 }, { width: 320, size: "200%", last: 10 }]) test(`a single Vega day at the plot edge moves without growing at ${width}px`, async ({ page }) => {
+    const date = day => `2025-01-${String(day).padStart(2, "0")}`;
+    if (last === 30) {
+      const yaml = fs.readFileSync(path.join(dir, "dashboard.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)");
+      fs.writeFileSync(path.join(dir, "thirty.yaml"), yaml);
+      execFileSync(cliCommand, cliArgs(["build", "thirty.yaml", "--offline", "--out", "thirty.html"]), { cwd: dir, stdio: "pipe" });
+    }
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${pathToFileURL(last === 30 ? path.join(dir, "thirty.html") : file).href}#date=${date(last)}..${date(last)}`);
+    await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
     const chart = tile(page, "Daily sales");
     await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
-    await expect(tile(page, "Sales").getByText("10", { exact: true })).toBeVisible();
-    const from = await dayX(page, 10), to = await dayX(page, 9), y = await dayY(page);
+    await expect(tile(page, "Sales").getByText(String(last), { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe(`#date=${date(last)}..${date(last)}`);
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(last);
+    const [a, b] = await Promise.all([last - 1, last - 2].map(i => marks.nth(i).boundingBox()));
+    const from = a.x + a.width / 2, to = b.x + b.width / 2, y = await dayY(page);
     await page.mouse.move(from, y);
     await page.mouse.down();
     await page.mouse.move(to, y, { steps: 8 });
     await page.mouse.up();
-    expect.soft((await pageHash(page))).toBe("#date=2025-01-09..2025-01-09");
-    await expect.soft(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft((await pageHash(page))).toBe(`#date=${date(last - 1)}..${date(last - 1)}`);
+    await expect.soft(tile(page, "Sales").getByText(String(last - 1), { exact: true })).toBeVisible({ timeout: 5000 });
   });
   test("a single category on a Vega point scale moves to the next category", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#category=B");

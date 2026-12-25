@@ -1858,13 +1858,17 @@ test("a short large-integer interval can be edited", async ({ page }) => {
   expect.soft(bounds[1] - bounds[0]).toBe(11n);
 });
 
-test("a single day at the plot edge moves without growing", async ({ page }) => {
-  await open(page, "editable-days", "#date=2025-01-10..2025-01-10");
+for (const { width, size, last } of [{ width: 1440, size: "100%", last: 10 }, { width: 390, size: "100%", last: 30 }, { width: 320, size: "200%", last: 10 }]) test(`a single day at the plot edge moves without growing at ${width}px`, async ({ page }) => {
+  const date = day => `2025-01-${String(day).padStart(2, "0")}`;
+  await page.setViewportSize({ width, height: 900 });
+  await open(page, last === 30 ? "editable-days-30" : "editable-days", `#date=${date(last)}..${date(last)}`);
+  await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
   await expect(tile(page, "Daily sales").getByRole("img")).toBeVisible();
-  await expect(tile(page, "Sales").getByText("10", { exact: true })).toBeVisible();
-  await drag(page, "Daily sales", ["2025-01-10", 6], ["2025-01-09", 6]);
-  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-09..2025-01-09");
-  await expect.soft(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect(tile(page, "Sales").getByText(String(last), { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe(`#date=${date(last)}..${date(last)}`);
+  await drag(page, "Daily sales", [date(last), 6], [date(last - 1), 6]);
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe(`#date=${date(last - 1)}..${date(last - 1)}`);
+  await expect.soft(tile(page, "Sales").getByText(String(last - 1), { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
 test("a single selected bar band moves to the next band", async ({ page }) => {

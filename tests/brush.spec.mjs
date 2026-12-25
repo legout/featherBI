@@ -229,6 +229,28 @@ tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY name"}
 `);
+  fs.writeFileSync(path.join(tmp, "sample-regions.csv"), "name,region,amount\nA,NL,1\nB,NL,2\nC,NL,3\nD,DE,4\n");
+  fs.writeFileSync(path.join(tmp, "replacement-regions.csv"), "name,region,amount\nA,NL,1\nB,NL,2\nC,NL,3\nE,DE,4\n");
+  for (const engine of ["echarts", "vega"]) fs.writeFileSync(path.join(tmp, `replace-regions-${engine}.yaml`), `title: Replace regions
+sources:
+  sales:
+    open: {sample: sample-regions.csv, label: Sales}
+    read: (SELECT * FROM read_csv({{file}}))
+dims:
+  name: {col: name}
+  region: {col: region}
+tiles:
+  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+${engine === "echarts" ? `  - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY name"}` : `  - type: vega
+    title: Bars
+    select: {x: name}
+    sql: "SELECT name, amount FROM sales WHERE {{filters:sales}} ORDER BY name"
+    spec:
+      mark: bar
+      encoding:
+        x: {field: name, type: nominal}
+        y: {field: amount, type: quantitative}`}
+`);
   // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
   fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
 name: cal
@@ -1306,6 +1328,53 @@ test("selection form does not overwrite a newer external filter", async ({ page 
     await categoryForm.getByRole("button", { name: "Apply", exact: true }).click();
     expect.soft(new URLSearchParams((await pageHash(page)).slice(1)).getAll("name")).not.toContain("D");
   }
+});
+
+test("a selection editor cannot use categories from a pending chart refresh", async ({ page }) => {
+  await holdWorker(page);
+  await open(page, "editable-regions", "#name=B");
+  const bars = tile(page, "Bars"), edit = bars.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+  await expect(edit).toBeEnabled();
+  await page.evaluate(() => { window.holdQueries = true; location.hash = "#name=B&region=NL"; });
+  await expect.poll(() => page.evaluate(() => window.pendingQueries())).toBeGreaterThan(0);
+  if (await edit.isEnabled()) await edit.click();
+  await page.evaluate(() => window.releaseQueries());
+  await expect.poll(async () => chartPoint(page, "Bars", ["D", 1]).then(p => Number.isFinite(p.x)), { timeout: 5000 }).toBe(false);
+  const form = bars.getByRole("group", { name: "Edit selection", exact: true });
+  if (await form.isVisible()) {
+    const min = form.getByLabel("name minimum", { exact: true });
+    const max = form.getByLabel("name maximum", { exact: true });
+    if (await min.locator("option").filter({ hasText: /^D$/ }).count()) {
+      await min.selectOption({ label: "D" });
+      await max.selectOption({ label: "D" });
+      await form.getByRole("button", { name: "Apply", exact: true }).click();
+    }
+  }
+  expect(decodeURIComponent(await pageHash(page))).toBe("#name=B&region=NL");
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+});
+
+for (const engine of ["echarts", "vega"]) test(`${engine} selection form follows a replaced source file`, async ({ page }) => {
+  await open(page, `replace-regions-${engine}`, "#name=B");
+  const chart = tile(page, "Bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+  await expect(edit).toBeEnabled();
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await expect(form.getByLabel("name maximum", { exact: true }).locator("option").filter({ hasText: /^D$/ })).toHaveCount(1);
+  await page.locator('input[type=file][aria-label="Open data: Sales"]').setInputFiles(path.join(tmp, "replacement-regions.csv"));
+  await expect(page.getByRole("list", { name: "Data status" }).or(page.locator('dl[aria-label="Data status"]'))).toContainText("replacement-regions.csv");
+  if (await form.isVisible()) {
+    const min = form.getByLabel("name minimum", { exact: true }), max = form.getByLabel("name maximum", { exact: true });
+    if (await min.locator("option").filter({ hasText: /^D$/ }).count()) {
+      await min.selectOption({ label: "D" });
+      await max.selectOption({ label: "D" });
+      await form.getByRole("button", { name: "Apply", exact: true }).click();
+    } else await expect(max.locator("option").filter({ hasText: /^E$/ })).toHaveCount(1);
+  }
+  expect(decodeURIComponent(await pageHash(page))).toBe("#name=B");
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
 });
 
 test("an open selection form never applies a category a newer filter removed", async ({ page }) => {

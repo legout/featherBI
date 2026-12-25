@@ -201,6 +201,30 @@ tiles:
   };
   test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
   const tile = (page, name) => page.getByRole("group", { name, exact: true });
+  test("a Vega selection editor cannot use categories from a pending chart refresh", async ({ page }) => {
+    await holdWorker(page);
+    await page.goto(`${pathToFileURL(file).href}#category=B`);
+    const chart = tile(page, "Region bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible();
+    await expect(edit).toBeEnabled();
+    await page.evaluate(() => { window.holdQueries = true; location.hash = "#category=B&region=NL"; });
+    await expect.poll(() => page.evaluate(() => window.pendingQueries())).toBeGreaterThan(0);
+    if (await edit.isEnabled()) await edit.click();
+    await page.evaluate(() => window.releaseQueries());
+    await expect(chart.locator("g.role-axis-label text").getByText("D", { exact: true })).toHaveCount(0);
+    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+    if (await form.isVisible()) {
+      const min = form.getByLabel("category minimum", { exact: true });
+      const max = form.getByLabel("category maximum", { exact: true });
+      if (await min.locator("option").filter({ hasText: /^D$/ }).count()) {
+        await min.selectOption({ label: "D" });
+        await max.selectOption({ label: "D" });
+        await form.getByRole("button", { name: "Apply", exact: true }).click();
+      }
+    }
+    expect(await pageHash(page)).toBe("#category=B&region=NL");
+    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible();
+  });
   for (const selected of [false, true]) test(`Vega selection editor is unavailable during initial loading ${selected ? "with" : "without"} a selection`, async ({ page }) => {
     await holdWorker(page, true);
     await page.goto(`${pathToFileURL(file).href}${selected ? "#category=B" : ""}`);

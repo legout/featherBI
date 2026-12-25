@@ -675,6 +675,13 @@ test("zoom buttons and undo preserve active filters and selections", async ({ pa
   await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
   await button("Zoom in").click();
   await expect(button("Undo zoom")).toBeEnabled();
+  await expect(region).toBeVisible();
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+  await shows(page, "Revenue", "$300.00");
+  const active = new URLSearchParams(new URL(page.url()).hash.slice(1));
+  expect(active.get("date")).toBe("2025-02-01..2025-02-28");
+  expect(active.get("region")).toBe("EU");
   await button("Undo zoom").click();
   await expect(button("Undo zoom")).toBeDisabled();
   await expect(region).toBeVisible();

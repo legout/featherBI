@@ -219,8 +219,13 @@ for (const origin of ["ECharts points", "Vega points"]) {
     const button = (title, name) => tile(page, title).getByRole("group", { name: "Chart actions" }).getByRole("button", { name, exact: true });
     const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
     await expect(button(origin, "Zoom in")).toBeEnabled({ timeout: 1500 });
-    await expect(button(origin, "Zoom out")).toBeDisabled();
-    await expect(button(origin, "Undo zoom")).toBeDisabled();
+    for (const title of [origin, peer]) {
+      await expect(button(title, "Zoom in")).toBeEnabled();
+      await expect(button(title, "Zoom out")).toBeDisabled();
+      await expect(button(title, "Undo zoom")).toBeDisabled();
+      await expect(button(title, "Reset zoom")).toBeVisible();
+      for (const name of ["Move left", "Move right", "Move down", "Move up"]) await expect(button(title, name)).toBeVisible();
+    }
     await button(origin, "Zoom in").click();
     await expect.poll(window).toBe("numbers:25..75");
     await expect.poll(echartsGap).toBeGreaterThan(baseline.e * 1.5);

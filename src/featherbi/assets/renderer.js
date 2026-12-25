@@ -1143,12 +1143,12 @@ function zoomLink(tile, getChart) {
   let drawing = false; // the page's own window on this chart: what the chart reports of it is no gesture
   let seen; // the data range of each axis at the last paint
   let own = {}; // the windows on the chart's other axes, {axis: [low, high] | null}
-  // The library sizes an axis by the rows inside the other axis' window, so it would clip or drop a window on y whenever x moves. While y
-  // holds a window, the preset's x zoom therefore leaves the rows in (the plot clips them); an unzoomed y still follows the rows in view.
-  // A scatter's two number axes are each a window of their own: its y never follows x, so a linked window leaves it alone.
-  // An author's own dataZoom stays as written.
+  // The library sizes an axis by the rows inside the other axis' window, so it would clip or drop a window on y whenever x moves. While the
+  // page draws a window on y, the preset's x zoom therefore leaves the rows in (the plot clips them); an unzoomed y still follows the rows
+  // in view. A scatter's two number axes are each a window of their own: a linked window on x leaves its y alone.
+  // A gesture's own zoom and an author's dataZoom stay as they are.
   const steady = (chart, option, window) => {
-    const filterMode = tile.preset === "scatter" || (tile.zoomAxis === "y" ? window : own.y) ? "none" : "filter";
+    const filterMode = ((tile.zoomAxis === "y" || tile.preset === "scatter") && window) || own.y ? "none" : "filter";
     if (!tile.option?.dataZoom && option?.dataZoom?.[0] && (option.dataZoom[0].filterMode ?? "filter") !== filterMode) chart.setOption({ dataZoom: [{ filterMode }, { filterMode }, {}] });
   };
   // shortcut: an axis' data range is read from the chart library's zoom proxy, which its public API does not expose; upgrade when it does.
@@ -1196,7 +1196,6 @@ function zoomLink(tile, getChart) {
         const zoom = name === tile.zoomAxis ? undefined : option?.dataZoom?.[zoomIndexIn(option, name)];
         return zoom ? [[name, zoom.start === 0 && zoom.end === 100 ? null : [zoom.startValue, zoom.endValue]]] : [];
       }));
-      steady(getChart(), option, zoomNow(key));
     },
     // Each zoomable axis as the buttons read it, with the data `range` a refresh may change.
     spans() {
@@ -1335,14 +1334,14 @@ function parkFocus(handle, ...others) {
   handle.host.focus();
 }
 // A chart with a click or legend but no drag tool: the same named group, with Clear selection only (the shell's toolbar; none, no button).
-// `first(bar)` puts a chart's other buttons before it (a Vega tile's zoom).
-function mountClear(handle, owned, first) {
-  if (!handle.toolbar || (!owned.length && !first)) return;
+// `zoom(bar, reset)` adds a Vega tile's zoom buttons: Reset zoom stands before Clear selection and the others after it, as on a chart tile.
+function mountClear(handle, owned, zoom) {
+  if (!handle.toolbar || (!owned.length && !zoom)) return;
   const bar = handle.toolbar.appendChild(el("div", "chart-actions flex shrink-0 flex-nowrap justify-end gap-1"));
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", say("chartActions"));
-  first?.(bar);
-  if (!owned.length) return;
+  const reset = zoom ? resetZoomButton(bar) : null;
+  if (!owned.length) return void zoom?.(bar, reset);
   const clear = bar.appendChild(toolButton(say("clearSelection"), toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6")));
   clear.onclick = () => {
     settleClick(true);
@@ -1351,11 +1350,12 @@ function mountClear(handle, owned, first) {
   };
   const sync = () => {
     const none = !owned.some(isBrushed);
-    if (none && document.activeElement === clear) parkFocus(handle, [...bar.querySelectorAll("button:not(:disabled)")].find(button => button !== clear));
+    if (none && document.activeElement === clear) parkFocus(handle, reset);
     clear.disabled = none;
   };
   brushTools.push(sync);
   sync();
+  zoom?.(bar, reset);
 }
 // The dashboard's filter state by meaning, without the zoom windows: a drag that began on another one is stale, also when
 // the newer filter is not its own target (it changes the rows it was read from).
@@ -1385,8 +1385,8 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const lassoButton = lasso ? bar.appendChild(toolButton(say("lasso"), toolIcon("M12 5c5 0 8 2 8 5s-3 5-8 5c-1 0-2 0-3-.3", "M9 14.7c-1.5 1-1 3 .5 4.3 1 .9 2.500.5 2.500-1"))) : null;
   const box = zoom ? bar.appendChild(toolButton(say("zoomBox"), toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
   const reset = zoom ? resetZoomButton(bar) : null;
-  if (zoom) zoomButtons(bar, link);
   const clear = marked.length ? bar.appendChild(toolButton(say("clearSelection"), toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
+  if (zoom) zoomButtons(bar, link); // last, so Tab still goes from Reset zoom to Clear selection
   let active = targets.length ? "select" : regions ? "none" : lasso ? "lasso" : "box"; // a map clicks and roams until a tool is chosen // Select range wins by default; without brush, Lasso, then Zoom box.
   const sync = () => {
     for (const [button, tool] of [[select, "select"], [rectButton, "rect"], [lassoButton, "lasso"], [box, "box"]]) {
@@ -2071,9 +2071,9 @@ function mountVega(tile, handle) {
     zoomViews.get(slot).add(group);
     zoomResets.push(() => group.apply(null, whole));
   }
-  mountClear(handle, [...new Set([...[].concat(tile.click ?? []), ...links.map(link => link.target)])], !generated ? undefined : bar => {
+  mountClear(handle, [...new Set([...[].concat(tile.click ?? []), ...links.map(link => link.target)])], !generated ? undefined : (bar, reset) => {
     // Reset zoom is no step: it leaves nothing to undo.
-    resetZoomButton(bar).onclick = () => {
+    reset.onclick = () => {
       zoomShow(slot, null, group, whole);
       zoomForget(slot);
     };

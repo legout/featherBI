@@ -139,6 +139,11 @@ const tile = (page, title) => page.getByRole("group", { name: title, exact: true
 const shows = (page, title, text) => expect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
 const zoomBox = (page, title) => tile(page, title).getByRole("button", { name: "Zoom box" });
 const resetZoom = (page, title) => tile(page, title).getByRole("button", { name: "Reset zoom" });
+async function openZoom(chart) {
+  const toggle = chart.getByRole("group", { name: /^(Chart actions|Diagrammaktionen)$/ }).getByRole("button", { name: "Zoom", exact: true });
+  if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+  return chart.getByRole("group", { name: "Zoom", exact: true });
+}
 
 // A data coordinate as a viewport point, using the chart's public conversion API.
 async function chartPoint(page, title, point) {
@@ -422,6 +427,50 @@ test("German zoom controls remain keyboard reachable at narrow doubled text", as
   expect(errors).toEqual([]);
 });
 
+for (const interruption of ["Undo zoom", "Zoom in"]) {
+  test(`wheel zoom after ${interruption} creates a separate undo step`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, "ECharts points");
+    await chart.getByRole("group", { name: "Chart actions" }).getByRole("button", { name: "Zoom", exact: true }).click();
+    const panel = chart.getByRole("group", { name: "Zoom", exact: true });
+    const action = panel.getByRole("button", { name: interruption, exact: true });
+    const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+    const point = await chartPoint(page, "ECharts points", [50, 50]);
+    await action.scrollIntoViewIfNeeded();
+    const actionBox = await action.boundingBox();
+    const plotBox = await chart.getByRole("img").boundingBox();
+    const x = point.x, y = plotBox.y + plotBox.height / 2;
+    await page.evaluate(() => {
+      window.wheelTimes = [];
+      window.addEventListener("wheel", event => { if (event.ctrlKey) window.wheelTimes.push(performance.now()); }, true);
+    });
+    await page.mouse.move(x, y);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -120);
+    await page.keyboard.up("Control");
+    const windowValue = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await expect.poll(windowValue).toMatch(/^numbers:/);
+    const afterFirst = windowValue();
+    await expect(action).toBeEnabled({ timeout: 1500 });
+    await page.mouse.click(actionBox.x + actionBox.width / 2, actionBox.y + actionBox.height / 2);
+    await expect.poll(windowValue).not.toBe(afterFirst);
+    const beforeSecond = windowValue();
+    if (interruption === "Undo zoom") expect(beforeSecond).toBeNull();
+    await page.mouse.move(x, y);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -120);
+    await page.keyboard.up("Control");
+    await expect.poll(() => page.evaluate(() => window.wheelTimes.length)).toBe(2);
+    const elapsed = await page.evaluate(() => window.wheelTimes[1] - window.wheelTimes[0]);
+    expect(elapsed, `wheel events must be less than 300 ms apart; measured ${elapsed.toFixed(1)} ms`).toBeLessThan(300);
+    await expect.poll(windowValue).not.toBe(beforeSecond);
+    await undo.click();
+    await expect.poll(windowValue).toBe(beforeSecond);
+  });
+}
+
 test("wheel zoom groups short pauses into one undo and long pauses into two", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 400 });
   const errors = await open(page, "linked-controls");
@@ -442,11 +491,14 @@ test("wheel zoom groups short pauses into one undo and long pauses into two", as
   await page.keyboard.up("Control");
   const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
   await expect.poll(window).toMatch(/^numbers:/);
-  const undo = tile(page, "Vega points").getByRole("button", { name: "Undo zoom", exact: true });
+  const panel = await openZoom(tile(page, "Vega points"));
+  const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
   await expect(undo).toBeEnabled({ timeout: 1500 });
   await undo.click();
   await expect.poll(window).toBeNull();
   await expect(undo).toBeDisabled();
+  // The next burst is independent; keep it outside the 300 ms burst interval.
+  await page.waitForTimeout(300);
   const next = await chartPoint(page, title, [50, 50]);
   await page.mouse.move(next.x, next.y);
   await page.keyboard.down("Control");
@@ -457,6 +509,7 @@ test("wheel zoom groups short pauses into one undo and long pauses into two", as
   await page.mouse.wheel(0, -120);
   await page.keyboard.up("Control");
   await expect.poll(window).not.toBe(first);
+  await openZoom(tile(page, "Vega points"));
   await undo.click();
   await expect.poll(window).toBe(first);
   await undo.click();

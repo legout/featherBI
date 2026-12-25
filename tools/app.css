@@ -235,3 +235,5 @@
 [data-edit="y"], [data-edit="y"] * { cursor: ns-resize !important; }
 [data-edit="nwse"], [data-edit="nwse"] * { cursor: nwse-resize !important; }
 [data-edit="nesw"], [data-edit="nesw"] * { cursor: nesw-resize !important; }
+/* Under a held edit no tooltip covers the preview's endpoints; the chart keeps its pointer and hover returns with the release. */
+[data-held] .fb-tip, :root:has([data-held]) .vg-tooltip { display: none !important; }

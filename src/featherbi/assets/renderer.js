@@ -755,7 +755,7 @@ function chartOption(tile, preset, rows) {
     option.grid = { ...option.grid, bottom: 36 };
     option.dataZoom = zoomParts();
   }
-  if (option.tooltip) option.tooltip = { confine: true, valueFormatter: v => (typeof v === "number" ? format.format(v) : v), ...option.tooltip };
+  if (option.tooltip) option.tooltip = { confine: true, valueFormatter: v => (typeof v === "number" ? format.format(v) : v), ...option.tooltip, className: `${option.tooltip.className ?? ""} fb-tip` }; // fb-tip: hidden under a held edit (app.css)
   // A `series` column (timeline: `state`) splits the preset's one series into one per value, each over its own rows.
   const by = preset.split ?? "series";
   if (rows[0][by] !== undefined && [...preset.columns, ...preset.optional].includes(by)) {
@@ -887,8 +887,22 @@ const snapped = (value, perPixel) => {
   if (!(perPixel > 0)) return value;
   const power = Math.floor(Math.log10(2 * perPixel));
   const lead = (2 * perPixel) / 10 ** power;
-  const unit = (lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10) * 10 ** power;
-  return Number((Math.round(value / unit) * unit).toFixed(Math.min(100, Math.max(0, -power))));
+  const digit = lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10;
+  const count = Math.round(value / (digit * 10 ** power)) * digit;
+  return Number.isSafeInteger(count) ? Number(`${count}e${power}`) : value; // written in decimal: exact at every exponent
+};
+// The sum of two numbers as they are written, in exact decimal arithmetic: 0.4 + 0.2 is 0.6 and 1e12 + 0.001 keeps its
+// thousandth, at any exponent. NaN when a sum that is not zero has no double but 0.
+const plus = (a, b) => {
+  const terms = [a, b].map(v => {
+    const [digits, power = 0] = String(v).split("e");
+    const [whole, part = ""] = digits.split(".");
+    return [BigInt(whole + part), Number(power) - part.length];
+  });
+  const scale = Math.min(terms[0][1], terms[1][1]);
+  const sum = terms.reduce((total, [n, e]) => total + n * 10n ** BigInt(e - scale), 0n);
+  const out = Number(`${sum}e${scale}`);
+  return out === 0 && sum !== 0n ? NaN : out;
 };
 // What a drag over a brushing chart selects, per span: [target, value] pairs, or null when any target gets nothing.
 // `box` is the dragged rectangle in the chart's pixels, [[x0, x1], [y0, y1]]; each span reads the pair of its own axis.
@@ -1171,23 +1185,30 @@ function editAxis(target, axis, { names, cell, px, perPixel, extent }) {
     const pitch = names.length > 1 ? Math.abs(cell(1)[0] - cell(0)[0]) : width;
     const sign = names.length > 1 && cell(1)[0] < cell(0)[0] ? -1 : 1;
     const day = x => String(x).slice(0, 10);
-    // The rows' order is not the values' order (`ORDER BY day DESC`): the bounds are the least and the greatest value of
-    // the indices, as [index of the least, index of the greatest].
+    // A range is edited on an ordered axis only, ascending or descending (`ORDER BY day DESC`): there the ends of a span
+    // are its least and its greatest value. On any other order a drag draws a new selection.
     const less = (i, j) => (kind === "date" ? day(names[i]) < day(names[j]) : exact(numeral(String(names[i]))) < exact(numeral(String(names[j]))));
-    const order = (a, b) => names.slice(a, b + 1).reduce(([lo, hi], _, k) => [less(a + k, lo) ? a + k : lo, less(hi, a + k) ? a + k : hi], [a, a]);
-    const [first, last] = kind === "dim" ? [low, high] : order(low, high);
-    const bounds = (a, b) => (kind === "dim" ? [a, b] : order(a, b));
+    const up = names.every((_, i) => !i || !less(i, i - 1));
+    if (kind !== "dim" && !up && !names.every((_, i) => !i || !less(i - 1, i))) return null;
+    const [least, most] = kind === "date" ? [state.from, state.to] : [min, max];
+    // The pair a span stands for, [least, greatest]. A bound that did not move keeps the state's own value: its exact
+    // digits, a day the axis has no category for.
+    const pair = (a, b) => {
+      if (kind === "dim") return [names[a], names[b]];
+      const [lo, hi] = up ? [a, b] : [b, a];
+      const [first, last] = up ? [low, high] : [high, low];
+      return [lo === first ? least : names[lo], hi === last ? most : names[hi]].map(x => (kind === "date" ? day(x) : x));
+    };
     return {
       target, axis, low, high, sign, labels: names, min: 0, max: names.length - 1, unit: pitch, lead: width / 2, trail: width / 2,
       at: (a, b) => (sign > 0 ? [Math.min(...cell(a)), Math.max(...cell(b))] : [Math.max(...cell(a)), Math.min(...cell(b))]),
       step: d => (pitch ? Math.round(d / pitch) : 0),
-      // A bound that did not move keeps the state's own value: its exact digits, a day the axis has no category for.
       value: (a, b) => {
         if (kind === "dim") return names.slice(a, b + 1).map(x => optionOf(target, asOption(target, x))).filter(v => v !== undefined);
-        const [lo, hi] = order(a, b);
-        return kind === "date" ? { from: lo === first ? state.from : day(names[lo]), to: hi === last ? state.to : day(names[hi]) } : { min: lo === first ? min : names[lo], max: hi === last ? max : names[hi] };
+        const [from, to] = pair(a, b);
+        return kind === "date" ? { from, to } : { min: from, max: to };
       },
-      texts: (a, b) => bounds(a, b).map(i => (kind === "date" ? day(names[i]) : String(names[i]))),
+      texts: (a, b) => pair(a, b).map(x => String(kind === "range" ? numeral(String(x)) : x)), // as `applyBrush` writes them
     };
   }
   if (kind === "dim") return null;
@@ -1196,8 +1217,10 @@ function editAxis(target, axis, { names, cell, px, perPixel, extent }) {
   const per = Math.abs(perPixel);
   if (!(low <= high) || !Number.isFinite(low) || !Number.isFinite(high) || !(per > 0)) return null;
   const [first, last] = extent.every(Number.isFinite) ? extent : [NaN, NaN];
-  // A double holds 15 digits, and every integer below 2^53: a delta is never finer than the bounds can be written.
-  const finest = Math.min(1, 10 ** (Math.floor(Math.log10(Math.max(Math.abs(low), Math.abs(high), 1))) - 14));
+  // A delta is never finer than the decimal step a double of the bounds' size still tells apart: 1 at 10^15, 0.001 at
+  // 10^12, none near 0.
+  const finest = 10 ** Math.ceil(Math.log10(2 ** (Math.floor(Math.log2(Math.max(Math.abs(low), Math.abs(high)))) - 52)));
+  const pair = (a, b) => (day ? [a, b].map(v => dayOf(v * DAY_MS)) : [a === low ? min : a, b === high ? max : b]); // an unmoved bound keeps its own digits
   return {
     target, axis, low, high, sign: perPixel < 0 ? -1 : 1, unit: day ? DAY_MS / per : 0, lead: 0, trail: day ? DAY_MS / per : 0,
     min: day ? Math.floor(first / DAY_MS) : first, max: day ? Math.floor(last / DAY_MS) : last,
@@ -1205,18 +1228,13 @@ function editAxis(target, axis, { names, cell, px, perPixel, extent }) {
     at: (a, b) => (day ? [px(a * DAY_MS), px((b + 1) * DAY_MS - 1)] : [px(a), px(b)]),
     // One snapped delta for the gesture: whole days, or the drag's own number precision (`snapped`).
     step: d => (day ? Math.round((d * per) / DAY_MS) : snapped(d * per, Math.max(per, finest / 2))),
-    value: (a, b) => (day ? { from: dayOf(a * DAY_MS), to: dayOf(b * DAY_MS) } : { min: a === low ? min : a, max: b === high ? max : b }),
-    texts: (a, b) => [a, b].map(v => (day ? dayOf(v * DAY_MS) : String(v))),
+    value: (a, b) => (day ? { from: pair(a, b)[0], to: pair(a, b)[1] } : { min: pair(a, b)[0], max: pair(a, b)[1] }),
+    texts: (a, b) => pair(a, b).map(x => String(day ? x : numeral(String(x)))), // as `applyBrush` writes them
   };
 }
 // The dashboard's filter state by meaning, without the zoom windows: a gesture or a form that began on another one is stale
 // (spec 0022 §2), also when the newer filter is not its own target (it changes the rows the edit was read from).
 const heldKey = () => canon(filterSnapshot());
-// The decimals a number is written with: a sum of two is rounded to the finer of them, so an integer keeps every digit.
-const decimals = v => {
-  const [digits, power = 0] = String(v).split("e");
-  return Math.max(0, (digits.split(".")[1]?.length ?? 0) - Number(power));
-};
 const FIELD_EDGE = "border-base-content/70"; // an empty field's boundary at 3:1 or more on every design's surface (as a table's controls)
 const HANDLE = 12; // pixels a handle reaches to each side of its edge: a 24 px target (ADR 0007, Floor)
 let editors = 0; // for the form's ids
@@ -1225,7 +1243,7 @@ let editors = 0; // for the form's ids
 // `on()` says whether the drag tool is active. Drag inside moves, an edge resizes one bound, a corner two; on a day or
 // category axis the first and last selected value are themselves the handles of their edge. The preview is drawn here and
 // filters nothing; the release applies every axis in one change (`applyBrush`), or none.
-function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () => {} }) {
+function selectionEditor({ plot, bar, handle, read, on = () => true }) {
   const local = event => {
     const box = plot.getBoundingClientRect();
     return [event.clientX - box.left, event.clientY - box.top];
@@ -1267,7 +1285,7 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
     let move = [open[0] ? s0 + reach(flip ? "trail" : "lead") : s0, open[1] ? s1 - reach(flip ? "lead" : "trail") : s1];
     const short = move[1] - move[0] < 2 * HANDLE;
     if (short) {
-      const middle = Math.min(Math.max((s0 + s1) / 2, a0 + HANDLE), a1 - HANDLE);
+      const middle = Math.min(Math.max((s0 + s1) / 2, a0 + HANDLE * (open[0] ? 2 : 1)), a1 - HANDLE * (open[1] ? 2 : 1)); // its grips stay in the plot
       move = [middle - HANDLE, middle + HANDLE];
     }
     return { move, ends: [open[0] ? { part: flip ? "high" : "low", grip: short ? Math.min(s0, move[0] - HANDLE) : s0 } : null, open[1] ? { part: flip ? "low" : "high", grip: short ? Math.max(s1, move[1] + HANDLE) : s1 } : null] };
@@ -1283,7 +1301,9 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
   };
   const partsAt = (now, [x, y]) => {
     const { area } = now;
-    if (x < area.x || x > area.x + area.width || y < area.y || y > area.y + area.height) return null;
+    // Along an edited axis the zones alone decide: a grip at the plot's edge is pressed where it is painted.
+    const off = (axis, p, from, size) => !now.axes.some(a => a.axis === axis) && (p < from || p > from + size);
+    if (off("x", x, area.x, area.width) || off("y", y, area.y, area.height)) return null;
     const parts = now.axes.map(a => partOf(a, a.axis === "y" ? y : x, area));
     return parts.includes(null) ? null : parts;
   };
@@ -1292,6 +1312,7 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
   let held = ""; // the filter state the gesture or the form began on
   let dragged = false;
   let form = null;
+  const gone = () => !plot.getClientRects().length;
   const edit = bar ? bar.appendChild(toolButton(say("editSelection"), toolIcon("M4 20h4L19 9l-4-4L4 16z", "M13 7l4 4"))) : null; // last: the group's earlier Tab order stays
   edit?.setAttribute("aria-expanded", "false");
   const close = () => {
@@ -1357,22 +1378,16 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
     stop?.();
     place();
     held = heldKey();
-    let hushed = false;
     const moving = parts.every(part => part === "move");
     // Each axis by one snapped delta: a move keeps the width and stops at the data's edge, an end never passes the other.
     const valuesAt = point => now.axes.map((a, i) => {
       const d = a.step((point[a.axis === "y" ? 1 : 0] - start[a.axis === "y" ? 1 : 0]) * a.sign);
       const [least, most] = [Math.min(a.low, a.min), Math.max(a.high, a.max)].map((v, k) => (Number.isFinite(v) ? v : [a.low, a.high][k]));
-      // A sum at the decimals of its terms, never at a count of digits: the same delta on both bounds keeps the width.
-      const places = Math.min(100, Math.max(...[a.low, a.high, least, most, d].map(decimals)));
-      const fix = v => Number(v.toFixed(places));
-      if (moving) {
-        const by = fix(Math.min(Math.max(d, least - a.low), most - a.high));
-        return [fix(a.low + by), fix(a.high + by)];
-      }
-      if (parts[i] === "low") return [Math.min(Math.max(fix(a.low + d), least), a.high), a.high];
-      if (parts[i] === "high") return [a.low, Math.max(Math.min(fix(a.high + d), most), a.low)];
-      return [a.low, a.high];
+      // Sums in decimal (`plus`): the same delta on both bounds keeps the width, and the data's ends count only where they
+      // limit the move. A bound without a double (it would be 0, or infinite) leaves the selection as it is.
+      const by = moving ? Math.min(Math.max(d, plus(least, -a.low)), plus(most, -a.high)) : d;
+      const to = moving ? [plus(a.low, by), plus(a.high, by)] : parts[i] === "low" ? [Math.min(Math.max(plus(a.low, d), least), a.high), a.high] : parts[i] === "high" ? [a.low, Math.max(Math.min(plus(a.high, d), most), a.low)] : [a.low, a.high];
+      return to.every(Number.isFinite) ? to : [a.low, a.high];
     });
     const noSelect = e => e.preventDefault();
     // A second finger anywhere on the page drops the preview; the release that follows applies nothing and is no click.
@@ -1381,15 +1396,13 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
       dragged = true;
       stop();
     };
-    // The chart under a held edit sees no pointer: its tooltip would cover the preview's endpoints.
-    const still = e => e.stopPropagation();
     const move = e => {
       if (e.pointerId !== event.pointerId) return;
+      if (!(e.buttons & 1) || gone()) return void stop(); // the release was lost, or a tab change hid the tile: nothing is written
       const point = local(e);
       dragged ||= Math.hypot(point[0] - start[0], point[1] - start[1]) > 4; // as a chart's own drag: up to it the gesture is a click
       if (!dragged) return;
-      if (!hushed) hush();
-      hushed = true;
+      plot.dataset.held = ""; // the chart's tooltip would cover the preview's endpoints (app.css)
       const values = valuesAt(point);
       const box = boxOf(now, values);
       lay(band, box);
@@ -1408,7 +1421,7 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
       if (e.pointerId !== event.pointerId) return; // another finger neither applies nor ends this drag
       const fresh = heldKey() === held;
       stop();
-      if (e.type !== "pointerup" || !dragged || !fresh) return; // a newer change of the filters wins
+      if (e.type !== "pointerup" || !dragged || !fresh || gone()) return; // a newer change of the filters wins
       const values = valuesAt(local(e));
       const selection = now.axes.flatMap((a, i) => (values[i][0] === a.low && values[i][1] === a.high ? [] : [[a.target, a.value(...values[i])]]));
       if (selection.length) applyBrush(selection);
@@ -1419,7 +1432,7 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
       removeEventListener("pointercancel", end);
       document.removeEventListener("selectstart", noSelect);
       document.removeEventListener("pointerdown", second, true);
-      for (const type of ["mousemove", "touchmove"]) removeEventListener(type, still, true);
+      delete plot.dataset.held;
       band.hidden = chip.hidden = true;
       stop = null;
     };
@@ -1428,7 +1441,6 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
     addEventListener("pointercancel", end);
     document.addEventListener("selectstart", noSelect);
     document.addEventListener("pointerdown", second, true);
-    for (const type of ["mousemove", "touchmove"]) addEventListener(type, still, true);
     return true;
   };
   // Edit selection: the same change by form, the keyboard and single-pointer path. A set offers the axis' ordered labels.
@@ -1501,7 +1513,7 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
         }
         for (const input of inputs) {
           input.classList.toggle("input-error", input === bad?.[0]);
-          input.classList.toggle(FIELD_EDGE, input !== bad?.[0]); // the error's own colour is the refused field's boundary
+          input.classList.toggle("border-2", input === bad?.[0]); // refused by more than colour: a heavier boundary, at the same 3:1
           for (const attribute of ["aria-invalid", "aria-describedby"]) input.removeAttribute(attribute);
         }
         problem.textContent = bad?.[1] ?? "";
@@ -1522,10 +1534,8 @@ function selectionEditor({ plot, bar, handle, read, on = () => true, hush = () =
   if (edit) edit.onclick = () => (form ? close() : open());
   // Every change of the filter state: a gesture or a form that began on another state is dropped, and the handles follow.
   brushTools.push(() => {
-    if (heldKey() !== held) {
-      stop?.();
-      close();
-    }
+    if (heldKey() !== held) close();
+    if (heldKey() !== held || gone()) stop?.();
     place();
   });
   return { place, press, dragged: () => dragged, busy: () => Boolean(stop) };
@@ -1706,7 +1716,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     }
     return { area: rect, axes };
   };
-  const editor = targets.length && !days ? selectionEditor({ plot, bar, handle, read: intervals, on: () => active === "select", hush: () => getChart()?.dispatchAction({ type: "hideTip" }) }) : null;
+  const editor = targets.length && !days ? selectionEditor({ plot, bar, handle, read: intervals, on: () => active === "select" }) : null;
   const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
   // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
   // that clears the selection either.
@@ -1727,10 +1737,12 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     const rect = area();
     const start = local(event);
     const tool = active;
-    if (!["select", "box"].includes(tool) || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...start)) return;
+    if (!["select", "box"].includes(tool) || !rect || !event.isPrimary || event.button !== 0) return;
+    const edits = tool === "select" && editor?.press(event); // on the selection: its edit (spec 0022 §2), never a replacement; its grip at the plot's edge too
+    if (!edits && !within(rect, ...start)) return;
     multiTouch = false;
     stop?.(); // a press whose release never arrived
-    if (tool === "select" && editor?.press(event)) return; // on the selection: its edit (spec 0022 §2), never a replacement
+    if (edits) return;
     const dimensions = tool === "box" ? 2 : targets.length;
     const clamp = ([x, y]) => [Math.min(Math.max(x, rect.x), rect.x + rect.width), Math.min(Math.max(y, rect.y), rect.y + rect.height)];
     // The dragged rectangle; a single brush target spans the plot's height, while box zoom always uses both axes.
@@ -2970,6 +2982,7 @@ const actions = Object.freeze({
     state.tab = n;
     hideOtherTabs(n);
     view.tab(n, true);
+    for (const fit of brushTools) fit(); // a held edit of a tile the change hid ends (spec 0022 §2)
     refresh();
   },
   theme(value) {

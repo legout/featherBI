@@ -245,6 +245,11 @@ for (const origin of ["ECharts points", "Vega points"]) {
     await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
     await panel.getByRole("button", { name: "Move right", exact: true }).click();
     await expect(panel).toBeVisible();
+    const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+    await undo.click();
+    await undo.click();
+    await expect(undo).toBeDisabled();
+    expect(await panel.evaluate(node => node.contains(document.activeElement))).toBe(true);
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(panel).toBeHidden();

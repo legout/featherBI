@@ -216,7 +216,7 @@ tiles:
     if (await form.isVisible()) {
       const min = form.getByLabel("category minimum", { exact: true });
       const max = form.getByLabel("category maximum", { exact: true });
-      if (await min.locator("option").filter({ hasText: /^D$/ }).count()) {
+      if (await min.locator("option:not(:disabled)").filter({ hasText: /^D$/ }).count()) {
         await min.selectOption({ label: "D" });
         await max.selectOption({ label: "D" });
         await form.getByRole("button", { name: "Apply", exact: true }).click();
@@ -548,7 +548,7 @@ tiles:
     await edit.click();
     form = chart.getByRole("group", { name: "Edit selection", exact: true });
     const min = form.getByLabel("category minimum", { exact: true }), max = form.getByLabel("category maximum", { exact: true });
-    if (await min.locator("option").filter({ hasText: /^null$/ }).count()) {
+    if (await min.locator("option:not(:disabled)").filter({ hasText: /^null$/ }).count()) {
       await min.selectOption({ label: "null" });
       await max.selectOption({ label: "null" });
       await form.getByRole("button", { name: "Apply", exact: true }).click();

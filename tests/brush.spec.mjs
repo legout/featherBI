@@ -1239,7 +1239,7 @@ test("a text category selection remains editable with a missing category", async
   await edit.click();
   form = chart.getByRole("group", { name: "Edit selection", exact: true });
   const min = form.getByLabel("name minimum", { exact: true }), max = form.getByLabel("name maximum", { exact: true });
-  if (await min.locator("option").filter({ hasText: /^null$/ }).count()) {
+  if (await min.locator("option:not(:disabled)").filter({ hasText: /^null$/ }).count()) {
     await min.selectOption({ label: "null" });
     await max.selectOption({ label: "null" });
     await form.getByRole("button", { name: "Apply", exact: true }).click();
@@ -1346,7 +1346,7 @@ test("a selection editor cannot use categories from a pending chart refresh", as
   if (await form.isVisible()) {
     const min = form.getByLabel("name minimum", { exact: true });
     const max = form.getByLabel("name maximum", { exact: true });
-    if (await min.locator("option").filter({ hasText: /^D$/ }).count()) {
+    if (await min.locator("option:not(:disabled)").filter({ hasText: /^D$/ }).count()) {
       await min.selectOption({ label: "D" });
       await max.selectOption({ label: "D" });
       await form.getByRole("button", { name: "Apply", exact: true }).click();
@@ -1393,7 +1393,7 @@ for (const engine of ["echarts", "vega"]) test(`${engine} selection form follows
   await expect(page.getByRole("list", { name: "Data status" }).or(page.locator('dl[aria-label="Data status"]'))).toContainText("replacement-regions.csv");
   if (await form.isVisible()) {
     const min = form.getByLabel("name minimum", { exact: true }), max = form.getByLabel("name maximum", { exact: true });
-    if (await min.locator("option").filter({ hasText: /^D$/ }).count()) {
+    if (await min.locator("option:not(:disabled)").filter({ hasText: /^D$/ }).count()) {
       await min.selectOption({ label: "D" });
       await max.selectOption({ label: "D" });
       await form.getByRole("button", { name: "Apply", exact: true }).click();

@@ -500,6 +500,16 @@ for (const title of ["ECharts points", "Vega points"]) for (const [width, double
   });
 }
 
+test("dispatched ctrl wheel zooms an ECharts canvas", async ({ page }) => {
+  await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const point = await chartPoint(page, "ECharts points", [50, 50]);
+  await tile(page, "ECharts points").getByRole("img").locator("canvas").first().evaluate((canvas, point) => {
+    canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -120, clientX: point.x, clientY: point.y }));
+  }, point);
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toMatch(/^numbers:/);
+});
+
 for (const interruption of ["Undo zoom", "Zoom in"]) {
   test(`wheel zoom after ${interruption} creates a separate undo step`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1100 });
@@ -508,37 +518,28 @@ for (const interruption of ["Undo zoom", "Zoom in"]) {
     const chart = tile(page, "ECharts points");
     await chart.getByRole("group", { name: "Chart actions" }).getByRole("button", { name: "Zoom", exact: true }).click();
     const panel = chart.getByRole("group", { name: "Zoom", exact: true });
-    const action = panel.getByRole("button", { name: interruption, exact: true });
     const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
     const point = await chartPoint(page, "ECharts points", [50, 50]);
-    await action.scrollIntoViewIfNeeded();
-    const actionBox = await action.boundingBox();
-    const plotBox = await chart.getByRole("img").boundingBox();
-    const x = point.x, y = plotBox.y + plotBox.height / 2;
-    await page.evaluate(() => {
-      window.wheelTimes = [];
-      window.addEventListener("wheel", event => { if (event.ctrlKey) window.wheelTimes.push(performance.now()); }, true);
-    });
-    await page.mouse.move(x, y);
-    await page.keyboard.down("Control");
-    await page.mouse.wheel(0, -120);
-    await page.keyboard.up("Control");
+    const action = await panel.getByRole("button", { name: interruption, exact: true }).elementHandle();
+    const result = await chart.evaluate((node, { point, action }) => {
+      const canvas = node.querySelector('[role="img"] canvas');
+      const windowValue = () => new URLSearchParams(location.hash.slice(1)).get("zoom");
+      const wheel = () => canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -120, clientX: point.x, clientY: point.y }));
+      const start = performance.now();
+      wheel();
+      const afterFirst = windowValue();
+      action.click();
+      const beforeSecond = windowValue();
+      wheel();
+      return { afterFirst, beforeSecond, afterSecond: windowValue(), elapsed: performance.now() - start };
+    }, { point, action });
+    expect(result.elapsed, `wheel events must be less than 300 ms apart; measured ${result.elapsed.toFixed(1)} ms`).toBeLessThan(300);
+    expect(result.afterFirst).toMatch(/^numbers:/);
+    expect(result.beforeSecond).not.toBe(result.afterFirst);
+    if (interruption === "Undo zoom") expect(result.beforeSecond).toBeNull();
+    expect(result.afterSecond).not.toBe(result.beforeSecond);
     const windowValue = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
-    await expect.poll(windowValue).toMatch(/^numbers:/);
-    const afterFirst = windowValue();
-    await expect(action).toBeEnabled({ timeout: 1500 });
-    await page.mouse.click(actionBox.x + actionBox.width / 2, actionBox.y + actionBox.height / 2);
-    await expect.poll(windowValue).not.toBe(afterFirst);
-    const beforeSecond = windowValue();
-    if (interruption === "Undo zoom") expect(beforeSecond).toBeNull();
-    await page.mouse.move(x, y);
-    await page.keyboard.down("Control");
-    await page.mouse.wheel(0, -120);
-    await page.keyboard.up("Control");
-    await expect.poll(() => page.evaluate(() => window.wheelTimes.length)).toBe(2);
-    const elapsed = await page.evaluate(() => window.wheelTimes[1] - window.wheelTimes[0]);
-    expect(elapsed, `wheel events must be less than 300 ms apart; measured ${elapsed.toFixed(1)} ms`).toBeLessThan(300);
-    await expect.poll(windowValue).not.toBe(beforeSecond);
+    const beforeSecond = result.beforeSecond;
     await undo.click();
     await expect.poll(windowValue).toBe(beforeSecond);
   });

@@ -1290,7 +1290,7 @@ function selectionEditor({ plot, bar, handle, read, on = () => true }) {
   // part that moves, `move`, and per side the bound it resizes with its grip's pixel, or null where the window clips the
   // edge (what is seen there is not the bound). An interval too short for a 24 px part to move (a single day, one category
   // of a point scale) gets that part around its own middle, and its grips beside it. Where the plot ends before such a
-  // grip, the grip stands on its bound instead and resizes on its painted width alone (`tight`), unless it would cover the
+  // grip, the grip stands on its bound instead and resizes on its painted box alone (`tight`, `partsAt`), unless it would cover the
   // middle: then there is none, and the form resizes. Null: out of the window.
   const zonesOf = (a, area) => {
     const [a0, a1] = a.axis === "y" ? [area.y, area.y + area.height] : [area.x, area.x + area.width];
@@ -1319,8 +1319,6 @@ function selectionEditor({ plot, bar, handle, read, on = () => true }) {
     const zones = zonesOf(a, area);
     if (!zones) return null;
     const { move, ends: [near, far] } = zones;
-    const tight = [near, far].find(end => end?.tight && Math.abs(p - end.grip) <= gripHalf(2));
-    if (tight) return tight.part; // before the part that moves, which it lies on
     if (near && !near.tight && p <= move[0]) return p >= near.grip - HANDLE ? near.part : null;
     if (far && !far.tight && p >= move[1]) return p <= far.grip + HANDLE ? far.part : null;
     return p >= move[0] && p <= move[1] ? "move" : null;
@@ -1340,17 +1338,16 @@ function selectionEditor({ plot, bar, handle, read, on = () => true }) {
   };
   const partsAt = (now, [x, y]) => {
     const { area } = now;
-    if (x < area.x || x > area.x + area.width || y < area.y || y > area.y + area.height) {
-      // Outside the plot only a painted grip is pressed, on its painted box (a grip at the plot's edge reaches over it).
-      const spots = spotsOf(now);
-      const half = (side, other) => gripHalf(other == null ? 2 : side == null ? 6 : 3); // as the grips' classes size them: w-2 by h-6, a corner size-3
-      const hit = grips.findIndex(([, gx, gy], i) => spots[i] && Math.abs(x - spots[i][0]) <= half(gx, gy) && Math.abs(y - spots[i][1]) <= half(gy, gx));
-      if (hit < 0) return null;
-      return now.axes.map(a => {
-        const side = grips[hit][a.axis === "y" ? 2 : 1];
-        return side == null ? "move" : zonesOf(a, area).ends[side].part;
-      });
-    }
+    // A painted grip is pressed on its painted box before anything else: a `tight` one lies on the part that moves, one
+    // at the plot's edge reaches over it. Outside the plot nothing else is pressed.
+    const spots = spotsOf(now);
+    const half = (side, other) => gripHalf(other == null ? 2 : side == null ? 6 : 3); // as the grips' classes size them: w-2 by h-6, a corner size-3
+    const hit = grips.findIndex(([, gx, gy], i) => spots[i] && Math.abs(x - spots[i][0]) <= half(gx, gy) && Math.abs(y - spots[i][1]) <= half(gy, gx));
+    if (hit >= 0) return now.axes.map(a => {
+      const side = grips[hit][a.axis === "y" ? 2 : 1];
+      return side == null ? "move" : zonesOf(a, area).ends[side].part;
+    });
+    if (x < area.x || x > area.x + area.width || y < area.y || y > area.y + area.height) return null;
     const parts = now.axes.map(a => partOf(a, a.axis === "y" ? y : x, area));
     return parts.includes(null) ? null : parts;
   };

@@ -559,8 +559,9 @@ for (const interruption of ["Undo zoom", "Zoom in"]) {
       const afterFirst = windowValue();
       action.click();
       const beforeSecond = windowValue();
+      const elapsed = performance.now() - start;
       wheel();
-      return { afterFirst, beforeSecond, afterSecond: windowValue(), elapsed: performance.now() - start };
+      return { afterFirst, beforeSecond, afterSecond: windowValue(), elapsed };
     }, { point, action });
     expect(result.elapsed, `wheel events must be less than 300 ms apart; measured ${result.elapsed.toFixed(1)} ms`).toBeLessThan(300);
     expect(result.afterFirst).toMatch(/^numbers:/);

@@ -270,6 +270,50 @@ test("German zoom controls remain keyboard reachable at narrow doubled text", as
   expect(errors).toEqual([]);
 });
 
+test("wheel zoom groups short pauses into one undo and long pauses into two", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 400 });
+  const errors = await open(page, "linked-controls");
+  const title = "ECharts points";
+  await shows(page, "Rows", "21");
+  const point = await chartPoint(page, title, [50, 50]);
+  await page.mouse.move(point.x, point.y);
+  const beforeScroll = await page.evaluate(() => scrollY);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(beforeScroll);
+  expect(new URL(page.url()).hash).toBe("");
+  const centered = await chartPoint(page, title, [50, 50]);
+  await page.mouse.move(centered.x, centered.y);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -120);
+  await page.waitForTimeout(100);
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toMatch(/^numbers:/);
+  const undo = tile(page, "Vega points").getByRole("button", { name: "Undo zoom", exact: true });
+  await expect(undo).toBeEnabled({ timeout: 1500 });
+  await undo.click();
+  await expect.poll(window).toBeNull();
+  await expect(undo).toBeDisabled();
+  const next = await chartPoint(page, title, [50, 50]);
+  await page.mouse.move(next.x, next.y);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -120);
+  await expect.poll(window).toMatch(/^numbers:/);
+  const first = window();
+  await page.waitForTimeout(600);
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  await expect.poll(window).not.toBe(first);
+  await undo.click();
+  await expect.poll(window).toBe(first);
+  await undo.click();
+  await expect.poll(window).toBeNull();
+  await expect(undo).toBeDisabled();
+  await shows(page, "Rows", "21");
+  expect(errors).toEqual([]);
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

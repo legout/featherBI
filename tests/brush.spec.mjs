@@ -216,6 +216,7 @@ tiles:
   - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
   fs.writeFileSync(path.join(tmp, "editable-bars-null.yaml"), fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8").replace("(4, 4, 'D', 1000)", "(4, 4, 'D', 1000), (5, 5, NULL, 7)"));
+  for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) fs.writeFileSync(path.join(tmp, `editable-bars-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8")}`);
   fs.writeFileSync(path.join(tmp, "editable-regions.yaml"), `title: Editable regions
 sources:
   sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(name, region, amount)"}
@@ -1302,18 +1303,23 @@ test("report printing hides the entire selection form but keeps the chart", asyn
 });
 
 for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) {
-  test(`${design} empty and refused selection fields have visible boundaries in light and dark`, async ({ page }) => {
-    await open(page, `editable-scatter-${design}`, "#x=1..2&y=1..2");
-    const chart = tile(page, "Points");
-    await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible();
+  for (const kind of ["input", "select"]) test(`${design} ${kind} refused selection fields have visible focus in light and dark`, async ({ page }) => {
+    await open(page, `editable-${kind === "input" ? "scatter" : "bars"}-${design}`, kind === "input" ? "#x=1..2&y=1..2" : "#name=B&name=C");
+    const chart = tile(page, kind === "input" ? "Points" : "Bars");
+    await expect(tile(page, "Total").getByText(kind === "input" ? "11" : "110", { exact: true })).toBeVisible();
     for (const scheme of ["light", "dark"]) {
       const dark = page.getByRole("checkbox", { name: "Dark theme" });
       if (scheme === "dark") await dark.check();
       await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
       const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-      const field = form.getByLabel("x maximum", { exact: true });
-      await expect(field).toHaveValue("2", { timeout: 5000 });
-      await field.fill("");
+      const field = form.getByLabel(kind === "input" ? "x maximum" : "name minimum", { exact: true });
+      if (kind === "input") {
+        await expect(field).toHaveValue("2", { timeout: 5000 });
+        await field.fill("");
+      } else {
+        await expect(field.locator("option:checked")).toHaveText("B");
+        await field.selectOption({ label: "D" });
+      }
       await page.keyboard.press("Tab");
       const boundaryContrast = () => field.evaluate(node => {
         // Adapted from the canvas compositing contrast helper in pivot-table.spec.mjs.
@@ -1341,7 +1347,30 @@ for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-g
       expect(ids).toBeTruthy();
       const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
       await expect.soft(message).toBeVisible({ timeout: 5000 });
+      await expect(field).toBeFocused();
+      const focus = await field.evaluate(node => {
+        const style = getComputedStyle(node);
+        const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+        const ctx = canvas.getContext("2d");
+        const backgrounds = [];
+        for (let element = node.parentElement; element; element = element.parentElement) backgrounds.unshift(getComputedStyle(element).backgroundColor);
+        const lum = colors => {
+          ctx.clearRect(0, 0, 1, 1);
+          for (const color of colors) { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); }
+          return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        };
+        const surface = lum(backgrounds);
+        const contrast = color => { const ring = lum([...backgrounds, color]); return (Math.max(surface, ring) + 0.05) / (Math.min(surface, ring) + 0.05); };
+        const shadowColor = style.boxShadow.match(/rgba?\([^)]+\)/)?.[0];
+        return {
+          appearance: [`${style.outlineWidth} ${style.outlineStyle} ${style.outlineColor}`, `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`, style.boxShadow],
+          contrasts: [parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== "none" ? contrast(style.outlineColor) : 1, parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none" ? contrast(style.borderTopColor) : 1, shadowColor ? contrast(shadowColor) : 1],
+        };
+      });
       await page.keyboard.press("Tab");
+      const unfocused = await field.evaluate(node => { const s = getComputedStyle(node); return [`${s.outlineWidth} ${s.outlineStyle} ${s.outlineColor}`, `${s.borderTopWidth} ${s.borderTopStyle} ${s.borderTopColor}`, s.boxShadow]; });
+      expect.soft(focus.appearance, `${design} ${scheme} focus differs`).not.toEqual(unfocused);
+      expect.soft(Math.max(1, ...focus.contrasts.filter((_, i) => focus.appearance[i] !== unfocused[i])), `${design} ${scheme} focus contrast`).toBeGreaterThanOrEqual(3);
       expect.soft(await boundaryContrast(), `${design} ${scheme} refused`).toBeGreaterThanOrEqual(3);
       await expect.soft(message).toBeVisible({ timeout: 5000 });
       await form.getByRole("button", { name: "Cancel", exact: true }).click();

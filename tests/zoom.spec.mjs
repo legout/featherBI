@@ -605,6 +605,29 @@ test("a slider drag makes one undo step", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("zoom buttons and undo preserve active filters and selections", async ({ page }) => {
+  const errors = await open(page, "hand", "#date=2025-02-01..2025-02-28&region=EU");
+  await shows(page, "Revenue", "$300.00");
+  const region = page.getByRole("button", { name: "Remove region: EU" });
+  await expect(region).toBeVisible();
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+  const chart = tile(page, "Daily revenue");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const button = name => chart.getByRole("button", { name, exact: true });
+  await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
+  await button("Zoom in").click();
+  await expect(button("Undo zoom")).toBeEnabled();
+  await button("Undo zoom").click();
+  await expect(button("Undo zoom")).toBeDisabled();
+  await expect(region).toBeVisible();
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
+  await shows(page, "Revenue", "$300.00");
+  expect(new URL(page.url()).hash).toBe("#date=2025-02-01..2025-02-28&region=EU");
+  expect(errors).toEqual([]);
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

@@ -522,6 +522,38 @@ test("day zoom and movement use whole days and stop at the last day", async ({ p
   expect(errors).toEqual([]);
 });
 
+test("a slider drag makes one undo step", async ({ page }) => {
+  const errors = await open(page, "plain");
+  const title = "Daily revenue";
+  await shows(page, "Revenue", "$2,260.50");
+  const image = tile(page, title).getByRole("img");
+  await expect(image).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("");
+  await image.evaluate(node => node.scrollIntoView({ block: "end" }));
+  // Match the existing slider gesture control below; only the resulting link is asserted.
+  const handle = await image.evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const chart = (await import(charts.url)).getInstanceByDom(node);
+    const model = chart.getModel().getComponent("dataZoom", 1);
+    const slider = chart.getViewOfComponentModel(model);
+    const box = node.getBoundingClientRect();
+    return { x: box.x + slider._location.x + slider._handleEnds[1], y: box.y + slider._location.y + slider._size[1] / 2 };
+  });
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  await page.mouse.move(handle.x - 100, handle.y, { steps: 8 });
+  await page.mouse.up();
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toMatch(/^daily:/);
+  const undo = tile(page, title).getByRole("button", { name: "Undo zoom", exact: true });
+  await expect(undo).toBeEnabled({ timeout: 1500 });
+  await undo.click();
+  await expect.poll(window).toBeNull();
+  await expect(undo).toBeDisabled();
+  await shows(page, "Revenue", "$2,260.50");
+  expect(errors).toEqual([]);
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

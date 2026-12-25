@@ -29,6 +29,7 @@ test.beforeAll(() => {
   fs.copyFileSync(`${root}fixtures/hand/sales.parquet`, path.join(tmp, "sales.parquet"));
   fs.copyFileSync(`${root}fixtures/hand/targets.xlsx`, path.join(tmp, "targets.xlsx"));
   fs.copyFileSync(`${root}fixtures/hand/acceptance.yaml`, path.join(tmp, "acceptance.yaml"));
+  fs.copyFileSync(`${root}fixtures/hand/sections.yaml`, path.join(tmp, "sections.yaml"));
   const brush = fs.readFileSync(`${root}fixtures/hand/brush.yaml`, "utf8");
   fs.writeFileSync(path.join(tmp, "hand.yaml"), brush);
   const plain = brush.replace(/^    brush:.*\n/gm, "");
@@ -922,6 +923,34 @@ test("a slider drag makes one undo step", async ({ page }) => {
   await expect(undo).toBeDisabled();
   await shows(page, "Revenue", "$2,260.50");
   expect(errors).toEqual([]);
+});
+
+test("zoom panel follows tab, collapse, and empty chart lifecycle", async ({ page }) => {
+  await open(page, "sections");
+  const chart = tile(page, "Revenue by region");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const panel = chart.getByRole("group", { name: "Zoom", exact: true });
+  const exercise = async () => {
+    await openZoom(chart);
+    await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeEnabled();
+    await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
+  };
+  await exercise();
+  await page.getByRole("tab", { name: "Detail", exact: true }).click();
+  await expect(panel).toBeHidden();
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await exercise();
+  await chart.getByRole("button", { name: "Collapse Revenue by region" }).click();
+  await expect(panel).toBeHidden();
+  await chart.getByRole("button", { name: "Expand Revenue by region" }).click();
+  await exercise();
+  await page.getByLabel("From", { exact: true }).fill("2030-01-01");
+  await expect(chart.getByText("No data for the current filters.")).toBeVisible();
+  await expect(panel).toBeHidden();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(chart.getByRole("img")).toBeVisible();
+  await exercise();
 });
 
 test("panel presses and drags do not reach an active selection chart", async ({ page }) => {

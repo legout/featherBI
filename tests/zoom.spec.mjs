@@ -210,6 +210,38 @@ for (const origin of ["ECharts points", "Vega points"]) {
   });
 }
 
+test("a box creates one history step and loading or resetting clears it", async ({ page }) => {
+  const errors = await open(page, "sync");
+  const first = "Daily temperatures", peer = "Daily rainfall";
+  await shows(page, "Readings", "270");
+  await expect(zoomBox(page, first)).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("");
+  await boxZoom(page, first, ["2025-02-01", 6], ["2025-02-28", 14]);
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toBe("days:2025-02-01..2025-02-28");
+  const link = page.url();
+  const undo = title => tile(page, title).getByRole("button", { name: "Undo zoom", exact: true });
+  await expect(undo(peer)).toBeEnabled({ timeout: 1500 });
+  await undo(peer).click();
+  await expect.poll(window).toBeNull();
+  await expect(undo(first)).toBeDisabled();
+  await page.goto(link);
+  await shows(page, "Readings", "270");
+  expect(window()).toBe("days:2025-02-01..2025-02-28");
+  await expect(undo(first)).toBeDisabled();
+  await tile(page, first).getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect(undo(peer)).toBeEnabled();
+  await resetZoom(page, peer).click();
+  await expect.poll(window).toBeNull();
+  await expect(undo(first)).toBeDisabled();
+  await tile(page, first).getByRole("button", { name: "Zoom in", exact: true }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect.poll(window).toBeNull();
+  await expect(undo(peer)).toBeDisabled();
+  await shows(page, "Readings", "270");
+  expect(errors).toEqual([]);
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

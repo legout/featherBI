@@ -475,6 +475,28 @@ test("standalone and group-and-kind zoom histories remain independent", async ({
   expect(errors).toEqual([]);
 });
 
+test("category zoom and movement retain whole visible entries", async ({ page }) => {
+  const errors = await open(page, "numeric");
+  const title = "Numeric categories";
+  await expect(tile(page, title).getByRole("img")).toBeVisible();
+  const initial = await xLabels(page, title);
+  expect(initial.map(String)).toEqual(["1", "2", "3", "4", "5"]);
+  const button = name => tile(page, title).getByRole("button", { name, exact: true });
+  await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
+  await button("Zoom in").click();
+  await expect.poll(() => xLabels(page, title)).not.toEqual(initial);
+  const zoomed = await xLabels(page, title);
+  expect(zoomed.length).toBeGreaterThan(0);
+  for (let i = 0; i < 5 && await button("Move right").isEnabled(); i++) await button("Move right").click();
+  await expect(button("Move right")).toBeDisabled();
+  const end = (await xLabels(page, title)).map(String);
+  expect(end.length).toBeGreaterThan(0);
+  expect(end.at(-1)).toBe("5");
+  await button("Undo zoom").click();
+  expect((await xLabels(page, title)).length).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

@@ -94,6 +94,7 @@ tiles:
       mark: point
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
+  fs.writeFileSync(path.join(tmp, "linked-controls-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "linked-controls.yaml"), "utf8")}`);
   fs.writeFileSync(path.join(tmp, "numeric.yaml"), `title: Numeric categories
 name: numeric-categories
 sources:
@@ -239,6 +240,33 @@ test("a box creates one history step and loading or resetting clears it", async 
   await expect.poll(window).toBeNull();
   await expect(undo(peer)).toBeDisabled();
   await shows(page, "Readings", "270");
+  expect(errors).toEqual([]);
+});
+
+test("German zoom controls remain keyboard reachable at narrow doubled text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const errors = await open(page, "linked-controls-de");
+  await shows(page, "Rows", "21");
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const actions = tile(page, "ECharts points").getByRole("group", { name: "Diagrammaktionen" });
+  const button = name => actions.getByRole("button", { name, exact: true });
+  await expect(tile(page, "ECharts points").getByRole("img")).toBeVisible();
+  await expect(button("Vergrößern")).toBeEnabled({ timeout: 1500 });
+  for (const name of ["Verkleinern", "Zoom rückgängig", "Nach links", "Nach rechts", "Nach unten", "Nach oben"]) {
+    await expect(button(name)).toHaveCount(1);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.keyboard.press("Tab");
+  for (let i = 0; i < 30 && !(await button("Vergrößern").evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(button("Vergrößern")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("numbers:25..75");
+  await expect(button("Zoom rückgängig")).toBeEnabled();
+  await button("Zoom rückgängig").focus();
+  await page.keyboard.press("Enter");
+  await expect(button("Zoom rückgängig")).toBeDisabled();
+  expect(await actions.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
 

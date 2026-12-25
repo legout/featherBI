@@ -1504,6 +1504,9 @@ for (const [order, initial] of [["mixed", "130"], ["ascending", "90"]]) for (con
   const one = await chartPoint(page, "Numbers", [1, 30]);
   const two = await chartPoint(page, "Numbers", [2, 30]);
   const pitch = two.x - one.x;
+  const interior = { x: one.x - pitch / 2, y: one.y };
+  await page.mouse.move(interior.x, interior.y);
+  expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, interior)).not.toMatch(/move|resize/);
   const from = { x: one.x + pitch / 2, y: one.y };
   await page.mouse.move(from.x, from.y);
   const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, from);

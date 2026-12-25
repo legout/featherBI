@@ -528,7 +528,7 @@ tiles:
       expect.soft(bounds[1] - bounds[0]).toBe(BigInt(high - low));
     });
   }
-  for (const fixture of [{ width: 320, size: "200%", first: 9, last: 10, total: "19" }, { width: 1440, size: "100%", first: 29, last: 30, total: "59" }]) {
+  for (const fixture of [{ width: 320, size: "200%", first: 9, last: 10, total: "19" }, { width: 390, size: "100%", first: 29, last: 30, total: "59" }, { width: 1440, size: "100%", first: 29, last: 30, total: "59" }]) {
     test(`Vega visible left grip resizes an edge selection at ${fixture.width}px`, async ({ page }) => {
       const date = day => `2025-01-${String(day).padStart(2, "0")}`;
       if (fixture.last === 30) {
@@ -553,10 +553,11 @@ tiles:
       expect(grips).toHaveLength(1);
       const [grip] = grips;
       expect(Math.abs(grip.x - left)).toBeLessThan(Math.abs(grip.x - right));
-      await page.mouse.move(grip.x, grip.y);
-      const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, grip);
+      const press = { x: grip.x - grip.width / 2 + 1, y: grip.y };
+      await page.mouse.move(press.x, press.y);
+      const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, press);
       await page.mouse.down();
-      await page.mouse.move(grip.x - (b.x - a.x), grip.y, { steps: 8 });
+      await page.mouse.move(press.x - (b.x - a.x), press.y, { steps: 8 });
       await page.mouse.up();
       expect.soft(cursor).toMatch(/resize/);
       await expect.soft(tile(page, "Sales").getByText(String(fixture.first - 1 + fixture.first + fixture.last), { exact: true })).toBeVisible({ timeout: 5000 });

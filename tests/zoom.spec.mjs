@@ -413,10 +413,12 @@ test("filter refresh keeps history for an unchanged domain and clears it for a c
   await expect(control(stable, "Zoom in")).toBeEnabled({ timeout: 1500 });
   await control(stable, "Zoom in").click();
   await expect(control(stable, "Undo zoom")).toBeEnabled();
-  const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
-  params.set("region", "EU");
-  await page.evaluate(hash => { location.hash = hash; }, params.toString());
+  const zoomPart = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  const before = zoomPart();
+  expect(before).not.toBeNull();
+  await page.evaluate(() => { location.hash += "&region=EU"; });
   await shows(page, "Revenue", "$850.00");
+  expect(zoomPart()).toBe(before); // only the filter changed: the link kept its window
   await expect(control(stable, "Undo zoom")).toBeEnabled(); // daily series includes every day even when region changes
   await control(stable, "Undo zoom").click();
   await expect(control(stable, "Undo zoom")).toBeDisabled();

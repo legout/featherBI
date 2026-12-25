@@ -924,6 +924,44 @@ test("a slider drag makes one undo step", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("panel presses and drags do not reach an active selection chart", async ({ page }) => {
+  await open(page, "selection");
+  const title = "Precipitation against temperature";
+  await shows(page, "Readings", "270");
+  const chart = tile(page, title);
+  await expect(chart.getByRole("button", { name: "Rectangle", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const a = await chartPoint(page, title, [10, 8]);
+  const b = await chartPoint(page, title, [15, 2]);
+  const panel = await openZoom(chart);
+  const start = await panel.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    for (let y = rect.top + 1; y < rect.bottom; y += 2) for (let x = rect.left + 1; x < rect.right; x += 2) {
+      const target = document.elementFromPoint(x, y);
+      if (target && node.contains(target) && !target.closest("button")) return { x, y };
+    }
+    throw new Error("panel has no non-button surface to press");
+  });
+  const before = new URL(page.url()).hash;
+  const zoom = await zoomWindow(page, title);
+  await page.mouse.click(start.x, start.y);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(panel).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(before);
+  expect(await zoomWindow(page, title)).toEqual(zoom);
+  await shows(page, "Readings", "270");
+  await page.mouse.click(a.x, a.y);
+  await expect(panel).toBeHidden();
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 8 });
+  await page.mouse.up();
+  await shows(page, "Readings", "15");
+  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).toString()).toBe("temperature=10..15&precipitation=2..8");
+});
+
 test("zoom buttons and undo preserve active filters and selections", async ({ page }) => {
   const errors = await open(page, "hand", "#date=2025-02-01..2025-02-28&region=EU");
   await shows(page, "Revenue", "$300.00");

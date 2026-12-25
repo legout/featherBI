@@ -497,6 +497,31 @@ test("category zoom and movement retain whole visible entries", async ({ page })
   expect(errors).toEqual([]);
 });
 
+test("day zoom and movement use whole days and stop at the last day", async ({ page }) => {
+  const errors = await open(page, "sync");
+  await shows(page, "Readings", "270");
+  const chart = tile(page, "Daily temperatures");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const button = name => chart.getByRole("button", { name, exact: true });
+  await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
+  await button("Zoom in").click();
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toMatch(/^days:\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2}$/);
+  const dates = () => window().slice(5).split("..");
+  const [start, end] = dates();
+  expect(Date.parse(end)).toBeGreaterThanOrEqual(Date.parse(start));
+  await button("Move right").click();
+  await expect.poll(() => dates()[0]).not.toBe(start);
+  const [movedStart, movedEnd] = dates();
+  expect(Date.parse(movedStart) - Date.parse(start)).toBeGreaterThanOrEqual(86400000);
+  expect(Date.parse(movedEnd) - Date.parse(movedStart)).toBe(Date.parse(end) - Date.parse(start));
+  for (let i = 0; i < 10 && await button("Move right").isEnabled(); i++) await button("Move right").click();
+  await expect(button("Move right")).toBeDisabled();
+  expect(dates()[1]).toBe("2025-03-31");
+  expect(Date.parse(dates()[1]) - Date.parse(dates()[0])).toBe(Date.parse(end) - Date.parse(start));
+  expect(errors).toEqual([]);
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

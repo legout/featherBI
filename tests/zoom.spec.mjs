@@ -478,6 +478,22 @@ test("zoom movement stops at the data boundary without changing width", async ({
   expect(errors).toEqual([]);
 });
 
+test("a move that overshoots clamps at the edge without shrinking the window", async ({ page }) => {
+  const errors = await open(page, "linked-controls", "#zoom=numbers:53..93");
+  await shows(page, "Rows", "21");
+  await expect(tile(page, "ECharts points").getByRole("img")).toBeVisible();
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  expect(window()).toBe("numbers:53..93");
+  const chart = tile(page, "ECharts points");
+  const right = chart.getByRole("button", { name: "Move right", exact: true });
+  await expect(right).toBeEnabled({ timeout: 1500 });
+  await expect(chart.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+  await right.click();
+  await expect.poll(window).toBe("numbers:60..100");
+  await expect(right).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
 test("worker message counter observes filter query refreshes", async ({ page }) => {
   await countWorkerMessages(page);
   const errors = await open(page, "hand");

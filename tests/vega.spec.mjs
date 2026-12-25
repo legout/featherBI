@@ -134,6 +134,18 @@ tiles:
         y: {field: amount, type: quantitative}
   - {type: kpi, title: Region total, sql: "SELECT SUM(amount) AS value FROM region_sales WHERE {{filters:region_sales}}"}
   - type: vega
+    title: Region legend
+    select: {color: region}
+    sql: "SELECT category, region, amount FROM region_sales WHERE {{filters:region_sales}} ORDER BY category"
+    spec:
+      params:
+        - {name: pick, select: {type: point, fields: [region]}, bind: legend}
+      mark: bar
+      encoding:
+        x: {field: category, type: nominal}
+        y: {field: amount, type: quantitative}
+        color: {field: region, type: nominal}
+  - type: vega
     title: Region bars
     select: {x: category}
     sql: "SELECT category, amount FROM region_sales WHERE {{filters:region_sales}} ORDER BY category"
@@ -168,6 +180,14 @@ tiles:
   };
   test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
   const tile = (page, name) => page.getByRole("group", { name, exact: true });
+  test("a colour-only legend has no range editor while an interval does", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#category=B");
+    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible();
+    const legend = tile(page, "Region legend");
+    await expect(legend.getByRole("button", { name: "Clear selection", exact: true })).toBeVisible();
+    await expect(tile(page, "Region bars").getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled();
+    await expect(legend.getByRole("button", { name: "Edit selection", exact: true })).toHaveCount(0);
+  });
   const dayX = async (page, index) => {
     const marks = tile(page, "Daily sales").locator("g.mark-symbol path");
     await expect(marks).toHaveCount(10);

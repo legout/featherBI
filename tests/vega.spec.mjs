@@ -629,6 +629,36 @@ tiles:
     const values = await page.evaluate(() => window.totalValues);
     expect.soft(values.every(value => (value.match(/[\d,]+/g) || []).every(number => ["11", "110"].includes(number)))).toBe(true);
   });
+  test.describe("Vega presses outside the plot", () => {
+    test.use({ hasTouch: true });
+    for (const input of ["mouse", "touch"]) test(`a ${input} swipe below a Vega scatter plot leaves its selection unchanged`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 900 });
+      await countHashWrites(page);
+      await page.goto(pathToFileURL(file).href + "#x=1..4&y=0..3");
+      const chart = tile(page, "Points");
+      await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+      await expect(tile(page, "Total").getByText("111", { exact: true })).toBeVisible();
+      expect(await pageHash(page)).toBe("#x=1..4&y=0..3");
+      await chart.scrollIntoViewIfNeeded();
+      const frame = await chart.locator("g.role-frame path").first().boundingBox();
+      const marks = chart.locator("g.mark-symbol path");
+      const [a, b] = await Promise.all([0, 1].map(i => marks.nth(i).boundingBox()));
+      const start = { x: Math.round(b.x + b.width / 2), y: Math.round(frame.y + frame.height + 11) };
+      const end = { x: start.x, y: Math.round(start.y - (a.y - b.y)) };
+      if (input === "mouse") {
+        await page.mouse.move(start.x, start.y); await page.mouse.down();
+        await page.mouse.move(end.x, end.y, { steps: 8 }); await page.mouse.up();
+      } else {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      }
+      expect.soft(await pageHash(page)).toBe("#x=1..4&y=0..3");
+      await expect.soft(tile(page, "Total").getByText("111", { exact: true })).toBeVisible({ timeout: 5000 });
+      expect.soft(await hashWrites(page)).toBe(0);
+    });
+  });
   test("Vega selection moving at the data edge preserves width", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href + "#date=2025-01-08..2025-01-09");

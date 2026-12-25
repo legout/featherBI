@@ -425,6 +425,24 @@ test("zoom movement stops at the data boundary without changing width", async ({
   expect(errors).toEqual([]);
 });
 
+test("zoom controls do not replace disabled or author-bound navigation", async ({ page }) => {
+  const errors = await open(page, "compat", "#zoom=numbers:2..4");
+  const authored = tile(page, "Authored Vega");
+  await expect(authored.getByRole("img")).toBeVisible();
+  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("numbers:2..4");
+  for (const name of ["Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
+    await expect(authored.getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
+  await page.goto(built("off"));
+  await shows(page, "Revenue", "$2,260.50");
+  const disabled = tile(page, "Daily revenue");
+  await expect(disabled.getByRole("img")).toBeVisible();
+  for (const name of ["Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
+    await expect(disabled.getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

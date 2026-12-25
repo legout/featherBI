@@ -1678,7 +1678,7 @@ for (const config of ["editable-days", "editable-days-free"]) test(`held selecti
   }
 });
 
-for (const fixture of [{ width: 320, size: "200%", config: "editable-days", first: 9, last: 10, total: "19" }, { width: 1440, size: "100%", config: "editable-days-30", first: 29, last: 30, total: "59" }]) {
+for (const fixture of [{ width: 320, size: "200%", config: "editable-days", first: 9, last: 10, total: "19" }, { width: 390, size: "100%", config: "editable-days-30", first: 29, last: 30, total: "59" }, { width: 1440, size: "100%", config: "editable-days-30", first: 29, last: 30, total: "59" }]) {
   test(`visible right grip resizes an edge selection at ${fixture.width}px`, async ({ page }) => {
     await page.setViewportSize({ width: fixture.width, height: 900 });
     const date = day => `2025-01-${String(day).padStart(2, "0")}`;
@@ -1695,10 +1695,11 @@ for (const fixture of [{ width: 320, size: "200%", config: "editable-days", firs
     const rightGrips = grips.filter(grip => Math.abs(grip.x - last.x) < Math.abs(grip.x - previous.x));
     expect(rightGrips).toHaveLength(1);
     const [grip] = rightGrips;
-    await page.mouse.move(grip.x, grip.y);
-    const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, grip);
+    const press = { x: grip.x + grip.width / 2 - 1, y: grip.y };
+    await page.mouse.move(press.x, press.y);
+    const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, press);
     await page.mouse.down();
-    await page.mouse.move(grip.x - (last.x - previous.x), grip.y, { steps: 8 });
+    await page.mouse.move(press.x - (last.x - previous.x), press.y, { steps: 8 });
     await page.mouse.up();
     expect.soft(cursor).toMatch(/resize/);
     await expect.soft(tile(page, "Sales").getByText(String(fixture.first), { exact: true })).toBeVisible({ timeout: 5000 });

@@ -7,9 +7,20 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import { countHashWrites, hashWrites } from "./hash-writes.mjs";
+import { countHashWrites, hashWrites, pageHash } from "./hash-writes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+
+async function countWorkerMessages(page) {
+  await page.addInitScript(() => {
+    window.zoomWorkerMessages = 0;
+    const postMessage = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (...args) {
+      window.zoomWorkerMessages++;
+      return postMessage.apply(this, args);
+    };
+  });
+}
 
 let tmp;
 
@@ -185,6 +196,7 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
 for (const origin of ["ECharts points", "Vega points"]) {
   test(`${origin} buttons share linked zoom history with the peer`, async ({ page }) => {
     await countHashWrites(page);
+    await countWorkerMessages(page);
     const errors = await open(page, "linked-controls");
     const peer = origin === "ECharts points" ? "Vega points" : "ECharts points";
     await shows(page, "Rows", "21");
@@ -202,6 +214,8 @@ for (const origin of ["ECharts points", "Vega points"]) {
     const baseline = { e: await echartsGap(), v: await vegaGap() };
     expect(baseline.e).toBeGreaterThan(0);
     expect(baseline.v).toBeGreaterThan(0);
+    const messages = await page.evaluate(() => window.zoomWorkerMessages);
+    expect(messages).toBeGreaterThan(0); // the worker was observed during initial queries
     const button = (title, name) => tile(page, title).getByRole("group", { name: "Chart actions" }).getByRole("button", { name, exact: true });
     const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
     await expect(button(origin, "Zoom in")).toBeEnabled({ timeout: 1500 });
@@ -226,6 +240,9 @@ for (const origin of ["ECharts points", "Vega points"]) {
     await expect(button(origin, "Undo zoom")).toBeDisabled();
     await expect(button(peer, "Undo zoom")).toBeDisabled();
     await shows(page, "Rows", "21");
+    await page.getByRole("heading", { name: "Linked controls", exact: true }).click();
+    await pageHash(page); // also catch deferred work after an unrelated input
+    expect(await page.evaluate(() => window.zoomWorkerMessages)).toBe(messages);
     expect(errors).toEqual([]);
   });
 }
@@ -458,6 +475,18 @@ test("zoom movement stops at the data boundary without changing width", async ({
   await expect.poll(window).toBeNull();
   await expect(button("Zoom out")).toBeDisabled();
   await shows(page, "Rows", "21");
+  expect(errors).toEqual([]);
+});
+
+test("worker message counter observes filter query refreshes", async ({ page }) => {
+  await countWorkerMessages(page);
+  const errors = await open(page, "hand");
+  await shows(page, "Revenue", "$2,260.50");
+  const before = await page.evaluate(() => window.zoomWorkerMessages);
+  expect(before).toBeGreaterThan(0);
+  await page.evaluate(() => { location.hash = "region=EU"; });
+  await shows(page, "Revenue", "$850.00");
+  await expect.poll(() => page.evaluate(() => window.zoomWorkerMessages)).toBeGreaterThan(before);
   expect(errors).toEqual([]);
 });
 

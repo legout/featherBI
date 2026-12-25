@@ -1263,6 +1263,8 @@ function selectionEditor({ plot, bar, handle, read }) {
     actions.appendChild(el("button", "btn btn-sm btn-primary", say("apply"))).type = "submit";
     form.onsubmit = event => {
       event.preventDefault();
+      settleClick(true); // a table's row click that waits came first (#450): a change it makes ends this form
+      if (!form) return;
       if (!fresh || heldKey() !== held || !read()) return close(); // the same rule again, before a field is read
       const selection = [];
       let refused = null;

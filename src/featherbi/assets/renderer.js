@@ -1162,6 +1162,8 @@ function editAxis(target, axis, names) {
     const [low, high] = kind === "date" ? [state.from, state.to].map(d => Date.parse(d)) : [Number(min), Number(max)];
     return kind !== "dim" && low <= high && Number.isFinite(low) && Number.isFinite(high) ? { target, axis } : null;
   }
+  // Vega holds a DATE on an ordinal or band axis as its UTC instant: the day it names, in every time zone.
+  if (kind === "date") names = Array.from(names, x => (typeof x === "number" && Math.abs(x) <= 8.64e15 ? dayOf(x) : x));
   const at = names.flatMap((x, i) => (inBrush(target, x) ? [i] : []));
   // Never a sparse set as its bounding interval, nor a set the axis shows only part of.
   if (!at.length || at.at(-1) - at[0] !== at.length - 1 || (kind === "dim" && at.length !== selected(state.dims, target).length)) return null;

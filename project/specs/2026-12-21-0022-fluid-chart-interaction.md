@@ -20,7 +20,7 @@ Preview on the plot with readable endpoint labels. Move preserves width, clamps 
 
 Offer **Edit selection** with labelled lower/upper values for each applicable axis, Apply and Cancel. Category endpoints use ordered labels. Reject invalid or reversed bounds inline without changing state. This is also the keyboard and single-pointer alternative to dragging.
 
-Note, 2026-12-25 (owner decision): dragging an existing selection (handles, move, resize, preview) moved from #422 to [#458](https://github.com/legout/featherBI/issues/458); #422 delivers **Edit selection**.
+Note, 2026-12-25 (owner decision): **Edit selection** (the form) moved from #422 to [#459](https://github.com/legout/featherBI/issues/459), dragging an existing selection (handles, move, resize, preview) to [#458](https://github.com/legout/featherBI/issues/458); #422 delivers the repairs of the gestures that already exist.
 
 ## 3. Navigate without filtering
 

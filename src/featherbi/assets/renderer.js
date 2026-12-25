@@ -1150,182 +1150,10 @@ function mountClear(handle, owned) {
   };
   brushTools.push(sync);
   sync();
-  return { bar };
 }
-// Spec 0022 §2: one axis of a selection the Edit selection form can change, or null when there is none: nothing selected,
-// a sparse set, an open end, a set on a value axis. `names` are a category axis' values in its own order.
-function editAxis(target, axis, names) {
-  const kind = brushKind(target);
-  const { min, max } = rangeOf(state.ranges, target);
-  if (!isBrushed(target) || (kind === "range" && (min == null || max == null))) return null;
-  if (!names) {
-    const [low, high] = kind === "date" ? [state.from, state.to].map(d => Date.parse(d)) : [Number(min), Number(max)];
-    return kind !== "dim" && low <= high && Number.isFinite(low) && Number.isFinite(high) ? { target, axis } : null;
-  }
-  // Vega holds a DATE on an ordinal or band axis as its UTC instant: the day it names, in every time zone.
-  if (kind === "date") names = Array.from(names, x => (typeof x === "number" && Math.abs(x) <= 8.64e15 ? dayOf(x) : x));
-  const at = names.flatMap((x, i) => (inBrush(target, x) ? [i] : []));
-  // Never a sparse set as its bounding interval, nor a set the axis shows only part of.
-  if (!at.length || at.at(-1) - at[0] !== at.length - 1 || (kind === "dim" && at.length !== selected(state.dims, target).length)) return null;
-  const day = x => String(x).slice(0, 10);
-  // A range is edited on an ordered axis only, ascending or descending (`ORDER BY day DESC`): there the ends of a span
-  // are its least and its greatest value.
-  // Every category must be a value of the range's kind: a missing or foreign one (NULL, text) has no place in the order,
-  // and would hide an inversion or become a bound.
-  const ordered = x => x != null && (kind === "date" ? isoDate(day(x)) : (v => typeof v === "string" || Number.isFinite(v))(numeral(String(x))));
-  if (kind !== "dim" && !Array.from(names).every(ordered)) return null;
-  const less = (i, j) => (kind === "date" ? day(names[i]) < day(names[j]) : exact(numeral(String(names[i]))) < exact(numeral(String(names[j]))));
-  if (kind !== "dim" && !names.every((_, i) => !i || !less(i, i - 1)) && !names.every((_, i) => !i || !less(i - 1, i))) return null;
-  // A category the filter does not offer (SQL NULL) is no bound, and a span over it selects the offered ones around it.
-  const option = x => (x == null ? undefined : optionOf(target, asOption(target, x)));
-  return {
-    target, axis, low: at[0], high: at.at(-1), labels: names,
-    offered: i => option(names[i]) !== undefined,
-    value: (a, b) => names.slice(a, b + 1).map(option).filter(v => v !== undefined),
-  };
-}
-// The dashboard's filter state by meaning, without the zoom windows: a form or a drag that began on another one is stale
-// (spec 0022 §2), also when the newer filter is not its own target (it changes the rows it was read from).
+// The dashboard's filter state by meaning, without the zoom windows: a drag that began on another one is stale, also when
+// the newer filter is not its own target (it changes the rows it was read from).
 const heldKey = () => canon(filterSnapshot());
-const FIELD_EDGE = "border-base-content/70"; // an empty field's boundary at 3:1 or more on every design's surface (as a table's controls)
-let editors = 0; // for the form's ids
-// Spec 0022 §2: Edit selection, one form for both engines: a committed interval selection changed by keyboard or a single
-// pointer. `read()` gives the selection's axes ([editAxis]), or null with nothing to edit. Apply changes every axis in one
-// change (`applyBrush`), or none.
-function selectionEditor({ plot, bar, handle, read }) {
-  let held = ""; // the filter state the form began on
-  let form = null;
-  // One rule for the button and the form: the chart shows a finished paint of the current filters and rows. A new query
-  // ends it (`stale`), its paint begins it (`painted`); a query that fails leaves the button off until the next paint.
-  let fresh = false;
-  const edit = bar.appendChild(toolButton(say("editSelection"), toolIcon("M4 20h4L19 9l-4-4L4 16z", "M13 7l4 4"))); // last: the group's earlier Tab order stays
-  edit.disabled = true;
-  edit.setAttribute("aria-expanded", "false");
-  const close = () => {
-    if (!form) return;
-    const inside = form.contains(document.activeElement);
-    form.remove();
-    form = null;
-    edit.setAttribute("aria-expanded", "false");
-    if (inside) edit.focus();
-  };
-  // A plot narrower than the form (320 px, doubled text) lends it the whole width of its tile: a date field shows its value.
-  const fit = () => {
-    const [own, tile] = [plot, plot.closest('[role="group"]') ?? plot].map(node => node.getBoundingClientRect());
-    const tight = own.width < 18 * parseFloat(getComputedStyle(document.documentElement).fontSize); // the form's own width (w-72)
-    Object.assign(form.style, { right: tight ? `${own.right - tile.right}px` : "", maxWidth: tight ? `${tile.width}px` : "" });
-  };
-  const place = () => {
-    if (form) fit();
-    const now = fresh ? read() : null;
-    if (!now) close();
-    if (!now && document.activeElement === edit) parkFocus(handle);
-    edit.disabled = !now;
-  };
-  // Edit selection: the same change by form, the keyboard and single-pointer path. A set offers the axis' ordered labels.
-  const open = () => {
-    const now = fresh ? read() : null;
-    if (!now) return;
-    held = heldKey();
-    const id = `edit-selection-${++editors}`;
-    form = plot.appendChild(el("form", "fb-edit-form absolute right-0 top-0 z-20 flex max-h-full w-72 max-w-full flex-col gap-2 overflow-auto rounded-box border border-base-300 bg-base-100 p-2 text-sm text-base-content shadow-md"));
-    form.setAttribute("role", "group");
-    form.setAttribute("aria-label", say("editSelection"));
-    form.noValidate = true;
-    fit();
-    form.addEventListener("pointerdown", event => event.stopPropagation()); // never a drag on the plot under it
-    form.addEventListener("keydown", event => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      close();
-    });
-    const fields = now.axes.map((a, i) => {
-      const kind = brushKind(a.target);
-      const row = form.appendChild(el("div", "flex flex-wrap gap-2"));
-      const range = rangeOf(state.ranges, a.target);
-      const inputs = [["rangeMinimum", kind === "dim" ? a.low : kind === "date" ? state.from : range.min], ["rangeMaximum", kind === "dim" ? a.high : kind === "date" ? state.to : range.max]].map(([key, value], end) => {
-        const field = row.appendChild(el("div", "flex min-w-0 flex-1 basis-28 flex-col gap-1"));
-        const label = field.appendChild(el("label", "text-base-content/80", say(key, { name: a.target })));
-        const input = field.appendChild(el(kind === "dim" ? "select" : "input", `${kind === "dim" ? "select" : "input"} ${kind === "dim" ? "select-sm" : "input-sm"} w-full min-w-0 px-2 ${FIELD_EDGE}`));
-        label.htmlFor = input.id = `${id}-${i}-${end}`;
-        if (kind === "dim") a.labels.forEach((name, at) => (input.appendChild(new Option(String(name), at)).disabled = !a.offered(at)));
-        else if (kind === "date") input.type = "date";
-        else input.inputMode = "decimal";
-        input.value = String(value); // a range's own digits, as the state holds them
-        return input;
-      });
-      // Why Apply changed nothing, and what to enter; beside its fields, announced, in the text colour (as the range filter).
-      const problem = form.appendChild(el("p", "text-base-content"));
-      problem.id = `${id}-${i}-problem`;
-      problem.setAttribute("role", "alert");
-      problem.hidden = true;
-      return { a, kind, inputs, problem };
-    });
-    const actions = form.appendChild(el("div", "flex flex-wrap justify-end gap-2"));
-    const cancel = actions.appendChild(el("button", "btn btn-sm btn-ghost", say("cancel")));
-    cancel.type = "button";
-    cancel.onclick = close;
-    actions.appendChild(el("button", "btn btn-sm btn-primary", say("apply"))).type = "submit";
-    form.onsubmit = event => {
-      event.preventDefault();
-      settleClick(true); // a table's row click that waits came first (#450): a change it makes ends this form
-      if (!form) return;
-      if (!fresh || heldKey() !== held || !read()) return close(); // the same rule again, before a field is read
-      const selection = [];
-      let refused = null;
-      for (const { a, kind, inputs, problem } of fields) {
-        const [low, high] = inputs.map(input => input.value.trim());
-        let bad = null; // [input, message]
-        let value = null;
-        if (kind === "dim") {
-          if (Number(low) > Number(high)) bad = [inputs[0], say("minAboveMax")];
-          else if (Number(low) !== a.low || Number(high) !== a.high) value = a.value(Number(low), Number(high));
-          if (value && !value.length) value = null; // an empty set would clear the filter: never applied
-        } else if (kind === "date") {
-          const wrong = inputs.find(input => !isoDate(input.value));
-          if (wrong) bad = [wrong, say("enterDate")];
-          else if (low > high) bad = [inputs[0], say("minAboveMax")];
-          else if (low !== state.from || high !== state.to) value = { from: low, to: high };
-        } else {
-          const [min, max] = [low, high].map(numeral);
-          const wrong = inputs.find((_, end) => !(typeof [min, max][end] === "string" || Number.isFinite([min, max][end])));
-          const range = rangeOf(state.ranges, a.target);
-          if (wrong) bad = [wrong, say("enterNumber")];
-          else if (exact(min) > exact(max)) bad = [inputs[0], say("minAboveMax")];
-          else if (exact(min) != exact(range.min) || exact(max) != exact(range.max)) value = { min, max }; // a BigInt and a number compare by value
-        }
-        for (const input of inputs) {
-          // Refused by more than colour: a heavier boundary, at the same 3:1. Focus keeps the fields' own ring in the text colour.
-          input.classList.toggle("border-2", input === bad?.[0]);
-          for (const attribute of ["aria-invalid", "aria-describedby"]) input.removeAttribute(attribute);
-        }
-        problem.textContent = bad?.[1] ?? "";
-        problem.hidden = !bad;
-        if (bad) {
-          bad[0].setAttribute("aria-invalid", "true");
-          bad[0].setAttribute("aria-describedby", problem.id);
-          refused ??= bad[0];
-        } else if (value) selection.push([a.target, value]);
-      }
-      if (refused) return refused.focus();
-      close();
-      if (selection.length) applyBrush(selection); // every axis in one change
-    };
-    edit.setAttribute("aria-expanded", "true");
-    fields[0].inputs[0].focus();
-  };
-  edit.onclick = () => (form ? close() : open());
-  // Every change of the filter state: a form that began on another state is closed.
-  brushTools.push(() => {
-    if (heldKey() !== held) close();
-    place();
-  });
-  const paint = now => () => {
-    fresh = now;
-    place();
-  };
-  return { place, painted: paint(true), stale: paint(false) };
-}
 // `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
 function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const host = handle.host;
@@ -1468,16 +1296,6 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   }
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
-  // Spec 0022 §2: the selection's axes for Edit selection, read from the painted chart; a calendar's day cells have no such axis.
-  const intervals = () => {
-    const option = getChart()?.getOption();
-    const axes = spans.map(({ target, axis }) => {
-      const model = option?.[`${axis}Axis`]?.[0];
-      return model ? editAxis(target, axis, model.type === "category" ? model.data ?? [] : null) : null;
-    });
-    return axes.includes(null) ? null : { axes };
-  };
-  const editor = targets.length && !days ? selectionEditor({ plot, bar, handle, read: intervals }) : null;
   const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
   // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
   // that clears the selection either.
@@ -1637,9 +1455,6 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   return {
     plot,
     refit: sync,
-    place: () => editor?.place(), // after every paint: the form's button follows the painted axes
-    painted: () => editor?.painted(),
-    stale: () => editor?.stale(),
     dragged: () => dragged, // a completed drag is never also a click on what lies under it
     deferClick,
     onDoubleClick() {
@@ -1733,7 +1548,6 @@ function mountFreeChart(tile, handle) {
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(node);
     if (tools) chart.getZr().on("click", tools.onClick);
-    if (tools) chart.on("finished", tools.place);
     if (zoomable(tile)) {
       chart.getZr().on("dblclick", tools.onDoubleClick);
       chart.on("datazoom", () => link?.publish());
@@ -1755,7 +1569,7 @@ function mountFreeChart(tile, handle) {
     });
     legend?.attach(chart, node);
   };
-  const fill = async (engine, current) => {
+  return async (engine, current) => {
     try {
       if (!engine || !echarts) return;
       const rows = withKeys(tile, await run(engine, tile, tile.sql));
@@ -1770,13 +1584,10 @@ function mountFreeChart(tile, handle) {
         tools?.refit?.();
       }
       else chart.clear();
-      tools?.painted();
     } finally {
       if (current()) handle.update({ busy: false });
     }
   };
-  fill.invalidate = () => tools?.stale();
-  return fill;
 }
 
 // How far from a line point a click still picks it, in px: the size of a drawn symbol's hit area and a little more.
@@ -1836,7 +1647,6 @@ function mountChart(tile, handle) {
       if (best && best.d <= LINE_REACH) pickRow(best.row, event.event);
     }));
     if (tools) chart.getZr().on("click", tools.onClick);
-    if (tools) chart.on("finished", tools.place);
     legend?.attach(chart, node);
     if (zoomable(tile)) {
       chart.getZr().on("dblclick", tools.onDoubleClick);
@@ -1853,7 +1663,7 @@ function mountChart(tile, handle) {
       });
     }
   };
-  const fill = async (engine, current) => {
+  return async (engine, current) => {
     try {
       if (!engine || !echarts) return; // their own alerts are already shown
       const rows = withKeys(tile, await run(engine, tile, tile.sql));
@@ -1892,20 +1702,17 @@ function mountChart(tile, handle) {
         chart.clear();
         keys = [];
       }
-      tools?.painted();
     } finally {
       if (current()) handle.update({ busy: false });
     }
   };
-  fill.invalidate = () => tools?.stale();
-  return fill;
 }
 
 // A Vega-Lite tile (spec 0012 §4): the page puts the query's rows in as `data.values`; the page's theme is the spec's
 // `config` unless the spec sets its own. `click: [<dim>]` filters by the clicked mark's row, like a chart tile: the value
 // comes from the row's column of the dimension's name. A spec the page rejects (Vega-Lite's own message) fails the tile.
 function mountVega(tile, handle) {
-  const actions = mountClear(handle, [...new Set([...[].concat(tile.click ?? []), ...vegaLinks(tile).map(link => link.target)])]);
+  mountClear(handle, [...new Set([...[].concat(tile.click ?? []), ...vegaLinks(tile).map(link => link.target)])]);
   downloadButton(handle, tile);
   let rows = []; // the last rows, re-embedded when the theme switches
   let view = null; // the live Vega view; a filter change updates it in place
@@ -1913,9 +1720,6 @@ function mountVega(tile, handle) {
   let syncing = false; // the page's own writes into the view never come back as a gesture
   const pending = new Set(); // interval links the drag has moved and the release has not yet applied
   const links = vegaLinks(tile);
-  // The page's form (spec 0022 §2) lies beside the embedded view, which vega-embed replaces whole.
-  const frame = handle.host.appendChild(el("div", "relative size-full"));
-  const plot = frame.appendChild(el("div", "size-full"));
   // Vega's own brush drag, by its pointer: only that pointer's release applies the intervals it moved, all in one change.
   // Anything else that ends it (a cancel, Escape, a second finger) puts the filter state back into the view.
   let native = null;
@@ -1943,29 +1747,12 @@ function mountVega(tile, handle) {
     again = 0;
     vegaSync();
   }));
-  // Spec 0022 §2: the interval selections' axes for Edit selection, from the live view's scales.
-  const intervals = () => {
-    if (!view?.featherbi) return null;
-    const axes = [];
-    for (const { role, target } of links) {
-      if (view.featherbi[role].kind !== "interval") continue;
-      if (role !== "x" && role !== "y") return null;
-      const scale = view.scale(role);
-      const made = editAxis(target, role, scale.type === "band" || scale.type === "point" ? scale.domain() : null);
-      if (!made) return null;
-      axes.push(made);
-    }
-    return axes.length ? { axes } : null;
-  };
-  // Only with an x or y role the spec binds to an interval selection (the resolved binding, which no rows change).
-  const ranged = Object.entries(vegaSpec(tile, links, []).bound).some(([role, param]) => (role === "x" || role === "y") && param.kind === "interval");
-  const editor = ranged && actions ? selectionEditor({ plot: frame, bar: actions.bar, handle, read: intervals }) : null;
   // Before Vega's own streams: a primary press on the view is Vega's drag, and a second finger ends that one.
   let began = ""; // the filter state Vega's drag began on
   document.addEventListener("pointerdown", event => !event.isPrimary && native !== null && abandon(), true); // a second finger, anywhere on the page
-  frame.addEventListener("pointerdown", event => {
+  handle.host.addEventListener("pointerdown", event => {
     if (!event.isPrimary) return event.stopPropagation();
-    if (event.button === 0 && plot.contains(event.target)) [native, began] = [event.pointerId, heldKey()];
+    if (event.button === 0) [native, began] = [event.pointerId, heldKey()];
   }, true);
   // A newer change of the filters wins over Vega's drag in progress: it ends there and its release applies nothing.
   brushTools.push(() => native !== null && heldKey() !== began && abandon());
@@ -2010,7 +1797,7 @@ function mountVega(tile, handle) {
   }
   const embed = async () => {
     const { spec, bound } = vegaSpec(tile, links, rows);
-    const result = await vegaEmbed(plot, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) });
+    const result = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) });
     const embedded = result.view;
     // An interval's pixel span is the signal `<param>_<channel>`; Vega-Lite numbers it when a field of that name took the name
     // first (`x: {field: x}`). The compiled spec says which: the one the data signal inverts.
@@ -2053,7 +1840,6 @@ function mountVega(tile, handle) {
       await view.runAsync(); // the intervals' spans in one run: both axes of one parameter arrive together
     } finally {
       syncing = false;
-      editor?.place();
     }
   }));
   const fill = async (engine, current) => {
@@ -2064,13 +1850,12 @@ function mountVega(tile, handle) {
       handle.update({ empty: rows.length ? null : NO_DATA });
       if (!rows.length) {
         view = null;
-        plot.replaceChildren(); // an empty chart is the shell's "No data" message
+        handle.host.replaceChildren(); // an empty chart is the shell's "No data" message
       } else if (view) {
         const key = rowsKey(rows);
         await vegaSync(key !== drawn);
         drawn = key;
       } else await embed();
-      if (current()) editor?.painted(); // a newer state's own paint follows otherwise
     } finally {
       if (current()) handle.update({ busy: false });
     }
@@ -2078,7 +1863,6 @@ function mountVega(tile, handle) {
   fill.theme = () => {
     if (vegaEmbed && rows.length) embed();
   };
-  fill.invalidate = () => editor?.stale();
   return fill;
 }
 

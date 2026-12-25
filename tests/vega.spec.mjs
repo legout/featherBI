@@ -10,7 +10,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { cliArgs, cliCommand } from "./cli.mjs";
 import { countHashWrites, hashWrites, pageHash } from "./hash-writes.mjs";
-import { holdWorker } from "./hold-queries.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -27,9 +26,7 @@ sources:
   ranked: {read: "(VALUES (1,70,1),(2,60,2),(4,50,3),(NULL,40,4),(3,30,5),(5,20,6),(6,10,7)) t(tick, amount, ord)"}
   ascending: {read: "(VALUES (1,50,1),(2,40,2),(NULL,30,3),(3,20,4),(4,10,5)) t(tick, amount, ord)"}
   ordinal_dates: {read: "(VALUES (DATE '2025-01-01',50,1),(DATE '2025-01-02',40,2),(NULL,30,3),(DATE '2025-01-03',20,4),(DATE '2025-01-04',10,5)) t(day, amount, ord)"}
-  missing_categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4), (NULL, 5)) t(category, amount)"}
   region_sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(category, region, amount)"}
-  literal_categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4), ('null', 5)) t(category, amount)"}
 dims:
   category: {col: category}
   region: {col: region}
@@ -49,16 +46,7 @@ tiles:
       encoding:
         x: {field: day, type: temporal, scale: {type: utc}}
         y: {field: amount, type: quantitative}
-${[["Ascending days", "ascending"], ["Descending days", "descending"], ["Mixed days", "{field: ord}"]].map(([title, sort]) => `  - type: vega
-    title: ${title}
-    select: {x: date}
-    sql: "SELECT day, amount, CASE amount WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE amount END AS ord FROM sales WHERE {{filters:sales}} ORDER BY day"
-    spec:
-      mark: {type: line, point: true}
-      encoding:
-        x: {field: day, type: ordinal, sort: ${sort}}
-        y: {field: amount, type: quantitative}
-`).join("")}  - {type: kpi, title: Calendar total, sql: "SELECT SUM(amount) AS value FROM calendar WHERE {{filters:calendar}}"}
+  - {type: kpi, title: Calendar total, sql: "SELECT SUM(amount) AS value FROM calendar WHERE {{filters:calendar}}"}
   - type: vega
     title: Calendar days
     select: {x: date}
@@ -133,39 +121,7 @@ ${[["Ascending days", "ascending"], ["Descending days", "descending"], ["Mixed d
       encoding:
         x: {field: day, type: ordinal, sort: {field: ord}}
         y: {field: amount, type: quantitative}
-  - {type: kpi, title: Missing category total, sql: "SELECT SUM(amount) AS value FROM missing_categories WHERE {{filters:missing_categories}}"}
-  - type: vega
-    title: Categories with null
-    select: {x: category}
-    sql: "SELECT category, amount FROM missing_categories WHERE {{filters:missing_categories}} ORDER BY category"
-    spec:
-      mark: {type: line, point: true}
-      encoding:
-        x: {field: category, type: nominal}
-        y: {field: amount, type: quantitative}
-  - {type: kpi, title: Literal total, sql: "SELECT SUM(amount) AS value FROM literal_categories WHERE {{filters:literal_categories}}"}
-  - type: vega
-    title: Literal categories
-    select: {x: category}
-    sql: "SELECT category, amount FROM literal_categories WHERE {{filters:literal_categories}} ORDER BY category"
-    spec:
-      mark: bar
-      encoding:
-        x: {field: category, type: nominal}
-        y: {field: amount, type: quantitative}
   - {type: kpi, title: Region total, sql: "SELECT SUM(amount) AS value FROM region_sales WHERE {{filters:region_sales}}"}
-  - type: vega
-    title: Region legend
-    select: {color: region}
-    sql: "SELECT category, region, amount FROM region_sales WHERE {{filters:region_sales}} ORDER BY category"
-    spec:
-      params:
-        - {name: pick, select: {type: point, fields: [region]}, bind: legend}
-      mark: bar
-      encoding:
-        x: {field: category, type: nominal}
-        y: {field: amount, type: quantitative}
-        color: {field: region, type: nominal}
   - type: vega
     title: Region bars
     select: {x: category}
@@ -179,72 +135,8 @@ ${[["Ascending days", "ascending"], ["Descending days", "descending"], ["Mixed d
     file = path.join(dir, "out.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
   });
-  const buildTicks = limit => {
-      fs.writeFileSync(path.join(dir, `ticks-${limit}.yaml`), `title: Precise Vega ticks
-sources:
-  ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
-ranges:
-  tick: {col: tick}
-tiles:
-  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
-  - type: vega
-    title: Ticks
-    select: {x: tick}
-    sql: "SELECT tick, value FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
-    spec:
-      mark: point
-      encoding:
-        x: {field: tick, type: quantitative, scale: {domain: [1000000000000000, ${1000000000000000 + limit}]}}
-        y: {field: value, type: quantitative}
-`);
-      execFileSync(cliCommand, cliArgs(["build", `ticks-${limit}.yaml`, "--offline", "--out", `ticks-${limit}.html`]), { cwd: dir, stdio: "pipe" });
-  };
   test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
   const tile = (page, name) => page.getByRole("group", { name, exact: true });
-  test("a Vega selection editor cannot use categories from a pending chart refresh", async ({ page }) => {
-    await holdWorker(page);
-    await page.goto(`${pathToFileURL(file).href}#category=B`);
-    const chart = tile(page, "Region bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible();
-    await expect(edit).toBeEnabled();
-    await page.evaluate(() => { window.holdQueries = true; location.hash = "#category=B&region=NL"; });
-    await expect.poll(() => page.evaluate(() => window.pendingQueries())).toBeGreaterThan(0);
-    if (await edit.isEnabled()) await edit.click();
-    await page.evaluate(() => window.releaseQueries());
-    await expect(chart.locator("g.role-axis-label text").getByText("D", { exact: true })).toHaveCount(0);
-    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-    if (await form.isVisible()) {
-      const min = form.getByLabel("category minimum", { exact: true });
-      const max = form.getByLabel("category maximum", { exact: true });
-      if (await min.locator("option:not(:disabled)").filter({ hasText: /^D$/ }).count()) {
-        await min.selectOption({ label: "D" });
-        await max.selectOption({ label: "D" });
-        await form.getByRole("button", { name: "Apply", exact: true }).click();
-      }
-    }
-    expect(await pageHash(page)).toBe("#category=B&region=NL");
-    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible();
-  });
-  for (const selected of [false, true]) test(`Vega selection editor is unavailable during initial loading ${selected ? "with" : "without"} a selection`, async ({ page }) => {
-    await holdWorker(page, true);
-    await page.goto(`${pathToFileURL(file).href}${selected ? "#category=B" : ""}`);
-    const chart = tile(page, "Region bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-    await expect(chart).toBeVisible();
-    await expect.poll(() => page.evaluate(() => window.pendingQueries())).toBeGreaterThan(0);
-    await expect.soft(edit).toBeDisabled({ timeout: 5000 });
-    await page.evaluate(() => window.releaseQueries());
-    await expect(tile(page, "Region total").getByText(selected ? "2" : "10", { exact: true })).toBeVisible();
-    if (selected) await expect(edit).toBeEnabled();
-    else await expect(edit).toBeDisabled();
-  });
-  test("a colour-only legend has no range editor while an interval does", async ({ page }) => {
-    await page.goto(pathToFileURL(file).href + "#category=B");
-    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible();
-    const legend = tile(page, "Region legend");
-    await expect(legend.getByRole("button", { name: "Clear selection", exact: true })).toBeVisible();
-    await expect(tile(page, "Region bars").getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled();
-    await expect(legend.getByRole("button", { name: "Edit selection", exact: true })).toHaveCount(0);
-  });
   const dayX = async (page, index) => {
     const marks = tile(page, "Daily sales").locator("g.mark-symbol path");
     await expect(marks).toHaveCount(10);
@@ -255,23 +147,6 @@ tiles:
     const box = await tile(page, "Daily sales").locator("g.mark-line path").first().boundingBox();
     return box.y + box.height / 2;
   };
-  test("Vega date selection applies a form change once", async ({ page }) => {
-    await countHashWrites(page);
-    await page.goto(pathToFileURL(file).href + "#date=2025-01-05..2025-01-07");
-    const chart = tile(page, "Daily sales");
-    const sales = tile(page, "Sales");
-    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
-    await expect(sales.getByText("18", { exact: true })).toBeVisible();
-    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-    await expect(edit).toBeVisible({ timeout: 5000 });
-    await edit.click();
-    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-    await form.getByLabel("date minimum", { exact: true }).fill("2025-01-05");
-    await form.getByLabel("date maximum", { exact: true }).fill("2025-01-08");
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect.soft(sales.getByText("26", { exact: true })).toBeVisible({ timeout: 5000 });
-    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
-  });
   test("a newer external filter wins over a held Vega selection move", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
@@ -305,40 +180,6 @@ tiles:
     await page.evaluate(() => { location.hash = "#category=B&region=NL"; });
     await expect(marks).toHaveCount(3, { timeout: 5000 });
     await page.mouse.up();
-    expect.soft((await pageHash(page))).toBe("#category=B&region=NL");
-    expect.soft(await hashWrites(page)).toBe(0);
-    await expect.soft(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
-  });
-  test("a Vega selection form respects a newer dimension filter", async ({ page }) => {
-    await page.goto(pathToFileURL(file).href + "#category=B&category=C&category=D");
-    const bars = tile(page, "Region bars");
-    await expect(bars.getByLabel("Vega visualization").locator("svg")).toBeVisible();
-    await expect(tile(page, "Region total").getByText("9", { exact: true })).toBeVisible();
-    await bars.getByRole("button", { name: "Edit selection", exact: true }).click();
-    const form = bars.getByRole("group", { name: "Edit selection", exact: true });
-    const maximum = form.getByLabel("category maximum", { exact: true });
-    const selected = () => maximum.evaluate(node => node.tagName === "SELECT" ? node.selectedOptions[0]?.label : node.value);
-    expect(await selected()).toBe("D");
-    await page.evaluate(() => { location.hash = "#category=B&category=C&category=D&region=NL"; });
-    await expect(bars.locator("g.role-mark.marks path")).toHaveCount(3, { timeout: 5000 });
-    if (await form.isVisible()) {
-      expect.soft(await selected()).not.toBe("D");
-      await form.getByRole("button", { name: "Apply", exact: true }).click();
-      expect.soft(new URLSearchParams((await pageHash(page)).slice(1)).getAll("category")).not.toContain("D");
-    }
-  });
-  test("an open Vega selection form never applies a category a newer filter removed", async ({ page }) => {
-    await countHashWrites(page);
-    await page.goto(pathToFileURL(file).href + "#category=B");
-    const bars = tile(page, "Region bars");
-    await expect(bars.getByLabel("Vega visualization").locator("svg")).toBeVisible();
-    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible();
-    await bars.getByRole("button", { name: "Edit selection", exact: true }).click();
-    const form = bars.getByRole("group", { name: "Edit selection", exact: true });
-    await form.getByLabel("category maximum", { exact: true }).selectOption({ label: "D" });
-    await page.evaluate(() => { location.hash = "#category=B&region=NL"; });
-    await expect(bars.locator("g.role-mark.marks path")).toHaveCount(3, { timeout: 5000 });
-    if (await form.isVisible()) await form.getByRole("button", { name: "Apply", exact: true }).click();
     expect.soft((await pageHash(page))).toBe("#category=B&region=NL");
     expect.soft(await hashWrites(page)).toBe(0);
     await expect.soft(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
@@ -448,22 +289,7 @@ tiles:
     expect.soft(await pageHash(page)).toBe(`#tick=${fixture.expected}`);
     await expect.soft(tile(page, "Rows").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
   });
-  for (const { limit, low, high } of [
-    { limit: 1000, low: 111, high: 226 },
-    { limit: 50, low: 11, high: 22 },
-  ]) {
-    test(`a Vega large integer interval over ${limit} ticks can be edited`, async ({ page }) => {
-      buildTicks(limit);
-      await page.setViewportSize({ width: 1440, height: 900 });
-      const base = 1000000000000000n;
-      await page.goto(pathToFileURL(path.join(dir, `ticks-${limit}.html`)).href + `#tick=${base + BigInt(low)}..${base + BigInt(high)}`);
-      const chart = tile(page, "Ticks");
-      await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
-      await expect(tile(page, "Rows").getByText(String(high - low + 1), { exact: true })).toBeVisible();
-      await expect(chart.getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled({ timeout: 5000 });
-    });
-  }
-  for (const fixture of [{ title: "Ranked numbers", total: "Ranked total", initial: "130", count: 7, target: 4 }, { title: "Ascending numbers", total: "Ascending total", initial: "90", count: 5, target: 3 }]) test(`Vega ${fixture.title} with a missing category cannot be edited`, async ({ page }) => {
+  for (const fixture of [{ title: "Ranked numbers", total: "Ranked total", initial: "130", count: 7, target: 4 }, { title: "Ascending numbers", total: "Ascending total", initial: "90", count: 5, target: 3 }]) test(`Vega ${fixture.title} with a missing category: a drag gives a valid range`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(pathToFileURL(file).href + "#tick=1..2");
     const chart = tile(page, fixture.title), total = tile(page, fixture.total);
@@ -472,8 +298,6 @@ tiles:
     expect(await pageHash(page)).toBe("#tick=1..2");
     await chart.scrollIntoViewIfNeeded();
     await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
-    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-    if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
     const marks = chart.locator("g.mark-symbol path");
     await expect(marks).toHaveCount(fixture.count);
     const [a, b] = await Promise.all([1, fixture.target].map(i => marks.nth(i).boundingBox()));
@@ -486,24 +310,7 @@ tiles:
     expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
     await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
   });
-  for (const title of ["Ascending days", "Descending days"]) test(`Vega ${title} ordinal selections can be edited`, async ({ page }) => {
-    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-04");
-    const chart = tile(page, title);
-    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
-    await expect(tile(page, "Sales").getByText("7", { exact: true })).toBeVisible();
-    expect(await pageHash(page)).toBe("#date=2025-01-03..2025-01-04");
-    await expect(tile(page, "Mixed days").getByRole("button", { name: "Edit selection", exact: true })).toBeDisabled();
-    await expect(tile(page, "Ordinal dates").getByRole("button", { name: "Edit selection", exact: true })).toBeDisabled();
-    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-    await expect(edit).toBeEnabled({ timeout: 5000 });
-    await edit.click();
-    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-    await form.getByLabel("date maximum", { exact: true }).fill("2025-01-05");
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible(); // 3 + 4 + 5
-    expect(await pageHash(page)).toBe("#date=2025-01-03..2025-01-05");
-  });
-  test("a Vega ordinal date selection with a missing category cannot be edited", async ({ page }) => {
+  test("a Vega ordinal date selection with a missing category: a drag gives a valid range", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#date=2025-01-01..2025-01-02");
     const chart = tile(page, "Ordinal dates"), total = tile(page, "Ordinal date total");
     await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
@@ -511,8 +318,6 @@ tiles:
     expect(await pageHash(page)).toBe("#date=2025-01-01..2025-01-02");
     await chart.scrollIntoViewIfNeeded();
     await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
-    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-    if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
     const marks = chart.locator("g.mark-symbol path");
     await expect(marks).toHaveCount(5);
     const [a, b] = await Promise.all([1, 3].map(i => marks.nth(i).boundingBox()));
@@ -525,49 +330,6 @@ tiles:
     await page.mouse.up();
     expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
     await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
-  });
-  test("a Vega text category selection remains editable with a missing category", async ({ page }) => {
-    await page.goto(pathToFileURL(file).href + "#category=B");
-    const chart = tile(page, "Categories with null");
-    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
-    await expect(tile(page, "Missing category total").getByText("2", { exact: true })).toBeVisible();
-    expect(await pageHash(page)).toBe("#category=B");
-    await chart.scrollIntoViewIfNeeded();
-    await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
-    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-    await expect(edit).toBeEnabled();
-    await page.evaluate(() => { location.hash = "#category=B&category=C"; });
-    await expect(tile(page, "Missing category total").getByText("5", { exact: true })).toBeVisible();
-    await edit.click();
-    let form = chart.getByRole("group", { name: "Edit selection", exact: true });
-    await form.getByLabel("category maximum", { exact: true }).selectOption({ label: "D" });
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(tile(page, "Missing category total").getByText("9", { exact: true })).toBeVisible();
-    await page.evaluate(() => { location.hash = "#category=B&category=C"; });
-    await expect(tile(page, "Missing category total").getByText("5", { exact: true })).toBeVisible();
-    await edit.click();
-    form = chart.getByRole("group", { name: "Edit selection", exact: true });
-    const min = form.getByLabel("category minimum", { exact: true }), max = form.getByLabel("category maximum", { exact: true });
-    if (await min.locator("option:not(:disabled)").filter({ hasText: /^null$/ }).count()) {
-      await min.selectOption({ label: "null" });
-      await max.selectOption({ label: "null" });
-      await form.getByRole("button", { name: "Apply", exact: true }).click();
-      await expect(form.locator('[aria-invalid="true"]').first()).toBeVisible({ timeout: 5000 });
-    }
-    expect(await pageHash(page)).toBe("#category=B&category=C");
-    await expect(tile(page, "Missing category total").getByText("5", { exact: true })).toBeVisible();
-  });
-  test("a Vega literal null text category remains selectable in the selection form", async ({ page }) => {
-    await page.goto(pathToFileURL(file).href + "#category=B");
-    const chart = tile(page, "Literal categories");
-    await expect(tile(page, "Literal total").getByText("2", { exact: true })).toBeVisible();
-    await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
-    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-    await form.getByLabel("category minimum", { exact: true }).selectOption({ label: "null" });
-    await form.getByLabel("category maximum", { exact: true }).selectOption({ label: "null" });
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(tile(page, "Literal total").getByText("5", { exact: true })).toBeVisible();
-    expect(await pageHash(page)).toBe("#category=null");
   });
   test.describe("Vega presses outside the plot", () => {
     test.use({ hasTouch: true });
@@ -1053,32 +815,3 @@ test("a layered vega spec's top-level author `pick` is the one selection and sha
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-
-test("editable vega range: the endpoint form applies an inclusive date interval", async ({ page }) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-edit-"));
-  try {
-    for (const file of ["make.sql", "vega.yaml"]) fs.copyFileSync(path.join(root, "examples/selection", file), path.join(dir, file));
-    execFileSync("duckdb", ["-no-agent"], { cwd: dir, input: fs.readFileSync(path.join(dir, "make.sql")), stdio: ["pipe", "pipe", "pipe"] });
-    const file = path.join(dir, "out.html");
-    execFileSync(cliCommand, cliArgs(["build", "vega.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
-    await page.goto(pathToFileURL(file).href + "#date=2025-02-01..2025-02-28");
-    const check = expect.configure({ timeout: 5000 });
-    const daily = page.getByRole("group", { name: "Daily revenue", exact: true });
-    await expect(daily.getByLabel("Vega visualization", { exact: true }).locator("svg")).toBeVisible();
-    await expect(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$790.00", { exact: true })).toBeVisible();
-    await check(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
-    await check(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
-    const edit = daily.getByRole("button", { name: "Edit selection", exact: true });
-    await check(edit).toBeVisible();
-    await edit.click();
-    const form = daily.getByRole("group", { name: "Edit selection", exact: true });
-    await form.getByLabel("date minimum", { exact: true }).fill("2025-02-01");
-    await form.getByLabel("date maximum", { exact: true }).fill("2025-03-15");
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-    await check(page.getByRole("group", { name: "Revenue", exact: true }).getByText("$1,170.00", { exact: true })).toBeVisible(); // February 340 + 450, March 15 380
-    await check(page).toHaveURL(/#date=2025-02-01\.\.2025-03-15$/);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-

@@ -23,4 +23,4 @@ Issues own scope, checks and dependencies. Phase 1 covers selection and navigati
 | 2 | [C6 · Local PNG export (#427)](https://github.com/legout/featherBI/issues/427) | #426 | 5, 6 |
 | Verification | [V · Integrated verification (#428)](https://github.com/legout/featherBI/issues/428) | #427 | 1–6 |
 
-Note, 2026-12-25 (owner decision): dragging an existing selection moved from C1 (#422) to [#458](https://github.com/legout/featherBI/issues/458); C1 delivers the **Edit selection** form.
+Note, 2026-12-25 (owner decision): the **Edit selection** form moved from C1 (#422) to [#459](https://github.com/legout/featherBI/issues/459), dragging an existing selection to [#458](https://github.com/legout/featherBI/issues/458); C1 (#422) delivers the repairs of the gestures that already exist.

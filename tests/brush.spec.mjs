@@ -9,7 +9,6 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { countHashWrites, hashWrites, pageHash } from "./hash-writes.mjs";
-import { holdWorker } from "./hold-queries.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -181,8 +180,7 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: scatter, title: Points, brush: [x, y], sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
-  for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) fs.writeFileSync(path.join(tmp, `editable-scatter-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-scatter.yaml"), "utf8")}`);
-  for (const limit of [50, 100]) fs.writeFileSync(path.join(tmp, `ticks-${limit}.yaml`), `title: Precise ticks
+  for (const limit of [100]) fs.writeFileSync(path.join(tmp, `ticks-${limit}.yaml`), `title: Precise ticks
 sources:
   ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
 ranges:
@@ -216,42 +214,6 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
-  fs.writeFileSync(path.join(tmp, "editable-bars-null.yaml"), fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8").replace("(4, 4, 'D', 1000)", "(4, 4, 'D', 1000), (5, 5, NULL, 7)"));
-  fs.writeFileSync(path.join(tmp, "editable-bars-literal-null.yaml"), fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8").replace("(4, 4, 'D', 1000)", "(4, 4, 'D', 1000), (5, 5, 'null', 7)"));
-  for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) fs.writeFileSync(path.join(tmp, `editable-bars-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8")}`);
-  fs.writeFileSync(path.join(tmp, "editable-regions.yaml"), `title: Editable regions
-sources:
-  sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(name, region, amount)"}
-dims:
-  name: {col: name}
-  region: {col: region}
-tiles:
-  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
-  - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY name"}
-`);
-  fs.writeFileSync(path.join(tmp, "sample-regions.csv"), "name,region,amount\nA,NL,1\nB,NL,2\nC,NL,3\nD,DE,4\n");
-  fs.writeFileSync(path.join(tmp, "replacement-regions.csv"), "name,region,amount\nA,NL,1\nB,NL,2\nC,NL,3\nE,DE,4\n");
-  for (const engine of ["echarts", "vega"]) fs.writeFileSync(path.join(tmp, `replace-regions-${engine}.yaml`), `title: Replace regions
-sources:
-  sales:
-    open: {sample: sample-regions.csv, label: Sales}
-    read: (SELECT * FROM read_csv({{file}}))
-dims:
-  name: {col: name}
-  region: {col: region}
-tiles:
-  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
-${engine === "echarts" ? `  - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY name"}` : `  - type: vega
-    title: Bars
-    select: {x: name}
-    sql: "SELECT name, amount FROM sales WHERE {{filters:sales}} ORDER BY name"
-    spec:
-      mark: bar
-      encoding:
-        x: {field: name, type: nominal}
-        y: {field: amount, type: quantitative}`}
-`);
-  for (const engine of ["echarts", "vega"]) fs.writeFileSync(path.join(tmp, `pending-row-${engine}.yaml`), fs.readFileSync(path.join(tmp, `replace-regions-${engine}.yaml`), "utf8") + `  - {type: table, title: Rows, click: region, sql: "SELECT name, region, '[1, 2]' AS doc FROM sales ORDER BY name"}\n`);
   // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
   fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
 name: cal
@@ -1076,544 +1038,13 @@ test("map: click, Ctrl-click, Lasso and Rectangle select regions of the shared s
   expect([...errors, ...subset]).toEqual([]);
 });
 
-test("selection form rejects reversed and empty bounds without changing filters", async ({ page }) => {
-  await countHashWrites(page);
-  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
-  const line = tile(page, "Daily sales");
-  const sales = tile(page, "Sales");
-  await expect(line.getByRole("img")).toBeVisible();
-  await expect(sales.getByText("12", { exact: true })).toBeVisible();
-  const initial = decodeURIComponent(await pageHash(page));
-  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(edit).toBeVisible({ timeout: 5000 });
-  await edit.click();
-  const form = line.getByRole("group", { name: "Edit selection", exact: true });
-  const min = form.getByLabel("date minimum", { exact: true });
-  const max = form.getByLabel("date maximum", { exact: true });
-  for (const [low, high] of [["2025-01-06", "2025-01-05"], ["", "2025-01-05"]]) {
-    await min.fill(low);
-    await max.fill(high);
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-    const invalid = form.locator('[aria-invalid="true"]');
-    await expect(invalid.first()).toBeVisible({ timeout: 5000 });
-    const ids = await invalid.first().evaluate(node => node.getAttribute("aria-errormessage") || node.getAttribute("aria-describedby"));
-    expect(ids).toBeTruthy();
-    const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
-    await expect(message).toBeVisible();
-    await expect(message).toContainText(/\S/);
-    await expect.soft(sales.getByText("12", { exact: true })).toBeVisible();
-    expect.soft(decodeURIComponent(await pageHash(page))).toBe(initial);
-    expect.soft(await hashWrites(page)).toBe(0);
-  }
-  await min.fill("2025-01-05");
-  await max.fill("2025-01-08");
-  await form.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect.soft(sales.getByText("26", { exact: true })).toBeVisible({ timeout: 5000 });
-  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
-});
-
-test("selection form closes on cancel or Escape and restores focus", async ({ page }) => {
-  await countHashWrites(page);
-  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
-  const line = tile(page, "Daily sales");
-  await expect(line.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
-  const initial = decodeURIComponent(await pageHash(page));
-  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(edit).toBeVisible({ timeout: 5000 });
-  const form = line.getByRole("group", { name: "Edit selection", exact: true });
-  for (const close of ["Cancel", "Escape"]) {
-    await edit.click();
-    await form.getByLabel("date minimum", { exact: true }).fill("2025-01-04");
-    if (close === "Escape") await page.keyboard.press("Escape");
-    else await form.getByRole("button", { name: close, exact: true }).click();
-    await expect.soft(form).toBeHidden();
-    await expect.soft(edit).toBeFocused();
-    await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
-    expect.soft(decodeURIComponent(await pageHash(page))).toBe(initial);
-    expect.soft(await hashWrites(page)).toBe(0);
-  }
-  await edit.click();
-  await form.getByLabel("date minimum", { exact: true }).fill("2025-01-04");
-  await form.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect.soft(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
-  expect.soft(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
-});
-
-test("selection form can be applied using only the keyboard", async ({ page }) => {
-  await countHashWrites(page);
-  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
-  const line = tile(page, "Daily sales");
-  await expect(line.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
-  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(edit).toBeVisible({ timeout: 5000 });
-  const reach = async target => {
-    for (let i = 0; i < 80 && !(await target.evaluate(node => document.activeElement === node)); i++) await page.keyboard.press("Tab");
-    await expect(target).toBeFocused();
-  };
-  await reach(edit);
-  await page.keyboard.press("Enter");
-  const form = line.getByRole("group", { name: "Edit selection", exact: true });
-  const min = form.getByLabel("date minimum", { exact: true });
-  const max = form.getByLabel("date maximum", { exact: true });
-  await reach(min);
-  await page.keyboard.press("Control+A");
-  await page.keyboard.type((await min.getAttribute("type")) === "date" ? "01052025" : "2025-01-05");
-  await reach(max);
-  await page.keyboard.press("Control+A");
-  await page.keyboard.type((await max.getAttribute("type")) === "date" ? "01082025" : "2025-01-08");
-  await reach(form.getByRole("button", { name: "Apply", exact: true }));
-  await page.keyboard.press("Enter");
-  await expect.soft(tile(page, "Sales").getByText("26", { exact: true })).toBeVisible({ timeout: 5000 });
-  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-05..2025-01-08");
-  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
-});
-
-test("selection form applies both rectangle axes in one change", async ({ page }) => {
-  await countHashWrites(page);
-  await open(page, "editable-scatter", "#x=1..2&y=1..2");
-  const chart = tile(page, "Points");
-  const total = tile(page, "Total");
-  await expect(chart.getByRole("img")).toBeVisible();
-  await expect(total.getByText("11", { exact: true })).toBeVisible();
-  await total.evaluate(node => {
-    window.formTotals = [];
-    new MutationObserver(() => window.formTotals.push(node.innerText)).observe(node, { childList: true, subtree: true, characterData: true });
-  });
-  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(edit).toBeVisible({ timeout: 5000 });
-  await edit.click();
-  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-  for (const axis of ["x", "y"]) {
-    await form.getByLabel(`${axis} minimum`, { exact: true }).fill("2");
-    await form.getByLabel(`${axis} maximum`, { exact: true }).fill("3");
-  }
-  await form.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect.soft(total.getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
-  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#x=2..3&y=2..3");
-  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
-  const values = await page.evaluate(() => window.formTotals);
-  expect.soft(values.every(value => (value.match(/[\d,]+/g) || []).every(number => ["11", "110"].includes(number)))).toBe(true);
-});
-
-test("selection form uses ordered category endpoints", async ({ page }) => {
-  await countHashWrites(page);
-  await open(page, "editable-bars", "#name=B&name=C");
-  const chart = tile(page, "Bars");
-  await expect(chart.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
-  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(edit).toBeVisible({ timeout: 5000 });
-  await edit.click();
-  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-  const min = form.getByLabel("name minimum", { exact: true });
-  const max = form.getByLabel("name maximum", { exact: true });
-  const label = control => control.evaluate(node => node.tagName === "SELECT" ? node.selectedOptions[0]?.label : node.value);
-  expect(await label(min)).toBe("B");
-  expect(await label(max)).toBe("C");
-  if (await max.evaluate(node => node.tagName === "SELECT")) await max.selectOption({ label: "D" });
-  else await max.fill("D");
-  await form.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect.soft(tile(page, "Total").getByText("1,110", { exact: true })).toBeVisible({ timeout: 5000 });
-  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
-});
-
-test("a text category selection remains editable with a missing category", async ({ page }) => {
-  await open(page, "editable-bars-null", "#name=B");
-  const chart = tile(page, "Bars");
-  await expect(chart.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible();
-  expect(decodeURIComponent(await pageHash(page))).toBe("#name=B");
-  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(edit).toBeEnabled();
-  await page.evaluate(() => { location.hash = "#name=B&name=C"; });
-  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
-  await edit.click();
-  let form = chart.getByRole("group", { name: "Edit selection", exact: true });
-  await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "D" });
-  await form.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(tile(page, "Total").getByText("1,110", { exact: true })).toBeVisible();
-  await page.evaluate(() => { location.hash = "#name=B&name=C"; });
-  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
-  await edit.click();
-  form = chart.getByRole("group", { name: "Edit selection", exact: true });
-  const min = form.getByLabel("name minimum", { exact: true }), max = form.getByLabel("name maximum", { exact: true });
-  if (await min.locator("option:not(:disabled)").filter({ hasText: /^null$/ }).count()) {
-    await min.selectOption({ label: "null" });
-    await max.selectOption({ label: "null" });
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(form.locator('[aria-invalid="true"]').first()).toBeVisible({ timeout: 5000 });
-  }
-  expect(decodeURIComponent(await pageHash(page))).toBe("#name=B&name=C");
-  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
-});
-
-test("a literal null text category remains selectable in the selection form", async ({ page }) => {
-  await open(page, "editable-bars-literal-null", "#name=B");
-  const chart = tile(page, "Bars");
-  await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible();
-  await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
-  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-  await form.getByLabel("name minimum", { exact: true }).selectOption({ label: "null" });
-  await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "null" });
-  await form.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(tile(page, "Total").getByText("7", { exact: true })).toBeVisible();
-  expect(decodeURIComponent(await pageHash(page))).toBe("#name=null");
-});
-
-for (const selected of [false, true]) test(`selection editor is unavailable during initial loading ${selected ? "with" : "without"} a selection`, async ({ page }) => {
-  await holdWorker(page, true);
-  await page.goto(built("editable-bars") + (selected ? "#name=B" : ""));
-  const chart = tile(page, "Bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(chart).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.pendingQueries())).toBeGreaterThan(0);
-  await expect.soft(edit).toBeDisabled({ timeout: 5000 });
-  await page.evaluate(() => window.releaseQueries());
-  await expect(tile(page, "Total").getByText(selected ? "10" : "1,111", { exact: true })).toBeVisible();
-  if (selected) await expect(edit).toBeEnabled();
-  else await expect(edit).toBeDisabled();
-});
-
-test("selection editor is unavailable without a contiguous selection", async ({ page }) => {
-  await open(page, "editable-bars");
-  const chart = tile(page, "Bars");
-  const total = tile(page, "Total");
-  await expect(chart.getByRole("img")).toBeVisible();
-  await expect(total.getByText("1,111", { exact: true })).toBeVisible();
-  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  const unavailable = async () => {
-    if (await edit.count()) await expect(edit).toBeDisabled();
-    else await expect(edit).toHaveCount(0);
-  };
-  await unavailable();
-  await page.evaluate(() => { location.hash = "name=A&name=C"; });
-  await expect(total.getByText("101", { exact: true })).toBeVisible();
-  await unavailable();
-});
-
-test("selection form does not overwrite a newer external filter", async ({ page }) => {
-  await countHashWrites(page);
-  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
-  const chart = tile(page, "Daily sales");
-  await expect(chart.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
-  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(edit).toBeVisible({ timeout: 5000 });
-  await edit.click();
-  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-  await page.evaluate(() => { location.hash = "date=2025-01-08..2025-01-09"; });
-  await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
-  if (await form.isVisible()) {
-    await expect(form.getByLabel("date minimum", { exact: true })).toHaveValue("2025-01-08");
-    await expect(form.getByLabel("date maximum", { exact: true })).toHaveValue("2025-01-09");
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-  }
-  await expect.soft(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible();
-  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-08..2025-01-09");
-  expect.soft(await hashWrites(page)).toBe(0);
-
-  await open(page, "editable-regions", "#name=B&name=C&name=D");
-  const bars = tile(page, "Bars");
-  await expect(bars.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible();
-  await bars.getByRole("button", { name: "Edit selection", exact: true }).click();
-  const categoryForm = bars.getByRole("group", { name: "Edit selection", exact: true });
-  const maximum = categoryForm.getByLabel("name maximum", { exact: true });
-  const selected = () => maximum.evaluate(node => node.tagName === "SELECT" ? node.selectedOptions[0]?.label : node.value);
-  expect(await selected()).toBe("D");
-  await page.evaluate(() => { location.hash = "#name=B&name=C&name=D&region=NL"; });
-  await expect.poll(async () => chartPoint(page, "Bars", ["D", 1]).then(p => Number.isFinite(p.x)), { timeout: 5000 }).toBe(false);
-  if (await categoryForm.isVisible()) {
-    expect.soft(await selected()).not.toBe("D");
-    await categoryForm.getByRole("button", { name: "Apply", exact: true }).click();
-    expect.soft(new URLSearchParams((await pageHash(page)).slice(1)).getAll("name")).not.toContain("D");
-  }
-});
-
-test("a selection editor cannot use categories from a pending chart refresh", async ({ page }) => {
-  await holdWorker(page);
-  await open(page, "editable-regions", "#name=B");
-  const bars = tile(page, "Bars"), edit = bars.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
-  await expect(edit).toBeEnabled();
-  await page.evaluate(() => { window.holdQueries = true; location.hash = "#name=B&region=NL"; });
-  await expect.poll(() => page.evaluate(() => window.pendingQueries())).toBeGreaterThan(0);
-  if (await edit.isEnabled()) await edit.click();
-  await page.evaluate(() => window.releaseQueries());
-  await expect.poll(async () => chartPoint(page, "Bars", ["D", 1]).then(p => Number.isFinite(p.x)), { timeout: 5000 }).toBe(false);
-  const form = bars.getByRole("group", { name: "Edit selection", exact: true });
-  if (await form.isVisible()) {
-    const min = form.getByLabel("name minimum", { exact: true });
-    const max = form.getByLabel("name maximum", { exact: true });
-    if (await min.locator("option:not(:disabled)").filter({ hasText: /^D$/ }).count()) {
-      await min.selectOption({ label: "D" });
-      await max.selectOption({ label: "D" });
-      await form.getByRole("button", { name: "Apply", exact: true }).click();
-    }
-  }
-  expect(decodeURIComponent(await pageHash(page))).toBe("#name=B&region=NL");
-  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
-});
-
-for (const engine of ["echarts", "vega"]) test(`${engine} pending row selection is settled before applying the form`, async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1600 });
-  await open(page, `pending-row-${engine}`, "#name=B");
-  const chart = tile(page, "Bars"), rows = page.getByRole("group", { name: /^Rows(?: ·|$)/ });
-  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
-  await expect(rows).not.toHaveAttribute("aria-busy", "true", { timeout: 5000 });
-  await expect(rows.locator("tbody tr")).toHaveCount(4, { timeout: 5000 });
-  await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
-  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-  await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "D" });
-  const cell = rows.locator("tbody tr").first().locator("td").nth(2);
-  await expect(cell).toHaveText("[1, 2]");
-  const [a, b] = await Promise.all([cell.boundingBox(), form.getByRole("button", { name: "Apply", exact: true }).boundingBox()]);
-  expect(a && b).toBeTruthy();
-  const start = Date.now();
-  await page.mouse.click(a.x + a.width / 2, a.y + a.height / 2);
-  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
-  expect(Date.now() - start).toBeLessThan(350);
-  await expect.poll(async () => decodeURIComponent(await pageHash(page)), { timeout: 5000 }).toContain("region=NL");
-  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
-  const params = new URLSearchParams((await pageHash(page)).slice(1));
-  expect(params.getAll("name")).toEqual(["B"]);
-  expect(params.getAll("region")).toEqual(["NL"]);
-});
-
-for (const engine of ["echarts", "vega"]) test(`${engine} selection form follows a replaced source file`, async ({ page }) => {
-  await open(page, `replace-regions-${engine}`, "#name=B");
-  const chart = tile(page, "Bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
-  await expect(edit).toBeEnabled();
-  await edit.click();
-  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-  await expect(form.getByLabel("name maximum", { exact: true }).locator("option").filter({ hasText: /^D$/ })).toHaveCount(1);
-  await page.locator('input[type=file][aria-label="Open data: Sales"]').setInputFiles(path.join(tmp, "replacement-regions.csv"));
-  await expect(page.getByRole("list", { name: "Data status" }).or(page.locator('dl[aria-label="Data status"]'))).toContainText("replacement-regions.csv");
-  if (await form.isVisible()) {
-    const min = form.getByLabel("name minimum", { exact: true }), max = form.getByLabel("name maximum", { exact: true });
-    if (await min.locator("option:not(:disabled)").filter({ hasText: /^D$/ }).count()) {
-      await min.selectOption({ label: "D" });
-      await max.selectOption({ label: "D" });
-      await form.getByRole("button", { name: "Apply", exact: true }).click();
-    } else await expect(max.locator("option").filter({ hasText: /^E$/ })).toHaveCount(1);
-  }
-  expect(decodeURIComponent(await pageHash(page))).toBe("#name=B");
-  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
-});
-
-test("an open selection form never applies a category a newer filter removed", async ({ page }) => {
-  await countHashWrites(page);
-  await open(page, "editable-regions", "#name=B");
-  const bars = tile(page, "Bars");
-  await expect(bars.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
-  await bars.getByRole("button", { name: "Edit selection", exact: true }).click();
-  const form = bars.getByRole("group", { name: "Edit selection", exact: true });
-  await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "D" });
-  await page.evaluate(() => { location.hash = "#name=B&region=NL"; });
-  await expect.poll(async () => chartPoint(page, "Bars", ["D", 1]).then(p => Number.isFinite(p.x)), { timeout: 5000 }).toBe(false);
-  if (await form.isVisible()) await form.getByRole("button", { name: "Apply", exact: true }).click();
-  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#name=B&region=NL");
-  expect.soft(await hashWrites(page)).toBe(0);
-  await expect.soft(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
-});
-
-test("report printing hides the entire selection form but keeps the chart", async ({ page }) => {
-  await open(page, "editable-scatter-report", "#x=1..2&y=1..2");
-  const chart = tile(page, "Points");
-  await expect(chart.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible();
-  await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
-  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-  await expect(form.getByLabel("x minimum", { exact: true })).toBeVisible();
-  await form.getByLabel("x minimum", { exact: true }).fill("1.5");
-  await form.getByLabel("x maximum", { exact: true }).fill("0");
-  await form.getByRole("button", { name: "Apply", exact: true }).click();
-  const invalid = form.locator('[aria-invalid="true"]').first();
-  await expect(invalid).toBeVisible({ timeout: 5000 });
-  const ids = await invalid.getAttribute("aria-errormessage") || await invalid.getAttribute("aria-describedby");
-  expect(ids).toBeTruthy();
-  const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
-  await expect(message).toBeVisible({ timeout: 5000 });
-  await page.emulateMedia({ media: "print" });
-  for (const axis of ["x", "y"]) for (const bound of ["minimum", "maximum"]) {
-    await expect.soft(form.getByLabel(`${axis} ${bound}`, { exact: true })).toBeHidden({ timeout: 5000 });
-    await expect.soft(form.getByText(`${axis} ${bound}`, { exact: true })).toBeHidden({ timeout: 5000 });
-  }
-  await expect.soft(message).toBeHidden({ timeout: 5000 });
-  await expect.soft(chart.getByRole("img")).toBeVisible({ timeout: 5000 });
-});
-
-for (const design of ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"]) {
-  for (const kind of ["input", "select"]) test(`${design} ${kind} refused selection fields have visible focus in light and dark`, async ({ page }) => {
-    await open(page, `editable-${kind === "input" ? "scatter" : "bars"}-${design}`, kind === "input" ? "#x=1..2&y=1..2" : "#name=B&name=C");
-    const chart = tile(page, kind === "input" ? "Points" : "Bars");
-    await expect(tile(page, "Total").getByText(kind === "input" ? "11" : "110", { exact: true })).toBeVisible();
-    for (const scheme of ["light", "dark"]) {
-      const dark = page.getByRole("checkbox", { name: "Dark theme" });
-      if (scheme === "dark") await dark.check();
-      await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
-      const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-      const field = form.getByLabel(kind === "input" ? "x maximum" : "name minimum", { exact: true });
-      if (kind === "input") {
-        await expect(field).toHaveValue("2", { timeout: 5000 });
-        await field.fill("");
-      } else {
-        await expect(field.locator("option:checked")).toHaveText("B");
-        await field.selectOption({ label: "D" });
-      }
-      await page.keyboard.press("Tab");
-      const boundaryContrast = () => field.evaluate(node => {
-        // Adapted from the canvas compositing contrast helper in pivot-table.spec.mjs.
-        const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
-        const context = canvas.getContext("2d");
-        const backgrounds = [];
-        for (let element = node; element; element = element.parentElement) backgrounds.unshift(getComputedStyle(element).backgroundColor);
-        const luminance = colors => {
-          context.clearRect(0, 0, 1, 1);
-          for (const color of colors) { context.fillStyle = color; context.fillRect(0, 0, 1, 1); }
-          return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-        };
-        const surface = luminance(backgrounds.slice(0, -1));
-        const field = luminance(backgrounds);
-        const style = getComputedStyle(node);
-        const border = luminance([...backgrounds, style.borderTopColor]);
-        const contrast = value => (Math.max(surface, value) + 0.05) / (Math.min(surface, value) + 0.05);
-        const borderVisible = parseFloat(style.borderTopWidth) > 0 && !["none", "hidden"].includes(style.borderTopStyle);
-        return Math.max(contrast(field), borderVisible ? contrast(border) : 1);
-      });
-      expect.soft(await boundaryContrast(), `${design} ${scheme} empty`).toBeGreaterThanOrEqual(3);
-      await form.getByRole("button", { name: "Apply", exact: true }).click();
-      await expect(field).toHaveAttribute("aria-invalid", "true", { timeout: 5000 });
-      const ids = await field.getAttribute("aria-errormessage") || await field.getAttribute("aria-describedby");
-      expect(ids).toBeTruthy();
-      const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
-      await expect.soft(message).toBeVisible({ timeout: 5000 });
-      await expect(field).toBeFocused();
-      const focus = await field.evaluate(node => {
-        const style = getComputedStyle(node);
-        const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
-        const ctx = canvas.getContext("2d");
-        const backgrounds = [];
-        for (let element = node.parentElement; element; element = element.parentElement) backgrounds.unshift(getComputedStyle(element).backgroundColor);
-        const lum = colors => {
-          ctx.clearRect(0, 0, 1, 1);
-          for (const color of colors) { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); }
-          return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-        };
-        const surface = lum(backgrounds);
-        const contrast = color => { const ring = lum([...backgrounds, color]); return (Math.max(surface, ring) + 0.05) / (Math.min(surface, ring) + 0.05); };
-        const shadowColor = style.boxShadow.match(/rgba?\([^)]+\)/)?.[0];
-        return {
-          appearance: [`${style.outlineWidth} ${style.outlineStyle} ${style.outlineColor}`, `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`, style.boxShadow],
-          contrasts: [parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== "none" ? contrast(style.outlineColor) : 1, parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none" ? contrast(style.borderTopColor) : 1, shadowColor ? contrast(shadowColor) : 1],
-        };
-      });
-      await page.keyboard.press("Tab");
-      const unfocused = await field.evaluate(node => { const s = getComputedStyle(node); return [`${s.outlineWidth} ${s.outlineStyle} ${s.outlineColor}`, `${s.borderTopWidth} ${s.borderTopStyle} ${s.borderTopColor}`, s.boxShadow]; });
-      expect.soft(focus.appearance, `${design} ${scheme} focus differs`).not.toEqual(unfocused);
-      expect.soft(Math.max(1, ...focus.contrasts.filter((_, i) => focus.appearance[i] !== unfocused[i])), `${design} ${scheme} focus contrast`).toBeGreaterThanOrEqual(3);
-      expect.soft(await boundaryContrast(), `${design} ${scheme} refused`).toBeGreaterThanOrEqual(3);
-      await expect.soft(message).toBeVisible({ timeout: 5000 });
-      await form.getByRole("button", { name: "Cancel", exact: true }).click();
-    }
-  });
-}
-
-test("German selection editor remains usable at narrow width and doubled text", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 900 });
-  await open(page, "hand-de", "#date=2025-02-01..2025-02-28");
-  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  const chart = tile(page, "Revenue by day and region");
-  await expect(chart.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Orders").getByText("4", { exact: true })).toBeVisible();
-  const edit = chart.getByRole("button", { name: "Auswahl bearbeiten", exact: true });
-  await expect(edit).toBeVisible({ timeout: 5000 });
-  await edit.click();
-  const form = chart.getByRole("group", { name: "Auswahl bearbeiten", exact: true });
-  for (const control of [form.getByLabel("date Minimum", { exact: true }), form.getByLabel("date Maximum", { exact: true }), form.getByRole("button", { name: "Anwenden", exact: true }), form.getByRole("button", { name: "Abbrechen", exact: true })]) {
-    await expect.soft(control).toBeVisible();
-    await control.focus();
-    await expect.soft(control).toBeFocused();
-    const box = await control.boundingBox();
-    expect.soft(box.x).toBeGreaterThanOrEqual(0);
-    expect.soft(box.x + box.width).toBeLessThanOrEqual(320);
-  }
-  for (const bound of ["Minimum", "Maximum"]) {
-    const field = form.getByLabel(`date ${bound}`, { exact: true });
-    const widths = await field.evaluate(node => {
-      const clone = node.cloneNode();
-      Object.assign(clone.style, { position: "absolute", visibility: "hidden", width: "max-content", minWidth: "0", maxWidth: "none" });
-      node.parentElement.append(clone);
-      const style = getComputedStyle(node);
-      const chrome = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth) + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-      const result = { available: node.getBoundingClientRect().width - chrome, needed: clone.getBoundingClientRect().width - chrome };
-      clone.remove();
-      return result;
-    });
-    expect.soft(widths.available, `${bound}: ${JSON.stringify(widths)}`).toBeGreaterThanOrEqual(widths.needed);
-  }
-  expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await open(page, "hand-de", "#date=2025-02-01..2025-02-28&amount=0..1000");
-  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  const rectangle = tile(page, "Orders by day and amount");
-  await expect(tile(page, "Orders").getByText("4", { exact: true })).toBeVisible();
-  await rectangle.getByRole("button", { name: "Auswahl bearbeiten", exact: true }).click();
-  const rectangleForm = rectangle.getByRole("group", { name: "Auswahl bearbeiten", exact: true });
-  for (const control of [
-    ...["date", "amount"].flatMap(axis => ["Minimum", "Maximum"].map(bound => rectangleForm.getByLabel(`${axis} ${bound}`, { exact: true }))),
-    rectangleForm.getByRole("button", { name: "Anwenden", exact: true }),
-    rectangleForm.getByRole("button", { name: "Abbrechen", exact: true }),
-  ]) {
-    await control.focus();
-    await expect.soft(control).toBeFocused({ timeout: 5000 });
-    const box = await control.boundingBox();
-    expect.soft(box.x).toBeGreaterThanOrEqual(0);
-    expect.soft(box.x + box.width).toBeLessThanOrEqual(320);
-  }
-  expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-});
-
-for (const fixture of [
-  { file: "counters", chart: "Upper counter", kpi: "Reading", initial: "11", filter: "counter", exact: "9007199254740993", lower: "9007199254740992", after: "18" },
-  { file: "float-brush", chart: "Tick", kpi: "Rows", initial: "1", filter: "tick", exact: "1000000000000000128", lower: "1000000000000000000", after: "1" },
-]) {
-  test(`selection form preserves exact ${fixture.filter} bounds`, async ({ page }) => {
-    await countHashWrites(page);
-    await open(page, fixture.file, `#${fixture.filter}=${fixture.exact}..${fixture.exact}`);
-    const chart = tile(page, fixture.chart);
-    await expect(chart.getByRole("img")).toBeVisible();
-    await expect(tile(page, fixture.kpi).getByText(fixture.initial, { exact: true })).toBeVisible();
-    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-    await expect(edit).toBeVisible({ timeout: 5000 });
-    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
-    await edit.click();
-    await expect(form.getByLabel(`${fixture.filter} minimum`, { exact: true })).toHaveValue(fixture.exact);
-    await expect(form.getByLabel(`${fixture.filter} maximum`, { exact: true })).toHaveValue(fixture.exact);
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-    expect.soft(await hashWrites(page)).toBe(0);
-    expect.soft(decodeURIComponent(await pageHash(page))).toBe(`#${fixture.filter}=${fixture.exact}..${fixture.exact}`);
-    await edit.click();
-    await form.getByLabel(`${fixture.filter} minimum`, { exact: true }).fill(fixture.lower);
-    await form.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect.soft(tile(page, fixture.kpi).getByText(fixture.after, { exact: true })).toBeVisible({ timeout: 5000 });
-    expect.soft(decodeURIComponent(await pageHash(page))).toBe(`#${fixture.filter}=${fixture.lower}..${fixture.exact}`);
-    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
-  });
-}
-
 for (const fixture of [
   { config: "editable-days-mixed", title: "Daily sales", total: "Sales", initial: "#date=2025-01-03..2025-01-05", start: "2025-01-04", end: "2025-01-06" },
   { config: "mixed-numbers", title: "Numbers", total: "Total", initial: "#tick=3..5", start: 4, end: 6 },
-]) test(`nonmonotonic ${fixture.title} axis starts a new selection instead of editing`, async ({ page }) => {
+]) test(`nonmonotonic ${fixture.title} axis: a drag inside the selection starts a new one`, async ({ page }) => {
   await open(page, fixture.config, fixture.initial);
-  const chart = tile(page, fixture.title);
   await expect(tile(page, fixture.total).getByText("12", { exact: true })).toBeVisible();
   expect(decodeURIComponent(await pageHash(page))).toBe(fixture.initial);
-  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
   const point = await chartPoint(page, fixture.title, [fixture.start, 5]);
   await page.mouse.move(point.x, point.y);
   const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, point);
@@ -1627,15 +1058,13 @@ for (const fixture of [
   expect.soft(fromInside).toBe(decodeURIComponent(await pageHash(page)));
 });
 
-for (const [order, initial] of [["mixed", "130"], ["ascending", "90"]]) for (const width of [1440, 390]) test(`numeric ${order} categories with a missing value cannot be edited at ${width}px`, async ({ page }) => {
+for (const [order, initial] of [["mixed", "130"], ["ascending", "90"]]) for (const width of [1440, 390]) test(`numeric ${order} categories with a missing value: a drag gives a valid range at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await open(page, `null-numbers-${order}`, "#tick=1..2");
   const chart = tile(page, "Numbers"), total = tile(page, "Total");
   await expect(chart.getByRole("img")).toBeVisible();
   await expect(total.getByText(initial, { exact: true })).toBeVisible();
   expect(decodeURIComponent(await pageHash(page))).toBe("#tick=1..2");
-  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
   const one = await chartPoint(page, "Numbers", [1, 30]);
   const two = await chartPoint(page, "Numbers", [2, 30]);
   const pitch = two.x - one.x;
@@ -1653,14 +1082,12 @@ for (const [order, initial] of [["mixed", "130"], ["ascending", "90"]]) for (con
   await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
-test("a date category selection with a missing value cannot be edited", async ({ page }) => {
+test("a date category selection with a missing value: a drag gives a valid range", async ({ page }) => {
   await open(page, "null-dates", "#date=2025-01-01..2025-01-02");
   const chart = tile(page, "Dates");
   await expect(chart.getByRole("img")).toBeVisible();
   await expect(tile(page, "Total").getByText("90", { exact: true })).toBeVisible();
   expect(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-01..2025-01-02");
-  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
-  if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
   const point = await chartPoint(page, "Dates", ["2025-01-02", 30]);
   await page.mouse.move(point.x, point.y);
   expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, point)).not.toMatch(/move|resize/);
@@ -1842,15 +1269,7 @@ for (const width of [1440, 390]) test(`a new large-integer selection snaps to wh
   await expect.soft(tile(page, "Rows").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
-test("a short large-integer interval can be edited", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await open(page, "ticks-50", "#tick=1000000000000011..1000000000000022");
-  await expect(tile(page, "Ticks").getByRole("img")).toBeVisible();
-  await expect(tile(page, "Rows").getByText("12", { exact: true })).toBeVisible();
-  await expect(tile(page, "Ticks").getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled({ timeout: 5000 });
-});
-
-test("selection guards: sparse categories replace and lasso has no editor", async ({ page }) => {
+test("selection guards: a drag replaces sparse categories, and a lasso selects", async ({ page }) => {
   await open(page, "hand", "#day=2025-01-15&day=2025-02-05");
   const chart = "Revenue by sales day";
   await expect(tile(page, chart).getByRole("img")).toBeVisible();
@@ -1864,7 +1283,6 @@ test("selection guards: sparse categories replace and lasso has no editor", asyn
   await expect(tile(page, "Big").getByText("2", { exact: true })).toBeVisible();
   await lassoAround(page, "Big ids", [[1.9, 2.3], [2.1, 2.3], [2.1, 1.7], [1.9, 1.7]]);
   await expect(tile(page, "Big").getByText("1", { exact: true })).toBeVisible();
-  await expect(tile(page, "Big ids").getByRole("button", { name: "Edit selection", exact: true })).toHaveCount(0);
 });
 
 test("editable range: dragging outside the span replaces it", async ({ page }) => {
@@ -1877,25 +1295,4 @@ test("editable range: dragging outside the span replaces it", async ({ page }) =
   await expect(tile(page, "Sales").getByText("24", { exact: true })).toBeVisible({ timeout: 5000 });
   expect(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-07..2025-01-09");
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
-});
-
-test("editable range: the endpoint form applies an inclusive date interval", async ({ page }) => {
-  const errors = await open(page, "editable-days", "#date=2025-01-05..2025-01-07");
-  const check = expect.configure({ timeout: 5000 });
-  const line = tile(page, "Daily sales");
-  await expect(line.getByRole("img")).toBeVisible();
-  await expect(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
-  await check(select(page, "Daily sales")).toHaveAttribute("aria-pressed", "true");
-  await marked(page, "Daily sales", ["2025-01-01", 1]).toBe(true);
-  await marked(page, "Daily sales", ["2025-01-10", 10]).toBe(true);
-  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
-  await check(edit).toBeVisible();
-  await edit.click();
-  const form = line.getByRole("group", { name: "Edit selection", exact: true });
-  await form.getByLabel("date minimum", { exact: true }).fill("2025-01-05");
-  await form.getByLabel("date maximum", { exact: true }).fill("2025-01-08");
-  await form.getByRole("button", { name: "Apply", exact: true }).click();
-  await check(tile(page, "Sales").getByText("26", { exact: true })).toBeVisible();
-  expect(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-05..2025-01-08");
-  expect(errors).toEqual([]);
 });

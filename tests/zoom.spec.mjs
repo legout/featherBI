@@ -285,14 +285,21 @@ test("German zoom controls remain keyboard reachable at narrow doubled text", as
     await expect(button(name)).toHaveCount(1);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.keyboard.press("Tab");
-  for (let i = 0; i < 30 && !(await button("Vergrößern").evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
-  await expect(button("Vergrößern")).toBeFocused();
-  await page.keyboard.press("Enter");
+  const tabAndEnter = async name => {
+    await expect(button(name)).toBeEnabled();
+    for (let i = 0; i < 50 && !(await button(name).evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+    await expect(button(name)).toBeFocused();
+    const box = await button(name).boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+    await page.keyboard.press("Enter");
+  };
+  await tabAndEnter("Vergrößern");
   await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("numbers:25..75");
+  for (const name of ["Nach rechts", "Nach unten", "Nach oben", "Nach links", "Verkleinern", "Vergrößern"]) await tabAndEnter(name);
+  await tabAndEnter("Zoom rückgängig");
   await expect(button("Zoom rückgängig")).toBeEnabled();
-  await button("Zoom rückgängig").focus();
-  await page.keyboard.press("Enter");
+  for (let i = 0; i < 10 && await button("Zoom rückgängig").isEnabled(); i++) await tabAndEnter("Zoom rückgängig");
   await expect(button("Zoom rückgängig")).toBeDisabled();
   expect(await actions.evaluate(node => node.contains(document.activeElement))).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

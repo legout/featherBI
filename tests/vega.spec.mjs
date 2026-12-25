@@ -24,6 +24,7 @@ sources:
   calendar: {read: "(SELECT (DATE '2025-02-20' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 19) t(i))"}
   points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
   quantities: {read: "(VALUES (10), (20), (30), (40), (NULL)) t(qty)"}
+  ranked: {read: "(VALUES (1,70,1),(2,60,2),(4,50,3),(NULL,40,4),(3,30,5),(5,20,6),(6,10,7)) t(tick, amount, ord)"}
   categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4)) t(category, amount)"}
   region_sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(category, region, amount)"}
 dims:
@@ -34,6 +35,7 @@ ranges:
   x: {col: x}
   y: {col: y}
   qty: {col: qty}
+  tick: {col: tick}
 tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - type: vega
@@ -90,6 +92,16 @@ tiles:
         x: {field: x, type: quantitative}
         y: {field: y, type: quantitative}
         opacity: {condition: {param: span, value: 1}, value: 0.3}
+  - {type: kpi, title: Ranked total, sql: "SELECT SUM(amount) AS value FROM ranked WHERE {{filters:ranked}}"}
+  - type: vega
+    title: Ranked numbers
+    select: {x: tick}
+    sql: "SELECT tick, amount, ord FROM ranked WHERE {{filters:ranked}} ORDER BY ord"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: tick, type: ordinal, sort: {field: ord}}
+        y: {field: amount, type: quantitative}
   - {type: kpi, title: Quantity rows, sql: "SELECT COUNT(*) AS value FROM quantities WHERE {{filters:quantities}}"}
   - type: vega
     title: Quantities
@@ -546,6 +558,30 @@ tiles:
     await page.mouse.up();
     expect.soft((await pageHash(page))).toBe("#category=C");
     await expect.soft(tile(page, "Category total").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test("Vega ordinal numeric categories with a missing value cannot be edited", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(pathToFileURL(file).href + "#tick=1..2");
+    const chart = tile(page, "Ranked numbers"), total = tile(page, "Ranked total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("130", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#tick=1..2");
+    await chart.scrollIntoViewIfNeeded();
+    await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
+    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+    if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(7);
+    const [a, b] = await Promise.all([1, 4].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.getByLabel("Vega visualization").boundingBox();
+    const from = { x: a.x + a.width / 2, y: plot.y + plot.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, from)).not.toMatch(/move|resize/);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, from.y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
+    await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
   });
   test("Vega ignores null coordinates when clamping a moved range", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#qty=10..30");

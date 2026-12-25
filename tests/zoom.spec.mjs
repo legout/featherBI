@@ -362,6 +362,45 @@ test.describe("pinch history", () => {
   });
 });
 
+for (const origin of ["ECharts points", "Vega points"]) {
+  test(`${origin} restores only its local vertical zoom when the peer undoes`, async ({ page }) => {
+    const errors = await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const echartsGap = async () => {
+      const a = await chartPoint(page, "ECharts points", [40, 40]);
+      const b = await chartPoint(page, "ECharts points", [60, 60]);
+      return Math.abs(a.y - b.y);
+    };
+    const vegaGap = async () => {
+      const marks = tile(page, "Vega points").locator("g.role-mark path");
+      const a = await marks.nth(8).boundingBox();
+      const b = await marks.nth(12).boundingBox();
+      return Math.abs(a.y - b.y);
+    };
+    await expect(tile(page, "Vega points").locator("g.role-mark path")).toHaveCount(21);
+    const baseline = { e: await echartsGap(), v: await vegaGap() };
+    expect(baseline.e).toBeGreaterThan(0);
+    expect(baseline.v).toBeGreaterThan(0);
+    const peer = origin === "ECharts points" ? "Vega points" : "ECharts points";
+    const zoom = tile(page, origin).getByRole("button", { name: "Zoom in", exact: true });
+    await expect(zoom).toBeEnabled({ timeout: 1500 });
+    await zoom.click();
+    await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("numbers:25..75");
+    if (origin === "ECharts points") {
+      await expect.poll(echartsGap).toBeGreaterThan(baseline.e * 1.5);
+      await expect.poll(vegaGap).toBeCloseTo(baseline.v, 0);
+    } else {
+      await expect.poll(vegaGap).toBeGreaterThan(baseline.v * 1.5);
+      await expect.poll(echartsGap).toBeCloseTo(baseline.e, 0);
+    }
+    await tile(page, peer).getByRole("button", { name: "Undo zoom", exact: true }).click();
+    await expect.poll(echartsGap).toBeCloseTo(baseline.e, 0);
+    await expect.poll(vegaGap).toBeCloseTo(baseline.v, 0);
+    expect(new URL(page.url()).hash).toBe("");
+    expect(errors).toEqual([]);
+  });
+}
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

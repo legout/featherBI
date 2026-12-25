@@ -301,6 +301,29 @@ test("a box creates one history step and loading or resetting clears it", async 
   expect(errors).toEqual([]);
 });
 
+// Spec 0022 §3: a loaded link starts with an empty history. 0–100 halves to 25–75; 10–40 and no window come with the link.
+test("a link that brings another window, or none, leaves nothing to undo", async ({ page }) => {
+  const errors = await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const button = (title, name) => tile(page, title).getByRole("button", { name, exact: true });
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect(button("ECharts points", "Zoom in")).toBeEnabled();
+  await button("ECharts points", "Zoom in").click();
+  await expect.poll(window).toBe("numbers:25..75");
+  await expect(button("Vega points", "Undo zoom")).toBeEnabled();
+  await page.evaluate(() => { location.hash = "zoom=numbers:10..40"; });
+  await expect.poll(window).toBe("numbers:10..40");
+  for (const title of ["ECharts points", "Vega points"]) await expect(button(title, "Undo zoom")).toBeDisabled();
+  await button("Vega points", "Zoom in").click();
+  await expect.poll(window).toBe("numbers:17.5..32.5");
+  await expect(button("ECharts points", "Undo zoom")).toBeEnabled();
+  await page.evaluate(() => { location.hash = ""; });
+  await expect.poll(window).toBeNull();
+  for (const title of ["ECharts points", "Vega points"]) await expect(button(title, "Undo zoom")).toBeDisabled();
+  await shows(page, "Rows", "21");
+  expect(errors).toEqual([]);
+});
+
 test("German zoom controls remain keyboard reachable at narrow doubled text", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   const errors = await open(page, "linked-controls-de");
@@ -688,7 +711,7 @@ test("zoom buttons and undo preserve active filters and selections", async ({ pa
   await expect(page.getByLabel("From", { exact: true })).toHaveValue("2025-02-01");
   await expect(page.getByLabel("To", { exact: true })).toHaveValue("2025-02-28");
   await shows(page, "Revenue", "$300.00");
-  expect(new URL(page.url()).hash).toBe("#date=2025-02-01..2025-02-28&region=EU");
+  expect([...new URLSearchParams(new URL(page.url()).hash.slice(1))].map(([name, value]) => `${name}=${value}`).sort()).toEqual(["date=2025-02-01..2025-02-28", "region=EU"]);
   expect(errors).toEqual([]);
 });
 
@@ -696,7 +719,7 @@ test("ordinary bars and authored Vega support linked zoom", async ({ page }) => 
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();
   await expect(tile(page, "Authored Vega").locator("svg")).toBeVisible();
-  await expect(tile(page, "Automatic Vega").locator("svg")).toBeVisible();
+  await expect(tile(page, "Automatic Vega").getByLabel("Vega visualization", { exact: true }).locator("svg")).toBeVisible();
   expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("numbers:2..4");
   expect(errors).toEqual([]);
 });
@@ -712,7 +735,7 @@ test("ordinary bar zoom links its numeric y window", async ({ page }) => {
 test("generated Vega binding leaves an unmodified wheel to page scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 400 });
   const errors = await open(page, "auto");
-  const plot = tile(page, "Automatic Vega").locator("svg");
+  const plot = tile(page, "Automatic Vega").getByLabel("Vega visualization", { exact: true }).locator("svg");
   await expect(plot).toBeVisible();
   await plot.scrollIntoViewIfNeeded();
   const box = await plot.boundingBox();

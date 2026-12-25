@@ -665,7 +665,7 @@ test("a vega tile's selection sets the filters and follows them, and an author `
     await expect(chart.and(page.locator("svg[data-live=yes]"))).toHaveCount(1);
 
     // The author's `pick` is the only selection parameter; a click on Online sets channel.
-    await page.getByRole("button", { name: /Reset/ }).click();
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(kpi.getByText("$2,260.50")).toBeVisible();
     const bars = page.getByRole("group", { name: "Revenue by channel", exact: true }).locator("g.mark-rect path");
     await expect(bars).toHaveCount(2); // Online, Retail
@@ -684,7 +684,7 @@ test("a vega tile's selection sets the filters and follows them, and an author `
     await page.evaluate(() => { location.hash = "channel=Online"; });
     await expect(kpi.getByText("$1,020.00")).toBeVisible();
     await expect.poll(opacities).toEqual(["1", "0.35"]);
-    await page.getByRole("button", { name: /Reset/ }).click();
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(kpi.getByText("$2,260.50")).toBeVisible();
     await expect.poll(opacities).toEqual(["1", "1"]);
 
@@ -859,7 +859,7 @@ test("a layered vega spec's top-level author `pick` is the one selection and sha
     await expect.poll(stateOpacities).toEqual(["1", "0.35", "1"]);
 
     // Clicking a tuple then restoring the same channel must select every region in that channel.
-    await page.getByRole("button", { name: /Reset/ }).click();
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
     const regions = page.getByRole("group", { name: "Channel regions", exact: true });
     const mark = (channel, region) => regions.locator(`g.mark-rect path[aria-label*="channel: ${channel}"][aria-label*="region: ${region}"]`);
     const onlineEU = mark("Online", "EU");

@@ -3284,10 +3284,13 @@ addEventListener("hashchange", () => {
   state.dims = {};
   state.ranges = {};
   state.params = {};
+  const was = new Map([...zoomViews.keys()].map(key => [key, canon(zoomNow(key))]));
   state.zoom = {};
   Object.assign(state, filters.range, { tab: 1 }, parseHash(location.hash, filters));
   for (const [key, members] of zoomViews) for (const member of members) member.apply(Object.hasOwn(state.zoom, key) ? state.zoom[key] : null);
-  zoomFit(); // the link's window is no step, and the earlier ones stay
+  // Spec 0022 §3: a window that came with the link starts with nothing to undo; a slot whose window the link left alone keeps its steps.
+  for (const key of zoomViews.keys()) if (canon(zoomNow(key)) !== was.get(key)) zoomPast.delete(key);
+  zoomFit();
   // A link that moves only a viewport changes no filter: the views follow it and no tile queries.
   if (canon([state.dims, state.ranges, state.params, state.from, state.to, state.tab]) === before) return sync();
   drawFilters();

@@ -1087,6 +1087,9 @@ function zoomNext(member, action, spans = member.spans()) {
 const pressed = new Set();
 addEventListener("pointerdown", event => pressed.add(event.pointerId), true);
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, event => pressed.delete(event.pointerId), true);
+// A release lost outside the page: the pointer comes back with no button held, or the window loses the focus.
+addEventListener("pointermove", event => event.buttons === 0 && pressed.delete(event.pointerId), true);
+addEventListener("blur", () => pressed.clear());
 function zoomAct(member, action) {
   if (pressed.size) return;
   if (action === "undo") {

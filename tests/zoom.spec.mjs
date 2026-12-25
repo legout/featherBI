@@ -571,8 +571,6 @@ test("wheel zoom groups short pauses into one undo and long pauses into two", as
   await undo.click();
   await expect.poll(window).toBeNull();
   await expect(undo).toBeDisabled();
-  // The next burst is independent; keep it outside the 300 ms burst interval.
-  await page.waitForTimeout(300);
   const next = await chartPoint(page, title, [50, 50]);
   await page.mouse.move(next.x, next.y);
   await page.keyboard.down("Control");

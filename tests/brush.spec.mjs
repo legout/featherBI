@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { countHashWrites, hashWrites, pageHash } from "./hash-writes.mjs";
+import { holdWorker } from "./hold-queries.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -1236,6 +1237,19 @@ test("a literal null text category remains selectable in the selection form", as
   await form.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(tile(page, "Total").getByText("7", { exact: true })).toBeVisible();
   expect(decodeURIComponent(await pageHash(page))).toBe("#name=null");
+});
+
+for (const selected of [false, true]) test(`selection editor is unavailable during initial loading ${selected ? "with" : "without"} a selection`, async ({ page }) => {
+  await holdWorker(page, true);
+  await page.goto(built("editable-bars") + (selected ? "#name=B" : ""));
+  const chart = tile(page, "Bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(chart).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.pendingQueries())).toBeGreaterThan(0);
+  await expect.soft(edit).toBeDisabled({ timeout: 5000 });
+  await page.evaluate(() => window.releaseQueries());
+  await expect(tile(page, "Total").getByText(selected ? "10" : "1,111", { exact: true })).toBeVisible();
+  if (selected) await expect(edit).toBeEnabled();
+  else await expect(edit).toBeDisabled();
 });
 
 test("selection editor is unavailable without a contiguous selection", async ({ page }) => {

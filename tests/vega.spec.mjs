@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { cliArgs, cliCommand } from "./cli.mjs";
 import { countHashWrites, hashWrites, pageHash } from "./hash-writes.mjs";
+import { holdWorker } from "./hold-queries.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -200,6 +201,18 @@ tiles:
   };
   test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
   const tile = (page, name) => page.getByRole("group", { name, exact: true });
+  for (const selected of [false, true]) test(`Vega selection editor is unavailable during initial loading ${selected ? "with" : "without"} a selection`, async ({ page }) => {
+    await holdWorker(page, true);
+    await page.goto(`${pathToFileURL(file).href}${selected ? "#category=B" : ""}`);
+    const chart = tile(page, "Region bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+    await expect(chart).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.pendingQueries())).toBeGreaterThan(0);
+    await expect.soft(edit).toBeDisabled({ timeout: 5000 });
+    await page.evaluate(() => window.releaseQueries());
+    await expect(tile(page, "Region total").getByText(selected ? "2" : "10", { exact: true })).toBeVisible();
+    if (selected) await expect(edit).toBeEnabled();
+    else await expect(edit).toBeDisabled();
+  });
   test("a colour-only legend has no range editor while an interval does", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#category=B");
     await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible();

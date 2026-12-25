@@ -47,7 +47,16 @@ tiles:
       encoding:
         x: {field: day, type: temporal, scale: {type: utc}}
         y: {field: amount, type: quantitative}
-  - {type: kpi, title: Calendar total, sql: "SELECT SUM(amount) AS value FROM calendar WHERE {{filters:calendar}}"}
+${[["Ascending days", "ascending"], ["Descending days", "descending"], ["Mixed days", "{field: ord}"]].map(([title, sort]) => `  - type: vega
+    title: ${title}
+    select: {x: date}
+    sql: "SELECT day, amount, CASE amount WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE amount END AS ord FROM sales WHERE {{filters:sales}} ORDER BY day"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: day, type: ordinal, sort: ${sort}}
+        y: {field: amount, type: quantitative}
+`).join("")}  - {type: kpi, title: Calendar total, sql: "SELECT SUM(amount) AS value FROM calendar WHERE {{filters:calendar}}"}
   - type: vega
     title: Calendar days
     select: {x: date}
@@ -428,6 +437,23 @@ tiles:
     await page.mouse.up();
     expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
     await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  for (const title of ["Ascending days", "Descending days"]) test(`Vega ${title} ordinal selections can be edited`, async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-04");
+    const chart = tile(page, title);
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("7", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#date=2025-01-03..2025-01-04");
+    await expect(tile(page, "Mixed days").getByRole("button", { name: "Edit selection", exact: true })).toBeDisabled();
+    await expect(tile(page, "Ordinal dates").getByRole("button", { name: "Edit selection", exact: true })).toBeDisabled();
+    const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+    await expect(edit).toBeEnabled({ timeout: 5000 });
+    await edit.click();
+    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+    await form.getByLabel("date maximum", { exact: true }).fill("2025-01-05");
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible(); // 3 + 4 + 5
+    expect(await pageHash(page)).toBe("#date=2025-01-03..2025-01-05");
   });
   test("a Vega ordinal date selection with a missing category cannot be edited", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#date=2025-01-01..2025-01-02");

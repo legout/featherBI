@@ -1174,9 +1174,12 @@ function editAxis(target, axis, names) {
   if (kind !== "dim" && !Array.from(names).every(ordered)) return null;
   const less = (i, j) => (kind === "date" ? day(names[i]) < day(names[j]) : exact(numeral(String(names[i]))) < exact(numeral(String(names[j]))));
   if (kind !== "dim" && !names.every((_, i) => !i || !less(i, i - 1)) && !names.every((_, i) => !i || !less(i - 1, i))) return null;
+  // A category the filter does not offer (SQL NULL) is no bound, and a span over it selects the offered ones around it.
+  const option = x => (x == null ? undefined : optionOf(target, asOption(target, x)));
   return {
     target, axis, low: at[0], high: at.at(-1), labels: names,
-    value: (a, b) => names.slice(a, b + 1).map(x => optionOf(target, asOption(target, x))).filter(v => v !== undefined),
+    offered: i => option(names[i]) !== undefined,
+    value: (a, b) => names.slice(a, b + 1).map(option).filter(v => v !== undefined),
   };
 }
 // The dashboard's filter state by meaning, without the zoom windows: a form or a drag that began on another one is stale
@@ -1243,7 +1246,7 @@ function selectionEditor({ plot, bar, handle, read }) {
         const label = field.appendChild(el("label", "text-base-content/80", say(key, { name: a.target })));
         const input = field.appendChild(el(kind === "dim" ? "select" : "input", `${kind === "dim" ? "select" : "input"} ${kind === "dim" ? "select-sm" : "input-sm"} w-full min-w-0 px-2 ${FIELD_EDGE}`));
         label.htmlFor = input.id = `${id}-${i}-${end}`;
-        if (kind === "dim") a.labels.forEach((name, at) => input.append(new Option(String(name), at)));
+        if (kind === "dim") a.labels.forEach((name, at) => (input.appendChild(new Option(String(name), at)).disabled = !a.offered(at)));
         else if (kind === "date") input.type = "date";
         else input.inputMode = "decimal";
         input.value = String(value); // a range's own digits, as the state holds them
@@ -1275,6 +1278,7 @@ function selectionEditor({ plot, bar, handle, read }) {
         if (kind === "dim") {
           if (Number(low) > Number(high)) bad = [inputs[0], say("minAboveMax")];
           else if (Number(low) !== a.low || Number(high) !== a.high) value = a.value(Number(low), Number(high));
+          if (value && !value.length) value = null; // an empty set would clear the filter: never applied
         } else if (kind === "date") {
           const wrong = inputs.find(input => !isoDate(input.value));
           if (wrong) bad = [wrong, say("enterDate")];

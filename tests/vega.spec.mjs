@@ -25,6 +25,7 @@ sources:
   points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
   quantities: {read: "(VALUES (10), (20), (30), (40), (NULL)) t(qty)"}
   ranked: {read: "(VALUES (1,70,1),(2,60,2),(4,50,3),(NULL,40,4),(3,30,5),(5,20,6),(6,10,7)) t(tick, amount, ord)"}
+  ascending: {read: "(VALUES (1,50,1),(2,40,2),(NULL,30,3),(3,20,4),(4,10,5)) t(tick, amount, ord)"}
   categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4)) t(category, amount)"}
   region_sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(category, region, amount)"}
 dims:
@@ -97,6 +98,16 @@ tiles:
     title: Ranked numbers
     select: {x: tick}
     sql: "SELECT tick, amount, ord FROM ranked WHERE {{filters:ranked}} ORDER BY ord"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: tick, type: ordinal, sort: {field: ord}}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Ascending total, sql: "SELECT SUM(amount) AS value FROM ascending WHERE {{filters:ascending}}"}
+  - type: vega
+    title: Ascending numbers
+    select: {x: tick}
+    sql: "SELECT tick, amount, ord FROM ascending WHERE {{filters:ascending}} ORDER BY ord"
     spec:
       mark: {type: line, point: true}
       encoding:
@@ -559,20 +570,20 @@ tiles:
     expect.soft((await pageHash(page))).toBe("#category=C");
     await expect.soft(tile(page, "Category total").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
   });
-  test("Vega ordinal numeric categories with a missing value cannot be edited", async ({ page }) => {
+  for (const fixture of [{ title: "Ranked numbers", total: "Ranked total", initial: "130", count: 7, target: 4 }, { title: "Ascending numbers", total: "Ascending total", initial: "90", count: 5, target: 3 }]) test(`Vega ${fixture.title} with a missing category cannot be edited`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(pathToFileURL(file).href + "#tick=1..2");
-    const chart = tile(page, "Ranked numbers"), total = tile(page, "Ranked total");
+    const chart = tile(page, fixture.title), total = tile(page, fixture.total);
     await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
-    await expect(total.getByText("130", { exact: true })).toBeVisible();
+    await expect(total.getByText(fixture.initial, { exact: true })).toBeVisible();
     expect(await pageHash(page)).toBe("#tick=1..2");
     await chart.scrollIntoViewIfNeeded();
     await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
     const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
     if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
     const marks = chart.locator("g.mark-symbol path");
-    await expect(marks).toHaveCount(7);
-    const [a, b] = await Promise.all([1, 4].map(i => marks.nth(i).boundingBox()));
+    await expect(marks).toHaveCount(fixture.count);
+    const [a, b] = await Promise.all([1, fixture.target].map(i => marks.nth(i).boundingBox()));
     const plot = await chart.getByLabel("Vega visualization").boundingBox();
     const from = { x: a.x + a.width / 2, y: plot.y + plot.height / 2 };
     await page.mouse.move(from.x, from.y);

@@ -156,6 +156,7 @@ sections:
     tiles:
       - {type: kpi, title: Detail sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-days-free.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("preset: line, title: Daily sales, brush: date, sql:", "title: Daily sales, select: {x: date}, option: {tooltip: {className: custom-tip}, xAxis: {type: category}, series: {type: line}}, bind: {x: x, y: y}, sql:"));
   fs.writeFileSync(path.join(tmp, "editable-days-desc.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("ORDER BY 1\"", "ORDER BY 1 DESC\""));
   fs.writeFileSync(path.join(tmp, "editable-days-mixed.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 6)").replace("ORDER BY 1\"", "ORDER BY CASE amount WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE amount END\""));
   fs.writeFileSync(path.join(tmp, "mixed-numbers.yaml"), `title: Mixed numbers
@@ -1560,9 +1561,9 @@ test("a lost mouse release cancels the edit and restores chart hover", async ({ 
   expect.soft(await hashWrites(page)).toBe(0);
 });
 
-test("held selection preview endpoints are not covered by a tooltip", async ({ page }) => {
+for (const config of ["editable-days", "editable-days-free"]) test(`held selection preview endpoints are not covered by a ${config === "editable-days" ? "preset" : "custom-class"} tooltip`, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });
-  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  await open(page, config, "#date=2025-01-03..2025-01-05");
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
   await drag(page, "Daily sales", ["2025-01-04", 9.5], ["2025-01-06", 9.5], { release: false });
@@ -1583,10 +1584,28 @@ test("held selection preview endpoints are not covered by a tooltip", async ({ p
       return document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2).some(element => element.textContent.trim() === "2025-01-06");
     }, date);
     expect.soft(tooltipAbove, date).toBe(false);
+    if (config === "editable-days-free") {
+      const overlap = await endpoint.evaluate((node, date) => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        let text;
+        while ((text = walker.nextNode()) && !text.data.includes(date)) {}
+        const range = document.createRange(), start = text.data.indexOf(date);
+        range.setStart(text, start); range.setEnd(text, start + date.length);
+        const a = range.getBoundingClientRect(), tip = node.closest('[role="group"]').querySelector('.custom-tip');
+        const b = tip.getBoundingClientRect(), style = getComputedStyle(tip);
+        return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0 && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      }, date);
+      expect.soft(overlap, date).toBe(false);
+    }
   }
   // ECharts' tooltip can have pointer-events: none and be absent from elementsFromPoint.
-  await expect.soft(tooltip).toBeHidden({ timeout: 5000 });
+  if (config === "editable-days") await expect.soft(tooltip).toBeHidden({ timeout: 5000 });
   await page.mouse.up();
+  if (config === "editable-days-free") {
+    const point = await chartPoint(page, "Daily sales", ["2025-01-08", 8]);
+    await page.mouse.move(point.x, point.y);
+    await expect.soft(chart.locator(".custom-tip").getByText("2025-01-08", { exact: true })).toBeVisible({ timeout: 5000 });
+  }
 });
 
 for (const fixture of [{ width: 320, size: "200%", config: "editable-days", first: 9, last: 10, total: "19" }, { width: 1440, size: "100%", config: "editable-days-30", first: 29, last: 30, total: "59" }]) {

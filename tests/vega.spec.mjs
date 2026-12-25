@@ -9,8 +9,492 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { cliArgs, cliCommand } from "./cli.mjs";
+import { countHashWrites, hashWrites, pageHash } from "./hash-writes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+
+test.describe("editable Vega selections", () => {
+  let dir, file;
+  test.beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-editable-"));
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Editable Vega
+name: editable-vega
+sources:
+  sales: {read: "(SELECT (DATE '2025-01-01' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 10) t(i))"}
+  calendar: {read: "(SELECT (DATE '2025-02-20' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 19) t(i))"}
+  points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
+  ranked: {read: "(VALUES (1,70,1),(2,60,2),(4,50,3),(NULL,40,4),(3,30,5),(5,20,6),(6,10,7)) t(tick, amount, ord)"}
+  ascending: {read: "(VALUES (1,50,1),(2,40,2),(NULL,30,3),(3,20,4),(4,10,5)) t(tick, amount, ord)"}
+  ordinal_dates: {read: "(VALUES (DATE '2025-01-01',50,1),(DATE '2025-01-02',40,2),(NULL,30,3),(DATE '2025-01-03',20,4),(DATE '2025-01-04',10,5)) t(day, amount, ord)"}
+  region_sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(category, region, amount)"}
+dims:
+  category: {col: category}
+  region: {col: region}
+date: {col: day, default: all}
+ranges:
+  x: {col: x}
+  y: {col: y}
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+  - type: vega
+    title: Daily sales
+    select: {x: date}
+    sql: "SELECT day, amount FROM sales WHERE {{filters:sales}} ORDER BY day"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: day, type: temporal, scale: {type: utc}}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Calendar total, sql: "SELECT SUM(amount) AS value FROM calendar WHERE {{filters:calendar}}"}
+  - type: vega
+    title: Calendar days
+    select: {x: date}
+    sql: "SELECT day, amount FROM calendar WHERE {{filters:calendar}} ORDER BY day"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: day, type: temporal, scale: {type: utc}}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
+  - type: vega
+    title: Points
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+  - type: vega
+    title: Authored interval
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.3}
+  - type: vega
+    title: Authored scale
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+        - {name: viewport, select: {type: interval, encodings: [x], translate: false}, bind: scales}
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.3}
+  - {type: kpi, title: Ranked total, sql: "SELECT SUM(amount) AS value FROM ranked WHERE {{filters:ranked}}"}
+  - type: vega
+    title: Ranked numbers
+    select: {x: tick}
+    sql: "SELECT tick, amount, ord FROM ranked WHERE {{filters:ranked}} ORDER BY ord"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: tick, type: ordinal, sort: {field: ord}}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Ascending total, sql: "SELECT SUM(amount) AS value FROM ascending WHERE {{filters:ascending}}"}
+  - type: vega
+    title: Ascending numbers
+    select: {x: tick}
+    sql: "SELECT tick, amount, ord FROM ascending WHERE {{filters:ascending}} ORDER BY ord"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: tick, type: ordinal, sort: {field: ord}}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Ordinal date total, sql: "SELECT SUM(amount) AS value FROM ordinal_dates WHERE {{filters:ordinal_dates}}"}
+  - type: vega
+    title: Ordinal dates
+    select: {x: date}
+    sql: "SELECT day, amount, ord FROM ordinal_dates WHERE {{filters:ordinal_dates}} ORDER BY ord"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: day, type: ordinal, sort: {field: ord}}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Region total, sql: "SELECT SUM(amount) AS value FROM region_sales WHERE {{filters:region_sales}}"}
+  - type: vega
+    title: Region bars
+    select: {x: category}
+    sql: "SELECT category, amount FROM region_sales WHERE {{filters:region_sales}} ORDER BY category"
+    spec:
+      mark: bar
+      encoding:
+        x: {field: category, type: nominal}
+        y: {field: amount, type: quantitative}
+`);
+    file = path.join(dir, "out.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
+  });
+  test.afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tile = (page, name) => page.getByRole("group", { name, exact: true });
+  const dayX = async (page, index) => {
+    const marks = tile(page, "Daily sales").locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(10);
+    const box = await marks.nth(index - 1).boundingBox();
+    return box.x + box.width / 2;
+  };
+  const dayY = async page => {
+    const box = await tile(page, "Daily sales").locator("g.mark-line path").first().boundingBox();
+    return box.y + box.height / 2;
+  };
+  test("a newer external filter wins over a held Vega selection move", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+    const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 8 });
+    await page.evaluate(() => { location.hash = "date=2025-01-08..2025-01-09"; });
+    await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
+    await page.mouse.up();
+    await page.getByRole("heading", { name: "Editable Vega" }).click();
+    await expect.soft(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft((await pageHash(page))).toBe("#date=2025-01-08..2025-01-09");
+    expect.soft(await hashWrites(page)).toBe(0);
+
+    await page.goto(pathToFileURL(file).href + "#category=B");
+    const bars = tile(page, "Region bars");
+    await expect(bars.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible();
+    await bars.scrollIntoViewIfNeeded();
+    const marks = bars.locator("g.role-mark.marks path");
+    await expect(marks).toHaveCount(4);
+    const [b, d] = await Promise.all([1, 3].map(i => marks.nth(i).boundingBox()));
+    const barY = b.y + b.height - 2;
+    await page.mouse.move(b.x + b.width / 2, barY);
+    await page.mouse.down();
+    await page.mouse.move(d.x + d.width / 2, barY, { steps: 8 });
+    await page.evaluate(() => { location.hash = "#category=B&region=NL"; });
+    await expect(marks).toHaveCount(3, { timeout: 5000 });
+    await page.mouse.up();
+    expect.soft((await pageHash(page))).toBe("#category=B&region=NL");
+    expect.soft(await hashWrites(page)).toBe(0);
+    await expect.soft(tile(page, "Region total").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test("a newer date wins when a held Vega replacement continues moving", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+    const seven = await dayX(page, 7), eight = await dayX(page, 8), nine = await dayX(page, 9), y = await dayY(page);
+    await page.mouse.move(seven, y);
+    await page.mouse.down();
+    await page.mouse.move(eight, y, { steps: 8 });
+    await page.evaluate(() => { location.hash = "date=2025-01-01..2025-01-02"; });
+    await expect(tile(page, "Sales").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+    await page.mouse.move(nine, y, { steps: 8 });
+    await page.mouse.up();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect.soft((await pageHash(page))).toBe("#date=2025-01-01..2025-01-02");
+    expect.soft(await hashWrites(page)).toBe(0);
+  });
+  test("cancelled Vega moves stay cancelled after an unrelated click", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+    const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
+    await page.evaluate(() => document.addEventListener("pointerdown", event => { window.brushPointer = event.pointerId; }, true));
+    for (const cancel of ["return", "Escape", "pointercancel"]) {
+      await page.evaluate(() => { location.hash = "date=2025-01-03..2025-01-05"; window.rangeChanges = []; });
+      await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+      await page.mouse.move(from, y);
+      await page.mouse.down();
+      await page.mouse.move(to, y, { steps: 8 });
+      if (cancel === "return") await page.mouse.move(from, y, { steps: 8 });
+      if (cancel === "Escape") await page.keyboard.press("Escape");
+      if (cancel === "pointercancel") await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent("pointercancel", { pointerId: window.brushPointer, pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, bubbles: true })), { x: to, y });
+      await page.mouse.up();
+      await page.getByRole("heading", { name: "Editable Vega" }).click();
+      await expect.soft(tile(page, "Sales").getByText("12", { exact: true }), cancel).toBeVisible({ timeout: 5000 });
+      expect.soft((await pageHash(page)), cancel).toBe("#date=2025-01-03..2025-01-05");
+      expect.soft(await hashWrites(page), cancel).toBe(0);
+    }
+  });
+  test("a second finger cancels a Vega selection move", async ({ browser }) => {
+    const context = await browser.newContext({ hasTouch: true });
+    const page = await context.newPage();
+    try {
+      await countHashWrites(page);
+      await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+      await expect(tile(page, "Daily sales").getByLabel("Vega visualization").locator("svg")).toBeVisible();
+      await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+      const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+      for (const second of ["plot", "header"]) {
+        await page.evaluate(() => { location.hash = "date=2025-01-03..2025-01-05"; window.rangeChanges = []; });
+        await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+        const heading = await page.getByRole("heading", { name: "Editable Vega" }).boundingBox();
+        const other = second === "plot" ? { x: to + 30, y, id: 2 } : { x: heading.x + heading.width / 2, y: heading.y + heading.height / 2, id: 2 };
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y, id: 1 }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to, y, id: 1 }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: to, y, id: 1 }, other] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await page.getByRole("heading", { name: "Editable Vega" }).tap();
+        await expect.soft(tile(page, "Sales").getByText("12", { exact: true }), second).toBeVisible();
+        expect.soft((await pageHash(page)), second).toBe("#date=2025-01-03..2025-01-05");
+        expect.soft(await hashWrites(page), second).toBe(0);
+      }
+    } finally { await context.close(); }
+  });
+  for (const fixture of [{ name: "decimal", expression: "i / 10.0", max: 1, expected: "0..1" }, { name: "integer", expression: "i", max: 10, expected: "0..10" }]) test(`a new Vega ${fixture.name} selection uses the intended endpoints`, async ({ page }) => {
+    fs.writeFileSync(path.join(dir, "ordinary.yaml"), `title: Ordinary ticks
+sources:
+  ticks: {read: "(SELECT ${fixture.expression} AS tick, i AS value FROM generate_series(0, 10) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - type: vega
+    title: Ticks
+    select: {x: tick}
+    sql: "SELECT tick, value FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
+    spec:
+      mark: point
+      encoding:
+        x: {field: tick, type: quantitative, scale: {domain: [0, ${fixture.max}]}}
+        y: {field: value, type: quantitative}
+`);
+    execFileSync(cliCommand, cliArgs(["build", "ordinary.yaml", "--offline", "--out", "ordinary.html"]), { cwd: dir, stdio: "pipe" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pathToFileURL(path.join(dir, "ordinary.html")).href);
+    const chart = tile(page, "Ticks");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Rows").getByText("11", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("");
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(11);
+    const [a, b] = await Promise.all([0, 10].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.getByLabel("Vega visualization").boundingBox();
+    const y = plot.y + plot.height / 2;
+    await page.mouse.move(a.x + a.width / 2, y); await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, y, { steps: 8 }); await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe(`#tick=${fixture.expected}`);
+    await expect.soft(tile(page, "Rows").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  for (const fixture of [{ title: "Ranked numbers", total: "Ranked total", initial: "130", count: 7, target: 4 }, { title: "Ascending numbers", total: "Ascending total", initial: "90", count: 5, target: 3 }]) test(`Vega ${fixture.title} with a missing category: a drag does not write NaN`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(pathToFileURL(file).href + "#tick=1..2");
+    const chart = tile(page, fixture.title), total = tile(page, fixture.total);
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText(fixture.initial, { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#tick=1..2");
+    await chart.scrollIntoViewIfNeeded();
+    await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(fixture.count);
+    const [a, b] = await Promise.all([1, fixture.target].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.getByLabel("Vega visualization").boundingBox();
+    const from = { x: a.x + a.width / 2, y: plot.y + plot.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, from.y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
+    await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test("a Vega ordinal date selection with a missing category: a drag gives a valid range", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-01..2025-01-02");
+    const chart = tile(page, "Ordinal dates"), total = tile(page, "Ordinal date total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("90", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#date=2025-01-01..2025-01-02");
+    await chart.scrollIntoViewIfNeeded();
+    await expect(chart.locator("g.role-axis-label text").getByText("null", { exact: true })).toBeVisible();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(5);
+    const [a, b] = await Promise.all([3, 4].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.locator("g.role-frame path").first().boundingBox();
+    const from = { x: Math.max(a.x + a.width / 2 - 3, plot.x + 1), y: plot.y + plot.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, from)).not.toMatch(/move|resize/);
+    await page.mouse.down();
+    await page.mouse.move(Math.min(b.x + b.width / 2 + 3, plot.x + plot.width - 1), from.y, { steps: 8 });
+    await page.mouse.up();
+    await expect.soft.poll(async () => decodeURIComponent(await pageHash(page)), { timeout: 5000 }).toBe("#date=2025-01-03..2025-01-04");
+    await expect.soft(total.getByText("30", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test.describe("Vega presses outside the plot", () => {
+    test.use({ hasTouch: true });
+    for (const input of ["mouse", "touch"]) test(`a ${input} swipe below a Vega scatter plot leaves its selection unchanged`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 900 });
+      await countHashWrites(page);
+      await page.goto(pathToFileURL(file).href + "#x=1..4&y=0..3");
+      const chart = tile(page, "Points");
+      await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+      await expect(tile(page, "Total").getByText("111", { exact: true })).toBeVisible();
+      expect(await pageHash(page)).toBe("#x=1..4&y=0..3");
+      await chart.scrollIntoViewIfNeeded();
+      const frame = await chart.locator("g.role-frame path").first().boundingBox();
+      const marks = chart.locator("g.mark-symbol path");
+      const [a, b] = await Promise.all([0, 1].map(i => marks.nth(i).boundingBox()));
+      const start = { x: Math.round(b.x + b.width / 2), y: Math.round(frame.y + frame.height + 11) };
+      const end = { x: start.x, y: Math.round(start.y - (a.y - b.y)) };
+      if (input === "mouse") {
+        await page.mouse.move(start.x, start.y); await page.mouse.down();
+        await page.mouse.move(end.x, end.y, { steps: 8 }); await page.mouse.up();
+      } else {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      }
+      expect.soft(await pageHash(page)).toBe("#x=1..4&y=0..3");
+      await expect.soft(tile(page, "Total").getByText("111", { exact: true })).toBeVisible({ timeout: 5000 });
+      expect.soft(await hashWrites(page)).toBe(0);
+    });
+  });
+  test("a drag from a Vega line chart axis label leaves its selection unchanged", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-01..2025-01-05");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("15", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#date=2025-01-01..2025-01-05");
+    await chart.scrollIntoViewIfNeeded();
+    const label = chart.locator("g.role-axis-label text").getByText("8", { exact: true });
+    await expect(label).toBeVisible();
+    const box = await label.boundingBox();
+    const first = await dayX(page, 1), second = await dayX(page, 2);
+    const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(start.x, start.y); await page.mouse.down();
+    await page.mouse.move(start.x + 2 * (second - first), start.y, { steps: 8 }); await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe("#date=2025-01-01..2025-01-05");
+    await expect.soft(tile(page, "Sales").getByText("15", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await hashWrites(page)).toBe(0);
+  });
+  test("ordinary Vega month selection reaches the intended days", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href);
+    const chart = tile(page, "Calendar days");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Calendar total").getByText("190", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(19);
+    const boxes = await Promise.all([4, 8].map(i => marks.nth(i).boundingBox()));
+    const line = await chart.locator("g.mark-line path").first().boundingBox();
+    const y = line.y + line.height / 2;
+    const quarterDay = (boxes[1].x - boxes[0].x) / 16;
+    await page.mouse.move(boxes[0].x + boxes[0].width / 2 + quarterDay, y);
+    await page.mouse.down();
+    await page.mouse.move(boxes[1].x + boxes[1].width / 2 + quarterDay, y, { steps: 8 });
+    await page.mouse.up();
+    await expect(tile(page, "Calendar total").getByText("35", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  for (const title of ["Authored interval", "Authored scale"]) {
+  test(`${title} moves its linked authored interval`, async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
+    const chart = tile(page, title), total = tile(page, "Total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("11", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const [a, b, c] = boxes.map(point);
+    await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2);
+    await page.mouse.down();
+    await page.mouse.move((b.x + c.x) / 2, (b.y + c.y) / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect.soft(total.getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft((await pageHash(page))).toBe("#x=2..3&y=2..3");
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+    await expect.soft.poll(() => marks.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity)), { timeout: 5000 }).toEqual(["0.3", "1", "1", "0.3"]);
+  });
+  test(`${title} accepts an ordinary rectangle`, async ({ page }) => {
+    await page.goto(pathToFileURL(file).href);
+    const chart = tile(page, title);
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Total").getByText("1,111", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const [a, b, c] = boxes.map(point);
+    const dx = (c.x - b.x) * 0.1, dy = (b.y - c.y) * 0.1;
+    await page.mouse.move(a.x - dx, a.y + dy);
+    await page.mouse.down();
+    await page.mouse.move(b.x + dx, b.y - dy, { steps: 8 });
+    await page.mouse.up();
+    await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  }
+  test("authored Vega scale zoom leaves the selection unchanged", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
+    const chart = tile(page, "Authored scale"), total = tile(page, "Total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("11", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const mark = marks.nth(1);
+    const before = await mark.boundingBox();
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -300);
+    await page.keyboard.up("Control");
+    await expect.poll(async () => (await mark.boundingBox()).x, { timeout: 5000 }).not.toBe(before.x);
+    await page.getByRole("heading", { name: "Editable Vega" }).click();
+    await expect.soft(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    const params = new URLSearchParams((await pageHash(page)).slice(1));
+    expect.soft(params.get("x")).toBe("1..2");
+    expect.soft(params.get("y")).toBe("1..2");
+  });
+  test("ordinary Vega rectangle selects the intended points", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href);
+    const chart = tile(page, "Points");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Total").getByText("1,111", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const [a, b, c] = boxes.map(point);
+    const dx = (c.x - b.x) * 0.1, dy = (b.y - c.y) * 0.1;
+    await page.mouse.move(a.x - dx, a.y + dy);
+    await page.mouse.down();
+    await page.mouse.move(b.x + dx, b.y - dy, { steps: 8 });
+    await page.mouse.up();
+    await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1); // both axes in one change
+  });
+  test("ordinary Vega date selection reaches the intended days", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href);
+    await expect(tile(page, "Daily sales").getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("55", { exact: true })).toBeVisible();
+    const from = await dayX(page, 3), to = await dayX(page, 5), y = await dayY(page);
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 8 });
+    await page.mouse.up();
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  });
+});
 
 test("a vega tile draws over its rows offline, and a click on a bar filters the dashboard", async ({ page }) => {
   const dir = path.join(root, "examples/vega-lite");
@@ -45,6 +529,73 @@ test("a vega tile draws over its rows offline, and a click on a bar filters the 
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
     fs.rmSync(path.join(dir, "revenue.parquet"), { force: true });
+  }
+});
+
+test("authored Vega selections work with an unplotted BIGINT list", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-bigint-list-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Bigint list
+sources:
+  points: {read: "(VALUES ('A',1,1,1),('B',2,2,10),('C',3,3,100),('D',4,4,1000)) t(name,x,y,id)"}
+dims:
+  name: {col: name}
+ranges:
+  x: {col: x}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
+  - type: vega
+    title: Pick
+    select: {x: name}
+    sql: "SELECT name, x, y, [id::BIGINT, 7::BIGINT] AS metrics FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: pick, select: {type: point, fields: [name]}}
+      mark: bar
+      encoding:
+        x: {field: name, type: nominal}
+        y: {field: y, type: quantitative}
+  - type: vega
+    title: Interval
+    select: {x: x, y: y}
+    sql: "SELECT name, x, y, [id::BIGINT, 7::BIGINT] AS metrics FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.3}
+`);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", "out.html"]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(path.join(dir, "out.html")).href);
+    const pick = page.getByRole("group", { name: "Pick", exact: true });
+    const interval = page.getByRole("group", { name: "Interval", exact: true });
+    const total = page.getByRole("group", { name: "Total", exact: true });
+    await expect(total.getByText("1,111", { exact: true })).toBeVisible();
+    await expect.soft(pick.getByText(/Do not know how to serialize a BigInt/)).toHaveCount(0, { timeout: 1000 });
+    await expect.soft(interval.getByText(/Do not know how to serialize a BigInt/)).toHaveCount(0, { timeout: 1000 });
+    const bars = pick.locator("g.mark-rect.role-mark path");
+    await expect(bars).toHaveCount(4);
+    await bars.nth(1).click();
+    await expect(page).toHaveURL(/#name=B$/, { timeout: 5000 });
+    await expect(total.getByText("10", { exact: true })).toBeVisible();
+    await page.evaluate(() => { location.hash = ""; });
+    await expect(total.getByText("1,111", { exact: true })).toBeVisible();
+    await interval.scrollIntoViewIfNeeded();
+    const marks = interval.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const [a, b, c] = boxes.map(box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }));
+    const dx = (c.x - b.x) * 0.1, dy = (b.y - c.y) * 0.1;
+    await page.mouse.move(a.x - dx, a.y + dy); await page.mouse.down();
+    await page.mouse.move(b.x + dx, b.y - dy, { steps: 8 }); await page.mouse.up();
+    await expect(total.getByText("11", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/#x=.*&y=/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

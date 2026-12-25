@@ -1151,6 +1151,9 @@ function mountClear(handle, owned) {
   brushTools.push(sync);
   sync();
 }
+// The dashboard's filter state by meaning, without the zoom windows: a drag that began on another one is stale, also when
+// the newer filter is not its own target (it changes the rows it was read from).
+const heldKey = () => canon(filterSnapshot());
 // `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
 function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const host = handle.host;
@@ -1452,6 +1455,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   return {
     plot,
     refit: sync,
+    dragged: () => dragged, // a completed drag is never also a click on what lies under it
     deferClick,
     onDoubleClick() {
       for (const event of [firstClick, lastClick]) {
@@ -1554,6 +1558,7 @@ function mountFreeChart(tile, handle) {
       const dims = clickDims(tile);
       const raw = p.data;
       // The selected role's value comes from the clicked point's source row; a point without one reads its first coordinate.
+      if (tools?.dragged()) return;
       const row = sources[p.seriesIndex]?.[p.dataIndex];
       const value = row ? row[clickRoles(tile)[0]] : Array.isArray(raw) ? raw[0] : Array.isArray(raw?.value) ? raw.value[0] : raw?.name ?? p.name;
       if (!dims.length || value == null) return;
@@ -1608,6 +1613,7 @@ function mountChart(tile, handle) {
     new ResizeObserver(() => chart.resize()).observe(node);
     // A click selects the clicked element's key columns in the tile's click dimensions; with Ctrl or Cmd it toggles them.
     const pickRow = (row, mouse) => {
+      if (tools?.dragged()) return;
       const pairs = clickPairs(tile).filter(([, i]) => i < preset.click.length);
       const dims = pairs.map(([dim]) => dim);
       const values = pairs.map(([dim, i]) => asOption(dim, row?.[preset.click[i]]));
@@ -1714,13 +1720,42 @@ function mountVega(tile, handle) {
   let syncing = false; // the page's own writes into the view never come back as a gesture
   const pending = new Set(); // interval links the drag has moved and the release has not yet applied
   const links = vegaLinks(tile);
-  // One release handler for the tile's life: it applies the current view's finished drags, wherever the pointer is let go.
-  document.addEventListener("pointerup", () => setTimeout(() => {
-    const live = view;
-    const done = [...pending];
-    pending.clear();
-    if (live && !syncing) for (const link of done) vegaApply(link, vegaRead(live, link, live.featherbi[link.role]));
-  }, 0));
+  // Vega's own brush drag, by its pointer: only that pointer's release applies the intervals it moved, all in one change.
+  // Anything else that ends it (a cancel, Escape, a second finger) puts the filter state back into the view.
+  let native = null;
+  const release = apply => {
+    native = null;
+    setTimeout(() => {
+      const live = view;
+      const done = [...pending];
+      pending.clear();
+      if (!live || syncing) return;
+      if (apply) vegaApply(done.map(link => [link, vegaRead(live, link, live.featherbi[link.role])]));
+      else vegaSync();
+    }, 0);
+  };
+  const abandon = () => {
+    release(false);
+    dispatchEvent(new PointerEvent("pointerup")); // Vega's drag stream ends at the window's release: nothing is left for a later one
+  };
+  document.addEventListener("pointerup", event => event.pointerId === native && release(true));
+  document.addEventListener("pointercancel", event => event.pointerId === native && abandon());
+  document.addEventListener("keydown", event => event.key === "Escape" && native !== null && abandon());
+  // A selection signal that moved without a drag (a zoom, a resize) moved the drawn span, not the filter: the state is projected again.
+  let again = 0;
+  const resync = () => (again ||= setTimeout(() => {
+    again = 0;
+    vegaSync();
+  }));
+  // Before Vega's own streams: a primary press on the view is Vega's drag, and a second finger ends that one.
+  let began = ""; // the filter state Vega's drag began on
+  document.addEventListener("pointerdown", event => !event.isPrimary && native !== null && abandon(), true); // a second finger, anywhere on the page
+  handle.host.addEventListener("pointerdown", event => {
+    if (!event.isPrimary) return event.stopPropagation();
+    if (event.button === 0) [native, began] = [event.pointerId, heldKey()];
+  }, true);
+  // A newer change of the filters wins over Vega's drag in progress: it ends there and its release applies nothing.
+  brushTools.push(() => native !== null && heldKey() !== began && abandon());
   // The primary axis' window lives in the scale-bound parameter's signal `<param>_<field>`: undefined while unzoomed, else the domain.
   // The page's own writes (`quiet`) never come back as a gesture.
   let quiet = false;
@@ -1762,7 +1797,16 @@ function mountVega(tile, handle) {
   }
   const embed = async () => {
     const { spec, bound } = vegaSpec(tile, links, rows);
-    const embedded = (await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) })).view;
+    const result = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) });
+    const embedded = result.view;
+    // An interval's pixel span is the signal `<param>_<channel>`; Vega-Lite numbers it when a field of that name took the name
+    // first (`x: {field: x}`). The compiled spec says which: the one the data signal inverts. The rows are left out:
+    // no signal lives in them, and a BIGINT in a list does not serialize.
+    const compiled = JSON.stringify(result.vgSpec ?? "", (key, value) => (key === "data" ? undefined : value));
+    for (const link of links) {
+      const base = `${bound[link.role].name}_${link.role}`;
+      bound[link.role].span = [base, `${base}_1`, `${base}_2`].find(name => compiled.includes(`invert(\\"${link.role}\\", ${name})`)) ?? base;
+    }
     view = embedded;
     pending.clear();
     drawn = rowsKey(rows);
@@ -1776,8 +1820,9 @@ function mountVega(tile, handle) {
     for (const link of links) {
       embedded.addSignalListener(bound[link.role].name, () => {
         if (syncing || view !== embedded) return;
-        if (bound[link.role].kind === "interval") pending.add(link);
-        else vegaApply(link, vegaRead(embedded, link, bound[link.role]));
+        if (bound[link.role].kind !== "interval") vegaApply([[link, vegaRead(embedded, link, bound[link.role])]]);
+        else if (native !== null) pending.add(link);
+        else resync();
       });
     }
     view.featherbi = bound;
@@ -1785,16 +1830,19 @@ function mountVega(tile, handle) {
     zoomUp(embedded);
   };
   // Writes the page's filter state into the view's selections, where they differ; the view is not embedded again.
-  const vegaSync = async (data = false) => {
+  // One at a time: a second write never runs the view between the two axes of the first (Vega-Lite's scale trigger reads both).
+  let writes = Promise.resolve();
+  const vegaSync = (data = false) => (writes = writes.catch(() => {}).then(async () => {
     if (!view?.featherbi) return;
     syncing = true;
     try {
       if (data) await view.change("rows", vega.changeset().remove(() => true).insert(rows)).runAsync();
       for (const link of links) await vegaWrite(view, link, view.featherbi[link.role], rows);
+      await view.runAsync(); // the intervals' spans in one run: both axes of one parameter arrive together
     } finally {
       syncing = false;
     }
-  };
+  }));
   const fill = async (engine, current) => {
     try {
       if (!engine || !vegaEmbed) return; // their own alerts are already shown
@@ -1880,15 +1928,22 @@ function vegaRead(view, link, param) {
   if (!Number.isFinite(low) || !Number.isFinite(high)) return null;
   return brushKind(link.target) === "date" ? { from: dayOf(low), to: dayOf(high) } : { min: low, max: high };
 }
-// A completed gesture becomes filter state, the way a chart's drag does.
-function vegaApply(link, value) {
+// A completed gesture becomes filter state, the way a chart's drag does: [link, value] pairs, all in one change.
+function vegaApply(pairs) {
   settleClick(true);
-  if (value === null) return clearBrush(link.target), changed();
-  if (brushKind(link.target) === "dim") {
-    const values = value.map(v => optionOf(link.target, asOption(link.target, v))).filter(v => v !== undefined);
-    return values.length ? (setDim(link.target, values), changed()) : undefined;
+  const selection = [];
+  let cleared = false;
+  for (const [link, value] of pairs) {
+    if (value === null) {
+      clearBrush(link.target);
+      cleared = true;
+    } else if (brushKind(link.target) === "dim") {
+      const values = value.map(v => optionOf(link.target, asOption(link.target, v))).filter(v => v !== undefined);
+      if (values.length) selection.push([link.target, values]);
+    } else selection.push([link.target, value]);
   }
-  applyBrush([[link.target, value]]);
+  if (selection.length) applyBrush(selection);
+  else if (cleared) changed();
 }
 const vegaPixel = (scale, value, edge) => {
   const [a, b] = scale.range();
@@ -1924,7 +1979,7 @@ async function vegaWrite(view, link, param, data) {
       const at = values.map(v => domain.indexOf(v)).filter(i => i >= 0).sort((a, b) => a - b);
       const contiguous = at.every((i, k) => k === 0 || i === at[k - 1] + 1);
       const edges = at.flatMap(i => [scale(domain[i]), scale(domain[i]) + scale.bandwidth()]);
-      view.signal(`${param.name}_${link.role}`, edges.length && contiguous ? [Math.min(...edges) + 1, Math.max(...edges) - 1] : []);
+      view.signal(param.span, edges.length && contiguous ? [Math.min(...edges) + 1, Math.max(...edges) - 1] : []);
       if (!contiguous) {
         await view.runAsync();
         store({ unit: param.unit, fields, values: [at.map(i => domain[i])] });
@@ -1941,8 +1996,7 @@ async function vegaWrite(view, link, param, data) {
     const [low, high] = brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max].map(v => (v == null ? null : Number(v)));
     span = [vegaPixel(scale, low, false), vegaPixel(scale, high, true)].sort((a, b) => a - b);
   }
-  set(`${param.name}_${link.role}`, span);
-  await view.runAsync();
+  set(param.span, span); // run by the caller, with the other axis' span
 }
 
 // Pivot totals arrive from SQL as r_total/c_total markers; the renderer only lays them out. A header sorts the rows that

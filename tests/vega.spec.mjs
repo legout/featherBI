@@ -448,7 +448,7 @@ tiles:
     });
   }
   for (const fixture of [{ width: 320, size: "200%", first: 9, last: 10, total: "19" }, { width: 1440, size: "100%", first: 29, last: 30, total: "59" }]) {
-    test(`Vega visible right grip resizes an edge selection at ${fixture.width}px`, async ({ page }) => {
+    test(`Vega visible left grip resizes an edge selection at ${fixture.width}px`, async ({ page }) => {
       const date = day => `2025-01-${String(day).padStart(2, "0")}`;
       if (fixture.last === 30) {
         const yaml = fs.readFileSync(path.join(dir, "dashboard.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)");
@@ -464,19 +464,22 @@ tiles:
       const marks = chart.locator("g.mark-symbol path");
       await expect(marks).toHaveCount(fixture.last, { timeout: 5000 });
       const [a, b] = await Promise.all([fixture.first - 1, fixture.last - 1].map(i => marks.nth(i).boundingBox()));
-      const grip = await chart.locator("i").evaluateAll(nodes => nodes.map(node => {
+      const grips = await chart.locator("i").evaluateAll(nodes => nodes.map(node => {
         const r = node.getBoundingClientRect(), s = getComputedStyle(node);
         return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, visible: s.visibility === "visible" };
-      }).filter(r => r.visible && r.width > 0 && r.height > r.width).sort((a, b) => b.x - a.x)[0]);
-      expect(grip).toBeTruthy();
+      }).filter(r => r.visible && r.width > 0 && r.height > r.width));
+      const left = a.x + a.width / 2, right = b.x + b.width / 2;
+      expect(grips).toHaveLength(1);
+      const [grip] = grips;
+      expect(Math.abs(grip.x - left)).toBeLessThan(Math.abs(grip.x - right));
       await page.mouse.move(grip.x, grip.y);
       const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, grip);
       await page.mouse.down();
       await page.mouse.move(grip.x - (b.x - a.x), grip.y, { steps: 8 });
       await page.mouse.up();
       expect.soft(cursor).toMatch(/resize/);
-      await expect.soft(tile(page, "Sales").getByText(String(fixture.first), { exact: true })).toBeVisible({ timeout: 5000 });
-      expect.soft(new URL(page.url()).hash).toBe(`#date=${date(fixture.first)}..${date(fixture.first)}`);
+      await expect.soft(tile(page, "Sales").getByText(String(fixture.first - 1 + fixture.first + fixture.last), { exact: true })).toBeVisible({ timeout: 5000 });
+      expect.soft(new URL(page.url()).hash).toBe(`#date=${date(fixture.first - 1)}..${date(fixture.last)}`);
     });
   }
   test("a single Vega day at the plot edge moves without growing", async ({ page }) => {

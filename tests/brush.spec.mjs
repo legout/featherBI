@@ -1599,11 +1599,13 @@ for (const fixture of [{ width: 320, size: "200%", config: "editable-days", firs
     await expect(tile(page, "Sales").getByText(fixture.total, { exact: true })).toBeVisible();
     const last = await chartPoint(page, "Daily sales", [date(fixture.last), fixture.last]);
     const previous = await chartPoint(page, "Daily sales", [date(fixture.first), fixture.first]);
-    const grip = await chart.locator("i").evaluateAll(nodes => nodes.map(node => {
+    const grips = await chart.locator("i").evaluateAll(nodes => nodes.map(node => {
       const r = node.getBoundingClientRect(), s = getComputedStyle(node);
       return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, visible: s.visibility === "visible" };
-    }).filter(r => r.visible && r.width > 0 && r.height > r.width).sort((a, b) => b.x - a.x)[0]);
-    expect(grip).toBeTruthy();
+    }).filter(r => r.visible && r.width > 0 && r.height > r.width));
+    const rightGrips = grips.filter(grip => Math.abs(grip.x - last.x) < Math.abs(grip.x - previous.x));
+    expect(rightGrips).toHaveLength(1);
+    const [grip] = rightGrips;
     await page.mouse.move(grip.x, grip.y);
     const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, grip);
     await page.mouse.down();

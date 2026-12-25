@@ -612,14 +612,14 @@ test("zoom controls do not replace disabled or author-bound navigation", async (
   const authored = tile(page, "Authored Vega");
   await expect(authored.getByRole("img")).toBeVisible();
   expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("numbers:2..4");
-  for (const name of ["Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
+  for (const name of ["Zoom", "Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
     await expect(authored.getByRole("button", { name, exact: true })).toHaveCount(0);
   }
   await page.goto(built("off"));
   await shows(page, "Revenue", "$2,260.50");
   const disabled = tile(page, "Daily revenue");
   await expect(disabled.getByRole("img")).toBeVisible();
-  for (const name of ["Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
+  for (const name of ["Zoom", "Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
     await expect(disabled.getByRole("button", { name, exact: true })).toHaveCount(0);
   }
   expect(errors).toEqual([]);

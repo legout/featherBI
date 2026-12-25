@@ -43,7 +43,7 @@ test("authored dataZoom stays intact and map tiles have no zoom buttons", async 
     expect(zoom[0]).toMatchObject({ type: "slider", start: 20, end: 80, filterMode: "none" });
     const map = page.getByRole("group", { name: "Revenue by state", exact: true });
     await expect(map.getByRole("img")).toBeVisible();
-    for (const name of ["Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
+    for (const name of ["Zoom", "Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
       await expect(map.getByRole("button", { name, exact: true })).toHaveCount(0);
     }
     expect(errors).toEqual([]);

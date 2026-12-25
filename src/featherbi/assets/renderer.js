@@ -1347,7 +1347,8 @@ function selectionEditor({ plot, bar, handle, read, on = () => true }) {
       const side = grips[hit][a.axis === "y" ? 2 : 1];
       return side == null ? "move" : zonesOf(a, area).ends[side].part;
     });
-    if (x < area.x || x > area.x + area.width || y < area.y || y > area.y + area.height) return null;
+    const out = (p, from, size) => p < from - 1 || p > from + size + 1; // a pointer on the plot's last pixel is in it, however a browser rounds
+    if (out(x, area.x, area.width) || out(y, area.y, area.height)) return null;
     const parts = now.axes.map(a => partOf(a, a.axis === "y" ? y : x, area));
     return parts.includes(null) ? null : parts;
   };

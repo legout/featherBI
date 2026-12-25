@@ -95,6 +95,10 @@ tiles:
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
   fs.writeFileSync(path.join(tmp, "linked-controls-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "linked-controls.yaml"), "utf8")}`);
+  fs.writeFileSync(path.join(tmp, "isolated-controls.yaml"), fs.readFileSync(path.join(tmp, "linked-controls.yaml"), "utf8") + `  - {type: echarts, preset: scatter, title: Other group, zoom: {sync: other}, sql: "SELECT x, y FROM t ORDER BY x"}
+  - {type: echarts, preset: line, title: Same group days, zoom: {sync: numbers}, sql: "SELECT DATE '2025-01-01' + CAST(x AS INTEGER) AS x, y FROM t ORDER BY x"}
+  - {type: echarts, preset: scatter, id: standalone, title: Standalone, sql: "SELECT x, y FROM t ORDER BY x"}
+`);
   fs.writeFileSync(path.join(tmp, "numeric.yaml"), `title: Numeric categories
 name: numeric-categories
 sources:
@@ -440,6 +444,34 @@ test("zoom controls do not replace disabled or author-bound navigation", async (
   for (const name of ["Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {
     await expect(disabled.getByRole("button", { name, exact: true })).toHaveCount(0);
   }
+  expect(errors).toEqual([]);
+});
+
+test("standalone and group-and-kind zoom histories remain independent", async ({ page }) => {
+  const errors = await open(page, "isolated-controls");
+  await shows(page, "Rows", "21");
+  for (const title of ["ECharts points", "Other group", "Same group days", "Standalone"]) {
+    await expect(tile(page, title).getByRole("img")).toBeVisible();
+  }
+  const button = (title, name) => tile(page, title).getByRole("button", { name, exact: true });
+  await expect(button("ECharts points", "Zoom in")).toBeEnabled({ timeout: 1500 });
+  await button("ECharts points", "Zoom in").click();
+  const windows = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).getAll("zoom");
+  await expect.poll(windows).toContain("numbers:25..75");
+  for (const title of ["Other group", "Same group days", "Standalone"]) await expect(button(title, "Undo zoom")).toBeDisabled();
+  await button("Other group", "Zoom in").click();
+  await button("Same group days", "Zoom in").click();
+  await button("Standalone", "Zoom in").click();
+  await expect.poll(() => windows().length).toBe(4);
+  await button("Other group", "Undo zoom").click();
+  await expect.poll(windows).toContain("numbers:25..75");
+  await expect(button("Other group", "Undo zoom")).toBeDisabled();
+  for (const title of ["ECharts points", "Same group days", "Standalone"]) await expect(button(title, "Undo zoom")).toBeEnabled();
+  await button("Standalone", "Undo zoom").click();
+  await button("Same group days", "Undo zoom").click();
+  await expect.poll(windows).toEqual(["numbers:25..75"]);
+  await button("ECharts points", "Undo zoom").click();
+  await expect.poll(windows).toEqual([]);
   expect(errors).toEqual([]);
 });
 

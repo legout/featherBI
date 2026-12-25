@@ -1250,6 +1250,7 @@ function editAxis(target, axis, { names, cell, px, perPixel, extent }) {
 const heldKey = () => canon(filterSnapshot());
 const FIELD_EDGE = "border-base-content/70"; // an empty field's boundary at 3:1 or more on every design's surface (as a table's controls)
 const HANDLE = 12; // pixels a handle reaches to each side of its edge: a 24 px target (ADR 0007, Floor)
+const gripHalf = n => (n * parseFloat(getComputedStyle(document.documentElement).fontSize)) / 8; // half a painted grip's side in pixels, by its class (`w-2`: 2 quarter rems wide), as doubled text paints it
 let editors = 0; // for the form's ids
 // Spec 0022 §2: the page's own editor of a committed interval selection: one gesture, one preview and one form for both
 // engines. `read()` gives {area: the plot's rectangle, axes: [editAxis]} in `plot`'s pixels, or null with nothing to edit;
@@ -1284,8 +1285,10 @@ function selectionEditor({ plot, bar, handle, read, on = () => true }) {
   };
   // The one geometry of an interval along its axis, for the grips, the cursor and the press alike, in screen order: the
   // part that moves, `move`, and per side the bound it resizes with its grip's pixel, or null where the window clips the
-  // edge (what is seen there is not the bound). An interval too short for a 24 px part to move (a single day at the plot's
-  // edge, one category of a point scale) gets that part around its middle, and its grips beside it. Null: out of the window.
+  // edge (what is seen there is not the bound). An interval too short for a 24 px part to move (a single day, one category
+  // of a point scale) gets that part around its own middle, and its grips beside it. Where the plot ends before such a
+  // grip, the grip stands on its bound instead and resizes on its painted width alone (`tight`), unless it would cover the
+  // middle: then there is none, and the form resizes. Null: out of the window.
   const zonesOf = (a, area) => {
     const [a0, a1] = a.axis === "y" ? [area.y, area.y + area.height] : [area.x, area.x + area.width];
     const [from, to] = a.at(a.low, a.high);
@@ -1297,26 +1300,54 @@ function selectionEditor({ plot, bar, handle, read, on = () => true }) {
     const reach = side => Math.min(a.unit ? a[side] + a.unit / 3 : HANDLE, 0.4 * (s1 - s0));
     let move = [open[0] ? s0 + reach(flip ? "trail" : "lead") : s0, open[1] ? s1 - reach(flip ? "lead" : "trail") : s1];
     const short = move[1] - move[0] < 2 * HANDLE;
-    if (short) {
-      const middle = Math.min(Math.max((s0 + s1) / 2, a0 + HANDLE * (open[0] ? 2 : 1)), a1 - HANDLE * (open[1] ? 2 : 1)); // its grips stay in the plot
-      move = [middle - HANDLE, middle + HANDLE];
-    }
-    return { move, ends: [open[0] ? { part: flip ? "high" : "low", grip: short ? Math.min(s0, move[0] - HANDLE) : s0 } : null, open[1] ? { part: flip ? "low" : "high", grip: short ? Math.max(s1, move[1] + HANDLE) : s1 } : null] };
+    const middle = (s0 + s1) / 2;
+    if (short) move = [middle - HANDLE, middle + HANDLE];
+    const end = (side, part) => {
+      const edge = side ? s1 : s0;
+      if (!open[side] || !short) return open[side] ? { part, grip: edge } : null;
+      const beside = side ? Math.max(s1, move[1] + HANDLE) : Math.min(s0, move[0] - HANDLE);
+      if (beside >= a0 - 0.5 && beside <= a1 + 0.5) return { part, grip: beside };
+      return Math.abs(edge - middle) > gripHalf(2) ? { part, grip: edge, tight: true } : null;
+    };
+    return { move, ends: [end(0, flip ? "high" : "low"), end(1, flip ? "low" : "high")] };
   };
   // Which part of the interval a pixel on its axis takes: a bound, the inside, or null outside it.
   const partOf = (a, p, area) => {
     const zones = zonesOf(a, area);
     if (!zones) return null;
     const { move, ends: [near, far] } = zones;
-    if (near && p <= move[0]) return p >= near.grip - HANDLE ? near.part : null;
-    if (far && p >= move[1]) return p <= far.grip + HANDLE ? far.part : null;
+    const tight = [near, far].find(end => end?.tight && Math.abs(p - end.grip) <= gripHalf(2));
+    if (tight) return tight.part; // before the part that moves, which it lies on
+    if (near && !near.tight && p <= move[0]) return p >= near.grip - HANDLE ? near.part : null;
+    if (far && !far.tight && p >= move[1]) return p <= far.grip + HANDLE ? far.part : null;
     return p >= move[0] && p <= move[1] ? "move" : null;
+  };
+  // Where each grip stands, [x, y], or null for one that is not painted: it stands where its bound is resized (`zonesOf`),
+  // its own axes edited, their edges not clipped and, along an edge, room between the corners.
+  const spotsOf = now => {
+    const box = boxOf(now, now.axes.map(a => [a.low, a.high]));
+    if (!(box.x[1] >= box.x[0] && box.y[1] >= box.y[0])) return grips.map(() => null);
+    const zones = Object.fromEntries(now.axes.map(a => [a.axis, zonesOf(a, now.area)]));
+    const along = (axis, side) => (side == null ? (box[axis][0] + box[axis][1]) / 2 : zones[axis]?.ends[side]?.grip);
+    const room = axis => !zones[axis] || (zones[axis].ends[1]?.grip ?? box[axis][1]) - (zones[axis].ends[0]?.grip ?? box[axis][0]) >= 48;
+    return grips.map(([, x, y]) => {
+      const at = [along("x", x), along("y", y)];
+      return at[0] != null && at[1] != null && (x != null || room("x")) && (y != null || room("y")) ? at : null;
+    });
   };
   const partsAt = (now, [x, y]) => {
     const { area } = now;
-    // Along an edited axis the zones alone decide: a grip at the plot's edge is pressed where it is painted.
-    const off = (axis, p, from, size) => !now.axes.some(a => a.axis === axis) && (p < from || p > from + size);
-    if (off("x", x, area.x, area.width) || off("y", y, area.y, area.height)) return null;
+    if (x < area.x || x > area.x + area.width || y < area.y || y > area.y + area.height) {
+      // Outside the plot only a painted grip is pressed, on its painted box (a grip at the plot's edge reaches over it).
+      const spots = spotsOf(now);
+      const half = (side, other) => gripHalf(other == null ? 2 : side == null ? 6 : 3); // as the grips' classes size them: w-2 by h-6, a corner size-3
+      const hit = grips.findIndex(([, gx, gy], i) => spots[i] && Math.abs(x - spots[i][0]) <= half(gx, gy) && Math.abs(y - spots[i][1]) <= half(gy, gx));
+      if (hit < 0) return null;
+      return now.axes.map(a => {
+        const side = grips[hit][a.axis === "y" ? 2 : 1];
+        return side == null ? "move" : zonesOf(a, area).ends[side].part;
+      });
+    }
     const parts = now.axes.map(a => partOf(a, a.axis === "y" ? y : x, area));
     return parts.includes(null) ? null : parts;
   };
@@ -1355,16 +1386,11 @@ function selectionEditor({ plot, bar, handle, read, on = () => true }) {
     const box = shown && boxOf(shown, shown.axes.map(a => [a.low, a.high]));
     if (box) lay(frame, box);
     else frame.hidden = true;
-    const zones = Object.fromEntries(frame.hidden ? [] : shown.axes.map(a => [a.axis, zonesOf(a, shown.area)]));
-    // A grip stands where its bound is resized (`zonesOf`): its own axes edited, their edges not clipped and, along an
-    // edge, room between the corners.
-    const along = (axis, side) => (side == null ? (box[axis][0] + box[axis][1]) / 2 : zones[axis]?.ends[side]?.grip);
-    const room = axis => !zones[axis] || (zones[axis].ends[1]?.grip ?? box[axis][1]) - (zones[axis].ends[0]?.grip ?? box[axis][0]) >= 48;
-    for (const [grip, x, y] of grips) {
-      const at = frame.hidden ? [] : [along("x", x), along("y", y)];
-      grip.hidden = !(at[0] != null && at[1] != null && (x != null || room("x")) && (y != null || room("y")));
-      Object.assign(grip.style, { left: `${at[0]}px`, top: `${at[1]}px` });
-    }
+    const spots = shown ? spotsOf(shown) : [];
+    grips.forEach(([grip], i) => {
+      grip.hidden = !spots[i];
+      if (spots[i]) Object.assign(grip.style, { left: `${spots[i][0]}px`, top: `${spots[i][1]}px` });
+    });
   };
   // The pointer over a handle shows what a drag there would do.
   plot.addEventListener("pointermove", event => {

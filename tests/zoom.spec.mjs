@@ -401,6 +401,30 @@ for (const origin of ["ECharts points", "Vega points"]) {
   });
 }
 
+test("zoom movement stops at the data boundary without changing width", async ({ page }) => {
+  const errors = await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  await expect(tile(page, "ECharts points").getByRole("img")).toBeVisible();
+  const chart = tile(page, "ECharts points");
+  const button = name => chart.getByRole("button", { name, exact: true });
+  await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
+  await expect(button("Zoom out")).toBeDisabled();
+  await expect(button("Undo zoom")).toBeDisabled();
+  await button("Zoom in").click();
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toBe("numbers:25..75");
+  await button("Move right").click();
+  await expect.poll(window).toBe("numbers:37.5..87.5");
+  await button("Move right").click();
+  await expect.poll(window).toBe("numbers:50..100");
+  await expect(button("Move right")).toBeDisabled();
+  await button("Zoom out").click();
+  await expect.poll(window).toBeNull();
+  await expect(button("Zoom out")).toBeDisabled();
+  await shows(page, "Rows", "21");
+  expect(errors).toEqual([]);
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

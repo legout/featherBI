@@ -339,6 +339,29 @@ test("filter refresh keeps history for an unchanged domain and clears it for a c
   expect(errors).toEqual([]);
 });
 
+test.describe("pinch history", () => {
+  test.use({ hasTouch: true });
+  test("a pinch is one undo step shared with the peer", async ({ page }) => {
+  const errors = await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const center = await chartPoint(page, "ECharts points", [50, 50]);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: center.x - 40, y: center.y }, { x: center.x + 40, y: center.y }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: center.x - 100, y: center.y }, { x: center.x + 100, y: center.y }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toMatch(/^numbers:/);
+  const undo = tile(page, "Vega points").getByRole("button", { name: "Undo zoom", exact: true });
+  await expect(undo).toBeEnabled({ timeout: 1500 });
+  await undo.click();
+  await expect.poll(window).toBeNull();
+  await expect(undo).toBeDisabled();
+  await shows(page, "Rows", "21");
+  expect(errors).toEqual([]);
+  });
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

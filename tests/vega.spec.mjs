@@ -419,6 +419,27 @@ tiles:
     expect.soft((await pageHash(page))).toBe("#tick=0.6..0.8");
     await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
   });
+  for (const width of [1440, 390]) test(`a new Vega large-integer selection snaps to whole rows at ${width}px`, async ({ page }) => {
+    buildTicks(100);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(pathToFileURL(path.join(dir, "ticks-100.html")).href);
+    const chart = tile(page, "Ticks");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Rows").getByText("101", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("");
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(101);
+    const [a, b] = await Promise.all([11, 22].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.getByLabel("Vega visualization").boundingBox();
+    const y = Math.round(plot.y + plot.height / 2);
+    await page.mouse.move(Math.round(a.x + a.width / 2), y);
+    await page.mouse.down();
+    await page.mouse.move(Math.round(b.x + b.width / 2), y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(decodeURIComponent(await pageHash(page))).toBe("#tick=1000000000000011..1000000000000022");
+    await expect.soft(tile(page, "Rows").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
   for (const { limit, low, high, from, to } of [
     { limit: 1000, low: 111, high: 226, from: 168, to: 188 },
     { limit: 50, low: 11, high: 22, from: 16, to: 18 },

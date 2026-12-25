@@ -189,7 +189,7 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM numbers WHERE {{filters:numbers}}"}
   - {type: echarts, preset: line, title: Numbers, brush: tick, sql: "SELECT tick AS x, amount AS y FROM numbers WHERE {{filters:numbers}} ORDER BY tick DESC"}
 `);
-  for (const limit of [50, 1000]) fs.writeFileSync(path.join(tmp, `ticks-${limit}.yaml`), `title: Precise ticks
+  for (const limit of [50, 100, 1000]) fs.writeFileSync(path.join(tmp, `ticks-${limit}.yaml`), `title: Precise ticks
 sources:
   ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
 ranges:
@@ -1816,6 +1816,22 @@ test("editable range: moving at the boundary keeps width and resizing cannot cro
   await expect.soft(tile(page, "Sales").getByText("5", { exact: true })).toBeVisible({ timeout: 5000 });
   expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-05..2025-01-05");
   await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+for (const width of [1440, 390]) test(`a new large-integer selection snaps to whole rows at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await open(page, "ticks-100");
+  await expect(tile(page, "Ticks").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Rows").getByText("101", { exact: true })).toBeVisible();
+  expect(await pageHash(page)).toBe("");
+  const from = await chartPoint(page, "Ticks", [1000000000000011, 50]);
+  const to = await chartPoint(page, "Ticks", [1000000000000022, 50]);
+  await page.mouse.move(Math.round(from.x), Math.round(from.y));
+  await page.mouse.down();
+  await page.mouse.move(Math.round(to.x), Math.round(to.y), { steps: 8 });
+  await page.mouse.up();
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#tick=1000000000000011..1000000000000022");
+  await expect.soft(tile(page, "Rows").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
 test("moving large integer bounds preserves their exact width", async ({ page }) => {

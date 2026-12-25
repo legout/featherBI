@@ -670,6 +670,26 @@ tiles:
       expect.soft(await hashWrites(page)).toBe(0);
     });
   });
+  test("a drag from a Vega line chart axis label leaves its selection unchanged", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-01..2025-01-05");
+    const chart = tile(page, "Daily sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Sales").getByText("15", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#date=2025-01-01..2025-01-05");
+    await chart.scrollIntoViewIfNeeded();
+    const label = chart.locator("g.role-axis-label text").getByText("8", { exact: true });
+    await expect(label).toBeVisible();
+    const box = await label.boundingBox();
+    const first = await dayX(page, 1), second = await dayX(page, 2);
+    const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(start.x, start.y); await page.mouse.down();
+    await page.mouse.move(start.x + 2 * (second - first), start.y, { steps: 8 }); await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe("#date=2025-01-01..2025-01-05");
+    await expect.soft(tile(page, "Sales").getByText("15", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await hashWrites(page)).toBe(0);
+  });
   test("Vega selection moving at the data edge preserves width", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href + "#date=2025-01-08..2025-01-09");

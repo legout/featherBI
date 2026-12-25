@@ -1465,13 +1465,16 @@ for (const fixture of [
   { name: "large", initial: "1000000000000.002..1000000000000.004", from: 1000000000000.003, to: 1000000000000.004, expected: "1000000000000.003..1000000000000.005" },
   { name: "tiny", initial: "2e-102..4e-102", from: 3e-102, to: 4e-102, expected: "3e-102..5e-102" },
 ]) test(`moving ${fixture.name} numeric steps preserves the range`, async ({ page }) => {
+  await countHashWrites(page);
   await open(page, `step-${fixture.name}`, `#tick=${fixture.initial}`);
   await expect(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible();
   expect(hash(page)).toBe(`#tick=${fixture.initial}`);
   await drag(page, "Ticks", [fixture.from, 5], [fixture.to, 5]);
   const result = decodeURIComponent(new URL(page.url()).hash).slice(6);
-  if (fixture.name === "tiny") expect.soft([fixture.initial, fixture.expected]).toContain(result);
-  else expect.soft(result).toBe(fixture.expected);
+  if (fixture.name === "tiny") {
+    expect.soft([fixture.initial, fixture.expected]).toContain(result);
+    if (result === fixture.initial) expect.soft(await hashWrites(page)).toBe(0);
+  } else expect.soft(result).toBe(fixture.expected);
   await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
 });
 

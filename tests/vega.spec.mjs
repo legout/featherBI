@@ -345,6 +345,7 @@ tiles:
     { name: "large", expression: "1000000000000 + i * 0.001", min: "1000000000000", max: "1000000000000.01", initial: "1000000000000.002..1000000000000.004", expected: "1000000000000.003..1000000000000.005" },
     { name: "tiny", expression: "i * 1e-102", min: "0", max: "1e-101", initial: "2e-102..4e-102", expected: "3e-102..5e-102" },
   ]) test(`Vega moving ${fixture.name} numeric steps preserves the range`, async ({ page }) => {
+    await countHashWrites(page);
     fs.writeFileSync(path.join(dir, "step.yaml"), `title: Step ticks
 sources:
   ticks: {read: "(SELECT ${fixture.expression} AS tick, i AS value FROM generate_series(0, 10) t(i))"}
@@ -363,7 +364,7 @@ tiles:
         y: {field: value, type: quantitative}
 `);
     execFileSync(cliCommand, cliArgs(["build", "step.yaml", "--offline", "--out", "step.html"]), { cwd: dir, stdio: "pipe" });
-    await page.goto(pathToFileURL(path.join(dir, "step.html")).href + `#tick=${fixture.initial}`);
+    await page.goto(`${pathToFileURL(path.join(dir, "step.html")).href}#tick=${fixture.initial}`);
     const chart = tile(page, "Ticks");
     await expect(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible();
     expect(new URL(page.url()).hash).toBe(`#tick=${fixture.initial}`);
@@ -377,8 +378,10 @@ tiles:
     await page.mouse.move(b.x + b.width / 2, y, { steps: 8 });
     await page.mouse.up();
     const result = decodeURIComponent(new URL(page.url()).hash).slice(6);
-    if (fixture.name === "tiny") expect.soft([fixture.initial, fixture.expected]).toContain(result);
-    else expect.soft(result).toBe(fixture.expected);
+    if (fixture.name === "tiny") {
+      expect.soft([fixture.initial, fixture.expected]).toContain(result);
+      if (result === fixture.initial) expect.soft(await hashWrites(page)).toBe(0);
+    } else expect.soft(result).toBe(fixture.expected);
     await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
   });
   test("Vega moving a decimal range retains inclusive endpoints", async ({ page }) => {
@@ -400,7 +403,7 @@ tiles:
         y: {field: value, type: quantitative}
 `);
     execFileSync(cliCommand, cliArgs(["build", "decimal.yaml", "--offline", "--out", "decimal.html"]), { cwd: dir, stdio: "pipe" });
-    await page.goto(pathToFileURL(path.join(dir, "decimal.html")).href + "#tick=0.4..0.6");
+    await page.goto(`${pathToFileURL(path.join(dir, "decimal.html")).href}#tick=0.4..0.6`);
     const chart = tile(page, "Ticks");
     await expect(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible();
     expect(new URL(page.url()).hash).toBe("#tick=0.4..0.6");
@@ -453,7 +456,7 @@ tiles:
         execFileSync(cliCommand, cliArgs(["build", "thirty.yaml", "--offline", "--out", "thirty.html"]), { cwd: dir, stdio: "pipe" });
       }
       await page.setViewportSize({ width: fixture.width, height: 900 });
-      await page.goto(pathToFileURL(fixture.last === 30 ? path.join(dir, "thirty.html") : file).href + `#date=${date(fixture.first)}..${date(fixture.last)}`);
+      await page.goto(`${pathToFileURL(fixture.last === 30 ? path.join(dir, "thirty.html") : file).href}#date=${date(fixture.first)}..${date(fixture.last)}`);
       await page.evaluate(size => { document.documentElement.style.fontSize = size; }, fixture.size);
       const chart = tile(page, "Daily sales");
       await expect(tile(page, "Sales").getByText(fixture.total, { exact: true })).toBeVisible();

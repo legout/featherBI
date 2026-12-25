@@ -191,13 +191,26 @@ for (const origin of ["ECharts points", "Vega points"]) {
     await expect(tile(page, "ECharts points").getByRole("img")).toBeVisible();
     await expect(tile(page, "Vega points").getByRole("img")).toBeVisible();
     expect(new URL(page.url()).hash).toBe("");
+    const marks = tile(page, "Vega points").locator("g.role-mark path");
+    await expect(marks).toHaveCount(21);
+    const echartsGap = async () => {
+      const a = await chartPoint(page, "ECharts points", [40, 40]);
+      const b = await chartPoint(page, "ECharts points", [60, 60]);
+      return Math.abs(a.x - b.x);
+    };
+    const vegaGap = async () => Math.abs((await marks.nth(8).boundingBox()).x - (await marks.nth(12).boundingBox()).x);
+    const baseline = { e: await echartsGap(), v: await vegaGap() };
+    expect(baseline.e).toBeGreaterThan(0);
+    expect(baseline.v).toBeGreaterThan(0);
     const button = (title, name) => tile(page, title).getByRole("group", { name: "Chart actions" }).getByRole("button", { name, exact: true });
     const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
-    await expect(button(origin, "Zoom in")).toBeEnabled();
+    await expect(button(origin, "Zoom in")).toBeEnabled({ timeout: 1500 });
     await expect(button(origin, "Zoom out")).toBeDisabled();
     await expect(button(origin, "Undo zoom")).toBeDisabled();
     await button(origin, "Zoom in").click();
     await expect.poll(window).toBe("numbers:25..75");
+    await expect.poll(echartsGap).toBeGreaterThan(baseline.e * 1.5);
+    await expect.poll(vegaGap).toBeGreaterThan(baseline.v * 1.5);
     expect(await hashWrites(page)).toBe(1);
     await button(origin, "Move right").click();
     await expect.poll(window).toBe("numbers:37.5..87.5");
@@ -207,6 +220,8 @@ for (const origin of ["ECharts points", "Vega points"]) {
     expect(await hashWrites(page)).toBe(3);
     await button(origin, "Undo zoom").click();
     await expect.poll(window).toBeNull();
+    await expect.poll(echartsGap).toBeCloseTo(baseline.e, 0);
+    await expect.poll(vegaGap).toBeCloseTo(baseline.v, 0);
     expect(await hashWrites(page)).toBe(4);
     await expect(button(origin, "Undo zoom")).toBeDisabled();
     await expect(button(peer, "Undo zoom")).toBeDisabled();

@@ -668,7 +668,7 @@ function freeOption(tile, rows, sources = []) {
   const base = {
     aria: { enabled: true },
     animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
-    tooltip: { trigger: cartesian ? "axis" : "item", confine: true, className: "fb-tip" }, // fb-tip: hidden under a held edit (app.css)
+    tooltip: { trigger: cartesian ? "axis" : "item", confine: true },
   };
   if (cartesian) {
     // An axis the author did not give: categories for text or dates on x, a value axis otherwise. A span tool reads its names.
@@ -677,6 +677,9 @@ function freeOption(tile, rows, sources = []) {
     base.grid = { containLabel: true };
   }
   const option = restyle(base, { ...tile.option, series });
+  // fb-tip: hidden under a held edit (app.css). Added after the author's options, whose own class stays, as a preset's does.
+  const tip = tooltip => (tooltip && typeof tooltip === "object" ? { ...tooltip, className: `${tooltip.className ?? ""} fb-tip` } : tooltip);
+  option.tooltip = Array.isArray(option.tooltip) ? option.tooltip.map(tip) : tip(option.tooltip);
   // A category axis of the author's without data takes its names from the bound rows, so a span tool can read them back.
   for (const { axis } of spanAxes(tile)) {
     const model = [].concat(option[`${axis}Axis`])[0];

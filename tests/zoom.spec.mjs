@@ -231,11 +231,18 @@ for (const origin of ["ECharts points", "Vega points"]) {
     await expect.poll(echartsGap).toBeGreaterThan(baseline.e * 1.5);
     await expect.poll(vegaGap).toBeGreaterThan(baseline.v * 1.5);
     expect(await hashWrites(page)).toBe(1);
+    const echarts40 = async () => (await chartPoint(page, "ECharts points", [40, 40])).x;
+    const vega40 = async () => (await marks.nth(8).boundingBox()).x;
+    const beforeMove = { e: await echarts40(), v: await vega40() };
     await button(origin, "Move right").click();
     await expect.poll(window).toBe("numbers:37.5..87.5");
+    await expect.poll(echarts40).toBeLessThan(beforeMove.e - baseline.e);
+    await expect.poll(vega40).toBeLessThan(beforeMove.v - baseline.v);
     expect(await hashWrites(page)).toBe(2);
     await button(peer, "Undo zoom").click();
     await expect.poll(window).toBe("numbers:25..75");
+    await expect.poll(echarts40).toBeCloseTo(beforeMove.e, 0);
+    await expect.poll(vega40).toBeCloseTo(beforeMove.v, 0);
     expect(await hashWrites(page)).toBe(3);
     await button(origin, "Undo zoom").click();
     await expect.poll(window).toBeNull();

@@ -177,6 +177,14 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM numbers WHERE {{filters:numbers}}"}
   - {type: echarts, preset: line, title: Numbers, brush: tick, sql: "SELECT tick AS x, amount AS y FROM numbers WHERE {{filters:numbers}} ORDER BY ord"}
 `);
+  fs.writeFileSync(path.join(tmp, "null-dates.yaml"), `title: Dates with a missing value
+sources:
+  dates: {read: "(VALUES (DATE '2025-01-01',50,1),(DATE '2025-01-02',40,2),(NULL,30,3),(DATE '2025-01-03',20,4),(DATE '2025-01-04',10,5)) t(day, amount, ord)"}
+date: {col: day, default: all}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM dates WHERE {{filters:dates}}"}
+  - {type: echarts, preset: line, title: Dates, brush: date, sql: "SELECT day AS x, amount AS y FROM dates WHERE {{filters:dates}} ORDER BY ord"}
+`);
   fs.writeFileSync(path.join(tmp, "editable-days-30.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)"));
   fs.writeFileSync(path.join(tmp, "editable-scatter.yaml"), `title: Editable scatter
 name: editable-scatter
@@ -242,6 +250,7 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-bars-null.yaml"), fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8").replace("(4, 4, 'D', 1000)", "(4, 4, 'D', 1000), (5, 5, NULL, 7)"));
   fs.writeFileSync(path.join(tmp, "editable-regions.yaml"), `title: Editable regions
 sources:
   sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(name, region, amount)"}
@@ -1219,6 +1228,18 @@ test("selection form uses ordered category endpoints", async ({ page }) => {
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("a text category selection remains editable with a missing category", async ({ page }) => {
+  await open(page, "editable-bars-null", "#name=B");
+  const chart = tile(page, "Bars");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe("#name=B");
+  await expect(chart.getByRole("button", { name: "Edit selection", exact: true })).toBeEnabled();
+  await drag(page, "Bars", ["B", 1], ["C", 1]);
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#name=C");
+  await expect.soft(tile(page, "Total").getByText("100", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
 test("selection editor is unavailable without a contiguous selection", async ({ page }) => {
   await open(page, "editable-bars");
   const chart = tile(page, "Bars");
@@ -1490,6 +1511,22 @@ for (const [order, initial] of [["mixed", "130"], ["ascending", "90"]]) for (con
   await page.mouse.up();
   expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
   await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+test("a date category selection with a missing value cannot be edited", async ({ page }) => {
+  await open(page, "null-dates", "#date=2025-01-01..2025-01-02");
+  const chart = tile(page, "Dates");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Total").getByText("90", { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-01..2025-01-02");
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
+  const point = await chartPoint(page, "Dates", ["2025-01-02", 30]);
+  await page.mouse.move(point.x, point.y);
+  expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, point)).not.toMatch(/move|resize/);
+  await drag(page, "Dates", ["2025-01-02", 30], ["2025-01-03", 30]);
+  expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
+  await expect.soft(tile(page, "Total").getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });
 });
 
 for (const fixture of [

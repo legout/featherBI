@@ -314,6 +314,31 @@ test("wheel zoom groups short pauses into one undo and long pauses into two", as
   expect(errors).toEqual([]);
 });
 
+test("filter refresh keeps history for an unchanged domain and clears it for a changed domain", async ({ page }) => {
+  const errors = await open(page, "hand");
+  await shows(page, "Revenue", "$2,260.50");
+  const stable = tile(page, "Daily revenue");
+  const changing = tile(page, "Revenue by sales day");
+  await expect(stable.getByRole("img")).toBeVisible();
+  await expect(changing.getByRole("img")).toBeVisible();
+  const control = (chart, name) => chart.getByRole("button", { name, exact: true });
+  await expect(control(stable, "Zoom in")).toBeEnabled({ timeout: 1500 });
+  await control(stable, "Zoom in").click();
+  await expect(control(stable, "Undo zoom")).toBeEnabled();
+  const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+  params.set("region", "EU");
+  await page.evaluate(hash => { location.hash = hash; }, params.toString());
+  await shows(page, "Revenue", "$850.00");
+  await expect(control(stable, "Undo zoom")).toBeEnabled(); // daily series includes every day even when region changes
+  await control(stable, "Undo zoom").click();
+  await expect(control(stable, "Undo zoom")).toBeDisabled();
+  await control(changing, "Zoom in").click();
+  await expect(control(changing, "Undo zoom")).toBeEnabled();
+  await page.getByLabel("From", { exact: true }).fill("2025-02-15");
+  await expect(control(changing, "Undo zoom")).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
 test("ordinary bars and authored Vega support linked zoom", async ({ page }) => {
   const errors = await open(page, "compat", "#zoom=numbers:2..4");
   await expect(zoomBox(page, "Bars")).toBeVisible();

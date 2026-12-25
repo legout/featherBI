@@ -11,3 +11,5 @@ export async function countHashWrites(page) {
   });
 }
 export const hashWrites = page => page.evaluate(() => window.rangeChanges.length);
+
+export const pageHash = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(location.hash)))));

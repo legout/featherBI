@@ -668,7 +668,7 @@ function freeOption(tile, rows, sources = []) {
   const base = {
     aria: { enabled: true },
     animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
-    tooltip: { trigger: cartesian ? "axis" : "item", confine: true },
+    tooltip: { trigger: cartesian ? "axis" : "item", confine: true, className: "fb-tip" }, // fb-tip: hidden under a held edit (app.css)
   };
   if (cartesian) {
     // An axis the author did not give: categories for text or dates on x, a value axis otherwise. A span tool reads its names.

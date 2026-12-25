@@ -1196,6 +1196,10 @@ function editAxis(target, axis, { names, cell, px, perPixel, extent }) {
     const day = x => String(x).slice(0, 10);
     // A range is edited on an ordered axis only, ascending or descending (`ORDER BY day DESC`): there the ends of a span
     // are its least and its greatest value. On any other order a drag draws a new selection.
+    // Every category must be a value of the range's kind: a missing or foreign one (NULL, text) has no place in the order,
+    // and would hide an inversion or become a bound.
+    const ordered = x => x != null && (kind === "date" ? isoDate(day(x)) : (v => typeof v === "string" || Number.isFinite(v))(numeral(String(x))));
+    if (kind !== "dim" && !Array.from(names).every(ordered)) return null;
     const less = (i, j) => (kind === "date" ? day(names[i]) < day(names[j]) : exact(numeral(String(names[i]))) < exact(numeral(String(names[j]))));
     const up = names.every((_, i) => !i || !less(i, i - 1));
     if (kind !== "dim" && !up && !names.every((_, i) => !i || !less(i - 1, i))) return null;
@@ -2209,7 +2213,14 @@ function mountVega(tile, handle) {
     }
     return axes.length ? { area: { x: off.x, y: off.y, width: view.width(), height: view.height() }, axes } : null;
   };
-  const editor = links.length ? selectionEditor({ plot: frame, bar: actions?.bar, handle, read: intervals }) : null;
+  // A selection the page cannot edit is not Vega's to move either: the page's own brush lets the press through, which
+  // draws a new selection, as on a chart (app.css).
+  const read = () => {
+    const now = intervals();
+    frame.toggleAttribute("data-fixed", !now);
+    return now;
+  };
+  const editor = links.length ? selectionEditor({ plot: frame, bar: actions?.bar, handle, read }) : null;
   // Before Vega's own streams: a press on the selection is the page's edit, so neither the brush nor an author's scale
   // binding sees it; any other press is Vega's drag, and a second finger ends that one too.
   let began = ""; // the filter state Vega's drag began on

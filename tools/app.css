@@ -237,3 +237,5 @@
 [data-edit="nesw"], [data-edit="nesw"] * { cursor: nesw-resize !important; }
 /* Under a held edit no tooltip covers the preview's endpoints; the chart keeps its pointer and hover returns with the release. */
 [data-held] .fb-tip, :root:has([data-held]) .vg-tooltip { display: none !important; }
+/* A Vega selection the page cannot edit (a category axis out of order, or with a missing value) is not moved by its brush either: a press there draws a new one. */
+[data-fixed] :is(.featherbi_x_brush, .featherbi_y_brush) { pointer-events: none; }

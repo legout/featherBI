@@ -1800,8 +1800,9 @@ function mountVega(tile, handle) {
     const result = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) });
     const embedded = result.view;
     // An interval's pixel span is the signal `<param>_<channel>`; Vega-Lite numbers it when a field of that name took the name
-    // first (`x: {field: x}`). The compiled spec says which: the one the data signal inverts.
-    const compiled = JSON.stringify(result.vgSpec ?? "");
+    // first (`x: {field: x}`). The compiled spec says which: the one the data signal inverts. The rows are left out:
+    // no signal lives in them, and a BIGINT in a list does not serialize.
+    const compiled = JSON.stringify(result.vgSpec ?? "", (key, value) => (key === "data" ? undefined : value));
     for (const link of links) {
       const base = `${bound[link.role].name}_${link.role}`;
       bound[link.role].span = [base, `${base}_1`, `${base}_2`].find(name => compiled.includes(`invert(\\"${link.role}\\", ${name})`)) ?? base;

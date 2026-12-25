@@ -1190,7 +1190,11 @@ let editors = 0; // for the form's ids
 function selectionEditor({ plot, bar, handle, read }) {
   let held = ""; // the filter state the form began on
   let form = null;
+  // One rule for the button and the form: the chart shows a finished paint of the current filters and rows. A new query
+  // ends it (`stale`), its paint begins it (`painted`); a query that fails leaves the button off until the next paint.
+  let fresh = false;
   const edit = bar.appendChild(toolButton(say("editSelection"), toolIcon("M4 20h4L19 9l-4-4L4 16z", "M13 7l4 4"))); // last: the group's earlier Tab order stays
+  edit.disabled = true;
   edit.setAttribute("aria-expanded", "false");
   const close = () => {
     if (!form) return;
@@ -1208,14 +1212,14 @@ function selectionEditor({ plot, bar, handle, read }) {
   };
   const place = () => {
     if (form) fit();
-    const now = read();
+    const now = fresh ? read() : null;
     if (!now) close();
     if (!now && document.activeElement === edit) parkFocus(handle);
     edit.disabled = !now;
   };
   // Edit selection: the same change by form, the keyboard and single-pointer path. A set offers the axis' ordered labels.
   const open = () => {
-    const now = read();
+    const now = fresh ? read() : null;
     if (!now) return;
     held = heldKey();
     const id = `edit-selection-${++editors}`;
@@ -1259,6 +1263,7 @@ function selectionEditor({ plot, bar, handle, read }) {
     actions.appendChild(el("button", "btn btn-sm btn-primary", say("apply"))).type = "submit";
     form.onsubmit = event => {
       event.preventDefault();
+      if (!fresh || heldKey() !== held || !read()) return close(); // the same rule again, before a field is read
       const selection = [];
       let refused = null;
       for (const { a, kind, inputs, problem } of fields) {
@@ -1307,7 +1312,11 @@ function selectionEditor({ plot, bar, handle, read }) {
     if (heldKey() !== held) close();
     place();
   });
-  return { place };
+  const paint = now => () => {
+    fresh = now;
+    place();
+  };
+  return { place, painted: paint(true), stale: paint(false) };
 }
 // `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
 function mountTools(tile, handle, getChart, rowOf = () => undefined) {
@@ -1621,6 +1630,8 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     plot,
     refit: sync,
     place: () => editor?.place(), // after every paint: the form's button follows the painted axes
+    painted: () => editor?.painted(),
+    stale: () => editor?.stale(),
     dragged: () => dragged, // a completed drag is never also a click on what lies under it
     deferClick,
     onDoubleClick() {
@@ -1736,7 +1747,7 @@ function mountFreeChart(tile, handle) {
     });
     legend?.attach(chart, node);
   };
-  return async (engine, current) => {
+  const fill = async (engine, current) => {
     try {
       if (!engine || !echarts) return;
       const rows = withKeys(tile, await run(engine, tile, tile.sql));
@@ -1751,10 +1762,13 @@ function mountFreeChart(tile, handle) {
         tools?.refit?.();
       }
       else chart.clear();
+      tools?.painted();
     } finally {
       if (current()) handle.update({ busy: false });
     }
   };
+  fill.invalidate = () => tools?.stale();
+  return fill;
 }
 
 // How far from a line point a click still picks it, in px: the size of a drawn symbol's hit area and a little more.
@@ -1831,7 +1845,7 @@ function mountChart(tile, handle) {
       });
     }
   };
-  return async (engine, current) => {
+  const fill = async (engine, current) => {
     try {
       if (!engine || !echarts) return; // their own alerts are already shown
       const rows = withKeys(tile, await run(engine, tile, tile.sql));
@@ -1870,10 +1884,13 @@ function mountChart(tile, handle) {
         chart.clear();
         keys = [];
       }
+      tools?.painted();
     } finally {
       if (current()) handle.update({ busy: false });
     }
   };
+  fill.invalidate = () => tools?.stale();
+  return fill;
 }
 
 // A Vega-Lite tile (spec 0012 §4): the page puts the query's rows in as `data.values`; the page's theme is the spec's
@@ -2038,12 +2055,12 @@ function mountVega(tile, handle) {
       if (!rows.length) {
         view = null;
         plot.replaceChildren(); // an empty chart is the shell's "No data" message
-        editor?.place();
       } else if (view) {
         const key = rowsKey(rows);
         await vegaSync(key !== drawn);
         drawn = key;
       } else await embed();
+      if (current()) editor?.painted(); // a newer state's own paint follows otherwise
     } finally {
       if (current()) handle.update({ busy: false });
     }
@@ -2051,6 +2068,7 @@ function mountVega(tile, handle) {
   fill.theme = () => {
     if (vegaEmbed && rows.length) embed();
   };
+  fill.invalidate = () => editor?.stale();
   return fill;
 }
 

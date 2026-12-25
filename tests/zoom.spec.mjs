@@ -479,6 +479,25 @@ test("zoom controls do not replace disabled or author-bound navigation", async (
   expect(errors).toEqual([]);
 });
 
+test("an author's Vega scale binding still responds to wheel zoom", async ({ page }) => {
+  const errors = await open(page, "compat");
+  const chart = tile(page, "Authored Vega");
+  const marks = chart.locator("g.role-mark path");
+  await expect(marks).toHaveCount(5);
+  const gap = async () => Math.abs((await marks.nth(1).boundingBox()).x - (await marks.nth(3).boundingBox()).x);
+  const initial = await gap();
+  expect(initial).toBeGreaterThan(0);
+  const plot = chart.getByRole("img");
+  await plot.scrollIntoViewIfNeeded();
+  const box = await plot.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  await expect.poll(gap).toBeGreaterThan(initial);
+  expect(errors).toEqual([]);
+});
+
 test("standalone and group-and-kind zoom histories remain independent", async ({ page }) => {
   const errors = await open(page, "isolated-controls");
   await shows(page, "Rows", "21");

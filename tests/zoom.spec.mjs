@@ -390,19 +390,28 @@ test("a link that brings another window, or none, leaves nothing to undo", async
   await shows(page, "Rows", "21");
   const button = (title, name) => tile(page, title).getByRole("button", { name, exact: true });
   const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await openZoom(tile(page, "ECharts points"));
   await expect(button("ECharts points", "Zoom in")).toBeEnabled();
   await button("ECharts points", "Zoom in").click();
   await expect.poll(window).toBe("numbers:25..75");
+  await openZoom(tile(page, "Vega points"));
   await expect(button("Vega points", "Undo zoom")).toBeEnabled();
   await page.evaluate(() => { location.hash = "zoom=numbers:10..40"; });
   await expect.poll(window).toBe("numbers:10..40");
-  for (const title of ["ECharts points", "Vega points"]) await expect(button(title, "Undo zoom")).toBeDisabled();
+  for (const title of ["ECharts points", "Vega points"]) {
+    await openZoom(tile(page, title));
+    await expect(button(title, "Undo zoom")).toBeDisabled();
+  }
   await button("Vega points", "Zoom in").click();
   await expect.poll(window).toBe("numbers:17.5..32.5");
+  await openZoom(tile(page, "ECharts points"));
   await expect(button("ECharts points", "Undo zoom")).toBeEnabled();
   await page.evaluate(() => { location.hash = ""; });
   await expect.poll(window).toBeNull();
-  for (const title of ["ECharts points", "Vega points"]) await expect(button(title, "Undo zoom")).toBeDisabled();
+  for (const title of ["ECharts points", "Vega points"]) {
+    await openZoom(tile(page, title));
+    await expect(button(title, "Undo zoom")).toBeDisabled();
+  }
   await shows(page, "Rows", "21");
   expect(errors).toEqual([]);
 });
@@ -412,9 +421,14 @@ test("German zoom controls remain keyboard reachable at narrow doubled text", as
   const errors = await open(page, "linked-controls-de");
   await shows(page, "Rows", "21");
   await page.addStyleTag({ content: "html { font-size: 200% !important }" });
-  const actions = tile(page, "ECharts points").getByRole("group", { name: "Diagrammaktionen" });
-  const button = name => actions.getByRole("button", { name, exact: true });
-  await expect(tile(page, "ECharts points").getByRole("img")).toBeVisible();
+  const chart = tile(page, "ECharts points");
+  const toggle = chart.getByRole("group", { name: "Diagrammaktionen" }).getByRole("button", { name: "Zoom", exact: true });
+  for (let i = 0; i < 50 && !(await toggle.evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Enter");
+  const panel = chart.getByRole("group", { name: "Zoom", exact: true });
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await expect(chart.getByRole("img")).toBeVisible();
   await expect(button("Vergrößern")).toBeEnabled({ timeout: 1500 });
   for (const name of ["Verkleinern", "Zoom rückgängig", "Nach links", "Nach rechts", "Nach unten", "Nach oben"]) {
     await expect(button(name)).toHaveCount(1);
@@ -436,7 +450,7 @@ test("German zoom controls remain keyboard reachable at narrow doubled text", as
   await expect(button("Zoom rückgängig")).toBeEnabled();
   for (let i = 0; i < 10 && await button("Zoom rückgängig").isEnabled(); i++) await tabAndEnter("Zoom rückgängig");
   await expect(button("Zoom rückgängig")).toBeDisabled();
-  expect(await actions.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  expect(await panel.evaluate(node => node.contains(document.activeElement))).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
@@ -541,6 +555,7 @@ test("filter refresh keeps history for an unchanged domain and clears it for a c
   await expect(stable.getByRole("img")).toBeVisible();
   await expect(changing.getByRole("img")).toBeVisible();
   const control = (chart, name) => chart.getByRole("button", { name, exact: true });
+  await openZoom(stable);
   await expect(control(stable, "Zoom in")).toBeEnabled({ timeout: 1500 });
   await control(stable, "Zoom in").click();
   await expect(control(stable, "Undo zoom")).toBeEnabled();
@@ -553,9 +568,11 @@ test("filter refresh keeps history for an unchanged domain and clears it for a c
   await expect(control(stable, "Undo zoom")).toBeEnabled(); // daily series includes every day even when region changes
   await control(stable, "Undo zoom").click();
   await expect(control(stable, "Undo zoom")).toBeDisabled();
+  await openZoom(changing);
   await control(changing, "Zoom in").click();
   await expect(control(changing, "Undo zoom")).toBeEnabled();
   await page.getByLabel("From", { exact: true }).fill("2025-02-15");
+  await openZoom(changing);
   await expect(control(changing, "Undo zoom")).toBeDisabled();
   expect(errors).toEqual([]);
 });
@@ -573,7 +590,7 @@ test.describe("pinch history", () => {
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
   await expect.poll(window).toMatch(/^numbers:/);
-  const undo = tile(page, "Vega points").getByRole("button", { name: "Undo zoom", exact: true });
+  const undo = (await openZoom(tile(page, "Vega points"))).getByRole("button", { name: "Undo zoom", exact: true });
   await expect(undo).toBeEnabled({ timeout: 1500 });
   await undo.click();
   await expect.poll(window).toBeNull();
@@ -603,6 +620,7 @@ for (const origin of ["ECharts points", "Vega points"]) for (const undoFrom of [
     expect(baseline.e).toBeGreaterThan(0);
     expect(baseline.v).toBeGreaterThan(0);
     const peer = origin === "ECharts points" ? "Vega points" : "ECharts points";
+    await openZoom(tile(page, origin));
     const zoom = tile(page, origin).getByRole("button", { name: "Zoom in", exact: true });
     await expect(zoom).toBeEnabled({ timeout: 1500 });
     await zoom.click();
@@ -614,6 +632,7 @@ for (const origin of ["ECharts points", "Vega points"]) for (const undoFrom of [
       await expect.poll(vegaGap).toBeGreaterThan(baseline.v * 1.5);
       await expect.poll(echartsGap).toBeCloseTo(baseline.e, 0);
     }
+    await openZoom(tile(page, undoFrom === "peer" ? peer : origin));
     await tile(page, undoFrom === "peer" ? peer : origin).getByRole("button", { name: "Undo zoom", exact: true }).click();
     await expect.poll(echartsGap).toBeCloseTo(baseline.e, 0);
     await expect.poll(vegaGap).toBeCloseTo(baseline.v, 0);
@@ -628,6 +647,7 @@ test("zoom movement stops at the data boundary without changing width", async ({
   await expect(tile(page, "ECharts points").getByRole("img")).toBeVisible();
   const chart = tile(page, "ECharts points");
   const button = name => chart.getByRole("button", { name, exact: true });
+  await openZoom(chart);
   await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
   await expect(button("Zoom out")).toBeDisabled();
   await expect(button("Undo zoom")).toBeDisabled();
@@ -653,6 +673,7 @@ test("a move that overshoots clamps at the edge without shrinking the window", a
   const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
   expect(window()).toBe("numbers:53..93");
   const chart = tile(page, "ECharts points");
+  await openZoom(chart);
   const right = chart.getByRole("button", { name: "Move right", exact: true });
   await expect(right).toBeEnabled({ timeout: 1500 });
   await expect(chart.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
@@ -718,22 +739,33 @@ test("standalone and group-and-kind zoom histories remain independent", async ({
     await expect(tile(page, title).getByRole("img")).toBeVisible();
   }
   const button = (title, name) => tile(page, title).getByRole("button", { name, exact: true });
+  await openZoom(tile(page, "ECharts points"));
   await expect(button("ECharts points", "Zoom in")).toBeEnabled({ timeout: 1500 });
   await button("ECharts points", "Zoom in").click();
   const windows = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).getAll("zoom");
   await expect.poll(windows).toContain("numbers:25..75");
-  for (const title of ["Other group", "Same group days", "Standalone"]) await expect(button(title, "Undo zoom")).toBeDisabled();
-  await button("Other group", "Zoom in").click();
-  await button("Same group days", "Zoom in").click();
-  await button("Standalone", "Zoom in").click();
+  for (const title of ["Other group", "Same group days", "Standalone"]) {
+    await openZoom(tile(page, title));
+    await expect(button(title, "Undo zoom")).toBeDisabled();
+  }
+  for (const title of ["Other group", "Same group days", "Standalone"]) {
+    await openZoom(tile(page, title));
+    await button(title, "Zoom in").click();
+  }
   await expect.poll(() => windows().length).toBe(4);
+  await openZoom(tile(page, "Other group"));
   await button("Other group", "Undo zoom").click();
   await expect.poll(windows).toContain("numbers:25..75");
   await expect(button("Other group", "Undo zoom")).toBeDisabled();
-  for (const title of ["ECharts points", "Same group days", "Standalone"]) await expect(button(title, "Undo zoom")).toBeEnabled();
+  for (const title of ["ECharts points", "Same group days", "Standalone"]) {
+    await openZoom(tile(page, title));
+    await expect(button(title, "Undo zoom")).toBeEnabled();
+  }
   await button("Standalone", "Undo zoom").click();
+  await openZoom(tile(page, "Same group days"));
   await button("Same group days", "Undo zoom").click();
   await expect.poll(windows).toEqual(["numbers:25..75"]);
+  await openZoom(tile(page, "ECharts points"));
   await button("ECharts points", "Undo zoom").click();
   await expect.poll(windows).toEqual([]);
   expect(errors).toEqual([]);
@@ -746,6 +778,7 @@ test("category zoom and movement retain whole visible entries", async ({ page })
   const initial = await xLabels(page, title);
   expect(initial.map(String)).toEqual(["1", "2", "3", "4", "5"]);
   const button = name => tile(page, title).getByRole("button", { name, exact: true });
+  await openZoom(tile(page, title));
   await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
   await button("Zoom in").click();
   await expect.poll(() => xLabels(page, title)).not.toEqual(initial);
@@ -767,6 +800,7 @@ test("day zoom and movement use whole days and stop at the last day", async ({ p
   const chart = tile(page, "Daily temperatures");
   await expect(chart.getByRole("img")).toBeVisible();
   const button = name => chart.getByRole("button", { name, exact: true });
+  await openZoom(chart);
   await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
   await button("Zoom in").click();
   const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
@@ -809,7 +843,7 @@ test("a slider drag makes one undo step", async ({ page }) => {
   await page.mouse.up();
   const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
   await expect.poll(window).toMatch(/^daily:/);
-  const undo = tile(page, title).getByRole("button", { name: "Undo zoom", exact: true });
+  const undo = (await openZoom(tile(page, title))).getByRole("button", { name: "Undo zoom", exact: true });
   await expect(undo).toBeEnabled({ timeout: 1500 });
   await undo.click();
   await expect.poll(window).toBeNull();
@@ -828,6 +862,7 @@ test("zoom buttons and undo preserve active filters and selections", async ({ pa
   const chart = tile(page, "Daily revenue");
   await expect(chart.getByRole("img")).toBeVisible();
   const button = name => chart.getByRole("button", { name, exact: true });
+  await openZoom(chart);
   await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
   await button("Zoom in").click();
   await expect(button("Undo zoom")).toBeEnabled();

@@ -1501,13 +1501,15 @@ for (const [order, initial] of [["mixed", "130"], ["ascending", "90"]]) for (con
   expect(decodeURIComponent(await pageHash(page))).toBe("#tick=1..2");
   const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
   if (await edit.count()) await expect.soft(edit).toBeDisabled({ timeout: 5000 });
-  const from = await chartPoint(page, "Numbers", [2, 30]);
-  const to = await chartPoint(page, "Numbers", [3, 30]);
+  const one = await chartPoint(page, "Numbers", [1, 30]);
+  const two = await chartPoint(page, "Numbers", [2, 30]);
+  const pitch = two.x - one.x;
+  const from = { x: one.x + pitch / 2, y: one.y };
   await page.mouse.move(from.x, from.y);
   const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, from);
   expect.soft(cursor).not.toMatch(/move|resize/);
   await page.mouse.down();
-  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.move(from.x + pitch * 2, from.y, { steps: 8 });
   await page.mouse.up();
   expect.soft(decodeURIComponent(await pageHash(page))).not.toContain("NaN");
   await expect.soft(total.getByText(/^[\d,]+$/, { exact: true })).toBeVisible({ timeout: 5000 });

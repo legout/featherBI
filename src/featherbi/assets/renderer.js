@@ -1051,18 +1051,21 @@ function zoomShow(slot, window, origin, local) {
 }
 // Ctrl/Cmd + wheel: the events of one burst (pauses under 300 ms) are one step, recorded with the first of them that moves the window.
 // Any other input that records a step or empties a history ends the burst: the next wheel event starts a step of its own.
+// A repaint that only took other steps away does not: the burst goes on while its own step is the last of the history.
 // Called with each event before it zooms; the function it returns is called after.
 function zoomWheel(member) {
   let last = -Infinity;
   let before = null;
+  let step = null; // the step this burst recorded
   let turn; // `zoomTurn` as this burst left it
+  member.open?.push(() => before);
   return event => {
-    if (event.timeStamp - last >= 300 || turn !== zoomTurn) before = zoomMark(member);
+    if (event.timeStamp - last >= 300 || (step ? zoomPast.get(member.slot)?.at(-1) !== step : turn !== zoomTurn)) [before, step] = [zoomMark(member), null];
     last = event.timeStamp;
     turn = zoomTurn;
     return () => {
       const own = turn === zoomTurn; // nothing else came between the event and its window
-      if (before && zoomRecord(before)) before = null;
+      if (before && zoomRecord(before)) [before, step] = [null, own ? before : null];
       if (own) turn = zoomTurn;
     };
   };
@@ -1254,7 +1257,8 @@ function zoomLink(tile, getChart) {
     for (const peer of zoomViews.get(key)) if (peer !== member) peer.apply(window);
     return true;
   };
-  const member = { slot: key, axis: tile.zoomAxis };
+  // `open`: the marks of inputs that have not ended (a held pointer, a wheel burst), each read when a paint needs it.
+  const member = { slot: key, axis: tile.zoomAxis, open: [] };
   if (!zoomViews.has(key)) zoomViews.set(key, new Set());
   zoomViews.get(key).add(member);
   if (authoredZoom(tile)) {
@@ -1373,12 +1377,18 @@ function zoomLink(tile, getChart) {
       }));
       for (const name of Object.keys(axes)) if (name !== tile.zoomAxis && !(name in own)) own = { ...own, [name]: null };
       // A category window is the entries that are still there (a filter took the others): it never grows back, and with none left it ends.
-      for (const [name, held] of Object.entries(own)) {
-        if (!held || (axes[name] ?? was[name])?.type !== "category") continue;
-        const left = new Set(axes[name]?.type === "category" ? axes[name].data : []);
-        const kept = held.filter(v => left.has(v));
-        if (kept.length < held.length) own = { ...own, [name]: kept.length ? kept : null };
-      }
+      const cut = windows => {
+        for (const [name, held] of Object.entries(windows)) {
+          if (!held || (axes[name] ?? was[name])?.type !== "category") continue;
+          const left = new Set(axes[name]?.type === "category" ? axes[name].data : []);
+          const kept = held.filter(v => left.has(v));
+          if (kept.length < held.length) windows = { ...windows, [name]: kept.length ? kept : null };
+        }
+        return windows;
+      };
+      own = cut(own);
+      // The same for an input still going on: what the filter took is not the reader's step, and Undo never brings it back.
+      for (const mark of member.open.map(get => get()).filter(Boolean)) mark.local = cut(mark.local);
       // A linked category axis holds days: its range is its ends. Another one's window is kept by entry, so every entry counts.
       const now = Object.fromEntries(Object.entries(axes).map(([name, axis]) => [name, canon(axis.type !== "category" ? [axis.lo, axis.hi] : name === tile.zoomAxis ? [axis.data[0], axis.data.at(-1)] : axis.data)]));
       const moved = ["x", "y"].filter(name => seen && seen[name] !== now[name]);
@@ -1586,6 +1596,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   // A drag on the plot (box, slider, pan) or a pinch is one step, recorded when it is released.
   let held = null; // the windows it began on
   if (managed) {
+    link.open.push(() => held);
     // After the release's own handlers, whatever their order.
     const done = () => held && setTimeout(() => {
       if (held) zoomRecord(held);

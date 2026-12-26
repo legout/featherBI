@@ -146,6 +146,27 @@ async function openZoom(chart) {
   return chart.getByRole("group", { name: "Zoom", exact: true });
 }
 
+test("zoom panel closes only after its chart leaves the viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 300 });
+  await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const chart = tile(page, "ECharts points");
+  const image = chart.getByRole("img");
+  await expect(image).toBeVisible();
+  const panel = await openZoom(chart);
+  await expect(panel).toBeVisible();
+  await image.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top + 40));
+  const partlyVisible = await image.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.top < 0 && rect.bottom > 0;
+  });
+  expect(partlyVisible).toBe(true);
+  await expect(panel).toBeVisible();
+  await image.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().bottom + 10));
+  expect(await image.evaluate(node => node.getBoundingClientRect().bottom)).toBeLessThan(0);
+  await expect(panel).toBeHidden();
+});
+
 // A data coordinate as a viewport point, using the chart's public conversion API.
 async function chartPoint(page, title, point) {
   const chart = tile(page, title);

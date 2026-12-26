@@ -175,6 +175,37 @@ tiles:
         y: {field: y, type: quantitative}
         opacity: {condition: {param: rectangle, value: 1}, value: 0.3}
 `);
+  fs.writeFileSync(path.join(tmp, "ordinal-selection.yaml"), `title: Ordinal selection
+name: ordinal-selection
+sources:
+  t: {read: "(SELECT i AS k, i % 5 AS y FROM range(0, 11) t(i))"}
+ranges:
+  k: {col: k}
+tiles:
+  - {type: kpi, title: Selected count, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
+  - type: vega
+    title: Ordinal points
+    select: {x: k}
+    sql: "SELECT k, y FROM t WHERE {{filters:t}} ORDER BY k"
+    spec:
+      params: [{name: span, select: {type: interval, encodings: [x]}}]
+      mark: point
+      encoding:
+        x: {field: k, type: ordinal}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.25}
+  - type: vega
+    title: Quantitative points
+    select: {x: k}
+    sql: "SELECT k, y FROM t WHERE {{filters:t}} ORDER BY k"
+    spec:
+      params: [{name: span, select: {type: interval, encodings: [x]}}]
+      mark: point
+      encoding:
+        x: {field: k, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.25}
+`);
   fs.writeFileSync(path.join(tmp, "newest-days.yaml"), `title: Newest days
 name: newest-days
 sources:
@@ -218,7 +249,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(config === "ordinal-selection" ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -897,6 +928,24 @@ test("zoom and undo retain inclusive authored Vega selection endpoints", async (
   expect(params.get("y")).toBe("40..60");
   await shows(page, "Selected rows", "21");
   await expect.poll(selected, { timeout: 3000 }).toEqual(expected);
+});
+
+test("restored numeric ranges shade every ordinal member through zoom and undo", async ({ page }) => {
+  await open(page, "ordinal-selection", "#k=2..8");
+  await shows(page, "Selected count", "7");
+  const expected = [2, 3, 4, 5, 6, 7, 8];
+  const selected = title => tile(page, title).locator("g.mark-symbol path").evaluateAll(nodes =>
+    nodes.map((node, i) => getComputedStyle(node).opacity === "1" ? i : null).filter(i => i !== null));
+  for (const title of ["Ordinal points", "Quantitative points"]) {
+    await expect(tile(page, title).locator("g.mark-symbol path")).toHaveCount(11);
+    await expect.soft.poll(() => selected(title), { timeout: 3000 }).toEqual(expected);
+  }
+  const panel = await openZoom(tile(page, "Ordinal points"));
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
+  await shows(page, "Selected count", "7");
+  await expect.soft.poll(() => selected("Ordinal points"), { timeout: 3000 }).toEqual(expected);
+  await expect.soft.poll(() => selected("Quantitative points"), { timeout: 3000 }).toEqual(expected);
 });
 
 test("newest-first days zoom, move on screen, and reload from an ordered link", async ({ page }) => {

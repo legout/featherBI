@@ -1040,14 +1040,15 @@ function zoomForget(slot) {
   else zoomPast.delete(slot);
   zoomFit(slot);
 }
-// The page's window, drawn by every chart of the slot; `local` goes only to the chart it belongs to.
-function zoomShow(slot, window, origin, local) {
+// The page's window, drawn by every chart of the slot; `local` goes only to the chart it belongs to. `gesture`: a drag on `origin`
+// itself (Pan), which leaves an axis it fits to the other one's window fitting.
+function zoomShow(slot, window, origin, local, gesture) {
   if (canon(window) !== canon(zoomNow(slot))) {
     if (window) put(state.zoom, slot, window);
     else delete state.zoom[slot];
     sync();
   }
-  for (const member of zoomViews.get(slot)) member.apply(window, member === origin ? local : undefined);
+  for (const member of zoomViews.get(slot)) member.apply(window, member === origin ? local : undefined, member === origin && gesture);
   zoomFit(slot);
 }
 // Ctrl/Cmd + wheel: the events of one burst (pauses under 300 ms) are one step, recorded with the first of them that moves the window.
@@ -1169,7 +1170,7 @@ function zoomPan(member, event, { width, height }, ended) {
       if (name === member.axis) window = next;
       else local[name] = next;
     }
-    zoomShow(member.slot, window, member, local);
+    zoomShow(member.slot, window, member, local, true);
   };
   const noSelect = e => e.preventDefault();
   const end = keep => {
@@ -1178,7 +1179,7 @@ function zoomPan(member, event, { width, height }, ended) {
     removeEventListener("pointercancel", release);
     document.removeEventListener("selectstart", noSelect);
     panEnd = panStale = null;
-    if (!keep) zoomShow(member.slot, before.window, member, before.local);
+    if (!keep) zoomShow(member.slot, before.window, member, before.local, true);
     ended(dragged, before);
   };
   const release = e => e.pointerId === event.pointerId && end(e.type === "pointerup");
@@ -1402,9 +1403,10 @@ function zoomLink(tile, getChart) {
   };
   return Object.assign(member, {
     // The linked window on the primary axis, and with `local` (the chart the input was made on) its own other axes.
-    apply(window, local) {
+    // A gesture (Pan) is none of the page's windows: with no window on another axis, the axis that fits goes on fitting.
+    apply(window, local, gesture) {
       own = { ...own, ...local };
-      if (!calm(window)) fitted = false;
+      if (!calm(window) && !(gesture && calm())) fitted = false;
       draw(window);
     },
     local: () => own,

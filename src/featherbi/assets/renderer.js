@@ -1051,7 +1051,7 @@ function zoomShow(slot, window, origin, local) {
 }
 // Ctrl/Cmd + wheel: the events of one burst (pauses under 300 ms) are one step, recorded with the first of them that moves the window.
 // Any other input that records a step or empties a history ends the burst: the next wheel event starts a step of its own.
-// A repaint that only took other steps away does not: the burst goes on while its own step is the last of the history.
+// A repaint that only took other steps away does not: the burst goes on while its own step is still in the history.
 // Called with each event before it zooms; the function it returns is called after.
 function zoomWheel(member) {
   let last = -Infinity;
@@ -1060,12 +1060,12 @@ function zoomWheel(member) {
   let turn; // `zoomTurn` as this burst left it
   member.open?.push(() => before);
   return event => {
-    if (event.timeStamp - last >= 300 || (step ? zoomPast.get(member.slot)?.at(-1) !== step : turn !== zoomTurn)) [before, step] = [zoomMark(member), null];
+    if (event.timeStamp - last >= 300 || turn !== zoomTurn || (step && !zoomPast.get(member.slot)?.includes(step))) [before, step] = [zoomMark(member), null];
     last = event.timeStamp;
     turn = zoomTurn;
     return () => {
       const own = turn === zoomTurn; // nothing else came between the event and its window
-      if (before && zoomRecord(before)) [before, step] = [null, own ? before : null];
+      if (before && zoomRecord(before)) [before, step] = [null, before];
       if (own) turn = zoomTurn;
     };
   };
@@ -1402,7 +1402,6 @@ function zoomLink(tile, getChart) {
         const kept = past.filter((step, i) => step.local || canon(step.window) !== canon(i + 1 < past.length ? past[i + 1].window : zoomNow(key)));
         if (kept.length < past.length) {
           zoomPast.set(key, kept);
-          zoomTurn++;
           zoomFit(key);
         }
       }

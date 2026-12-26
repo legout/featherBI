@@ -108,6 +108,27 @@ tiles:
       mark: point
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
+  fs.writeFileSync(path.join(tmp, "selected-points.yaml"), `title: Selected points
+name: selected-points
+sources:
+  t: {read: "(SELECT i AS x, i AS y FROM range(0, 101) t(i))"}
+ranges:
+  x: {col: x}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Selected rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
+  - type: vega
+    title: Selected points
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY x"
+    spec:
+      params: [{name: rectangle, select: {type: interval, encodings: [x, y]}}]
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: rectangle, value: 1}, value: 0.3}
+`);
   fs.writeFileSync(path.join(tmp, "newest-days.yaml"), `title: Newest days
 name: newest-days
 sources:
@@ -761,6 +782,26 @@ for (const origin of ["ECharts points", "Vega points"]) for (const undoFrom of [
     expect(errors).toEqual([]);
   });
 }
+
+test("zoom and undo retain inclusive authored Vega selection endpoints", async ({ page }) => {
+  await open(page, "selected-points", "#x=40..60&y=40..60");
+  await shows(page, "Selected rows", "21");
+  const chart = tile(page, "Selected points");
+  const marks = chart.locator("g.mark-symbol path");
+  await expect(marks).toHaveCount(101);
+  const selected = () => marks.evaluateAll(nodes => nodes.map((node, i) => getComputedStyle(node).opacity === "1" ? i : null).filter(i => i !== null));
+  const expected = Array.from({ length: 21 }, (_, i) => 40 + i);
+  await expect.poll(selected).toEqual(expected);
+  const panel = await openZoom(chart);
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await panel.getByRole("button", { name: "Move up", exact: true }).click();
+  await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
+  const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+  expect(params.get("x")).toBe("40..60");
+  expect(params.get("y")).toBe("40..60");
+  await shows(page, "Selected rows", "21");
+  await expect.poll(selected, { timeout: 3000 }).toEqual(expected);
+});
 
 test("newest-first days zoom, move on screen, and reload from an ordered link", async ({ page }) => {
   await open(page, "newest-days");

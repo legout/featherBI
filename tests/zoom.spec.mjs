@@ -119,6 +119,22 @@ tiles:
     bind: {x: x, y: y}
     option: {series: [{type: scatter}], dataZoom: [{type: slider, xAxisIndex: 0, start: 20, end: 80, filterMode: none}]}
 `);
+  fs.writeFileSync(path.join(tmp, "vega-days.yaml"), `title: Vega days
+name: vega-days
+sources:
+  t: {read: "(SELECT i, DATE '2025-01-01' + CAST(i AS INTEGER) AS day, i % 2 AS parity FROM range(0, 101) t(i))"}
+dims:
+  parity: {col: parity}
+tiles:
+  - {type: kpi, title: Filtered rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
+  - type: vega
+    title: Vega days
+    zoom: {sync: days}
+    sql: "SELECT day AS x, i AS y FROM t WHERE {{filters:t}} ORDER BY day"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: temporal}, y: {field: y, type: quantitative}}
+`);
   fs.writeFileSync(path.join(tmp, "layout-vega.yaml"), `title: Layout
 name: layout
 locale: de-DE
@@ -322,7 +338,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -698,6 +714,63 @@ for (const kind of ["days", "categories"]) {
     }
   });
 }
+
+// A generated Vega chart of the 101 days from 2025-01-01: Zoom in shows the 51 from 2025-01-26 to 2025-03-17, 50 days across the plot.
+// A quarter of the plot is 12.5 of them, so a drag that far to the right takes the window 12 or 13 whole days back, 50 days long.
+async function vegaDays(page) {
+  await open(page, "vega-days");
+  await shows(page, "Filtered rows", "101");
+  const chart = tile(page, "Vega days");
+  await chart.getByRole("img").evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+  const panel = await openZoom(chart);
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(window).toBe("days:2025-01-26..2025-03-17");
+  await panel.getByRole("button", { name: "Pan", exact: true }).click();
+  await expect(panel).toBeHidden();
+  const box = await chart.locator("path.background").first().boundingBox();
+  const back = () => {
+    const [start, end] = window().split(":")[1].split("..");
+    expect.soft(start).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect.soft((Date.parse(end) - Date.parse(start)) / 86400000).toBe(50);
+    expect.soft([12, 13]).toContain((Date.parse("2025-01-26") - Date.parse(start)) / 86400000);
+  };
+  return { chart, panel, window, back, plot: { left: box.x, top: box.y, width: box.width, height: box.height } };
+}
+
+test("Vega Pan moves days by whole days without changing the window length", async ({ page }) => {
+  const { window, back, plot } = await vegaDays(page);
+  await dragQuarter(page, plot);
+  await expect.poll(window).not.toBe("days:2025-01-26..2025-03-17");
+  back();
+});
+
+test("a filter during Vega Pan commits the reached window and ends the drag", async ({ page }) => {
+  const { chart, panel, window, back, plot } = await vegaDays(page);
+  await page.getByRole("button", { name: /^parity / }).click();
+  await expect(page.getByRole("option", { name: "0", exact: true })).toBeVisible();
+  const start = { x: plot.left + plot.width / 2, y: plot.top + plot.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + plot.width / 4, start.y, { steps: 8 });
+  await expect.poll(window).not.toBe("days:2025-01-26..2025-03-17");
+  const reached = window();
+  back();
+  // The even rows keep both ends of the axis (day 0 and day 100): the history stays.
+  await page.getByRole("option", { name: "0", exact: true, includeHidden: true }).evaluate(option => option.click());
+  await shows(page, "Filtered rows", "51");
+  await page.mouse.move(start.x + plot.width / 2, start.y, { steps: 4 });
+  expect.soft(window()).toBe(reached);
+  await page.mouse.up();
+  await page.keyboard.press("Escape"); // the filter's list
+  await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+  const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+  await undo.click();
+  await expect.poll(window).toBe("days:2025-01-26..2025-03-17");
+  await undo.click();
+  await expect.poll(window).toBeNull();
+  await expect(undo).toBeDisabled();
+});
 
 test("Pan drags do not click a point, but a stationary press still selects it", async ({ page }) => {
   await open(page, "click", "#date=2025-02-01..2025-02-28&region=EU");

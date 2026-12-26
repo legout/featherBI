@@ -141,6 +141,24 @@ tiles:
   }));
 }
 
+test('plain shell zoom controls stay within the supplied toolbar and work', async ({ page }) => scratch(async dir => {
+  const url = variant(dir, source => source.replace("const value = tile.type === 'kpi'", "if (toolbar) { toolbar.setAttribute('role', 'group'); toolbar.setAttribute('aria-label', 'Renderer toolbar'); }\n      const value = tile.type === 'kpi'"));
+  await page.goto(url);
+  await revenueIs(page, '$2,260.50');
+  const chart = tile(page, 'Revenue vs target by region');
+  await expect(chart.getByRole('img')).toBeVisible();
+  const toolbar = chart.getByRole('group', { name: 'Renderer toolbar', exact: true });
+  const toggle = toolbar.getByRole('button', { name: 'Zoom', exact: true });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  const panel = toolbar.getByRole('group', { name: 'Zoom', exact: true });
+  await expect(panel).toBeVisible({ timeout: 3000 });
+  await panel.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Undo zoom', exact: true })).toBeEnabled();
+  await toggle.click();
+  await expect(panel).toBeHidden();
+}));
+
 test('a navigation while the shell module loads wins over the hash read before it', async ({ page }) => scratch(async dir => {
   // The module's own top-level code runs during the import: it stands in for a viewer navigating meanwhile, and it keeps
   // the import pending until that navigation's hashchange has been dispatched.

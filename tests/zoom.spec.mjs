@@ -311,7 +311,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -513,6 +513,35 @@ test("Pan stops at the data boundary and full-view drags add no history", async 
   await toggle.click();
   await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
   await expect.poll(window).toBe("numbers:25..75");
+});
+
+test("Rectangle and Zoom box replace Pan, and toggling Pan restores the previous tool", async ({ page }) => {
+  await open(page, "selection");
+  await shows(page, "Readings", "270");
+  const chart = tile(page, "Precipitation against temperature");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const rectangle = chart.getByRole("button", { name: "Rectangle", exact: true });
+  const box = chart.getByRole("button", { name: "Zoom box", exact: true });
+  await expect(rectangle).toHaveAttribute("aria-pressed", "true");
+  await expect(box).toHaveAttribute("aria-pressed", "false");
+  const panel = await openZoom(chart);
+  const pan = panel.getByRole("button", { name: "Pan", exact: true });
+  await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+  await pan.click();
+  await expect(rectangle).toHaveAttribute("aria-pressed", "false");
+  await rectangle.click();
+  await expect(rectangle).toHaveAttribute("aria-pressed", "true");
+  await expect(chart.getByRole("button", { name: "Zoom", exact: true })).toBeVisible();
+  await box.click();
+  await expect(box).toHaveAttribute("aria-pressed", "true");
+  await openZoom(chart);
+  await pan.click();
+  await expect(box).toHaveAttribute("aria-pressed", "false");
+  await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+  await expect(pan).toHaveAttribute("aria-pressed", "true");
+  await pan.click();
+  await expect(box).toHaveAttribute("aria-pressed", "true");
+  await expect(rectangle).toHaveAttribute("aria-pressed", "false");
 });
 
 test("German Pan names expose its pressed state", async ({ page }) => {

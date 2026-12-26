@@ -525,6 +525,28 @@ for (const title of ["ECharts points", "Vega points"]) {
   });
 }
 
+test("a panel tooltip does not cover panel buttons at doubled text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(page, "linked-controls-de");
+  await shows(page, "Rows", "21");
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const chart = tile(page, "ECharts points");
+  const panel = await openZoom(chart);
+  await panel.getByRole("button", { name: "Vergrößern", exact: true }).click();
+  const undo = panel.getByRole("button", { name: "Zoom rückgängig", exact: true });
+  await undo.focus();
+  await expect(undo).toBeFocused();
+  const tooltip = panel.getByRole("tooltip");
+  await expect(tooltip).toBeVisible();
+  const tip = await tooltip.boundingBox();
+  const buttons = panel.getByRole("button");
+  for (let i = 0; i < await buttons.count(); i++) {
+    const button = await buttons.nth(i).boundingBox();
+    const overlaps = tip.x < button.x + button.width && tip.x + tip.width > button.x && tip.y < button.y + button.height && tip.y + tip.height > button.y;
+    expect(overlaps, `tooltip covers ${await buttons.nth(i).getAttribute("aria-label")}`).toBe(false);
+  }
+});
+
 test("German zoom controls remain keyboard reachable at narrow doubled text", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   const errors = await open(page, "linked-controls-de");

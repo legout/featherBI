@@ -1487,7 +1487,7 @@ function mountClear(handle, owned, zoom) {
   };
   const sync = () => {
     const none = !owned.some(isBrushed);
-    if (none && document.activeElement === clear) parkFocus(handle);
+    if (none && document.activeElement === clear) parkFocus(handle, clear.nextElementSibling); // the Zoom button after it, when the tile has one
     clear.disabled = none;
   };
   brushTools.push(sync);

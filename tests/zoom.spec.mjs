@@ -2005,9 +2005,10 @@ test("a slider pan held over a filter repaint is one undo step", async ({ page }
   const image = chart.getByRole("img");
   await image.scrollIntoViewIfNeeded();
   const box = await image.boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 10);
+  // The slider's band is the canvas' last 20 px; a drag in its upper half moves the window.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 17);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height - 10, { steps: 8 });
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height - 17, { steps: 8 });
   await expect.poll(() => zoomCategories(page, "A"), { timeout: 3000 }).not.toEqual(Array.from({ length: 51 }, (_, i) => `L${i + 25}`));
   const minimum = page.getByLabel("n minimum");
   await minimum.fill("40");

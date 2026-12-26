@@ -1761,7 +1761,6 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   if (zoom) {
     let start = null; // the two touches and the window when the second finger landed
     let pinching = false;
-    let landed = null; // draws the windows of the press again, once ECharts has answered the landing of a second finger
     const read = event => [...event.touches].map(t => [t.clientX, t.clientY]);
     const gap = ([a, b]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
     plot.addEventListener("touchstart", event => {
@@ -1770,22 +1769,11 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
       start = event.touches.length === 2 && current ? { at: read(event), start: current.start, end: current.end } : null;
       pinching = false;
       // ECharts answers the landing of a second finger with a zoom step of its own, before either finger moves. With Pan on that
-      // finger brings back the windows of the press (#460): ECharts sees the landing, which its pinch measures the first move from,
-      // and the page draws those windows again after it (ECharts stops the event there), at the latest before the next touch event.
-      const mark = held;
-      if (active !== "pan" || event.touches.length !== 2 || !mark) return;
-      landed = () => {
-        landed = null;
-        zoomShow(link.slot, mark.window, link, mark.local, true);
-      };
-      setTimeout(() => landed?.());
+      // finger brings back the windows of the press (#460), so its landing stays here; the moves of the two reach ECharts as before.
+      if (active === "pan" && event.touches.length === 2) event.stopPropagation();
     }, { capture: true, passive: true });
-    plot.addEventListener("touchend", () => {
-      landed?.();
-      start = null;
-    }, { capture: true, passive: true });
+    plot.addEventListener("touchend", () => { start = null; }, { capture: true, passive: true });
     plot.addEventListener("touchmove", event => {
-      landed?.();
       const rect = area();
       if (!start || pinching || !rect || event.touches.length !== 2) return;
       const now = read(event);

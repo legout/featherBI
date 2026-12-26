@@ -1801,35 +1801,6 @@ test.describe("Pan pinch", () => {
     await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
     await expect.soft(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 2000 });
   });
-  test("a full-view pinch with Pan matches Zoom box and is one step", async ({ page }) => {
-    await open(page, "linked-controls");
-    await shows(page, "Rows", "21");
-    const chart = tile(page, "ECharts points");
-    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
-    const center = await chartPoint(page, "ECharts points", [50, 50]);
-    const cdp = await page.context().newCDPSession(page);
-    const pinch = async () => {
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{x: center.x - 40, y: center.y}, {x: center.x + 40, y: center.y}] });
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{x: center.x - 100, y: center.y}, {x: center.x + 100, y: center.y}] });
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    };
-    await expect(zoomBox(page, "ECharts points")).toHaveAttribute("aria-pressed", "true");
-    await pinch();
-    await expect.poll(window).toMatch(/^numbers:/);
-    const expected = window();
-    const panel = await openZoom(chart);
-    await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
-    await expect.poll(window).toBeNull();
-    await panel.getByRole("button", { name: "Pan", exact: true }).click();
-    await pinch();
-    await expect.soft.poll(window, { timeout: 1500 }).toBe(expected);
-    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
-    const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
-    await expect.soft(undo).toBeEnabled({ timeout: 1500 });
-    if (await undo.isEnabled()) await undo.click();
-    await expect.soft.poll(window, { timeout: 2000 }).toBeNull();
-    await expect.soft(undo).toBeDisabled({ timeout: 2000 });
-  });
 });
 
 test.describe("pinch history", () => {

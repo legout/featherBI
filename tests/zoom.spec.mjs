@@ -472,6 +472,38 @@ for (const origin of ["ECharts points", "Vega points"]) {
   });
 }
 
+test("Pan stops at the data boundary and full-view drags add no history", async ({ page }) => {
+  await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const chart = tile(page, "ECharts points");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const plot = await numericPlot(page, "ECharts points");
+  const panel = await openZoom(chart);
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  expect(window()).toBeNull();
+  await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+  const pan = panel.getByRole("button", { name: "Pan", exact: true });
+  await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+  await pan.click();
+  await dragQuarter(page, plot);
+  expect.soft(window()).toBeNull();
+  const toggle = chart.getByRole("button", { name: "Zoom, Pan on", exact: true });
+  await toggle.click();
+  await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(window).toBe("numbers:25..75");
+  await toggle.click();
+  const start = { x: plot.left + plot.width / 2, y: plot.top + plot.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + plot.width, start.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(window).toBe("numbers:0..50");
+  await toggle.click();
+  await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
+  await expect.poll(window).toBe("numbers:25..75");
+});
+
 for (const interruption of ["Escape", "pointercancel", "second finger"]) {
   test(`Pan cancelled by ${interruption} restores the starting window without an undo step`, async ({ page }) => {
     await open(page, "linked-controls");

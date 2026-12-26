@@ -2222,10 +2222,10 @@ function mountVega(tile, handle) {
     if (panning) {
       event.stopPropagation();
       const live = view;
-      const marks = live?.container().querySelector(".marks"); // the drawing, which the plot lies in at the view's origin
+      const marks = live?.container().querySelector(".marks"); // the drawing, which the plot lies in at the view's origin, inside its padding
       if (event.button !== 0 || !marks) return;
-      const [at, [left, top], width, height] = [marks.getBoundingClientRect(), live.origin(), live.width(), live.height()];
-      const [x, y] = [event.clientX - at.left - left, event.clientY - at.top - top];
+      const [at, [left, top], pad, width, height] = [marks.getBoundingClientRect(), live.origin(), live.padding(), live.width(), live.height()];
+      const [x, y] = [event.clientX - at.left - left - pad.left, event.clientY - at.top - top - pad.top];
       if (x < 0 || x > width || y < 0 || y > height) return;
       return zoomPan(group, event, { width, height }, (dragged, before) => {
         panned = dragged;

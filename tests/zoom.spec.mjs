@@ -108,6 +108,13 @@ tiles:
       mark: point
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
+  fs.writeFileSync(path.join(tmp, "newest-days.yaml"), `title: Newest days
+name: newest-days
+sources:
+  t: {read: "(SELECT DATE '2025-01-01' + CAST(i AS INTEGER) AS x, i AS y FROM range(0, 101) t(i))"}
+tiles:
+  - {type: echarts, preset: line, title: Newest days, zoom: {sync: dates}, sql: "SELECT x, y FROM t ORDER BY x DESC"}
+`);
   fs.writeFileSync(path.join(tmp, "vega-extents.yaml"), `title: Vega extents
 name: vega-extents
 sources:
@@ -754,6 +761,28 @@ for (const origin of ["ECharts points", "Vega points"]) for (const undoFrom of [
     expect(errors).toEqual([]);
   });
 }
+
+test("newest-first days zoom, move on screen, and reload from an ordered link", async ({ page }) => {
+  await open(page, "newest-days");
+  const chart = tile(page, "Newest days");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect.poll(() => zoomCategories(page, "Newest days")).toHaveLength(101);
+  const panel = await openZoom(chart);
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  expect(window()).toBeNull();
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(window, { timeout: 3000 }).toBe("dates:2025-01-26..2025-03-17");
+  await expect.poll(() => zoomCategories(page, "Newest days")).toHaveLength(51);
+  expect((await zoomCategories(page, "Newest days")).filter((_, i) => i === 0 || i === 50)).toEqual(["2025-03-17", "2025-01-26"]);
+  await panel.getByRole("button", { name: "Move right", exact: true }).click();
+  await expect.poll(window).toBe("dates:2025-01-13..2025-03-04");
+  await panel.getByRole("button", { name: "Move left", exact: true }).click();
+  await expect.poll(window).toBe("dates:2025-01-26..2025-03-17");
+  await page.reload();
+  await expect.poll(() => zoomCategories(page, "Newest days")).toHaveLength(51);
+  expect((await zoomCategories(page, "Newest days")).filter((_, i) => i === 0 || i === 50)).toEqual(["2025-03-17", "2025-01-26"]);
+  expect(window()).toBe("dates:2025-01-26..2025-03-17");
+});
 
 for (const title of ["Filtered points", "Fixed domain points"]) {
   test(`${title} zooms from the displayed extent`, async ({ page }) => {

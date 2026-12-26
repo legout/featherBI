@@ -60,6 +60,54 @@ test("authored dataZoom stays intact and map tiles have no zoom buttons", async 
   }
 });
 
+test("authored scatter retains its native reset and box gestures", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-scatter-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Authored
+name: authored
+sources:
+  t: {read: "(SELECT i AS x, i AS y FROM range(0, 101) t(i))"}
+tiles:
+  - type: echarts
+    title: Authored scatter
+    sql: "SELECT x, y FROM t ORDER BY x"
+    bind: {x: x, y: y}
+    option: {series: [{type: scatter}], dataZoom: [{type: slider, xAxisIndex: 0, start: 20, end: 80, filterMode: none}]}
+`);
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", html]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(html).href);
+    const chart = page.getByRole("group", { name: "Authored scatter", exact: true });
+    const image = chart.getByRole("img");
+    await expect(image).toBeVisible();
+    const window = () => image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const { start, end } = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
+      return { start, end };
+    });
+    await expect.poll(window).toEqual({ start: 20, end: 80 });
+    await expect.soft(chart.getByRole("button", { name: "Zoom", exact: true })).toHaveCount(0, { timeout: 3000 });
+    await expect(chart.getByRole("button", { name: "Zoom box", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await chart.getByRole("button", { name: "Reset zoom", exact: true }).click();
+    await expect.poll(window).toEqual({ start: 0, end: 100 });
+    const points = await image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const instance = (await import(charts.url)).getInstanceByDom(node), box = node.getBoundingClientRect();
+      return [[25, 25], [75, 75]].map(point => {
+        const [x, y] = instance.convertToPixel({ seriesIndex: 0 }, point);
+        return { x: box.x + x, y: box.y + y };
+      });
+    });
+    await page.mouse.move(points[0].x, points[0].y);
+    await page.mouse.down();
+    await page.mouse.move(points[1].x, points[1].y, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(window).toEqual({ start: 25, end: 75 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("authored dataZoom limits do not get page zoom controls", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-limits-"));
   try {

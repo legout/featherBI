@@ -863,6 +863,38 @@ test("double-clicking a Vega plot clears linked zoom history", async ({ page }) 
   }
 });
 
+test("scatter box keeps its vertical window when moved", async ({ page }) => {
+  await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const title = "ECharts points", chart = tile(page, title);
+  await expect(chart.getByRole("img")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("");
+  await expect(zoomBox(page, title)).toBeVisible();
+  await boxZoom(page, title, [20, 25], [80, 75]);
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window, { timeout: 5000 }).toMatch(/^numbers:/);
+  const vertical = () => chart.getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const zoom = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom.find(z => z.yAxisIndex != null);
+    return [zoom.startValue, zoom.endValue];
+  });
+  const initial = await vertical();
+  expect(Math.abs(initial[0] - 25)).toBeLessThan(2);
+  expect(Math.abs(initial[1] - 75)).toBeLessThan(2);
+  const panel = await openZoom(chart);
+  const up = panel.getByRole("button", { name: "Move up", exact: true });
+  const down = panel.getByRole("button", { name: "Move down", exact: true });
+  await expect(up).toBeEnabled({ timeout: 3000 });
+  await expect(down).toBeEnabled({ timeout: 3000 });
+  await up.click();
+  await expect.poll(async () => (await vertical())[0]).toBeCloseTo(initial[0] + (initial[1] - initial[0]) / 4, 0);
+  await expect(down).toBeEnabled();
+  await down.click();
+  await expect.poll(async () => (await vertical())[0]).toBeCloseTo(initial[0], 0);
+  await panel.getByRole("button", { name: "Move right", exact: true }).click();
+  await expect.poll(vertical).toEqual(initial);
+});
+
 test("zoom movement stops at the data boundary without changing width", async ({ page }) => {
   const errors = await open(page, "linked-controls");
   await shows(page, "Rows", "21");

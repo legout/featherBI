@@ -174,6 +174,18 @@ tiles:
         x: {field: x, type: quantitative}
         y: {field: y, type: quantitative}
         opacity: {condition: {param: rectangle, value: 1}, value: 0.3}
+  - type: vega
+    title: Selection without zoom
+    zoom: false
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY x"
+    spec:
+      params: [{name: rectangle, select: {type: interval, encodings: [x, y]}}]
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: rectangle, value: 1}, value: 0.3}
 `);
   fs.writeFileSync(path.join(tmp, "ordinal-selection.yaml"), `title: Ordinal selection
 name: ordinal-selection
@@ -249,7 +261,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(config === "ordinal-selection" ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -928,6 +940,31 @@ test("zoom and undo retain inclusive authored Vega selection endpoints", async (
   expect(params.get("y")).toBe("40..60");
   await shows(page, "Selected rows", "21");
   await expect.poll(selected, { timeout: 3000 }).toEqual(expected);
+});
+
+test("clearing a Vega selection keeps keyboard focus in chart actions", async ({ page }) => {
+  await open(page, "selected-points", "#x=40..60&y=40..60");
+  await shows(page, "Selected rows", "21");
+  const chart = tile(page, "Selected points");
+  const clear = chart.getByRole("button", { name: "Clear selection" });
+  const zoom = chart.getByRole("button", { name: "Zoom", exact: true });
+  await expect(clear).toBeEnabled();
+  await expect(zoom).toBeVisible();
+  await clear.focus();
+  await expect(clear).toBeFocused();
+  await page.keyboard.press("Enter");
+  await shows(page, "Selected rows", "101");
+  await expect.soft(zoom).toBeFocused({ timeout: 3000 });
+  await page.evaluate(() => { location.hash = "x=40..60&y=40..60"; });
+  await shows(page, "Selected rows", "21");
+  const plain = tile(page, "Selection without zoom");
+  const plainClear = plain.getByRole("button", { name: "Clear selection" });
+  await expect(plain.getByRole("button", { name: "Zoom", exact: true })).toHaveCount(0);
+  await expect(plainClear).toBeEnabled();
+  await plainClear.focus();
+  await page.keyboard.press("Enter");
+  await shows(page, "Selected rows", "101");
+  await expect.soft(plain.getByRole("combobox", { name: "Download Selection without zoom" })).toBeFocused({ timeout: 3000 });
 });
 
 test("restored numeric ranges shade every ordinal member through zoom and undo", async ({ page }) => {

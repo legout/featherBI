@@ -1364,6 +1364,7 @@ function zoomLink(tile, getChart) {
     paint() {
       const chart = getChart();
       const option = chart?.getOption();
+      const was = axes;
       // shortcut: an axis' data range is read from the chart library's zoom proxy, which its public API does not expose; upgrade when it does.
       axes = Object.fromEntries(["x", "y"].flatMap(name => {
         const [index, axis] = [zoomIndexIn(option, name), option?.[`${name}Axis`]?.[0]];
@@ -1371,6 +1372,13 @@ function zoomLink(tile, getChart) {
         return !extent || !axis || (axis.type === "category" && !Array.isArray(axis.data)) ? [] : [[name, { lo: extent[0], hi: extent[1], type: axis.type, data: axis.data, inverse: axis.inverse }]];
       }));
       for (const name of Object.keys(axes)) if (name !== tile.zoomAxis && !(name in own)) own = { ...own, [name]: null };
+      // A category window is the entries that are still there (a filter took the others): it never grows back, and with none left it ends.
+      for (const [name, held] of Object.entries(own)) {
+        if (!held || (axes[name] ?? was[name])?.type !== "category") continue;
+        const left = new Set(axes[name]?.type === "category" ? axes[name].data : []);
+        const kept = held.filter(v => left.has(v));
+        if (kept.length < held.length) own = { ...own, [name]: kept.length ? kept : null };
+      }
       // A linked category axis holds days: its range is its ends. Another one's window is kept by entry, so every entry counts.
       const now = Object.fromEntries(Object.entries(axes).map(([name, axis]) => [name, canon(axis.type !== "category" ? [axis.lo, axis.hi] : name === tile.zoomAxis ? [axis.data[0], axis.data.at(-1)] : axis.data)]));
       const moved = ["x", "y"].filter(name => seen && seen[name] !== now[name]);

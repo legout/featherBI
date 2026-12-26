@@ -311,7 +311,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "click", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "click", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -514,6 +514,41 @@ test("Pan stops at the data boundary and full-view drags add no history", async 
   await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
   await expect.poll(window).toBe("numbers:25..75");
 });
+
+for (const kind of ["days", "categories"]) {
+  test(`Pan moves ${kind} in whole entries without changing the window length`, async ({ page }) => {
+    const title = kind === "days" ? "Newest days" : "A";
+    await open(page, kind === "days" ? "newest-days" : "linked-filter");
+    const chart = tile(page, title);
+    await expect(chart.getByRole("img")).toBeVisible();
+    const a = await chartPoint(page, title, [kind === "days" ? "2025-01-01" : "L0", 0]);
+    const b = await chartPoint(page, title, [kind === "days" ? "2025-04-11" : "L100", 0]);
+    const image = await chart.getByRole("img").boundingBox();
+    const plot = { left: Math.min(a.x, b.x), width: Math.abs(a.x - b.x), top: image.y + image.height / 4, height: image.height / 2 };
+    const panel = await openZoom(chart);
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    expect(window()).toBeNull();
+    await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+    const initial = kind === "days" ? "dates:2025-01-26..2025-03-17" : "g:25..75";
+    await expect.poll(window).toBe(initial);
+    const pan = panel.getByRole("button", { name: "Pan", exact: true });
+    await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+    await pan.click();
+    await dragQuarter(page, plot);
+    await expect.poll(window).not.toBe(initial);
+    const [start, end] = window().split(":")[1].split("..");
+    if (kind === "days") {
+      expect.soft(start).toMatch(/^\\d{4}-\\d{2}-\\d{2}$/);
+      expect.soft(end).toMatch(/^\\d{4}-\\d{2}-\\d{2}$/);
+      expect.soft((Date.parse(end) - Date.parse(start)) / 86400000).toBe(50);
+    } else {
+      expect.soft(Number.isInteger(Number(start))).toBe(true);
+      expect.soft(Number.isInteger(Number(end))).toBe(true);
+      expect.soft(Number(end) - Number(start)).toBe(50);
+      expect.soft(Number(start)).toBeLessThan(25);
+    }
+  });
+}
 
 test("Pan drags do not click a point, but a stationary press still selects it", async ({ page }) => {
   await open(page, "click", "#date=2025-02-01..2025-02-28&region=EU");

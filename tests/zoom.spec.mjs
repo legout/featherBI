@@ -311,7 +311,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "click", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -513,6 +513,31 @@ test("Pan stops at the data boundary and full-view drags add no history", async 
   await toggle.click();
   await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
   await expect.poll(window).toBe("numbers:25..75");
+});
+
+test("Pan drags do not click a point, but a stationary press still selects it", async ({ page }) => {
+  await open(page, "click", "#date=2025-02-01..2025-02-28&region=EU");
+  await shows(page, "Revenue", "$300.00");
+  const chart = tile(page, "Daily revenue");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const panel = await openZoom(chart);
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const params = () => new URLSearchParams(new URL(page.url()).hash.slice(1));
+  expect(params().get("day")).toBeNull();
+  const pan = panel.getByRole("button", { name: "Pan", exact: true });
+  await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+  await pan.click();
+  let point = await chartPoint(page, "Daily revenue", ["2025-02-15", 180]);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x + 30, point.y, { steps: 8 });
+  await page.mouse.up();
+  expect.soft(params().get("day")).toBeNull();
+  await shows(page, "Revenue", "$300.00");
+  point = await chartPoint(page, "Daily revenue", ["2025-02-15", 180]);
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(() => params().get("day")).toBe("2025-02-15");
+  await shows(page, "Revenue", "$180.00");
 });
 
 test("a filter during Pan commits the reached window and ends the drag", async ({ page }) => {

@@ -1033,9 +1033,10 @@ function zoomRecord(before) {
   zoomFit(origin.slot);
   return moved;
 }
-// Reset zoom, a loaded link and a changed data range leave nothing to undo.
+// Reset zoom, a loaded link and a changed data range leave nothing to undo, and a Pan drag still held there records no step (#460).
 function zoomForget(slot) {
   zoomTurn++;
+  for (const [key, members] of zoomViews) if (slot === undefined || key === slot) for (const member of members) member.forget?.();
   if (slot === undefined) zoomPast.clear();
   else zoomPast.delete(slot);
   zoomFit(slot);
@@ -1804,11 +1805,13 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   // that clears the selection either.
   let dragged = false;
   let multiTouch = false;
+  let panPress = false; // the press now held began a Pan drag: its step ends with the slot's history
+  if (managed) link.forget = () => panPress && (held = null);
   let stop = null; // ends the listening of the gesture in progress
   // Escape drops the shape in progress and its pending release: no state changes, and the next gesture starts clean.
   document.addEventListener("keydown", event => event.key === "Escape" && stop?.());
   plot.addEventListener("pointerdown", event => {
-    if (event.isPrimary) dragged = false;
+    if (event.isPrimary) dragged = panPress = false;
     // The second finger turns the rectangle gesture into ECharts' pinch; its later primary release applies no selection.
     if (zoom && !event.isPrimary && stop) {
       multiTouch = true;
@@ -1823,7 +1826,8 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     multiTouch = false;
     stop?.(); // a press whose release never arrived
     // Pan draws the windows; the held pointer above records them as one step when it is released, as for every drag on the plot.
-    if (tool === "pan") return zoomPan(link, event, rect, moved => (dragged = moved));
+    panPress = tool === "pan";
+    if (panPress) return zoomPan(link, event, rect, moved => (dragged = moved));
     const dimensions = tool === "box" ? 2 : targets.length;
     const clamp = ([x, y]) => [Math.min(Math.max(x, rect.x), rect.x + rect.width), Math.min(Math.max(y, rect.y), rect.y + rect.height)];
     // The dragged rectangle; a single brush target spans the plot's height, while box zoom always uses both axes.

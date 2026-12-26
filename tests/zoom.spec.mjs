@@ -108,6 +108,13 @@ tiles:
       mark: point
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
+  fs.writeFileSync(path.join(tmp, "outlier.yaml"), `title: Outlier
+name: outlier
+sources:
+  t: {read: "(SELECT i AS x, CASE WHEN i = 100 THEN 10000 ELSE i END AS y FROM range(0, 101) t(i))"}
+tiles:
+  - {type: echarts, preset: scatter, title: Outlier points, zoom: {sync: pair}, sql: "SELECT x, y FROM t ORDER BY x"}
+`);
   fs.writeFileSync(path.join(tmp, "selected-points.yaml"), `title: Selected points
 name: selected-points
 sources:
@@ -861,6 +868,27 @@ test("double-clicking a Vega plot clears linked zoom history", async ({ page }) 
     const current = await openZoom(tile(page, title));
     await expect(current.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 3000 });
   }
+});
+
+test("scatter reset restores fitting to the points inside a wheel zoom", async ({ page }) => {
+  await open(page, "outlier", "#zoom=pair:25..75");
+  const title = "Outlier points", chart = tile(page, title);
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBe("pair:25..75");
+  await resetZoom(page, title).click();
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom")).toBeNull();
+  const point = await chartPoint(page, title, [50, 5000]);
+  await page.mouse.move(point.x, point.y);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom"), { timeout: 5000 }).toMatch(/^pair:/);
+  const yMaximum = () => chart.getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const axis = (await import(charts.url)).getInstanceByDom(node).getModel().getComponent("yAxis").axis;
+    return axis.scale.getExtent()[1];
+  });
+  await expect.poll(yMaximum, { timeout: 5000 }).toBeLessThan(200);
 });
 
 test("scatter box keeps its vertical window when moved", async ({ page }) => {

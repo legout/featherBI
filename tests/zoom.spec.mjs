@@ -394,6 +394,27 @@ async function dragQuarter(page, plot) {
   await page.mouse.up();
 }
 
+test("a quarter-plot drag still selects an authored Vega interval", async ({ page }) => {
+  await open(page, "selected-points");
+  await shows(page, "Selected rows", "101");
+  const chart = tile(page, "Selected points");
+  await chart.scrollIntoViewIfNeeded();
+  const marks = chart.locator("g.mark-symbol path");
+  await expect(marks).toHaveCount(101);
+  const a = await marks.first().boundingBox(), b = await marks.last().boundingBox();
+  const plot = { left: a.x + a.width / 2, top: b.y + b.height / 2, width: b.x - a.x, height: a.y - b.y };
+  expect(new URL(page.url()).hash).toBe("");
+  await dragQuarter(page, plot);
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).has("y")).toBe(true);
+  const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+  const [left, right] = params.get("x").split("..").map(Number);
+  const [bottom, top] = params.get("y").split("..").map(Number);
+  expect.soft(Math.abs(left - 50)).toBeLessThanOrEqual(100 / plot.width + 1);
+  expect.soft(Math.abs(right - 75)).toBeLessThanOrEqual(100 / plot.width + 1);
+  expect.soft(Math.abs(bottom - 25)).toBeLessThanOrEqual(100 / plot.height + 1);
+  expect.soft(Math.abs(top - 50)).toBeLessThanOrEqual(100 / plot.height + 1);
+});
+
 test("with every ECharts drag tool off a drag still moves x only", async ({ page }) => {
   await open(page, "linked-controls");
   await shows(page, "Rows", "21");

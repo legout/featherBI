@@ -520,7 +520,8 @@ function derivedChartTheme() {
     valueAxis: axis,
     // A theme's `charts.legend` (spec 0003 r5): its side and marker, under every tile's own `option.legend`.
     legend: { textStyle: { color: text }, top: 0, ...(config.legend?.position && { left: config.legend.position }), ...(config.legend?.icon && { icon: config.legend.icon }) },
-    dataZoom: { backgroundColor: surface, fillerColor: blend("primary", 15, "base-100"), borderColor: line, textStyle: { color: muted }, handleStyle: { color: tone("primary") }, moveHandleStyle: { color: tone("primary") } },
+    // Spec 0022 §3: the slider's outline of the whole series in the theme's own tones, so it shows in every design, light and dark. An author's `dataZoom` outweighs a theme.
+    dataZoom: { backgroundColor: surface, fillerColor: blend("primary", 15, "base-100"), borderColor: line, textStyle: { color: muted }, handleStyle: { color: tone("primary") }, moveHandleStyle: { color: tone("primary") }, dataBackground: { lineStyle: { color: muted, opacity: 1 }, areaStyle: { color: muted } }, selectedDataBackground: { lineStyle: { color: tone("primary"), opacity: 1 }, areaStyle: { color: tone("primary") } } },
     tooltip: { backgroundColor: surface, borderColor: line, textStyle: { color: text } },
     visualMap: { inRange: { color: [blend("primary", 15, "base-100"), tone("primary")] }, textStyle: { color: muted } },
     calendar: { itemStyle: { color: "transparent", borderColor: line }, splitLine: { lineStyle: { color: muted } }, dayLabel: { color: muted }, monthLabel: { color: muted }, yearLabel: { color: muted } },
@@ -1100,11 +1101,27 @@ function zoomStep(way, { lo, hi, a, b, unit }) {
   }
   return (from === a && width === size) || !(width > 0) ? undefined : [from, from + width - unit];
 }
+// Spec 0022 §3, the shortcuts of a date axis: the last `count` calendar days, the last one counted in, ending on the last day with data
+// (not today) and never longer than the data. Infinity is All. `span` is the linked axis as zoomStep reads it; a category axis also
+// lists its `days` in order. The link's window, null for the whole axis, undefined where the axis holds no days.
+const ZOOM_DAYS = { days7: 7, days30: 30, days90: 90, all: Infinity };
+function zoomDays(count, span) {
+  const days = span?.days ?? (span?.unit === DAY_MS && Number.isFinite(span.lo) && Number.isFinite(span.hi) ? [dayOf(span.lo), dayOf(span.hi)] : []);
+  if (!days.length) return undefined;
+  const [first, end] = [days[0], days.at(-1)];
+  const from = count === Infinity ? first : dayOf(Date.parse(end) - (count - 1) * DAY_MS);
+  // A day without a row is no entry of a category axis: its window begins on the first day inside that has one.
+  return from <= first ? null : { start: span.days ? days.find(day => day >= from) : from, end };
+}
 // A button's meaning on a physical axis: zooming is for both, a move for its own.
 const ZOOM_WAY = { in: { x: "in", y: "in" }, out: { x: "out", y: "out" }, left: { x: "back" }, right: { x: "forth" }, down: { y: "back" }, up: { y: "forth" } };
 // What a button would change on `member`: the linked `window` and its `local` windows; null when nothing. `spans` are its axes as
 // zoomStep reads them, with `flip` on an axis that runs the other way.
 function zoomNext(member, action, spans = member.spans()) {
+  if (action in ZOOM_DAYS) {
+    const window = zoomDays(ZOOM_DAYS[action], spans[member.axis]);
+    return window === undefined || canon(window) === canon(zoomNow(member.slot)) ? null : { window };
+  }
   const out = {};
   for (const [name, span] of Object.entries(spans)) {
     let way = ZOOM_WAY[action][name];
@@ -1248,7 +1265,7 @@ function zoomButtons(bar, member, host, reset, pan) {
   panel.addEventListener("beforetoggle", event => {
     const open = event.newState === "open";
     toggle.setAttribute("aria-expanded", String(open));
-    panel.replaceChildren(...(open ? buttons.map(([, button]) => button) : []));
+    panel.replaceChildren(...(open ? [...buttons.filter(([action]) => !(action in ZOOM_DAYS)).map(([, button]) => button), ...(days.length ? [row] : [])] : []));
     if (open) requestAnimationFrame(placeZoom); // once it is open, before it is painted
     if (open) hideToolTip(); // its button's own tip lies under the panel and would look out beside it
     if (open) zoomOpen = { panel, toggle, host };
@@ -1274,6 +1291,18 @@ function zoomButtons(bar, member, host, reset, pan) {
     panel.hidePopover();
     toggle.focus();
   };
+  // A date axis' shortcuts (spec 0022 §3), in a row of their own under the icons: their names are their text. `w-0 min-w-full`: the
+  // row is as wide as the icons and wraps inside, it never widens the panel.
+  const days = !member.date ? [] : Object.entries(ZOOM_DAYS).map(([action, count]) => {
+    const button = el("button", "btn btn-xs btn-ghost shrink-0");
+    button.type = "button";
+    button.textContent = action === "all" ? say("zoomAll") : say("zoomDays", { count });
+    button.onclick = () => zoomAct(member, action);
+    return [action, button];
+  });
+  const row = el("div", "flex w-0 min-w-full flex-wrap gap-1 border-t border-base-300 pt-1");
+  row.append(...days.map(([, button]) => button));
+  buttons.push(...days);
   const icons = [toolIcon(...ZOOM_ICON), toolIcon(...PAN_ICON)];
   const showPan = () => {
     const on = pan.on();
@@ -1340,7 +1369,7 @@ function zoomLink(tile, getChart) {
     return true;
   };
   // `open`: the marks of inputs that have not ended (a held pointer, a wheel burst), each read when a paint needs it.
-  const member = { slot: key, axis: tile.zoomAxis, open: [] };
+  const member = { slot: key, axis: tile.zoomAxis, date, open: [] };
   if (!zoomViews.has(key)) zoomViews.set(key, new Set());
   zoomViews.get(key).add(member);
   if (authoredZoom(tile)) {
@@ -1435,7 +1464,8 @@ function zoomLink(tile, getChart) {
         const primary = name === tile.zoomAxis;
         const held = primary ? zoomNow(key) : own[name];
         const [a, b] = !held ? [axis.lo, axis.hi] : (primary ? valuesOf(axis, held) : place(axis, held)) ?? [];
-        return [name, { lo: axis.lo, hi: axis.hi, a, b, unit: axis.type === "category" ? 1 : primary && date ? DAY_MS : 0, flip: Boolean(axis.inverse) }];
+        const days = primary && date && axis.type === "category" ? [...axis.data].sort() : undefined; // the rows may come newest first
+        return [name, { lo: axis.lo, hi: axis.hi, a, b, unit: axis.type === "category" ? 1 : primary && date ? DAY_MS : 0, flip: Boolean(axis.inverse), days }];
       }));
     },
     // What a button's step [a, b] on an axis is to the page: the link's window, or this chart's own.
@@ -2275,6 +2305,7 @@ function mountVega(tile, handle) {
   const group = {
     slot,
     axis: tile.zoomAxis,
+    date,
     // The linked window, and with `own` (this chart is where the input was made) the other axis' window.
     apply(window, own) {
       if (side && own && side.role in own) local = own[side.role];

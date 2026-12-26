@@ -117,7 +117,7 @@ test("authored dataZoom limits do not get page zoom controls", async ({ page }) 
     const config = path.join(dir, "dashboard.yaml");
     const yaml = fs.readFileSync(config, "utf8").replace(
       "option: {series: [{type: bar, itemStyle: {borderRadius: 4}}]}",
-      "option: {series: [{type: bar, itemStyle: {borderRadius: 4}}], dataZoom: [{type: slider, minSpan: 40}]}"
+      "option: {series: [{type: bar, itemStyle: {borderRadius: 4}}], dataZoom: [{type: slider, minSpan: 40, showDataShadow: false, dataBackground: {lineStyle: {color: '#ff0000'}}}]}"
     );
     fs.writeFileSync(config, yaml);
     const html = path.join(dir, "page.html");
@@ -130,14 +130,85 @@ test("authored dataZoom limits do not get page zoom controls", async ({ page }) 
       const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
       return (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
     });
-    expect(slider).toMatchObject({ type: "slider", minSpan: 40, start: 0, end: 100 });
+    expect(slider).toMatchObject({ type: "slider", minSpan: 40, start: 0, end: 100, showDataShadow: false, dataBackground: { lineStyle: { color: "#ff0000" } } });
     await expect.soft(chart.getByRole("button", { name: "Zoom", exact: true })).toHaveCount(0, { timeout: 3000 });
     await page.getByRole("checkbox", { name: "Dark theme" }).check();
     await expect.poll(() => image.evaluate(async node => {
       const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
-      const { start, end, minSpan } = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
-      return { start, end, minSpan };
-    })).toEqual({ start: 0, end: 100, minSpan: 40 });
+      const zoom = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom;
+      const { start, end, minSpan, showDataShadow, dataBackground } = zoom[0];
+      return { parts: zoom.length, start, end, minSpan, showDataShadow, color: dataBackground.lineStyle.color };
+    })).toEqual({ parts: 1, start: 0, end: 100, minSpan: 40, showDataShadow: false, color: "#ff0000" }); // the author's slider and outline settings, and no second slider
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Spec 0022 §3: ten days that end on 2026-12-10. A free chart without its own dataZoom gets the page's one slider, with the outline
+// of all ten days behind any window, and the day shortcuts; an author's date slider keeps its window and gets none.
+test("a free date chart has day shortcuts and one slider outlining the whole series", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-days-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Free days
+name: free-days
+sources:
+  t: {read: "(SELECT DATE '2026-12-10' - CAST(i AS INTEGER) AS day, 10 - i AS y FROM range(0, 10) t(i))"}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t"}
+  - type: echarts
+    id: free
+    title: Free days
+    sql: "SELECT day, y FROM t ORDER BY day"
+    bind: {x: day, y: y}
+    option: {series: [{type: line}]}
+  - type: echarts
+    title: Authored days
+    sql: "SELECT day, y FROM t ORDER BY day"
+    bind: {x: day, y: y}
+    option: {series: [{type: line}], dataZoom: [{type: slider, start: 50, end: 100}]}
+`);
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const errors = [];
+    page.on("console", message => message.type() === "error" && errors.push(message.text()));
+    page.on("pageerror", error => errors.push(String(error)));
+    await page.goto(pathToFileURL(html).href);
+    const rows = page.getByRole("group", { name: "Rows", exact: true }).getByText("10", { exact: true });
+    await expect(rows).toBeVisible();
+    const chart = page.getByRole("group", { name: "Free days", exact: true });
+    const image = chart.getByRole("img");
+    await expect(image).toBeVisible();
+    const slider = target => target.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const instance = (await import(charts.url)).getInstanceByDom(node);
+      const parts = instance.getOption().dataZoom;
+      const at = parts.findIndex(part => part.type === "slider");
+      const view = instance.getViewOfComponentModel(instance.getModel().getComponent("dataZoom", at));
+      return { sliders: parts.filter(part => part.type === "slider").length, start: parts[at].start, end: parts[at].end, outline: view._displayables.dataShadowSegs.map(group => group.childAt(0).shape.points.length) };
+    });
+    const whole = await slider(image);
+    expect(whole).toMatchObject({ sliders: 1, start: 0, end: 100 });
+    expect(whole.outline.length).toBeGreaterThan(0);
+    for (const points of whole.outline) expect(points).toBe(12); // ten days, and the two points that close the area
+    await chart.getByRole("button", { name: "Zoom", exact: true }).click();
+    const button = name => chart.getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name, exact: true });
+    const zoom = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+    for (const name of ["30 days", "90 days", "All"]) await expect(button(name)).toBeDisabled();
+    await button("7 days").click();
+    await expect.poll(zoom).toBe("free:2026-12-04..2026-12-10");
+    expect((await slider(image)).outline).toEqual(whole.outline);
+    await expect(rows).toBeVisible();
+    await button("All").click();
+    await expect.poll(zoom).toBeNull();
+    await button("Undo zoom").click();
+    await expect.poll(zoom).toBe("free:2026-12-04..2026-12-10");
+    await page.keyboard.press("Escape");
+    const authored = page.getByRole("group", { name: "Authored days", exact: true });
+    await expect(authored.getByRole("img")).toBeVisible();
+    for (const name of ["Zoom", "7 days", "All"]) await expect(authored.getByRole("button", { name, exact: true })).toHaveCount(0);
+    expect(await slider(authored.getByRole("img"))).toMatchObject({ sliders: 1, start: 50, end: 100 });
+    expect(errors).toEqual([]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

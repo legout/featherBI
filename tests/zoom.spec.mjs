@@ -357,12 +357,34 @@ sources:
 tiles:
   - { type: echarts, preset: line, title: Numeric categories, sql: "SELECT x, y FROM t ORDER BY x" }
 `);
+  // Spec 0022 §3 and acceptance 4: 100 days that end on 2026-12-10 (not today), on a daily category axis, a time axis and a Vega time
+  // scale; ten days of them; and the days from 2026-11-01 without 2026-12-04, newest first.
+  fs.writeFileSync(path.join(tmp, "calendar-days.yaml"), `title: Calendar days
+name: calendar-days
+sources:
+  t: {read: "(SELECT DATE '2026-12-10' - CAST(i AS INTEGER) AS day, 100 - i AS y FROM range(0, 100) t(i))"}
+date: {col: day, default: all}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
+  - {type: echarts, preset: line, title: Line days, zoom: {sync: days}, sql: "SELECT day AS x, y FROM t WHERE {{filters:t}} ORDER BY day"}
+  - {type: echarts, preset: scatter, title: Scatter days, zoom: {sync: days}, sql: "SELECT day AS x, y FROM t WHERE {{filters:t}} ORDER BY day"}
+  - type: vega
+    title: Vega days
+    zoom: {sync: days}
+    sql: "SELECT day AS x, y FROM t WHERE {{filters:t}} ORDER BY day"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: temporal}, y: {field: y, type: quantitative}}
+  - {type: echarts, preset: line, id: ten, title: Ten days, sql: "SELECT day AS x, y FROM t WHERE day >= DATE '2026-12-01' ORDER BY day"}
+  - {type: echarts, preset: line, id: sparse, title: Sparse days, sql: "SELECT day AS x, y FROM t WHERE day >= DATE '2026-11-01' AND day <> DATE '2026-12-04' ORDER BY day DESC"}
+`);
+  fs.writeFileSync(path.join(tmp, "calendar-days-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "calendar-days.yaml"), "utf8")}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-default", "pan-peer"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-default", "pan-peer", "calendar-days", "calendar-days-de"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -3245,5 +3267,213 @@ test("an overlapping data refresh preserves domain endpoint identities, and page
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await shows(page, "Revenue", "$2,260.50");
   await expect.poll(() => zoomWindow(page, title)).toEqual({ start: 0, end: 100 });
+  expect(errors).toEqual([]);
+});
+
+// Spec 0022 §3, acceptance 4 and 6: the day shortcuts of a date axis, in the Zoom panel. Expected windows are counted by hand: the
+// data ends on 2026-12-10, so 7 days are Dec 4–10, 30 days Nov 11 – Dec 10 and 90 days Sep 12 – Dec 10, both ends counted in.
+const zoomParam = page => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+async function calendar(page, title, { config = "calendar-days", hash = "", rows = "100" } = {}) {
+  const errors = await open(page, config, hash);
+  await shows(page, "Rows", rows);
+  const chart = tile(page, title);
+  await expect(chart.getByRole("img").first()).toBeVisible();
+  await chart.scrollIntoViewIfNeeded();
+  const panel = await openZoom(chart);
+  const button = name => panel.getByRole("button", { name, exact: true });
+  return { errors, chart, panel, button };
+}
+// The page shows a date axis' window on every chart of the group: the first and last label of the ECharts category peer.
+const lineDays = page => zoomCategories(page, "Line days").then(days => [days[0], days.at(-1)]);
+
+for (const origin of ["Line days", "Scatter days", "Vega days"]) {
+  test(`${origin} day shortcuts show the last calendar days, each one undo step, without filtering`, async ({ page }) => {
+    await countWorkerMessages(page);
+    const { errors, button } = await calendar(page, origin);
+    await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+    await expect(button("All")).toBeDisabled(); // the whole axis is already shown
+    await expect(button("Undo zoom")).toBeDisabled();
+    const messages = await page.evaluate(() => window.zoomWorkerMessages);
+    // Unfiltered, the date inputs show the days the data has.
+    const period = () => Promise.all(["From", "To"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
+    expect(await period()).toEqual(["2026-09-02", "2026-12-10"]);
+    const windows = [["7 days", "2026-12-04"], ["30 days", "2026-11-11"], ["90 days", "2026-09-12"]];
+    for (const [name, start] of windows) {
+      await button(name).click();
+      await expect.poll(() => zoomParam(page)).toBe(`days:${start}..2026-12-10`);
+      await expect.poll(() => lineDays(page)).toEqual([start, "2026-12-10"]); // the linked peer follows
+      await expect(button(name)).toBeDisabled(); // pressing it again would change nothing
+    }
+    await button("All").click();
+    await expect.poll(() => zoomParam(page)).toBeNull();
+    await expect(button("All")).toBeDisabled();
+    // Four changes, four steps back, and no more.
+    for (const [, start] of windows.reverse()) {
+      await button("Undo zoom").click();
+      await expect.poll(() => zoomParam(page)).toBe(`days:${start}..2026-12-10`);
+    }
+    await button("Undo zoom").click();
+    await expect.poll(() => zoomParam(page)).toBeNull();
+    await expect(button("Undo zoom")).toBeDisabled();
+    // View only: no filter, no chip, no query.
+    await shows(page, "Rows", "100");
+    expect(new URL(page.url()).hash).toBe("");
+    await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(0);
+    expect(await period()).toEqual(["2026-09-02", "2026-12-10"]);
+    expect(await page.evaluate(() => window.zoomWorkerMessages)).toBe(messages);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("day shortcuts are clipped to a shorter domain and snap to the days that have rows", async ({ page }) => {
+  const { errors, button } = await calendar(page, "Ten days");
+  await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+  // Ten days of data: 30 days, 90 days and All are the view it already has.
+  for (const name of ["30 days", "90 days", "All"]) await expect(button(name)).toBeDisabled();
+  await button("7 days").click();
+  await expect.poll(() => zoomParam(page)).toBe("ten:2026-12-04..2026-12-10");
+  await button("30 days").click();
+  await expect.poll(() => zoomParam(page)).toBeNull();
+  await button("Undo zoom").click();
+  await expect.poll(() => zoomParam(page)).toBe("ten:2026-12-04..2026-12-10");
+  await button("Undo zoom").click();
+  await expect.poll(() => zoomParam(page)).toBeNull();
+  await expect(button("Undo zoom")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  // Rows newest first, none for Dec 4: the seven calendar days Dec 4–10 hold the six days from Dec 5.
+  const sparse = tile(page, "Sparse days");
+  await sparse.scrollIntoViewIfNeeded();
+  const panel = await openZoom(sparse);
+  const days = panel.getByRole("button", { name: "7 days", exact: true });
+  await expect(days).toBeEnabled({ timeout: 1500 });
+  await expect(panel.getByRole("button", { name: "90 days", exact: true })).toBeDisabled(); // 40 days of data
+  await days.click();
+  await expect.poll(() => zoomParam(page)).toBe("sparse:2026-12-05..2026-12-10");
+  expect((await zoomCategories(page, "Sparse days")).sort()).toEqual(["2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"]);
+  await panel.getByRole("button", { name: "30 days", exact: true }).click();
+  await expect.poll(() => zoomParam(page)).toBe("sparse:2026-11-11..2026-12-10");
+  expect(errors).toEqual([]);
+});
+
+test("day shortcuts end on the last day the date filter leaves and keep that filter", async ({ page }) => {
+  const { errors, button } = await calendar(page, "Line days", { hash: "#date=2026-10-01..2026-11-30", rows: "61" });
+  const filter = async () => {
+    await shows(page, "Rows", "61");
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("2026-10-01");
+    await expect(page.getByLabel("To", { exact: true })).toHaveValue("2026-11-30");
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("date")).toBe("2026-10-01..2026-11-30");
+  };
+  await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+  await expect(button("90 days")).toBeDisabled(); // 61 days are left
+  await button("7 days").click();
+  await expect.poll(() => zoomParam(page)).toBe("days:2026-11-24..2026-11-30");
+  await filter();
+  await button("All").click();
+  await expect.poll(() => zoomParam(page)).toBeNull();
+  await filter();
+  await button("Undo zoom").click();
+  await expect.poll(() => zoomParam(page)).toBe("days:2026-11-24..2026-11-30");
+  await filter();
+  expect(errors).toEqual([]);
+});
+
+test("a day shortcut leaves the chart's own vertical window, and Undo brings both back", async ({ page }) => {
+  const { errors, button } = await calendar(page, "Scatter days");
+  await expect(button("Zoom in")).toBeEnabled({ timeout: 1500 });
+  await button("Zoom in").click();
+  await expect.poll(() => zoomParam(page)).not.toBeNull();
+  const zoomedIn = zoomParam(page);
+  const vertical = await zoomWindow(page, "Scatter days", 2);
+  expect(vertical).not.toEqual({ start: 0, end: 100 });
+  await button("7 days").click();
+  await expect.poll(() => zoomParam(page)).toBe("days:2026-12-04..2026-12-10");
+  expect(await zoomWindow(page, "Scatter days", 2)).toEqual(vertical);
+  await button("Undo zoom").click();
+  await expect.poll(() => zoomParam(page)).toBe(zoomedIn);
+  expect(await zoomWindow(page, "Scatter days", 2)).toEqual(vertical);
+  await button("Undo zoom").click();
+  await expect.poll(() => zoomParam(page)).toBeNull();
+  await expect.poll(() => zoomWindow(page, "Scatter days", 2)).toEqual({ start: 0, end: 100 });
+  expect(errors).toEqual([]);
+});
+
+test("a number axis has no day shortcuts", async ({ page }) => {
+  await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  for (const title of ["ECharts points", "Vega points"]) {
+    const panel = await openZoom(tile(page, title));
+    await expect(panel.getByRole("button", { name: "Zoom in", exact: true })).toBeVisible();
+    for (const name of ["7 days", "30 days", "90 days", "All"]) await expect(panel.getByRole("button", { name, exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  }
+});
+
+for (const title of ["Line days", "Vega days"]) {
+  test(`German ${title} day shortcuts work by keyboard at 320px and doubled text`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    const errors = await open(page, "calendar-days-de");
+    await shows(page, "Rows", "100");
+    await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+    const chart = tile(page, title);
+    await expect(chart.getByRole("img").first()).toBeVisible();
+    const toggle = chart.getByRole("group", { name: "Diagrammaktionen" }).getByRole("button", { name: "Zoom", exact: true });
+    const panel = chart.getByRole("group", { name: "Zoom", exact: true });
+    const button = name => panel.getByRole("button", { name, exact: true });
+    const tabTo = async control => {
+      const key = await control.evaluate(node => (node.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING ? "Shift+Tab" : "Tab"));
+      for (let i = 0; i < 80 && !(await control.evaluate(node => node === document.activeElement)); i++) await page.keyboard.press(key);
+      await expect(control).toBeFocused();
+    };
+    const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await tabTo(toggle);
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeVisible();
+    await expect(button("7 Tage")).toBeEnabled({ timeout: 1500 });
+    for (const name of ["7 Tage", "30 Tage", "90 Tage", "Alle"]) {
+      const box = await button(name).boundingBox();
+      expect(box.x, name).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, name).toBeLessThanOrEqual(320);
+    }
+    await fits();
+    for (const [name, start] of [["7 Tage", "2026-12-04"], ["30 Tage", "2026-11-11"]]) {
+      await tabTo(button(name));
+      await page.keyboard.press("Enter");
+      await expect.poll(() => zoomParam(page)).toBe(`days:${start}..2026-12-10`);
+      // The shortcut now changes nothing and is off: the keyboard stays in the panel.
+      await expect(button(name)).toBeDisabled();
+      expect(await panel.evaluate(node => node.contains(document.activeElement))).toBe(true);
+    }
+    await tabTo(button("Alle"));
+    await page.keyboard.press("Enter");
+    await expect.poll(() => zoomParam(page)).toBeNull();
+    await tabTo(button("Zoom rückgängig"));
+    await page.keyboard.press("Enter");
+    await expect.poll(() => zoomParam(page)).toBe("days:2026-11-11..2026-12-10");
+    await fits();
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(toggle).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+}
+
+test("the one slider outlines the whole series behind any window", async ({ page }) => {
+  const { errors, button } = await calendar(page, "Line days");
+  await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+  // The points of the outline drawn in the slider: the library closes the area with two more than the series has.
+  const slider = () => tile(page, "Line days").getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const chart = (await import(charts.url)).getInstanceByDom(node);
+    const parts = chart.getOption().dataZoom;
+    const view = chart.getViewOfComponentModel(chart.getModel().getComponent("dataZoom", parts.findIndex(part => part.type === "slider")));
+    return { sliders: parts.filter(part => part.type === "slider").length, outline: view._displayables.dataShadowSegs.map(group => group.childAt(0).shape.points.length) };
+  });
+  const whole = await slider();
+  expect(whole.sliders).toBe(1);
+  expect(whole.outline.length).toBeGreaterThan(0);
+  for (const points of whole.outline) expect(points).toBe(102); // 100 days
+  await button("7 days").click();
+  await expect.poll(() => lineDays(page)).toEqual(["2026-12-04", "2026-12-10"]);
+  expect(await slider()).toEqual(whole); // the plot shows seven days, the slider still all of them
   expect(errors).toEqual([]);
 });

@@ -941,6 +941,15 @@ test("double-clicking a Vega plot clears linked zoom history", async ({ page }) 
   const chart = tile(page, "Vega points");
   const plot = chart.getByRole("img");
   await expect(plot).toBeVisible();
+  const marks = chart.locator("g.role-mark path");
+  await expect(marks).toHaveCount(21);
+  const gap = async () => {
+    const a = await marks.nth(8).boundingBox(), b = await marks.nth(12).boundingBox();
+    return { x: Math.abs(a.x - b.x), y: Math.abs(a.y - b.y) };
+  };
+  const initial = await gap();
+  expect(initial.x).toBeGreaterThan(0);
+  expect(initial.y).toBeGreaterThan(0);
   const panel = await openZoom(chart);
   const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
   await expect(undo).toBeDisabled();
@@ -952,6 +961,8 @@ test("double-clicking a Vega plot clears linked zoom history", async ({ page }) 
   await chart.getByRole("button", { name: "Zoom", exact: true }).click();
   await plot.dblclick();
   await expect.poll(window).toBeNull();
+  await expect.poll(async () => (await gap()).x).toBeCloseTo(initial.x, 0);
+  await expect.poll(async () => (await gap()).y).toBeCloseTo(initial.y, 0);
   for (const title of ["Vega points", "ECharts points"]) {
     const current = await openZoom(tile(page, title));
     await expect(current.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 3000 });

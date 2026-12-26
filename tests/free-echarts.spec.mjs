@@ -131,7 +131,13 @@ test("authored dataZoom limits do not get page zoom controls", async ({ page }) 
       return (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
     });
     expect(slider).toMatchObject({ type: "slider", minSpan: 40, start: 0, end: 100 });
-    await expect(chart.getByRole("button", { name: "Zoom", exact: true })).toHaveCount(0, { timeout: 3000 });
+    await expect.soft(chart.getByRole("button", { name: "Zoom", exact: true })).toHaveCount(0, { timeout: 3000 });
+    await page.getByRole("checkbox", { name: "Dark theme" }).check();
+    await expect.poll(() => image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const { start, end, minSpan } = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
+      return { start, end, minSpan };
+    })).toEqual({ start: 0, end: 100, minSpan: 40 });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

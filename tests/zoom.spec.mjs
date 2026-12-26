@@ -311,7 +311,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -513,6 +513,41 @@ test("Pan stops at the data boundary and full-view drags add no history", async 
   await toggle.click();
   await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
   await expect.poll(window).toBe("numbers:25..75");
+});
+
+test("a filter during Pan commits the reached window and ends the drag", async ({ page }) => {
+  await open(page, "tabbed-scatter");
+  await shows(page, "Filtered rows", "101");
+  const chart = tile(page, "First scatter");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const a = await chartPoint(page, "First scatter", [0, 0]);
+  const b = await chartPoint(page, "First scatter", [100, 100]);
+  const width = b.x - a.x, height = a.y - b.y;
+  const panel = await openZoom(chart);
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  expect(window()).toBeNull();
+  await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(window).toBe("pair:25..75");
+  const pan = panel.getByRole("button", { name: "Pan", exact: true });
+  await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+  await pan.click();
+  const start = { x: a.x + width / 2, y: b.y + height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + width / 4, start.y, { steps: 8 });
+  await page.evaluate(() => { location.hash += "&parity=0"; });
+  await shows(page, "Filtered rows", "51");
+  const reached = window();
+  const [left, right] = reached.slice("pair:".length).split("..").map(Number);
+  expect.soft(Math.abs(left - 12.5)).toBeLessThanOrEqual(50 / width);
+  expect.soft(Math.abs(right - 62.5)).toBeLessThanOrEqual(50 / width);
+  await page.mouse.move(start.x + width / 3, start.y);
+  await page.mouse.up();
+  await expect.poll(window).toBe(reached);
+  await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+  await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
+  await expect.poll(window).toBe("pair:25..75");
 });
 
 for (const engine of ["ECharts", "Vega"]) {

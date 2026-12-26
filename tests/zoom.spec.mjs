@@ -812,6 +812,11 @@ for (const interruption of ["Escape", "pointercancel", "second finger"]) {
     await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
     await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
     await expect.poll(window).toBe("numbers:25..75");
+    const pointY = () => chart.getByRole("img").evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, [50, 50])[1];
+    });
+    const initialY = await pointY();
     const pan = panel.getByRole("button", { name: "Pan", exact: true });
     await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
     await pan.click();
@@ -836,6 +841,7 @@ for (const interruption of ["Escape", "pointercancel", "second finger"]) {
       await page.mouse.up();
     }
     await expect.poll(window).toBe("numbers:25..75");
+    expect.soft(Math.abs((await pointY()) - initialY)).toBeLessThanOrEqual(1);
     await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
     await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
     await expect.poll(window).toBeNull();

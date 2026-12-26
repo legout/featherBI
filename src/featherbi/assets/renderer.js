@@ -1164,7 +1164,7 @@ addEventListener("keydown", event => {
 function zoomButtons(bar, member) {
   const toggle = bar.appendChild(toolButton(say("zoom"), toolIcon("M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13z", "M20 20l-4.9-4.9")));
   toggle.classList.add("-ms-1"); // see TIGHT_SELECT
-  const panel = el("div", "m-0 w-max max-w-[calc(100vw-1rem)] flex-wrap gap-1 rounded-box border border-base-300 bg-base-100 p-1 text-base-content shadow-md open:flex print:hidden");
+  const panel = el("div", "m-0 w-max max-w-[calc(100vw-1rem)] flex-wrap gap-1 rounded-box border border-base-300 bg-base-100 p-1 text-base-content shadow-md select-none open:flex print:hidden"); // select-none: a drag that begins on it selects no text, which the next drag on the chart would carry off
   (bar.closest(".chart-toolbar") ?? bar).after(panel); // in the tile, outside its toolbar: that one holds a single row of controls
   panel.popover = "auto";
   panel.setAttribute("role", "group");

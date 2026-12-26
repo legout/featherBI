@@ -1296,7 +1296,7 @@ function zoomButtons(bar, member, host, reset, pan) {
   const days = !member.date ? [] : Object.entries(ZOOM_DAYS).map(([action, count]) => {
     const button = el("button", "btn btn-xs btn-ghost shrink-0");
     button.type = "button";
-    button.textContent = action === "all" ? say("zoomAll") : say("zoomDays", { count });
+    button.textContent = action === "all" ? say("zoomAll") : say("zoomDays", { n: count });
     button.onclick = () => zoomAct(member, action);
     return [action, button];
   });

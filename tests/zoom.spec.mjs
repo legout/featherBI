@@ -108,6 +108,22 @@ tiles:
       mark: point
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
+  fs.writeFileSync(path.join(tmp, "tabbed-scatter.yaml"), `title: Tabbed scatter
+name: tabbed-scatter
+sources:
+  t: {read: "(SELECT i AS x, i AS y, i % 2 AS parity FROM range(0, 101) t(i))"}
+dims:
+  parity: {col: parity}
+layout: tabs
+sections:
+  - title: First
+    tiles:
+      - {type: kpi, title: Filtered rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
+      - {type: echarts, preset: scatter, title: First scatter, zoom: {sync: pair}, sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY x"}
+  - title: Second
+    tiles:
+      - {type: echarts, preset: scatter, title: Second scatter, zoom: {sync: pair}, sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY x"}
+`);
   fs.writeFileSync(path.join(tmp, "outlier.yaml"), `title: Outlier
 name: outlier
 sources:
@@ -890,6 +906,34 @@ test("double-clicking a Vega plot clears linked zoom history", async ({ page }) 
     const current = await openZoom(tile(page, title));
     await expect(current.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 3000 });
   }
+});
+
+test("scatter retains its own vertical window through filter, tab undo, and collapse", async ({ page }) => {
+  await open(page, "tabbed-scatter");
+  const chart = tile(page, "First scatter");
+  await shows(page, "Filtered rows", "101");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const vertical = () => chart.getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const zoom = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom.find(z => z.yAxisIndex != null);
+    return [zoom.startValue, zoom.endValue];
+  });
+  const panel = await openZoom(chart);
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(vertical).toEqual([25, 75]);
+  await panel.getByRole("button", { name: "Move up", exact: true }).click();
+  await expect.poll(vertical).toEqual([37.5, 87.5]);
+  await page.evaluate(() => { location.hash += '&parity=0'; });
+  await shows(page, "Filtered rows", "51");
+  await expect.poll(vertical, { timeout: 5000 }).toEqual([37.5, 87.5]);
+  await chart.getByRole("button", { name: "Collapse First scatter" }).click();
+  await chart.getByRole("button", { name: "Expand First scatter" }).click();
+  await expect.poll(vertical).toEqual([37.5, 87.5]);
+  await page.getByRole("tab", { name: "Second" }).click();
+  const peer = await openZoom(tile(page, "Second scatter"));
+  await peer.getByRole("button", { name: "Undo zoom", exact: true }).click();
+  await page.getByRole("tab", { name: "First" }).click();
+  await expect.poll(vertical).toEqual([25, 75]);
 });
 
 test("scatter reset restores fitting to the points inside a wheel zoom", async ({ page }) => {

@@ -108,6 +108,17 @@ tiles:
       mark: point
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
+  fs.writeFileSync(path.join(tmp, "author-zoom.yaml"), `title: Author zoom
+name: author-zoom
+sources:
+  t: {read: "(SELECT i AS x, i AS y FROM range(0, 101) t(i))"}
+tiles:
+  - type: echarts
+    title: Author zoom
+    sql: "SELECT x, y FROM t ORDER BY x"
+    bind: {x: x, y: y}
+    option: {series: [{type: scatter}], dataZoom: [{type: slider, xAxisIndex: 0, start: 20, end: 80, filterMode: none}]}
+`);
   fs.writeFileSync(path.join(tmp, "layout-vega.yaml"), `title: Layout
 name: layout
 locale: de-DE
@@ -311,7 +322,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "click", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -393,6 +404,14 @@ async function dragQuarter(page, plot) {
   await page.mouse.move(plot.left + plot.width * 0.75, plot.top + plot.height * 0.75, { steps: 8 });
   await page.mouse.up();
 }
+
+test("an author's ECharts dataZoom has no page Zoom panel", async ({ page }) => {
+  await open(page, "author-zoom");
+  const chart = tile(page, "Author zoom");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(chart.getByRole("button", { name: "Zoom", exact: true })).toHaveCount(0);
+  await expect(chart.getByRole("group", { name: "Zoom", exact: true })).toHaveCount(0);
+});
 
 test("a quarter-plot drag still selects an authored Vega interval", async ({ page }) => {
   await open(page, "selected-points");

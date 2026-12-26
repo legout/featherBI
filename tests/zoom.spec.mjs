@@ -228,6 +228,17 @@ tiles:
   - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
   - {type: echarts, preset: line, title: Categories, sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY n"}
 `);
+  fs.writeFileSync(path.join(tmp, "linked-filter.yaml"), `title: Linked filter
+name: linked-filter
+sources:
+  t: {read: "(SELECT i AS n, 'L' || i::VARCHAR AS x, i AS y FROM range(0, 101) t(i))"}
+ranges:
+  n: {col: n}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
+  - {type: echarts, preset: line, title: A, zoom: {sync: g}, sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY n"}
+  - {type: echarts, preset: scatter, title: B, zoom: {sync: g}, sql: "SELECT n AS x, n AS y FROM t ORDER BY n"}
+`);
   fs.writeFileSync(path.join(tmp, "category-survivors.yaml"), fs.readFileSync(path.join(tmp, "category-filter.yaml"), "utf8").replace("i % 10 AS y", "i AS y"));
   fs.writeFileSync(path.join(tmp, "log-axes.yaml"), `title: Log axes
 name: log-axes
@@ -298,7 +309,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -977,6 +988,78 @@ test("zoom and undo retain inclusive authored Vega selection endpoints", async (
   expect(params.get("y")).toBe("40..60");
   await shows(page, "Selected rows", "21");
   await expect.poll(selected, { timeout: 3000 }).toEqual(expected);
+});
+
+for (const commit of ["quick click", "held click", "Enter"]) {
+  test(`filter commit by ${commit} leaves no empty zoom step`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "linked-filter");
+    const labels = (start, end) => Array.from({ length: end - start + 1 }, (_, i) => `L${start + i}`);
+    const categories = () => zoomCategories(page, "A");
+    const windowValue = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await shows(page, "Rows", "101");
+    await expect.poll(categories).toEqual(labels(0, 100));
+    const panel = await openZoom(tile(page, "A"));
+    const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+    await expect(undo).toBeDisabled();
+    await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect.poll(categories).toEqual(labels(25, 75));
+    await expect.poll(windowValue).toBe("g:25..75");
+    const minimum = page.getByLabel("n minimum");
+    await minimum.fill("40");
+    if (commit === "Enter") await minimum.press("Enter");
+    else {
+      const point = await chartPoint(page, "A", ["L50", 50]);
+      await page.mouse.move(point.x, point.y);
+      await page.mouse.down();
+      if (commit === "held click") await expect.poll(categories).toEqual(labels(40, 75));
+      await page.mouse.up();
+    }
+    await shows(page, "Rows", "61");
+    await expect.poll(categories).toEqual(labels(40, 75));
+    await openZoom(tile(page, "A"));
+    await undo.click();
+    await expect.soft.poll(windowValue, { timeout: 2000 }).toBeNull();
+    await expect.soft.poll(() => zoomWindow(page, "B"), { timeout: 2000 }).toEqual({ start: 0, end: 100 });
+    await expect.soft(undo).toBeDisabled({ timeout: 2000 });
+    await minimum.fill("");
+    await minimum.press("Enter");
+    await shows(page, "Rows", "101");
+    await expect.soft.poll(categories, { timeout: 2000 }).toEqual(labels(40, 75));
+  });
+}
+
+test("a slider pan held over a filter repaint is one undo step", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await open(page, "linked-filter");
+  await shows(page, "Rows", "101");
+  const chart = tile(page, "A");
+  const windowValue = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  const panel = await openZoom(chart);
+  const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+  await expect(undo).toBeDisabled();
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(windowValue).toBe("g:25..75");
+  await expect.poll(() => zoomCategories(page, "A")).toEqual(Array.from({ length: 51 }, (_, i) => `L${i + 25}`));
+  const image = chart.getByRole("img");
+  await image.scrollIntoViewIfNeeded();
+  const box = await image.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height - 10, { steps: 8 });
+  await expect.poll(() => zoomCategories(page, "A"), { timeout: 3000 }).not.toEqual(Array.from({ length: 51 }, (_, i) => `L${i + 25}`));
+  const minimum = page.getByLabel("n minimum");
+  await minimum.fill("40");
+  await minimum.press("Enter");
+  await shows(page, "Rows", "61");
+  await expect.poll(() => image.evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getOption().xAxis[0].data[0];
+  })).toBe("L40");
+  await page.mouse.up();
+  await openZoom(chart);
+  await undo.click();
+  await expect.poll(windowValue, { timeout: 3000 }).toBe("g:25..75");
 });
 
 test("a disjoint filter resets the category window for zoom and moves", async ({ page }) => {

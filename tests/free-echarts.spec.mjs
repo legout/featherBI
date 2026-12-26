@@ -41,6 +41,14 @@ test("authored dataZoom stays intact and map tiles have no zoom buttons", async 
     });
     expect(zoom).toHaveLength(1);
     expect(zoom[0]).toMatchObject({ type: "slider", start: 20, end: 80, filterMode: "none" });
+    await expect.soft(chart.getByRole("button", { name: "Zoom", exact: true })).toHaveCount(0, { timeout: 3000 });
+    await page.getByRole("checkbox", { name: "Dark theme" }).check();
+    const currentWindow = () => image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const { start, end } = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
+      return { start, end };
+    });
+    await expect.poll(currentWindow, { timeout: 3000 }).toEqual({ start: 20, end: 80 });
     const map = page.getByRole("group", { name: "Revenue by state", exact: true });
     await expect(map.getByRole("img")).toBeVisible();
     for (const name of ["Zoom", "Zoom in", "Zoom out", "Undo zoom", "Move left", "Move right", "Reset zoom"]) {

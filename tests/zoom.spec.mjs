@@ -515,6 +515,48 @@ test("Pan stops at the data boundary and full-view drags add no history", async 
   await expect.poll(window).toBe("numbers:25..75");
 });
 
+for (const engine of ["ECharts", "Vega"]) {
+  test(`${engine} Pan leaves the filter and selection unchanged`, async ({ page }) => {
+    await countWorkerMessages(page);
+    const title = engine === "ECharts" ? "Precipitation against temperature" : "Selected points";
+    await open(page, engine === "ECharts" ? "selection" : "selected-points");
+    const kpi = engine === "ECharts" ? "Readings" : "Selected rows";
+    const count = engine === "ECharts" ? "270" : "101";
+    await shows(page, kpi, count);
+    const chart = tile(page, title);
+    await expect(chart.getByRole("img")).toBeVisible();
+    let plot;
+    if (engine === "ECharts") {
+      await expect(chart.getByRole("button", { name: "Rectangle", exact: true })).toHaveAttribute("aria-pressed", "true");
+      const a = await chartPoint(page, title, [10, 8]), b = await chartPoint(page, title, [15, 2]);
+      plot = { left: a.x, top: a.y, width: b.x - a.x, height: b.y - a.y };
+    } else {
+      const marks = chart.locator("g.mark-symbol path");
+      await expect(marks).toHaveCount(101);
+      const a = await marks.first().boundingBox(), b = await marks.last().boundingBox();
+      plot = { left: a.x + a.width / 2, top: b.y + b.height / 2, width: b.x - a.x, height: a.y - b.y };
+    }
+    const panel = await openZoom(chart);
+    await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect.poll(() => [...new URLSearchParams(new URL(page.url()).hash.slice(1)).keys()]).toEqual(["zoom"]);
+    const pan = panel.getByRole("button", { name: "Pan", exact: true });
+    await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+    await pan.click();
+    const messages = await page.evaluate(() => window.zoomWorkerMessages);
+    await dragQuarter(page, plot);
+    await shows(page, kpi, count);
+    expect.soft([...new URLSearchParams(new URL(page.url()).hash.slice(1)).keys()]).toEqual(["zoom"]);
+    expect.soft(await page.evaluate(() => window.zoomWorkerMessages)).toBe(messages);
+    if (engine === "Vega") {
+      await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+      await pan.click();
+      await dragQuarter(page, plot);
+      await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).has("x")).toBe(true);
+      await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).has("y")).toBe(true);
+    }
+  });
+}
+
 test("Rectangle and Zoom box replace Pan, and toggling Pan restores the previous tool", async ({ page }) => {
   await open(page, "selection");
   await shows(page, "Readings", "270");

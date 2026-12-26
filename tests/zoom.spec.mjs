@@ -108,6 +108,25 @@ tiles:
       mark: point
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
+  fs.writeFileSync(path.join(tmp, "vega-extents.yaml"), `title: Vega extents
+name: vega-extents
+sources:
+  t: {read: "(SELECT i AS x, i AS y FROM range(0, 101) t(i))"}
+tiles:
+  - type: vega
+    title: Filtered points
+    sql: "SELECT x, y FROM t ORDER BY x"
+    spec:
+      transform: [{filter: "datum.x < 41"}]
+      mark: point
+      encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
+  - type: vega
+    title: Fixed domain points
+    sql: "SELECT x, y FROM t ORDER BY x"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: quantitative, scale: {domain: [0, 40], nice: false}}, y: {field: y, type: quantitative}}
+`);
   fs.writeFileSync(path.join(tmp, "linked-controls-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "linked-controls.yaml"), "utf8")}`);
   fs.writeFileSync(path.join(tmp, "isolated-controls.yaml"), fs.readFileSync(path.join(tmp, "linked-controls.yaml"), "utf8") + `  - {type: echarts, preset: scatter, title: Other group, zoom: {sync: other}, sql: "SELECT x, y FROM t ORDER BY x"}
   - {type: echarts, preset: line, title: Same group days, zoom: {sync: numbers}, sql: "SELECT DATE '2025-01-01' + CAST(x AS INTEGER) AS x, y FROM t ORDER BY x"}
@@ -733,6 +752,21 @@ for (const origin of ["ECharts points", "Vega points"]) for (const undoFrom of [
     await expect.poll(vegaGap).toBeCloseTo(baseline.v, 0);
     expect(new URL(page.url()).hash).toBe("");
     expect(errors).toEqual([]);
+  });
+}
+
+for (const title of ["Filtered points", "Fixed domain points"]) {
+  test(`${title} zooms from the displayed extent`, async ({ page }) => {
+    await open(page, "vega-extents");
+    const chart = tile(page, title);
+    await expect(chart.getByRole("img")).toBeVisible();
+    await expect(chart.getByRole("img")).toContainText("40");
+    const panel = await openZoom(chart);
+    await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+    expect(new URL(page.url()).hash).toBe("");
+    await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await expect.poll(window, { timeout: 3000 }).toMatch(/:10\.\.30$/);
   });
 }
 

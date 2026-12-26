@@ -108,6 +108,29 @@ tiles:
       mark: point
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
+  fs.writeFileSync(path.join(tmp, "layout-vega.yaml"), `title: Layout
+name: layout
+locale: de-DE
+sources:
+  t: {read: "(SELECT i AS meter, i AS y FROM range(0, 101) t(i))"}
+ranges:
+  meter: {col: meter}
+tiles:
+  - type: vega
+    title: Temperatur und Niederschlag
+    select: {x: meter}
+    sql: "SELECT meter, y FROM t ORDER BY meter"
+    spec:
+      mark: point
+      encoding: {x: {field: meter, type: quantitative}, y: {field: y, type: quantitative}}
+  - type: vega
+    title: Tageshöchsttemperaturen im Zeitverlauf
+    show_sql: true
+    sql: "SELECT meter, y FROM t ORDER BY meter"
+    spec:
+      mark: point
+      encoding: {x: {field: meter, type: quantitative}, y: {field: y, type: quantitative}}
+`);
   fs.writeFileSync(path.join(tmp, "tabbed-scatter.yaml"), `title: Tabbed scatter
 name: tabbed-scatter
 sources:
@@ -290,6 +313,33 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
   const start = typeof startValue === "number" ? startValue : data.indexOf(startValue);
   const end = typeof endValue === "number" ? endValue : data.indexOf(endValue);
   return data.slice(start, end + 1);
+});
+
+// Measured from an origin/main a019f799 offline build of layout-vega.yaml in Chromium at 844px height.
+for (const [width, values] of [[320, [[424, 88], [444, 108]]], [390, [[404, 68], [404, 68]]]]) {
+  test(`German Vega tile layout matches the original at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, "layout-vega");
+    for (const [i, title] of ["Temperatur und Niederschlag", "Tageshöchsttemperaturen im Zeitverlauf"].entries()) {
+      const chart = tile(page, title), image = chart.getByRole("img");
+      await expect(image).toBeVisible();
+      const card = await chart.boundingBox(), plot = await image.boundingBox();
+      expect.soft(card.height, title).toBeCloseTo(values[i][0], 0);
+      expect.soft(plot.y - card.y, title).toBeCloseTo(values[i][1], 0);
+    }
+  });
+}
+
+test("Vega reset belongs to its zoom panel rather than its toolbar", async ({ page }) => {
+  await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const chart = tile(page, "Vega points");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const actions = chart.getByRole("group", { name: "Chart actions" });
+  await expect(actions.getByRole("button", { name: "Zoom", exact: true })).toBeVisible();
+  await expect.soft(actions.getByRole("button", { name: "Reset zoom", exact: true })).toHaveCount(0, { timeout: 3000 });
+  const panel = await openZoom(chart);
+  await expect(panel.getByRole("button", { name: "Reset zoom", exact: true })).toBeVisible({ timeout: 3000 });
 });
 
 // Measured from a real origin/main a019f799 build of fixtures/hand/acceptance.yaml in Chromium,

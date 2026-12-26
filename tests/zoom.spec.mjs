@@ -736,6 +736,29 @@ for (const origin of ["ECharts points", "Vega points"]) for (const undoFrom of [
   });
 }
 
+test("double-clicking a Vega plot clears linked zoom history", async ({ page }) => {
+  await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const chart = tile(page, "Vega points");
+  const plot = chart.getByRole("img");
+  await expect(plot).toBeVisible();
+  const panel = await openZoom(chart);
+  const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+  await expect(undo).toBeDisabled();
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await panel.getByRole("button", { name: "Move right", exact: true }).click();
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toBe("numbers:37.5..87.5");
+  await expect(undo).toBeEnabled();
+  await chart.getByRole("button", { name: "Zoom", exact: true }).click();
+  await plot.dblclick();
+  await expect.poll(window).toBeNull();
+  for (const title of ["Vega points", "ECharts points"]) {
+    const current = await openZoom(tile(page, title));
+    await expect(current.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 3000 });
+  }
+});
+
 test("zoom movement stops at the data boundary without changing width", async ({ page }) => {
   const errors = await open(page, "linked-controls");
   await shows(page, "Rows", "21");

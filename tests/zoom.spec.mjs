@@ -633,7 +633,8 @@ test("German zoom controls remain keyboard reachable at narrow doubled text", as
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   const tabAndEnter = async name => {
     await expect(button(name)).toBeEnabled();
-    for (let i = 0; i < 50 && !(await button(name).evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+    const key = await button(name).evaluate(node => (node.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING ? "Shift+Tab" : "Tab"));
+    for (let i = 0; i < 50 && !(await button(name).evaluate(node => node === document.activeElement)); i++) await page.keyboard.press(key);
     await expect(button(name)).toBeFocused();
     const box = await button(name).boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);

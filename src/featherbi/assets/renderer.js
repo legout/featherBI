@@ -1103,9 +1103,7 @@ function zoomNext(member, action, spans = member.spans()) {
     let way = ZOOM_WAY[action][name];
     if (!way || !span) continue;
     if (span.flip) way = { back: "forth", forth: "back" }[way] ?? way;
-    // On a logarithmic axis the screen's middle and quarter are those of the logarithms.
-    const log = span.log ? Object.fromEntries(["lo", "hi", "a", "b"].map(k => [k, Math.log(span[k])])) : {};
-    const step = (to => (to && span.log ? to.map(Math.exp) : to))(zoomStep(way, { ...span, ...log }));
+    const step = zoomStep(way, span);
     if (step === undefined) continue;
     const next = step && member.windowOf(name, step);
     if (name === member.axis) out.window = next;
@@ -2146,7 +2144,7 @@ function mountVega(tile, handle) {
       return Object.fromEntries(Object.entries(view ? full : {}).map(([name, [lo, hi]]) => {
         const primary = name === tile.zoomAxis;
         const [a, b] = !primary ? local ?? [lo, hi] : !now ? [lo, hi] : date ? [Date.parse(now.start), Date.parse(now.end)] : [now.start, now.end];
-        return [name, { lo, hi, a, b, unit: primary && date ? DAY_MS : 0, flip: flip(name), log: view.scale(name).type === "log" }];
+        return [name, { lo, hi, a, b, unit: primary && date ? DAY_MS : 0, flip: flip(name) }];
       }));
     },
     windowOf: (name, [a, b]) => (name !== tile.zoomAxis ? [a, b] : date ? { start: dayOf(a), end: dayOf(b) } : { start: a, end: b }),

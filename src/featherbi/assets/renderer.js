@@ -1385,7 +1385,17 @@ function zoomLink(tile, getChart) {
       seen = now;
       draw();
       if (moved.includes(tile.zoomAxis) || (moved.length && !tile.zoomAxis)) zoomForget(key);
-      else if (moved.length) for (const step of zoomPast.get(key) ?? []) if (step.origin === member) step.local = undefined;
+      else if (moved.length) {
+        const past = zoomPast.get(key) ?? [];
+        for (const step of past) if (step.origin === member) step.local = undefined;
+        // A step left with nothing to restore, its window being the one after it, is no step: Undo would change nothing.
+        const kept = past.filter((step, i) => step.local || canon(step.window) !== canon(i + 1 < past.length ? past[i + 1].window : zoomNow(key)));
+        if (kept.length < past.length) {
+          zoomPast.set(key, kept);
+          zoomTurn++;
+          zoomFit(key);
+        }
+      }
       member.fit?.();
     },
     // After the chart library dropped its windows (a theme switch).

@@ -388,6 +388,7 @@ async function boxZoom(page, title, from, to) {
 }
 // The endpoints are drawn at 0 and 100 on both axes in linked-controls.
 async function numericPlot(page, title) {
+  await tile(page, title).getByRole("img").evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
   if (title === "ECharts points") {
     const a = await chartPoint(page, title, [0, 0]);
     const b = await chartPoint(page, title, [100, 100]);
@@ -719,6 +720,7 @@ for (const engine of ["ECharts", "Vega"]) {
       const a = await chartPoint(page, title, [10, 8]), b = await chartPoint(page, title, [15, 2]);
       plot = { left: a.x, top: a.y, width: b.x - a.x, height: b.y - a.y };
     } else {
+      await chart.getByRole("img").evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
       const marks = chart.locator("g.mark-symbol path");
       await expect(marks).toHaveCount(101);
       const a = await marks.first().boundingBox(), b = await marks.last().boundingBox();

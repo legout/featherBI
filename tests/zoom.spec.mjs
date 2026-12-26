@@ -239,6 +239,8 @@ tiles:
   - {type: echarts, preset: line, title: A, zoom: {sync: g}, sql: "SELECT x, 10 * (n % 11) AS y FROM t WHERE {{filters:t}} ORDER BY n"}
   - {type: echarts, preset: scatter, title: B, zoom: {sync: g}, sql: "SELECT n AS x, n AS y FROM t ORDER BY n"}
 `);
+  fs.writeFileSync(path.join(tmp, "wheel-groups.yaml"), fs.readFileSync(path.join(tmp, "linked-filter.yaml"), "utf8") + `  - {type: echarts, preset: scatter, title: C, zoom: {sync: other}, sql: "SELECT n AS x, n AS y FROM t ORDER BY n"}
+`);
   fs.writeFileSync(path.join(tmp, "category-survivors.yaml"), fs.readFileSync(path.join(tmp, "category-filter.yaml"), "utf8").replace("i % 10 AS y", "i AS y"));
   fs.writeFileSync(path.join(tmp, "log-axes.yaml"), `title: Log axes
 name: log-axes
@@ -309,7 +311,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -830,6 +832,80 @@ for (const interruption of ["Undo zoom", "Zoom in"]) {
   });
 }
 
+test("wheel ticks separated by another group have separate undo steps", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  await open(page, "wheel-groups");
+  await shows(page, "Rows", "101");
+  const b = await chartPoint(page, "B", [50, 50]);
+  const c = await chartPoint(page, "C", [50, 50]);
+  const bCanvas = await tile(page, "B").getByRole("img").locator("canvas").first().elementHandle();
+  const cCanvas = await tile(page, "C").getByRole("img").locator("canvas").first().elementHandle();
+  const result = await page.evaluate(async ({ b, c, bCanvas, cCanvas }) => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    const echarts = await import(charts.url);
+    let count = 0;
+    const base = performance.now();
+    window.addEventListener("wheel", event => Object.defineProperty(event, "timeStamp", { value: base + count++ * 100 }), { capture: true, once: false });
+    const tick = (canvas, point) => canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -120, clientX: point.x, clientY: point.y }));
+    const value = () => new URLSearchParams(location.hash.slice(1)).get("zoom");
+    tick(bCanvas, b); const afterB = value();
+    tick(cCanvas, c); const afterC = value();
+    const { start, end } = echarts.getInstanceByDom(cCanvas.closest('[role="img"]')).getOption().dataZoom[0];
+    tick(bCanvas, b); return { afterB, afterC, afterLast: value(), cWindow: { start, end } };
+  }, { b, c, bCanvas, cCanvas });
+  const values = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom") || "";
+  expect(result.afterB).toMatch(/^g:/);
+  expect(result.afterLast).not.toBe(result.afterC);
+  const cWindow = result.cWindow;
+  expect(cWindow.start).toBeGreaterThan(0);
+  await expect.soft.poll(() => zoomWindow(page, "C"), { timeout: 2000 }).toEqual(cWindow);
+  const undo = (await openZoom(tile(page, "B"))).getByRole("button", { name: "Undo zoom", exact: true });
+  await undo.click();
+  await expect.soft.poll(values, { timeout: 2000 }).toContain(result.afterB);
+  await expect.soft(undo).toBeEnabled({ timeout: 2000 });
+  await expect.soft.poll(() => zoomWindow(page, "C"), { timeout: 2000 }).toEqual(cWindow);
+  if (await undo.isEnabled()) await undo.click();
+  await expect.soft.poll(() => zoomWindow(page, "B"), { timeout: 2000 }).toEqual({ start: 0, end: 100 });
+  await expect.soft.poll(() => zoomWindow(page, "C"), { timeout: 2000 }).toEqual(cWindow);
+  await expect.soft(undo).toBeDisabled({ timeout: 2000 });
+});
+
+test("wheel after a zoom and its undo starts a separate step", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await open(page, "linked-filter");
+  await shows(page, "Rows", "101");
+  const panel = await openZoom(tile(page, "B"));
+  const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+  const zoom = await panel.getByRole("button", { name: "Zoom in", exact: true }).elementHandle();
+  const undoHandle = await undo.elementHandle();
+  const point = await chartPoint(page, "B", [50, 50]);
+  const canvas = await tile(page, "B").getByRole("img").locator("canvas").first().elementHandle();
+  const first = await page.evaluate(({ canvas, point, zoom, undoHandle }) => {
+    let count = 0;
+    const base = performance.now();
+    window.addEventListener("wheel", event => Object.defineProperty(event, "timeStamp", { value: base + count++ * 100 }), { capture: true });
+    const tick = () => canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -120, clientX: point.x, clientY: point.y }));
+    tick();
+    const first = new URLSearchParams(location.hash.slice(1)).get("zoom");
+    zoom.click();
+    const afterZoom = new URLSearchParams(location.hash.slice(1)).get("zoom");
+    undoHandle.click();
+    const afterUndo = new URLSearchParams(location.hash.slice(1)).get("zoom");
+    tick();
+    return { first, afterZoom, afterUndo };
+  }, { canvas, point, zoom, undoHandle });
+  expect(first.first).toMatch(/^g:/);
+  expect(first.afterZoom).not.toBe(first.first);
+  expect(first.afterUndo).toBe(first.first);
+  const value = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await undo.click();
+  await expect.soft.poll(value, { timeout: 2000 }).toBe(first.first);
+  await expect.soft(undo).toBeEnabled({ timeout: 2000 });
+  if (await undo.isEnabled()) await undo.click();
+  await expect.soft.poll(value, { timeout: 2000 }).toBeNull();
+  await expect.soft(undo).toBeDisabled();
+});
+
 test("wheel zoom groups short pauses into one undo and long pauses into two", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 400 });
   const errors = await open(page, "linked-controls");
@@ -1060,6 +1136,54 @@ test("a slider pan held over a filter repaint is one undo step", async ({ page }
   await openZoom(chart);
   await undo.click();
   await expect.poll(windowValue, { timeout: 3000 }).toBe("g:25..75");
+  const labels = (start, end) => Array.from({ length: end - start + 1 }, (_, i) => `L${start + i}`);
+  await expect.soft.poll(() => zoomCategories(page, "A"), { timeout: 2000 }).toEqual(labels(40, 75));
+  await minimum.fill("");
+  await minimum.press("Enter");
+  await shows(page, "Rows", "101");
+  await expect.soft.poll(() => zoomCategories(page, "A"), { timeout: 2000 }).toEqual(labels(40, 75));
+  await undo.click();
+  await expect.soft.poll(windowValue, { timeout: 2000 }).toBeNull();
+  await expect.soft.poll(() => zoomWindow(page, "B"), { timeout: 2000 }).toEqual({ start: 0, end: 100 });
+  await expect.soft(undo).toBeDisabled({ timeout: 2000 });
+});
+
+test("wheel steps interrupted before a filter repaint remain separate", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await open(page, "linked-filter");
+  await shows(page, "Rows", "101");
+  const a = await chartPoint(page, "A", ["L50", 50]);
+  const b = await chartPoint(page, "B", [50, 50]);
+  const image = await tile(page, "A").getByRole("img").elementHandle();
+  const aCanvas = await tile(page, "A").getByRole("img").locator("canvas").first().elementHandle();
+  const bCanvas = await tile(page, "B").getByRole("img").locator("canvas").first().elementHandle();
+  const minimum = page.getByLabel("n minimum");
+  await minimum.fill("40");
+  await page.evaluate(({ a, b, aCanvas, bCanvas }) => {
+    let count = 0;
+    const base = performance.now();
+    window.addEventListener("wheel", event => Object.defineProperty(event, "timeStamp", { value: base + count++ * 100 }), { capture: true });
+    window.testTick = (canvas, point) => canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -120, clientX: point.x, clientY: point.y }));
+    window.testWheelInputs = { a, b, aCanvas, bCanvas };
+  }, { a, b, aCanvas, bCanvas });
+  const before = await minimum.evaluate(node => {
+    node.blur();
+    const { a, b, aCanvas, bCanvas } = window.testWheelInputs;
+    window.testTick(bCanvas, b);
+    const first = new URLSearchParams(location.hash.slice(1)).get("zoom");
+    window.testTick(aCanvas, a);
+    return first;
+  });
+  expect(before).toMatch(/^g:/);
+  await shows(page, "Rows", "61");
+  await expect.poll(() => image.evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getOption().xAxis[0].data[0];
+  })).toBe("L40");
+  await page.evaluate(() => { const { b, bCanvas } = window.testWheelInputs; window.testTick(bCanvas, b); });
+  const undo = (await openZoom(tile(page, "B"))).getByRole("button", { name: "Undo zoom", exact: true });
+  await undo.click();
+  await expect.soft.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom"), { timeout: 2000 }).toBe(before);
 });
 
 for (const timing of ["across", "after"]) {

@@ -555,6 +555,29 @@ test("Pan stops at the data boundary and full-view drags add no history", async 
   await expect.poll(window).toBe("numbers:25..75");
 });
 
+for (const width of [1440, 390, 320]) {
+  test(`Pan leaves tile and toolbar dimensions unchanged at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, "ECharts points");
+    await expect(chart.getByRole("img")).toBeVisible();
+    const actions = chart.getByRole("group", { name: "Chart actions" });
+    const beforeTile = await chart.boundingBox(), beforeActions = await actions.boundingBox();
+    const panel = await openZoom(chart);
+    const pan = panel.getByRole("button", { name: "Pan", exact: true });
+    await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+    await pan.click();
+    await expect(chart.getByRole("button", { name: "Zoom, Pan on", exact: true })).toBeVisible();
+    const afterTile = await chart.boundingBox(), afterActions = await actions.boundingBox();
+    for (const [before, after] of [[beforeTile, afterTile], [beforeActions, afterActions]]) {
+      expect.soft(Math.abs(after.width - before.width)).toBeLessThanOrEqual(1);
+      expect.soft(Math.abs(after.height - before.height)).toBeLessThanOrEqual(1);
+    }
+    expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
 test("one-finger Pan moves the plot without scrolling the page", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });
   await open(page, "linked-controls");

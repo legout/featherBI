@@ -1611,7 +1611,9 @@ const zoomable = tile => (["line", "area", "scatter"].includes(tile.preset) || f
 // The local view's components: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
 const zoomParts = () => [
   { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false },
-  { type: "slider", xAxisIndex: 0, height: 20, bottom: 7 }, // the library draws the band its move handle's 7 px lower: at 0 the low parts of the outline are cut off
+  // The library draws the band its move handle's 7 px below the given place: at 0 the low parts of the outline were cut off, and
+  // with them the band's lower half, where a drag draws a new window instead of moving it. The whole band is on the canvas now and moves the window.
+  { type: "slider", xAxisIndex: 0, height: 20, bottom: 7, brushSelect: false },
   { type: "inside", yAxisIndex: 0, disabled: true, filterMode: "none" },
 ];
 // The dimensions a chart's click and bound legend set (spec 0013 §2): with the span targets, what Clear selection clears.

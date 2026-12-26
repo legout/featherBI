@@ -114,7 +114,7 @@ Local zoom is available for `line`, `area`, `scatter` and ordinary category/valu
 
 - **Zoom box** or a chart slider changes the visible window.
 - **Reset zoom** or a double-click restores the full view.
-- **Zoom** opens a panel over the plot with **Zoom in**, **Zoom out**, **Undo zoom** and four move buttons. It stays open while you use it; its button, a press outside it or Escape closes it. A Vega-Lite tile with `zoom: { sync: group }` and no scale binding of its own has **Reset zoom** and **Zoom** too.
+- **Zoom** opens a panel over the plot with **Zoom in**, **Zoom out**, **Undo zoom** and four move buttons. It stays open while you use it; its button, a press outside it or Escape closes it. It closes when its chart is scrolled out of the window. A Vega-Lite tile with `zoom: { sync: group }` and no scale binding of its own has **Zoom** too, with **Reset zoom** in its panel; a free chart with its own `dataZoom` has no **Zoom** button.
 - Ctrl/Cmd + wheel and a two-finger pinch zoom.
 - An unmodified wheel scrolls the page.
 - `zoom: false` removes these controls.

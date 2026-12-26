@@ -236,7 +236,7 @@ ranges:
   n: {col: n}
 tiles:
   - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
-  - {type: echarts, preset: line, title: A, zoom: {sync: g}, sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY n"}
+  - {type: echarts, preset: line, title: A, zoom: {sync: g}, sql: "SELECT x, 10 * (n % 11) AS y FROM t WHERE {{filters:t}} ORDER BY n"}
   - {type: echarts, preset: scatter, title: B, zoom: {sync: g}, sql: "SELECT n AS x, n AS y FROM t ORDER BY n"}
 `);
   fs.writeFileSync(path.join(tmp, "category-survivors.yaml"), fs.readFileSync(path.join(tmp, "category-filter.yaml"), "utf8").replace("i % 10 AS y", "i AS y"));
@@ -1061,6 +1061,60 @@ test("a slider pan held over a filter repaint is one undo step", async ({ page }
   await undo.click();
   await expect.poll(windowValue, { timeout: 3000 }).toBe("g:25..75");
 });
+
+for (const timing of ["across", "after"]) {
+  test(`wheel ticks ${timing} a filter repaint form one undo step`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "linked-filter");
+    await shows(page, "Rows", "101");
+    const chart = tile(page, "A");
+    const panel = await openZoom(chart);
+    const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+    const windowValue = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect.poll(() => zoomCategories(page, "A")).toEqual(Array.from({ length: 51 }, (_, i) => `L${i + 25}`));
+    await panel.getByRole("button", { name: "Move right", exact: true }).click();
+    await expect.poll(() => zoomCategories(page, "A")).toEqual(Array.from({ length: 51 }, (_, i) => `L${i + 38}`));
+    await expect.poll(windowValue).toBe("g:25..75");
+    const point = await chartPoint(page, "B", [50, 50]);
+    const minimum = page.getByLabel("n minimum");
+    await minimum.fill("40");
+    const image = await chart.getByRole("img").elementHandle();
+    const canvas = await tile(page, "B").getByRole("img").locator("canvas").first().elementHandle();
+    await page.evaluate(async ({ point, image, canvas }) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const echarts = await import(charts.url);
+      const base = performance.now();
+      let count = 0;
+      window.addEventListener("wheel", event => {
+        Object.defineProperty(event, "timeStamp", { value: base + count++ * 100 });
+      }, { capture: true });
+      window.testTick = () => {
+        const first = echarts.getInstanceByDom(image).getOption().xAxis[0].data[0];
+        canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -120, clientX: point.x, clientY: point.y }));
+        return first;
+      };
+    }, { point, image, canvas });
+    if (timing === "across") {
+      const first = await minimum.evaluate(node => { node.blur(); return window.testTick(); });
+      expect(first).toBe("L0");
+    } else await minimum.press("Enter");
+    await shows(page, "Rows", "61");
+    await expect.poll(() => chart.getByRole("img").evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getOption().xAxis[0].data[0];
+    })).toBe("L40");
+    if (timing === "after") expect(await page.evaluate(() => window.testTick())).toBe("L40");
+    expect(await page.evaluate(() => window.testTick())).toBe("L40");
+    await expect.poll(windowValue).not.toBe("g:25..75");
+    await openZoom(chart);
+    await undo.click();
+    await expect.soft.poll(windowValue, { timeout: 2000 }).toBe("g:25..75");
+    await undo.click();
+    await expect.soft.poll(windowValue, { timeout: 2000 }).toBeNull();
+    await expect.soft(undo).toBeDisabled({ timeout: 2000 });
+  });
+}
 
 test("a disjoint filter resets the category window for zoom and moves", async ({ page }) => {
   await open(page, "category-filter");

@@ -311,7 +311,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -375,6 +375,103 @@ async function boxZoom(page, title, from, to) {
   await page.mouse.move(b.x, b.y, { steps: 8 });
   await page.mouse.up();
 }
+// The endpoints are drawn at 0 and 100 on both axes in linked-controls.
+async function numericPlot(page, title) {
+  if (title === "ECharts points") {
+    const a = await chartPoint(page, title, [0, 0]);
+    const b = await chartPoint(page, title, [100, 100]);
+    return { left: a.x, top: b.y, width: b.x - a.x, height: a.y - b.y };
+  }
+  const marks = tile(page, title).locator("g.role-mark path");
+  await expect(marks).toHaveCount(21);
+  const a = await marks.first().boundingBox(), b = await marks.last().boundingBox();
+  return { left: a.x + a.width / 2, top: b.y + b.height / 2, width: b.x - a.x, height: a.y - b.y };
+}
+async function dragQuarter(page, plot) {
+  await page.mouse.move(plot.left + plot.width / 2, plot.top + plot.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(plot.left + plot.width * 0.75, plot.top + plot.height * 0.75, { steps: 8 });
+  await page.mouse.up();
+}
+
+test("with every ECharts drag tool off a drag still moves x only", async ({ page }) => {
+  await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const chart = tile(page, "ECharts points");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const plot = await numericPlot(page, "ECharts points");
+  const panel = await openZoom(chart);
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toBe("numbers:25..75");
+  const box = chart.getByRole("button", { name: "Zoom box", exact: true });
+  await expect(box).toHaveAttribute("aria-pressed", "true");
+  await box.click();
+  await expect(box).toHaveAttribute("aria-pressed", "false");
+  const y = () => chart.getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, [50, 50])[1];
+  });
+  const before = await y();
+  await dragQuarter(page, plot);
+  await expect.poll(window).not.toBe("numbers:25..75");
+  const [start, end] = window().slice("numbers:".length).split("..").map(Number);
+  expect.soft(start).toBeLessThan(25);
+  expect.soft(end - start).toBeCloseTo(50, 0);
+  expect.soft(Math.abs((await y()) - before)).toBeLessThanOrEqual(1);
+});
+
+for (const origin of ["ECharts points", "Vega points"]) {
+  test(`${origin} Pan moves both axes and Undo restores the linked window`, async ({ page }) => {
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, origin);
+    const peer = tile(page, origin === "ECharts points" ? "Vega points" : "ECharts points");
+    await expect(chart.getByRole("img")).toBeVisible();
+    await expect(peer.getByRole("img")).toBeVisible();
+    const plot = await numericPlot(page, origin);
+    const panel = await openZoom(chart);
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    expect(window()).toBeNull();
+    await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+    await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect.poll(window).toBe("numbers:25..75");
+    const pan = panel.getByRole("button", { name: "Pan", exact: true });
+    await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+    await pan.click();
+    await expect(panel).toBeHidden();
+    const toggle = chart.getByRole("group", { name: "Chart actions" }).getByRole("button", { name: "Zoom, Pan on", exact: true });
+    await expect(toggle).toBeVisible();
+    const pointY = async title => {
+      const image = tile(page, title).getByRole("img");
+      if (title === "ECharts points") return image.evaluate(async node => {
+        const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+        return (await import(charts.url)).getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, [50, 50])[1];
+      });
+      return (await tile(page, title).locator("g.role-mark path").nth(10).boundingBox()).y - (await image.boundingBox()).y;
+    };
+    const peerTitle = origin === "ECharts points" ? "Vega points" : "ECharts points";
+    const peerYBefore = await pointY(peerTitle);
+    const originYBefore = await pointY(origin);
+    await dragQuarter(page, plot);
+    await expect.poll(() => {
+      const match = window()?.match(/^numbers:([^.]*(?:\.[^.]+)?)\.\.([^.]*(?:\.[^.]+)?)$/);
+      return match ? match.slice(1).map(Number) : [];
+    }).toHaveLength(2);
+    const [start, end] = window().slice("numbers:".length).split("..").map(Number);
+    expect.soft(Math.abs(start - 12.5)).toBeLessThanOrEqual(50 / plot.width);
+    expect.soft(Math.abs(end - 62.5)).toBeLessThanOrEqual(50 / plot.width);
+    expect.soft(Math.abs((await pointY(origin)) - originYBefore - plot.height / 4)).toBeLessThanOrEqual(1.5);
+    expect.soft(Math.abs((await pointY(peerTitle)) - peerYBefore)).toBeLessThanOrEqual(1);
+    await toggle.click();
+    await expect(pan).toHaveAttribute("aria-pressed", "true");
+    await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
+    await expect.poll(window).toBe("numbers:25..75");
+    expect.soft(Math.abs((await pointY(origin)) - originYBefore)).toBeLessThanOrEqual(1);
+    await shows(page, "Rows", "21");
+  });
+}
+
 async function paintedAt(page, title, point) {
   return tile(page, title).getByRole("img").evaluate((node, point) => {
     const box = node.getBoundingClientRect();

@@ -162,11 +162,15 @@ function splitStamp(raw, unit) {
   return [new Date(Number((BigInt(raw) - part) / scale) * 1000), fraction && `.${fraction}`];
 }
 // The Download button in a tile's toolbar (spec 0012 §1): one menu, three formats, of the tile's current rows.
-function downloadButton(handle, tile) {
+// Beside a Zoom button (`tight`) the toolbar asks for the same width as without it, so the tile's title wraps where it did and the tile
+// keeps its height: the button's 1.75rem (itself and a gap) are the gap it gives up (`-ms-1`) and 1.5rem of the menu's blank padding. The
+// menu is as wide as its label then (`w-auto`), its arrow moved with the padding.
+const TIGHT_SELECT = "w-auto ps-0 pe-4 bg-[position:calc(100%-8px)_calc(1px+50%),calc(100%-4.1px)_calc(1px+50%)]";
+function downloadButton(handle, tile, tight = false) {
   if (!handle.toolbar) return;
   // `selected:<format>` is the same file of the table's selected rows only (spec 0021 §5).
   const run = async value => exportTile(engine, value.startsWith("selected:") ? { ...tile, statement: tile.selectedStatement } : tile, `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-"))(value.replace("selected:", "")); // the engine exists once the page has started
-  const select = el("select", "select select-ghost select-xs max-w-[7rem] shrink-0");
+  const select = el("select", `select select-ghost select-xs max-w-[7rem] shrink-0 ${tight ? TIGHT_SELECT : ""}`);
   select.setAttribute("aria-label", say("downloadTile", { title: tile.title }));
   select.append(new Option(say("download"), ""), new Option("CSV", "csv"), new Option("Parquet", "parquet"), new Option("Excel", "xlsx"));
   select.onchange = async () => {
@@ -953,8 +957,8 @@ function showToolTip(button, text) {
     toolbarTip = el("div", "pointer-events-none fixed z-50 max-w-[min(18rem,calc(100vw-1rem))] rounded-field bg-neutral px-2 py-1 text-xs text-neutral-content shadow-lg");
     toolbarTip.setAttribute("role", "tooltip");
     toolbarTip.hidden = true;
-    document.body.append(toolbarTip);
   }
+  (button.closest(":popover-open") ?? document.body).append(toolbarTip); // a button in a top-layer panel: its tip lies in that layer too
   toolbarTip.textContent = text;
   toolbarTip.hidden = false;
   const { left, top, width, height } = button.getBoundingClientRect();
@@ -963,6 +967,16 @@ function showToolTip(button, text) {
   const y = below + toolbarTip.offsetHeight <= innerHeight ? below : Math.max(8, top - toolbarTip.offsetHeight - 8);
   toolbarTip.style.left = `${x}px`;
   toolbarTip.style.top = `${y}px`;
+}
+// A top-layer panel at its button, once it is open (a hidden one has no size), inside the window: under the button
+// where it fits, else above it, else from the window's top, and never above the window's top or below its end (its button
+// can lie there after a resize, #443); its classes keep it no taller and no wider than the window. Also used by tables.mjs.
+function placeAt(panel, button, left) {
+  const at = button.getBoundingClientRect();
+  const [width, height] = [panel.offsetWidth, panel.offsetHeight];
+  const below = at.bottom + 4;
+  Object.assign(panel.style, { inset: "auto", left: `${Math.max(8, Math.min(left(at, width), innerWidth - width - 8))}px`, top: `${Math.max(8, Math.min(below + height <= innerHeight - 8 ? below : at.top - 4 - height, innerHeight - height - 8))}px` });
+  if (panel.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest" }); // in a list taller than the window
 }
 function hideToolTip() {
   if (toolbarTip) toolbarTip.hidden = true;
@@ -996,6 +1010,7 @@ const canon = v => JSON.stringify(v, (_, x) => (x && typeof x === "object" && !A
 // the input was made on, `local` that chart's windows on its other axes ({axis: [low, high] | null}). The charts only draw them. A step is
 // recorded where an input ends, never from what a chart reports back: linked charts and one slider drag report many times.
 const zoomPast = new Map();
+let zoomTurn = 0; // counts the inputs that changed `zoomPast`: a recorded step, an Undo, an emptied history
 const zoomNow = slot => (Object.hasOwn(state.zoom, slot) ? state.zoom[slot] : null);
 const zoomMark = member => ({ window: zoomNow(member.slot), origin: member, local: member.local() });
 // The buttons of a slot's charts (of every slot without one), fitted to what each can still do.
@@ -1006,12 +1021,16 @@ const zoomFit = slot => {
 function zoomRecord(before) {
   const { origin } = before;
   const moved = canon([before.window, before.local]) !== canon([zoomNow(origin.slot), origin.local()]);
-  if (moved) zoomPast.set(origin.slot, [...(zoomPast.get(origin.slot) ?? []), before]);
+  if (moved) {
+    zoomPast.set(origin.slot, [...(zoomPast.get(origin.slot) ?? []), before]);
+    zoomTurn++;
+  }
   zoomFit(origin.slot);
   return moved;
 }
 // Reset zoom, a loaded link and a changed data range leave nothing to undo.
 function zoomForget(slot) {
+  zoomTurn++;
   if (slot === undefined) zoomPast.clear();
   else zoomPast.delete(slot);
   zoomFit(slot);
@@ -1027,16 +1046,21 @@ function zoomShow(slot, window, origin, local) {
   zoomFit(slot);
 }
 // Ctrl/Cmd + wheel: the events of one burst (pauses under 300 ms) are one step, recorded with the first of them that moves the window.
+// Any other input that records a step or empties a history ends the burst: the next wheel event starts a step of its own.
 // Called with each event before it zooms; the function it returns is called after.
 function zoomWheel(member) {
   let last = -Infinity;
   let before = null;
+  let turn; // `zoomTurn` as this burst left it
   return event => {
-    if (event.timeStamp - last >= 300) before = zoomMark(member);
+    if (event.timeStamp - last >= 300 || turn !== zoomTurn) before = zoomMark(member);
     last = event.timeStamp;
+    turn = zoomTurn;
     return () => {
       member.settle?.();
+      const own = turn === zoomTurn; // nothing else came between the event and its window
       if (before && zoomRecord(before)) before = null;
+      if (own) turn = zoomTurn;
     };
   };
 }
@@ -1094,7 +1118,9 @@ function zoomAct(member, action) {
   if (pressed.size) return;
   if (action === "undo") {
     const step = zoomPast.get(member.slot)?.pop();
-    if (step) zoomShow(member.slot, step.window, step.origin, step.local);
+    if (!step) return;
+    zoomTurn++;
+    zoomShow(member.slot, step.window, step.origin, step.local);
     return;
   }
   const next = zoomNext(member, action);
@@ -1114,19 +1140,63 @@ const ZOOM_BUTTONS = [
   ["down", "moveDown", "M12 5v14M6 13l6 6l6-6"],
   ["up", "moveUp", "M12 19V5M6 11l6-6l6 6"],
 ];
-// Spec 0022 §3: the zoom buttons of a chart whose zoom the page manages. One that would change nothing is disabled.
+// Spec 0022 §3: the zoom buttons of a chart whose zoom the page manages, in a panel behind one toolbar button. The panel is a
+// top-layer `auto` popover like a table's Columns list: it lies over the plot and moves nothing, one is open at a time, and a
+// press outside it closes it. A button that would change nothing is disabled.
+let zoomOpen = null; // the open one and its button: {panel, toggle}
+const placeZoom = () => {
+  if (!zoomOpen) return;
+  const { panel, toggle } = zoomOpen;
+  // Its button left the page (a collapsed tile, another tab): the panel goes with it.
+  if (!toggle.offsetWidth) panel.hidePopover();
+  else placeAt(panel, toggle, (at, width) => at.right - width);
+};
+for (const type of ["scroll", "resize"]) addEventListener(type, placeZoom, { capture: true, passive: true });
+// Escape closes the panel before it does anything else, and only the panel; the focus returns to its button.
+addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !zoomOpen) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const { panel, toggle } = zoomOpen;
+  panel.hidePopover();
+  toggle.focus();
+}, true);
 function zoomButtons(bar, member) {
+  const toggle = bar.appendChild(toolButton(say("zoom"), toolIcon("M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13z", "M20 20l-4.9-4.9")));
+  toggle.classList.add("-ms-1"); // see TIGHT_SELECT
+  const panel = el("div", "m-0 w-max max-w-[calc(100vw-1rem)] flex-wrap gap-1 rounded-box border border-base-300 bg-base-100 p-1 text-base-content shadow-md open:flex print:hidden");
+  (bar.closest(".chart-toolbar") ?? bar).after(panel); // in the tile, outside its toolbar: that one holds a single row of controls
+  panel.popover = "auto";
+  panel.setAttribute("role", "group");
+  panel.setAttribute("aria-label", say("zoom"));
+  toggle.popoverTargetElement = panel; // the browser toggles it, also when the click that closes it is on the button
+  toggle.setAttribute("aria-expanded", "false");
+  // Before it shows or hides, so the button never says the opposite of what the reader sees.
+  panel.addEventListener("beforetoggle", event => {
+    const open = event.newState === "open";
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open) requestAnimationFrame(placeZoom); // once it is open, before it is painted
+    if (open) zoomOpen = { panel, toggle };
+    else if (zoomOpen?.panel === panel) zoomOpen = null;
+  });
+  // Opened by keyboard (a click without a press), the focus goes into the panel: other controls stand between the two.
+  toggle.addEventListener("click", event => event.detail === 0 && requestAnimationFrame(() => panel.querySelector("button:not(:disabled)")?.focus()));
+  new ResizeObserver(placeZoom).observe(toggle); // hidden with its toolbar, or resized with the text
   const buttons = ZOOM_BUTTONS.map(([action, label, ...paths]) => {
-    const button = bar.appendChild(toolButton(say(label), toolIcon(...paths)));
+    const button = panel.appendChild(toolButton(say(label), toolIcon(...paths)));
     button.onclick = () => zoomAct(member, action);
     return [action, button];
   });
   member.fit = () => {
     const spans = member.spans();
     const off = buttons.map(([action]) => (action === "undo" ? !zoomPast.get(member.slot)?.length : !zoomNext(member, action, spans)));
-    // The keyboard does not stay on a button that switches off: the first of these that still works, else another of the group.
-    if (off[buttons.findIndex(([, button]) => button === document.activeElement)]) (buttons.find((_, i) => !off[i])?.[1] ?? [...bar.querySelectorAll("button:not(:disabled)")].find(other => !buttons.some(([, button]) => button === other)))?.focus();
+    // The keyboard does not stay on a button that switches off: the first of the panel that still works, else its Zoom button.
+    if (off[buttons.findIndex(([, button]) => button === document.activeElement)]) (buttons.find((_, i) => !off[i])?.[1] ?? toggle).focus();
     buttons.forEach(([, button], i) => (button.disabled = off[i]));
+    if (zoomOpen?.panel !== panel) return;
+    // An empty chart has nothing to zoom: its panel closes. Otherwise it follows its button, which a refresh may have moved.
+    if (Object.keys(spans).length) placeZoom();
+    else panel.hidePopover();
   };
   member.fit();
 }
@@ -1389,7 +1459,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const box = zoom ? bar.appendChild(toolButton(say("zoomBox"), toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
   const reset = zoom ? resetZoomButton(bar) : null;
   const clear = marked.length ? bar.appendChild(toolButton(say("clearSelection"), toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
-  if (zoom) zoomButtons(bar, link); // last, so Tab still goes from Reset zoom to Clear selection
+  if (zoom) zoomButtons(bar, link); // Zoom and its panel last, so Tab still goes from Reset zoom to Clear selection
   let active = targets.length ? "select" : regions ? "none" : lasso ? "lasso" : "box"; // a map clicks and roams until a tool is chosen // Select range wins by default; without brush, Lasso, then Zoom box.
   const sync = () => {
     for (const [button, tool] of [[select, "select"], [rectButton, "rect"], [lassoButton, "lasso"], [box, "box"]]) {
@@ -1774,7 +1844,7 @@ function mountFreeChart(tile, handle) {
   const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) || zoomable(tile) ? mountTools(tile, handle, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]) : null;
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
-  downloadButton(handle, tile);
+  downloadButton(handle, tile, Boolean(link));
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
     for (const [name, geo] of Object.entries(config.maps ?? {})) echarts.registerMap(name, geo);
@@ -1841,7 +1911,7 @@ function mountChart(tile, handle) {
   const tools = !brushTargets(tile).length && !zoomable(tile) && !tile.lasso ? null : mountTools(tile, handle, () => chart, (_, raw) => keys[raw]);
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
-  downloadButton(handle, tile);
+  downloadButton(handle, tile, Boolean(link));
 
   const start = () => {
     const node = tools?.plot ?? handle.host;
@@ -2082,7 +2152,7 @@ function mountVega(tile, handle) {
     };
     zoomButtons(bar, group);
   });
-  downloadButton(handle, tile);
+  downloadButton(handle, tile, generated);
   if (generated) {
     // Vega zooms on Ctrl/Cmd + wheel itself: the step is read once its view has run.
     const wheeled = zoomWheel(group);
@@ -3292,8 +3362,7 @@ addEventListener("hashchange", () => {
   Object.assign(state, filters.range, { tab: 1 }, parseHash(location.hash, filters));
   for (const [key, members] of zoomViews) for (const member of members) member.apply(Object.hasOwn(state.zoom, key) ? state.zoom[key] : null);
   // Spec 0022 §3: a window that came with the link starts with nothing to undo; a slot whose window the link left alone keeps its steps.
-  for (const key of zoomViews.keys()) if (canon(zoomNow(key)) !== was.get(key)) zoomPast.delete(key);
-  zoomFit();
+  for (const key of zoomViews.keys()) if (canon(zoomNow(key)) !== was.get(key)) zoomForget(key);
   // A link that moves only a viewport changes no filter: the views follow it and no tile queries.
   if (canon([state.dims, state.ranges, state.params, state.from, state.to, state.tab]) === before) return sync();
   drawFilters();

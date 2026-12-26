@@ -515,6 +515,36 @@ test("Pan stops at the data boundary and full-view drags add no history", async 
   await expect.poll(window).toBe("numbers:25..75");
 });
 
+test("one-finger Pan moves the plot without scrolling the page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await open(page, "linked-controls");
+  await shows(page, "Rows", "21");
+  const chart = tile(page, "ECharts points");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const plot = await numericPlot(page, "ECharts points");
+  const panel = await openZoom(chart);
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  expect(window()).toBeNull();
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(window).toBe("numbers:25..75");
+  const pan = panel.getByRole("button", { name: "Pan", exact: true });
+  await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+  await pan.click();
+  const start = { x: plot.left + plot.width / 2, y: plot.top + plot.height / 2, id: 1 };
+  const end = { x: start.x + plot.width / 4, y: start.y + plot.height / 4, id: 1 };
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const scroll = await page.evaluate(() => window.scrollY);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect.poll(window).not.toBe("numbers:25..75");
+  expect.soft(Math.abs((await page.evaluate(() => window.scrollY)) - scroll)).toBeLessThanOrEqual(1);
+  const [left, right] = window().slice("numbers:".length).split("..").map(Number);
+  expect.soft(Math.abs(left - 12.5)).toBeLessThanOrEqual(50 / plot.width);
+  expect.soft(Math.abs(right - 62.5)).toBeLessThanOrEqual(50 / plot.width);
+});
+
 for (const kind of ["days", "categories"]) {
   test(`Pan moves ${kind} in whole entries without changing the window length`, async ({ page }) => {
     const title = kind === "days" ? "Newest days" : "A";

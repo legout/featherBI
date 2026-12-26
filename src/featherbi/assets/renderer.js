@@ -990,9 +990,10 @@ function toolButton(name, icon) {
   button.setAttribute("aria-label", name);
   button.dataset.tip = name;
   button.append(icon);
-  button.addEventListener("pointerenter", () => showToolTip(button, name));
+  // Its name as it is now: the Zoom button is renamed while Pan is on.
+  button.addEventListener("pointerenter", () => showToolTip(button, button.dataset.tip));
   button.addEventListener("pointerleave", hideToolTip);
-  button.addEventListener("focus", () => showToolTip(button, name));
+  button.addEventListener("focus", () => showToolTip(button, button.dataset.tip));
   button.addEventListener("blur", hideToolTip);
   return button;
 }
@@ -1032,21 +1033,23 @@ function zoomRecord(before) {
   zoomFit(origin.slot);
   return moved;
 }
-// Reset zoom, a loaded link and a changed data range leave nothing to undo.
+// Reset zoom, a loaded link and a changed data range leave nothing to undo, and a Pan drag still held there records no step (#460).
 function zoomForget(slot) {
   zoomTurn++;
+  for (const [key, members] of zoomViews) if (slot === undefined || key === slot) for (const member of members) member.forget?.();
   if (slot === undefined) zoomPast.clear();
   else zoomPast.delete(slot);
   zoomFit(slot);
 }
-// The page's window, drawn by every chart of the slot; `local` goes only to the chart it belongs to.
-function zoomShow(slot, window, origin, local) {
+// The page's window, drawn by every chart of the slot; `local` goes only to the chart it belongs to. `gesture`: a drag on `origin`
+// itself (Pan), which leaves an axis it fits to the other one's window fitting.
+function zoomShow(slot, window, origin, local, gesture) {
   if (canon(window) !== canon(zoomNow(slot))) {
     if (window) put(state.zoom, slot, window);
     else delete state.zoom[slot];
     sync();
   }
-  for (const member of zoomViews.get(slot)) member.apply(window, member === origin ? local : undefined);
+  for (const member of zoomViews.get(slot)) member.apply(window, member === origin ? local : undefined, member === origin && gesture);
   zoomFit(slot);
 }
 // Ctrl/Cmd + wheel: the events of one burst (pauses under 300 ms) are one step, recorded with the first of them that moves the window.
@@ -1073,6 +1076,7 @@ function zoomWheel(member) {
 // One button on one axis that holds data from `lo` to `hi` and shows `a` to `b`; `unit` is one whole entry (a day, a category), 0 on plain numbers.
 // The next [a, b], null for the whole axis, undefined when the button changes nothing. Zoom in halves and Zoom out doubles around the middle, a
 // move goes a quarter of the window, by at least one whole entry; at the end of the data the window stops and keeps its width.
+// A number as `way` is a Pan drag's distance in the axis' values, forth when positive: the window moves by the whole entries nearest to it.
 function zoomStep(way, { lo, hi, a, b, unit }) {
   if (![lo, hi, a, b].every(Number.isFinite)) return undefined;
   const snap = v => (unit ? Math.round(v / unit) * unit : v);
@@ -1091,8 +1095,8 @@ function zoomStep(way, { lo, hi, a, b, unit }) {
     from = Math.max(lo, Math.min(hi - width, a - down(size / 2)));
   } else {
     // A window that already lies past the data stays where it is.
-    const by = entries(size / 4);
-    from = way === "forth" ? Math.min(a + by, Math.max(a, hi - size)) : Math.max(a - by, Math.min(a, lo));
+    const by = typeof way === "number" ? snap(Math.abs(way)) : entries(size / 4);
+    from = way === "forth" || way > 0 ? Math.min(a + by, Math.max(a, hi - size)) : Math.max(a - by, Math.min(a, lo));
   }
   return (from === a && width === size) || !(width > 0) ? undefined : [from, from + width - unit];
 }
@@ -1136,6 +1140,60 @@ function zoomAct(member, action) {
   zoomShow(member.slot, "window" in next ? next.window : before.window, member, next.local ?? {});
   zoomRecord(before);
 }
+const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
+// Spec 0022 §3, Pan (#460): the drag that began with the press `event` inside the plot of `member`; `width` and `height` are that plot in
+// pixels. Every move draws the windows from those of the press and the whole distance, never from the move before: no span changes
+// and nothing adds up. The data follows the pointer and stops at its end; linked charts follow. It ends with the pointer's release.
+// Escape, a second finger and a cancelled pointer bring the windows of the press back; a change of the filters ends it where it is.
+// `ended(dragged, before)` runs once: whether it went further than a click, and the windows it began on.
+let panEnd = null; // ends the Pan drag in progress; with `keep` the windows reached stay
+let panStale = null; // true once the filters are not those it began on
+function zoomPan(member, event, { width, height }, ended) {
+  panEnd?.(true); // a press whose release never arrived
+  const before = zoomMark(member);
+  const spans = member.spans();
+  const began = heldKey();
+  let dragged = false;
+  const move = e => {
+    if (e.pointerId !== event.pointerId) return;
+    const [dx, dy] = [e.clientX - event.clientX, e.clientY - event.clientY];
+    dragged ||= Math.hypot(dx, dy) > MIN_DRAG;
+    if (!dragged) return;
+    let { window } = before;
+    const local = { ...before.local };
+    for (const [name, span] of Object.entries(spans)) {
+      // What the plot shows of the axis: a category (unit 1) has a band of its own, any other axis ends at its last value.
+      const shown = span.b - span.a + (span.unit === 1 ? 1 : 0);
+      // The data goes with the pointer, so the window goes against it: x runs to the right and y up, unless the axis is flipped.
+      const step = zoomStep((name === "x" ? -dx / width : dy / height) * shown * (span.flip ? -1 : 1), span);
+      if (!step) continue; // where the press found it
+      const next = member.windowOf(name, step);
+      if (name === member.axis) window = next;
+      else local[name] = next;
+    }
+    zoomShow(member.slot, window, member, local, true);
+  };
+  const noSelect = e => e.preventDefault();
+  const end = keep => {
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", release);
+    removeEventListener("pointercancel", release);
+    document.removeEventListener("selectstart", noSelect);
+    panEnd = panStale = null;
+    if (!keep) zoomShow(member.slot, before.window, member, before.local, true);
+    ended(dragged, before);
+  };
+  const release = e => e.pointerId === event.pointerId && end(e.type === "pointerup");
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", release);
+  addEventListener("pointercancel", release);
+  document.addEventListener("selectstart", noSelect);
+  panEnd = end;
+  panStale = () => heldKey() !== began;
+}
+document.addEventListener("keydown", event => event.key === "Escape" && panEnd?.(false));
+addEventListener("pointerdown", event => !event.isPrimary && panEnd?.(false), true); // before the charts' own listeners: their pinch begins on the window of the press
+brushTools.push(() => panStale?.() && panEnd(true));
 const resetZoomButton = () => toolButton(say("resetZoom"), toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"));
 // A magnifier with a plus and with a minus, an arrow turning back, and an arrow for each direction.
 const ZOOM_BUTTONS = [
@@ -1147,6 +1205,8 @@ const ZOOM_BUTTONS = [
   ["down", "moveDown", "M12 5v14M6 13l6 6l6-6"],
   ["up", "moveUp", "M12 19V5M6 11l6-6l6 6"],
 ];
+const ZOOM_ICON = ["M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13z", "M20 20l-4.9-4.9"];
+const PAN_ICON = ["M12 3v18M3 12h18", "M9 6l3-3l3 3M9 18l3 3l3-3M6 9l-3 3l3 3M18 9l3 3l-3 3"]; // arrows to all four sides
 // Spec 0022 §3: the zoom buttons of a chart whose zoom the page manages, in a panel behind one toolbar button. The panel is a
 // top-layer `auto` popover like a table's Columns list: it lies over the plot and moves nothing, one is open at a time, and a
 // press outside it closes it. A button that would change nothing is disabled.
@@ -1170,9 +1230,9 @@ addEventListener("keydown", event => {
   toggle.focus();
 }, true);
 // `host` is the element the shell handed over for the chart; `reset` (a Vega tile) puts Reset zoom into the panel, where a chart
-// tile has it in its toolbar.
-function zoomButtons(bar, member, host, reset) {
-  const toggle = bar.appendChild(toolButton(say("zoom"), toolIcon("M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13z", "M20 20l-4.9-4.9")));
+// tile has it in its toolbar. `pan` is the chart's Pan tool: {on(), flip()}. Returns the function that shows that tool's state.
+function zoomButtons(bar, member, host, reset, pan) {
+  const toggle = bar.appendChild(toolButton(say("zoom"), toolIcon(...ZOOM_ICON)));
   toggle.classList.add("-ms-1"); // see TIGHT_SELECT
   // `select-none`: a drag that begins on it selects no text, which the next drag on the chart would carry off. `print:hidden!`: the open state would outweigh it.
   const panel = el("div", "m-0 w-max max-w-[calc(100vw-1rem)] flex-wrap gap-1 rounded-box border border-base-300 bg-base-100 p-1 text-base-content shadow-md select-none open:flex print:hidden!");
@@ -1190,6 +1250,7 @@ function zoomButtons(bar, member, host, reset) {
     toggle.setAttribute("aria-expanded", String(open));
     panel.replaceChildren(...(open ? buttons.map(([, button]) => button) : []));
     if (open) requestAnimationFrame(placeZoom); // once it is open, before it is painted
+    if (open) hideToolTip(); // its button's own tip lies under the panel and would look out beside it
     if (open) zoomOpen = { panel, toggle, host };
     else if (zoomOpen?.panel === panel) zoomOpen = null;
   });
@@ -1204,10 +1265,30 @@ function zoomButtons(bar, member, host, reset) {
     return [action, button];
   });
   if (reset) buttons.splice(3, 0, ["reset", Object.assign(resetZoomButton(), { onclick: reset })]); // beside Undo zoom, the other way back
+  // Pan (#460) is a drag tool, chosen here and used on the plot: choosing it closes the panel, which lies over that plot. Closed, the
+  // panel shows no state, so its button does: the tool's icon and name, not a colour alone.
+  const panButton = toolButton(say("pan"), toolIcon(...PAN_ICON));
+  buttons.push(["pan", panButton]);
+  panButton.onclick = () => {
+    pan.flip();
+    panel.hidePopover();
+    toggle.focus();
+  };
+  const icons = [toolIcon(...ZOOM_ICON), toolIcon(...PAN_ICON)];
+  const showPan = () => {
+    const on = pan.on();
+    const name = say(on ? "zoomPanOn" : "zoom");
+    panButton.setAttribute("aria-pressed", String(on));
+    panButton.classList.toggle("btn-active", on);
+    toggle.setAttribute("aria-label", name);
+    toggle.dataset.tip = name;
+    toggle.classList.toggle("btn-active", on);
+    toggle.replaceChildren(icons[Number(on)]);
+  };
   member.fit = () => {
     const spans = member.spans();
-    // Reset zoom works whenever the chart does, as in a chart tile's toolbar.
-    const off = buttons.map(([action]) => (action === "reset" ? false : action === "undo" ? !zoomPast.get(member.slot)?.length : !zoomNext(member, action, spans)));
+    // Reset zoom and Pan work whenever the chart does, as the tools in a chart tile's toolbar.
+    const off = buttons.map(([action]) => (action === "reset" || action === "pan" ? false : action === "undo" ? !zoomPast.get(member.slot)?.length : !zoomNext(member, action, spans)));
     // The keyboard does not stay on a button that switches off: the first of the panel that still works, else its Zoom button.
     if (off[buttons.findIndex(([, button]) => button === document.activeElement)]) (buttons.find((_, i) => !off[i])?.[1] ?? toggle).focus();
     buttons.forEach(([, button], i) => (button.disabled = off[i]));
@@ -1217,6 +1298,7 @@ function zoomButtons(bar, member, host, reset) {
     else panel.hidePopover();
   };
   member.fit();
+  return showPan;
 }
 // A free chart with an author's own `dataZoom` keeps it as written (spec 0022 §5): the page links its window as before and adds
 // no zoom buttons, history or windows of its own.
@@ -1322,9 +1404,10 @@ function zoomLink(tile, getChart) {
   };
   return Object.assign(member, {
     // The linked window on the primary axis, and with `local` (the chart the input was made on) its own other axes.
-    apply(window, local) {
+    // A gesture (Pan) is none of the page's windows: with no window on another axis, the axis that fits goes on fitting.
+    apply(window, local, gesture) {
       own = { ...own, ...local };
-      if (!calm(window)) fitted = false;
+      if (!calm(window) && !(gesture && calm())) fitted = false;
       draw(window);
     },
     local: () => own,
@@ -1551,15 +1634,25 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const box = zoom ? bar.appendChild(toolButton(say("zoomBox"), toolIcon("M4 5h16v14H4z", "M9 12h6M12 9v6"))) : null;
   const reset = zoom ? bar.appendChild(resetZoomButton()) : null;
   const clear = marked.length ? bar.appendChild(toolButton(say("clearSelection"), toolIcon("M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4", "M9 9l6 6M15 9l-6 6"))) : null;
-  if (managed) zoomButtons(bar, link, host); // Zoom and its panel last, so Tab still goes from Reset zoom to Clear selection
+  // Zoom and its panel last, so Tab still goes from Reset zoom to Clear selection. Pan is one more drag tool, chosen in that panel:
+  // another tool replaces it, and switched off it gives the drag back to the tool it took it from.
+  const showPan = managed ? zoomButtons(bar, link, host, undefined, {
+    on: () => active === "pan",
+    flip() {
+      [active, replaced] = active === "pan" ? [replaced, "none"] : ["pan", active];
+      sync();
+    },
+  }) : null;
   let active = targets.length ? "select" : regions ? "none" : lasso ? "lasso" : "box"; // a map clicks and roams until a tool is chosen // Select range wins by default; without brush, Lasso, then Zoom box.
+  let replaced = "none"; // the tool Pan was chosen over
   const sync = () => {
+    showPan?.();
     for (const [button, tool] of [[select, "select"], [rectButton, "rect"], [lassoButton, "lasso"], [box, "box"]]) {
       if (!button) continue;
       button.setAttribute("aria-pressed", String(active === tool));
       button.classList.toggle("btn-active", active === tool);
     }
-    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" || active === "lasso" || active === "rect" ? "none" : "pan-y";
+    plot.style.touchAction = active === "select" ? (targets.length > 1 ? "none" : "pan-y") : active === "box" || active === "lasso" || active === "rect" || active === "pan" ? "none" : "pan-y";
     // A drag pans x only while neither rectangle tool owns it.
     if (zoom && !tile.option?.dataZoom) getChart()?.setOption({ dataZoom: [{ moveOnMouseMove: active === "none" }, {}, {}] });
     // A drag belongs to Rectangle and Lasso while one is chosen; the map's own roam (as configured) returns with no tool.
@@ -1675,6 +1768,9 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
       const current = chart?.getOption()?.dataZoom?.[zoomIndexOn(chart, "x")];
       start = event.touches.length === 2 && current ? { at: read(event), start: current.start, end: current.end } : null;
       pinching = false;
+      // ECharts answers the landing of a second finger with a zoom step of its own, before either finger moves. With Pan on that
+      // finger brings back the windows of the press (#460), so its landing stays here; the moves of the two reach ECharts as before.
+      if (active === "pan" && event.touches.length === 2) event.stopPropagation();
     }, { capture: true, passive: true });
     plot.addEventListener("touchend", () => { start = null; }, { capture: true, passive: true });
     plot.addEventListener("touchmove", event => {
@@ -1693,16 +1789,17 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   }
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
-  const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart library's own threshold), so never both
   // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
   // that clears the selection either.
   let dragged = false;
   let multiTouch = false;
+  let panPress = false; // the press now held began a Pan drag: its step ends with the slot's history
+  if (managed) link.forget = () => panPress && (held = null);
   let stop = null; // ends the listening of the gesture in progress
   // Escape drops the shape in progress and its pending release: no state changes, and the next gesture starts clean.
   document.addEventListener("keydown", event => event.key === "Escape" && stop?.());
   plot.addEventListener("pointerdown", event => {
-    if (event.isPrimary) dragged = false;
+    if (event.isPrimary) dragged = panPress = false;
     // The second finger turns the rectangle gesture into ECharts' pinch; its later primary release applies no selection.
     if (zoom && !event.isPrimary && stop) {
       multiTouch = true;
@@ -1713,9 +1810,12 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     const rect = area();
     const start = local(event);
     const tool = active;
-    if (!["select", "box"].includes(tool) || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...start)) return;
+    if (!["select", "box", "pan"].includes(tool) || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...start)) return;
     multiTouch = false;
     stop?.(); // a press whose release never arrived
+    // Pan draws the windows; the held pointer above records them as one step when it is released, as for every drag on the plot.
+    panPress = tool === "pan";
+    if (panPress) return zoomPan(link, event, rect, moved => (dragged = moved));
     const dimensions = tool === "box" ? 2 : targets.length;
     const clamp = ([x, y]) => [Math.min(Math.max(x, rect.x), rect.x + rect.width), Math.min(Math.max(y, rect.y), rect.y + rect.height)];
     // The dragged rectangle; a single brush target spans the plot's height, while box zoom always uses both axes.
@@ -2118,10 +2218,29 @@ function mountVega(tile, handle) {
   // Before Vega's own streams: a primary press on the view is Vega's drag, and a second finger ends that one.
   let began = ""; // the filter state Vega's drag began on
   document.addEventListener("pointerdown", event => !event.isPrimary && native !== null && abandon(), true); // a second finger, anywhere on the page
+  // Pan (#460): while it is on, a press belongs to the page. Vega's own drag never starts, so an interval selects nothing, and a
+  // press inside the plot moves the windows instead: one step, recorded where the drag ends. A drag is never also a click.
+  let panning = false;
+  let panned = false; // the last press went further than a click
   handle.host.addEventListener("pointerdown", event => {
     if (!event.isPrimary) return event.stopPropagation();
+    panned = false;
+    if (panning) {
+      event.stopPropagation();
+      const live = view;
+      const marks = live?.container().querySelector(".marks"); // the drawing, which the plot lies in at the view's origin, inside its padding
+      if (event.button !== 0 || !marks) return;
+      const [at, [left, top], pad, width, height] = [marks.getBoundingClientRect(), live.origin(), live.padding(), live.width(), live.height()];
+      const [x, y] = [event.clientX - at.left - left - pad.left, event.clientY - at.top - top - pad.top];
+      if (x < 0 || x > width || y < 0 || y > height) return;
+      return zoomPan(group, event, { width, height }, (dragged, before) => {
+        panned = dragged;
+        zoomRecord(before);
+      });
+    }
     if (event.button === 0) [native, began] = [event.pointerId, heldKey()];
   }, true);
+  handle.host.addEventListener("click", event => panned && event.stopPropagation(), true);
   // A newer change of the filters wins over Vega's drag in progress: it ends there and its release applies nothing.
   brushTools.push(() => native !== null && heldKey() !== began && abandon());
   // The primary axis' window lives in the scale-bound parameter's signal `<param>_<field>`: undefined while unzoomed, else the domain.
@@ -2215,7 +2334,17 @@ function mountVega(tile, handle) {
     zoomShow(slot, null, group, whole);
     zoomForget(slot);
   };
-  mountClear(handle, [...new Set([...[].concat(tile.click ?? []), ...links.map(link => link.target)])], !generated ? undefined : bar => zoomButtons(bar, group, handle.host, reset));
+  mountClear(handle, [...new Set([...[].concat(tile.click ?? []), ...links.map(link => link.target)])], !generated ? undefined : bar => {
+    const showPan = zoomButtons(bar, group, handle.host, reset, {
+      on: () => panning,
+      flip() {
+        panning = !panning;
+        handle.host.style.touchAction = panning ? "none" : ""; // one finger pans the plot, not the page
+        showPan();
+      },
+    });
+    showPan();
+  });
   downloadButton(handle, tile, generated);
   if (generated) {
     handle.host.addEventListener("dblclick", reset);

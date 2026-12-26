@@ -60,6 +60,33 @@ test("authored dataZoom stays intact and map tiles have no zoom buttons", async 
   }
 });
 
+test("authored dataZoom limits do not get page zoom controls", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-limits-"));
+  try {
+    stage(dir);
+    const config = path.join(dir, "dashboard.yaml");
+    const yaml = fs.readFileSync(config, "utf8").replace(
+      "option: {series: [{type: bar, itemStyle: {borderRadius: 4}}]}",
+      "option: {series: [{type: bar, itemStyle: {borderRadius: 4}}], dataZoom: [{type: slider, minSpan: 40}]}"
+    );
+    fs.writeFileSync(config, yaml);
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", html]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(html).href);
+    const chart = page.getByRole("group", { name: "Revenue by channel", exact: true });
+    const image = chart.getByRole("img");
+    await expect(image).toBeVisible();
+    const slider = await image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
+    });
+    expect(slider).toMatchObject({ type: "slider", minSpan: 40, start: 0, end: 100 });
+    await expect(chart.getByRole("button", { name: "Zoom", exact: true })).toHaveCount(0, { timeout: 3000 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a free tile draws its bound rows with axes and a click on a bar filters the KPI", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-"));
   try {

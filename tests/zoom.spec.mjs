@@ -266,6 +266,30 @@ tiles:
   - {type: echarts, preset: line, title: A, zoom: {sync: g}, sql: "SELECT x, 10 * (n % 11) AS y FROM t WHERE {{filters:t}} ORDER BY n"}
   - {type: echarts, preset: scatter, title: B, zoom: {sync: g}, sql: "SELECT n AS x, n AS y FROM t ORDER BY n"}
 `);
+  fs.writeFileSync(path.join(tmp, "pan-filter.yaml"), `title: Pan filter
+name: pan-filter
+sources:
+  t: {read: "(SELECT i AS n, i % 2 AS parity FROM range(0, 101) t(i))"}
+ranges:
+  n: {col: n}
+dims:
+  parity: {col: parity}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
+  - {type: echarts, preset: scatter, title: ECharts points, zoom: {sync: g}, sql: "SELECT n AS x, n AS y FROM t WHERE {{filters:t}} ORDER BY n"}
+  - type: vega
+    title: Vega points
+    click: parity
+    zoom: {sync: g}
+    sql: "SELECT n AS x, n AS y, parity FROM t WHERE {{filters:t}} ORDER BY n"
+    spec:
+      padding: 32
+      mark: point
+      encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
+`);
+  const panFilter = fs.readFileSync(path.join(tmp, "pan-filter.yaml"), "utf8");
+  fs.writeFileSync(path.join(tmp, "pan-default.yaml"), panFilter.replace("      padding: 32\n", ""));
+  fs.writeFileSync(path.join(tmp, "pan-peer.yaml"), panFilter.replace('SELECT n AS x, n AS y FROM t WHERE {{filters:t}} ORDER BY n', 'SELECT n AS x, n AS y FROM t ORDER BY n'));
   fs.writeFileSync(path.join(tmp, "wheel-groups.yaml"), fs.readFileSync(path.join(tmp, "linked-filter.yaml"), "utf8") + `  - {type: echarts, preset: scatter, title: C, zoom: {sync: other}, sql: "SELECT n AS x, n AS y FROM t ORDER BY n"}
 `);
   fs.writeFileSync(path.join(tmp, "category-survivors.yaml"), fs.readFileSync(path.join(tmp, "category-filter.yaml"), "utf8").replace("i % 10 AS y", "i AS y"));
@@ -338,7 +362,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-default", "pan-peer"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -796,6 +820,84 @@ test("Pan drags do not click a point, but a stationary press still selects it", 
   await expect.poll(() => params().get("day")).toBe("2025-02-15");
   await shows(page, "Revenue", "$180.00");
 });
+
+test("Vega Pan includes the right plot edge without clicking a mark", async ({ page }) => {
+  await open(page, "pan-default", "#zoom=g:25..75");
+  await shows(page, "Rows", "101");
+  const chart = tile(page, "Vega points");
+  const marks = chart.locator("g.role-mark path");
+  await expect(marks).toHaveCount(101);
+  await chart.scrollIntoViewIfNeeded();
+  const edge = await marks.nth(75).boundingBox();
+  const middle = await marks.nth(50).boundingBox();
+  const start = { x: edge.x + edge.width / 2 - 2, y: edge.y + edge.height / 2 };
+  const target = { x: middle.x + middle.width / 2, y: middle.y + middle.height / 2 };
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toBe("g:25..75");
+  const panel = await openZoom(chart);
+  await panel.getByRole("button", { name: "Pan", exact: true }).click();
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(target.x, target.y, { steps: 8 });
+  await expect.soft.poll(window, { timeout: 2000 }).not.toBe("g:25..75");
+  await page.mouse.move(start.x, start.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.soft.poll(window, { timeout: 2000 }).toBe("g:25..75");
+  await page.waitForTimeout(600); // The chart delays point clicks by 500 ms.
+  expect.soft(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("parity")).toBeNull();
+  await expect.soft(tile(page, "Rows").getByText("101", { exact: true })).toBeVisible({ timeout: 2000 });
+});
+
+test("Vega Pan ignores a drag starting on an axis label", async ({ page }) => {
+  await open(page, "pan-filter", "#zoom=g:25..75");
+  await shows(page, "Rows", "101");
+  const chart = tile(page, "Vega points");
+  await chart.scrollIntoViewIfNeeded();
+  const labels = chart.locator('g.role-axis text').filter({ hasText: /^40$/ });
+  await expect(labels).toHaveCount(2);
+  const boxes = await Promise.all((await labels.all()).map(label => label.boundingBox()));
+  const box = boxes.sort((a, b) => a.x - b.x)[0];
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  const panel = await openZoom(chart);
+  await panel.getByRole("button", { name: "Pan", exact: true }).click();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.soft.poll(window, { timeout: 2000 }).toBe("g:25..75");
+});
+
+for (const [config, filtered] of [["pan-filter", "both charts"], ["pan-peer", "only the peer"]]) {
+  test(`a changed linked range clears held Pan history with ${filtered} filtered`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, config, "#zoom=g:25..75");
+    await shows(page, "Rows", "101");
+    const chart = tile(page, "ECharts points");
+    const center = await chartPoint(page, "ECharts points", [50, 50]);
+    const left = await chartPoint(page, "ECharts points", [25, 50]);
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await expect.poll(window).toBe("g:25..75");
+    const panel = await openZoom(chart);
+    await panel.getByRole("button", { name: "Pan", exact: true }).click();
+    await page.mouse.move(center.x, center.y);
+    await page.mouse.down();
+    await page.mouse.move(center.x + (center.x - left.x) * 0.4, center.y, { steps: 8 });
+    await expect.poll(window).not.toBe("g:25..75");
+    const reached = window();
+    const maximum = page.getByLabel("n maximum");
+    await maximum.focus();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("80");
+    await page.keyboard.press("Enter");
+    await shows(page, "Rows", "81");
+    await page.mouse.up();
+    await expect.soft.poll(window, { timeout: 2000 }).toBe(reached);
+    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+    await expect.soft(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 2000 });
+    const peer = await openZoom(tile(page, "Vega points"));
+    await expect.soft(peer.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 2000 });
+  });
+}
 
 test("a filter during Pan commits the reached window and ends the drag", async ({ page }) => {
   await open(page, "tabbed-scatter");
@@ -1680,6 +1782,56 @@ test("filter refresh keeps history for an unchanged domain and clears it for a c
   expect(errors).toEqual([]);
 });
 
+test.describe("Pan pinch", () => {
+  test.use({ hasTouch: true });
+  test("a second finger landing without movement adds no Pan step", async ({ page }) => {
+    await open(page, "linked-controls", "#zoom=numbers:25..75");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, "ECharts points");
+    const center = await chartPoint(page, "ECharts points", [50, 50]);
+    const panel = await openZoom(chart);
+    await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+    await panel.getByRole("button", { name: "Pan", exact: true }).click();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{...center, id: 1}] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{...center, id: 1}, {x: center.x + 40, y: center.y, id: 2}] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await expect.soft.poll(window, { timeout: 2000 }).toBe("numbers:25..75");
+    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+    await expect.soft(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 2000 });
+  });
+  test("a full-view pinch with Pan matches Zoom box and is one step", async ({ page }) => {
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, "ECharts points");
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    const center = await chartPoint(page, "ECharts points", [50, 50]);
+    const cdp = await page.context().newCDPSession(page);
+    const pinch = async () => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{x: center.x - 40, y: center.y}, {x: center.x + 40, y: center.y}] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{x: center.x - 100, y: center.y}, {x: center.x + 100, y: center.y}] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    await expect(zoomBox(page, "ECharts points")).toHaveAttribute("aria-pressed", "true");
+    await pinch();
+    await expect.poll(window).toMatch(/^numbers:/);
+    const expected = window();
+    const panel = await openZoom(chart);
+    await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
+    await expect.poll(window).toBeNull();
+    await panel.getByRole("button", { name: "Pan", exact: true }).click();
+    await pinch();
+    await expect.soft.poll(window, { timeout: 1500 }).toBe(expected);
+    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+    const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+    await expect.soft(undo).toBeEnabled({ timeout: 1500 });
+    if (await undo.isEnabled()) await undo.click();
+    await expect.soft.poll(window, { timeout: 2000 }).toBeNull();
+    await expect.soft(undo).toBeDisabled({ timeout: 2000 });
+  });
+});
+
 test.describe("pinch history", () => {
   test.use({ hasTouch: true });
   test("a pinch is one undo step shared with the peer", async ({ page }) => {
@@ -2178,6 +2330,52 @@ test("scatter retains its own vertical window through filter, tab undo, and coll
   await peer.getByRole("button", { name: "Undo zoom", exact: true }).click();
   await page.getByRole("tab", { name: "First" }).click();
   await expect.poll(vertical).toEqual([25, 75]);
+});
+
+test("Pan preserves the fitted axis of a wheel-zoomed scatter", async ({ page }) => {
+  await open(page, "outlier");
+  const title = "Outlier points", chart = tile(page, title);
+  await expect(chart.getByRole("img")).toBeVisible();
+  const center = await chartPoint(page, title, [50, 5000]);
+  await page.mouse.move(center.x, center.y);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+  await expect.poll(window).toMatch(/^pair:/);
+  const initial = window();
+  const extent = () => chart.getByRole("img").evaluate(async node => {
+    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+    return (await import(charts.url)).getInstanceByDom(node).getModel().getComponent("yAxis").axis.scale.getExtent();
+  });
+  await expect.poll(async () => (await extent())[1]).toBeLessThan(200);
+  const fitted = await extent();
+  const panel = await openZoom(chart);
+  await panel.getByRole("button", { name: "Pan", exact: true }).click();
+  for (const cancel of [true, false]) {
+    await page.mouse.move(center.x, center.y);
+    await page.mouse.down();
+    await page.mouse.move(center.x, center.y + 35, { steps: 8 });
+    await expect.soft.poll(extent, { timeout: 2000 }).toEqual(fitted);
+    if (cancel) {
+      await page.keyboard.press("Escape");
+      await expect.soft.poll(extent, { timeout: 2000 }).toEqual(fitted);
+    }
+    await page.mouse.up();
+    await expect.soft.poll(extent, { timeout: 2000 }).toEqual(fitted);
+    await expect.soft.poll(window, { timeout: 2000 }).toBe(initial);
+  }
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.down();
+  await page.mouse.move(center.x + 35, center.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.soft.poll(window, { timeout: 2000 }).not.toBe(initial);
+  const [lo, hi] = (window() || "pair:0..100").slice(5).split("..").map(Number);
+  const drawn = await extent();
+  expect.soft(drawn[0]).toBeLessThanOrEqual(Math.ceil(lo));
+  expect.soft(drawn[0]).toBeGreaterThanOrEqual(Math.floor(lo) - 20);
+  expect.soft(drawn[1]).toBeGreaterThanOrEqual(Math.floor(hi));
+  expect.soft(drawn[1]).toBeLessThanOrEqual(Math.ceil(hi) + 20);
 });
 
 test("scatter reset restores fitting to the points inside a wheel zoom", async ({ page }) => {

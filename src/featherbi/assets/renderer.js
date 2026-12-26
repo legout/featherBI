@@ -2378,16 +2378,18 @@ function vegaApply(pairs) {
 }
 // A drawn interval lives in the view as pixels, and its values come back from them a hair off: an end mark of the filter's range would
 // fall out of it. Where every axis of an interval has a closed range in the filter state, the selection holds exactly those values.
+// Only an axis the selection stores as a continuous range (type `R`): one stored as a list of members (a band or point axis) keeps them.
 async function vegaExact(view, links) {
   for (const name of new Set(links.filter(link => brushKind(link.target) !== "dim").map(link => view.featherbi[link.role].name))) {
     const fields = view.signal(`${name}_tuple_fields`) ?? [];
-    const values = fields.map(({ field }) => {
+    const held = view.data(`${name}_store`) ?? [];
+    const values = fields.map(({ field, type }, i) => {
+      if (type !== "R") return held[0]?.values[i] ?? null;
       const target = links.find(link => link.field === field && view.featherbi[link.role].name === name)?.target;
       if (target === undefined || !isBrushed(target)) return null;
       const ends = brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max].map(v => (v == null ? NaN : Number(v)));
       return ends.every(Number.isFinite) ? ends : null;
     });
-    const held = view.data(`${name}_store`) ?? [];
     if (!fields.length || values.includes(null) || held.length !== 1 || JSON.stringify(held[0].values) === JSON.stringify(values)) continue;
     await view.change(`${name}_store`, vega.changeset().remove(() => true).insert({ unit: held[0].unit, fields, values })).runAsync();
   }

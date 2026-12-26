@@ -311,7 +311,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["linked-controls", "linked-controls-de", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -452,6 +452,15 @@ for (const origin of ["ECharts points", "Vega points"]) {
     };
     const peerTitle = origin === "ECharts points" ? "Vega points" : "ECharts points";
     const peerYBefore = await pointY(peerTitle);
+    const peerX = async () => {
+      const image = peer.getByRole("img");
+      if (peerTitle === "ECharts points") return image.evaluate(async node => {
+        const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+        return (await import(charts.url)).getInstanceByDom(node).convertToPixel({ seriesIndex: 0 }, [50, 50])[0];
+      });
+      return (await peer.locator("g.role-mark path").nth(10).boundingBox()).x - (await image.boundingBox()).x;
+    };
+    const peerXBefore = await peerX();
     const originYBefore = await pointY(origin);
     await dragQuarter(page, plot);
     await expect.poll(() => {
@@ -462,12 +471,14 @@ for (const origin of ["ECharts points", "Vega points"]) {
     expect.soft(Math.abs(start - 12.5)).toBeLessThanOrEqual(50 / plot.width);
     expect.soft(Math.abs(end - 62.5)).toBeLessThanOrEqual(50 / plot.width);
     expect.soft(Math.abs((await pointY(origin)) - originYBefore - plot.height / 4)).toBeLessThanOrEqual(1.5);
+    expect.soft(await peerX()).toBeGreaterThan(peerXBefore + 1);
     expect.soft(Math.abs((await pointY(peerTitle)) - peerYBefore)).toBeLessThanOrEqual(1);
     await toggle.click();
     await expect(pan).toHaveAttribute("aria-pressed", "true");
     await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
     await expect.poll(window).toBe("numbers:25..75");
     expect.soft(Math.abs((await pointY(origin)) - originYBefore)).toBeLessThanOrEqual(1);
+    expect.soft(Math.abs((await peerX()) - peerXBefore)).toBeLessThanOrEqual(1);
     await shows(page, "Rows", "21");
   });
 }
@@ -502,6 +513,24 @@ test("Pan stops at the data boundary and full-view drags add no history", async 
   await toggle.click();
   await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
   await expect.poll(window).toBe("numbers:25..75");
+});
+
+test("German Pan names expose its pressed state", async ({ page }) => {
+  await open(page, "linked-controls-de");
+  await shows(page, "Rows", "21");
+  const chart = tile(page, "ECharts points");
+  await expect(chart.getByRole("img")).toBeVisible();
+  const panel = await openZoom(chart);
+  const pan = panel.getByRole("button", { name: "Verschieben", exact: true });
+  await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+  await pan.click();
+  await expect(panel).toBeHidden();
+  const toggle = chart.getByRole("button", { name: "Zoom, Verschieben an", exact: true });
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(pan).toHaveAttribute("aria-pressed", "true");
+  await pan.click();
+  await expect(chart.getByRole("button", { name: "Zoom", exact: true })).toBeVisible();
 });
 
 for (const interruption of ["Escape", "pointercancel", "second finger"]) {

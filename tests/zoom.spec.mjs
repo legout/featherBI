@@ -761,6 +761,11 @@ test("Rectangle and Zoom box replace Pan, and toggling Pan restores the previous
   await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
   await pan.click();
   await expect(rectangle).toHaveAttribute("aria-pressed", "false");
+  await box.click();
+  await expect(box).toHaveAttribute("aria-pressed", "true");
+  await expect(chart.getByRole("button", { name: "Zoom", exact: true })).toBeVisible();
+  await openZoom(chart);
+  await pan.click();
   await rectangle.click();
   await expect(rectangle).toHaveAttribute("aria-pressed", "true");
   await expect(chart.getByRole("button", { name: "Zoom", exact: true })).toBeVisible();

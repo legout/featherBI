@@ -472,6 +472,50 @@ for (const origin of ["ECharts points", "Vega points"]) {
   });
 }
 
+for (const interruption of ["Escape", "pointercancel", "second finger"]) {
+  test(`Pan cancelled by ${interruption} restores the starting window without an undo step`, async ({ page }) => {
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, "ECharts points");
+    await expect(chart.getByRole("img")).toBeVisible();
+    const plot = await numericPlot(page, "ECharts points");
+    const panel = await openZoom(chart);
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    expect(window()).toBeNull();
+    await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+    await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect.poll(window).toBe("numbers:25..75");
+    const pan = panel.getByRole("button", { name: "Pan", exact: true });
+    await expect(pan).toHaveAttribute("aria-pressed", "false", { timeout: 5000 });
+    await pan.click();
+    await expect(panel).toBeHidden();
+    const start = { x: plot.left + plot.width / 2, y: plot.top + plot.height / 2 };
+    const moved = { x: start.x + plot.width / 4, y: start.y + plot.height / 4 };
+    if (interruption === "second finger") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+      const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+      await touch("touchStart", [{ ...start, id: 1 }]);
+      await touch("touchMove", [{ ...moved, id: 1 }]);
+      await touch("touchStart", [{ ...moved, id: 1 }, { x: moved.x + 20, y: moved.y, id: 2 }]);
+      await touch("touchEnd", []);
+    } else {
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move(moved.x, moved.y, { steps: 8 });
+      if (interruption === "Escape") await page.keyboard.press("Escape");
+      else await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 1, pointerType: "mouse", isPrimary: true })), moved);
+      await page.mouse.move(moved.x + 10, moved.y + 10);
+      await page.mouse.up();
+    }
+    await expect.poll(window).toBe("numbers:25..75");
+    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+    await panel.getByRole("button", { name: "Undo zoom", exact: true }).click();
+    await expect.poll(window).toBeNull();
+    await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+  });
+}
+
 async function paintedAt(page, title, point) {
   return tile(page, title).getByRole("img").evaluate((node, point) => {
     const box = node.getBoundingClientRect();

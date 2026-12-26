@@ -218,6 +218,32 @@ tiles:
         y: {field: y, type: quantitative}
         opacity: {condition: {param: span, value: 1}, value: 0.25}
 `);
+  fs.writeFileSync(path.join(tmp, "log-axes.yaml"), `title: Log axes
+name: log-axes
+sources:
+  t: {read: "(SELECT i AS x, i AS y FROM range(1, 101) t(i))"}
+tiles:
+  - type: vega
+    title: Vega positive log
+    zoom: {sync: positive}
+    sql: "SELECT x, y FROM t ORDER BY x"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: quantitative, scale: {type: log, domain: [1, 100]}}, y: {field: y, type: quantitative}}
+  - type: echarts
+    preset: scatter
+    title: ECharts positive log
+    zoom: {sync: echarts}
+    sql: "SELECT x, y FROM t ORDER BY x"
+    option: {xAxis: {type: log, min: 1, max: 100}}
+  - type: vega
+    title: Vega negative log
+    zoom: {sync: negative}
+    sql: "SELECT -x AS x, y FROM t ORDER BY x"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: quantitative, scale: {type: log, domain: [-100, -1]}}, y: {field: y, type: quantitative}}
+`);
   fs.writeFileSync(path.join(tmp, "newest-days.yaml"), `title: Newest days
 name: newest-days
 sources:
@@ -261,7 +287,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points", "log-axes"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -941,6 +967,37 @@ test("zoom and undo retain inclusive authored Vega selection endpoints", async (
   await shows(page, "Selected rows", "21");
   await expect.poll(selected, { timeout: 3000 }).toEqual(expected);
 });
+
+for (const [title, group, expected] of [
+  ["Vega positive log", "positive", "25.75..75.25"],
+  ["ECharts positive log", "echarts", "25.75..75.25"],
+  ["Vega negative log", "negative", "-75.25..-25.75"],
+]) {
+  test(`${title} zooms by the numeric axis rule`, async ({ page }) => {
+    await open(page, "log-axes");
+    const chart = tile(page, title);
+    await expect(chart.getByRole("img")).toBeVisible();
+    const panel = await openZoom(chart);
+    const value = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    expect(value()).toBeNull();
+    const zoom = panel.getByRole("button", { name: "Zoom in", exact: true });
+    await expect(zoom).toBeEnabled();
+    await zoom.click();
+    await expect.soft.poll(value, { timeout: 3000 }).toBe(`${group}:${expected}`);
+    if (group === "negative") {
+      const left = panel.getByRole("button", { name: "Move left", exact: true });
+      const right = panel.getByRole("button", { name: "Move right", exact: true });
+      await expect.soft(left).toBeEnabled({ timeout: 3000 });
+      await expect.soft(right).toBeEnabled({ timeout: 3000 });
+      if (await left.isEnabled() && await right.isEnabled()) {
+        await left.click();
+        await expect.soft.poll(value, { timeout: 3000 }).toBe("negative:-87.625..-38.125");
+        await right.click();
+        await expect.soft.poll(value, { timeout: 3000 }).toBe(`negative:${expected}`);
+      }
+    }
+  });
+}
 
 test("clearing a Vega selection keeps keyboard focus in chart actions", async ({ page }) => {
   await open(page, "selected-points", "#x=40..60&y=40..60");

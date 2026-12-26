@@ -520,8 +520,9 @@ function derivedChartTheme() {
     valueAxis: axis,
     // A theme's `charts.legend` (spec 0003 r5): its side and marker, under every tile's own `option.legend`.
     legend: { textStyle: { color: text }, top: 0, ...(config.legend?.position && { left: config.legend.position }), ...(config.legend?.icon && { icon: config.legend.icon }) },
-    // Spec 0022 §3: the slider's outline of the whole series in the theme's own tones, so it shows in every design, light and dark. An author's `dataZoom` outweighs a theme.
-    dataZoom: { backgroundColor: surface, fillerColor: blend("primary", 15, "base-100"), borderColor: line, textStyle: { color: muted }, handleStyle: { color: tone("primary") }, moveHandleStyle: { color: tone("primary") }, dataBackground: { lineStyle: { color: muted, opacity: 1 }, areaStyle: { color: muted } }, selectedDataBackground: { lineStyle: { color: tone("primary"), opacity: 1 }, areaStyle: { color: tone("primary") } } },
+    // Spec 0022 §3: the slider's outline of the whole series in the theme's own tones, so it shows in every design, light and dark. The
+    // window's fill lies over that outline, so it is see-through. An author's `dataZoom` outweighs a theme.
+    dataZoom: { backgroundColor: surface, fillerColor: tone("primary").replace(")", ",0.15)").replace("rgb", "rgba"), borderColor: line, textStyle: { color: muted }, handleStyle: { color: tone("primary") }, moveHandleStyle: { color: tone("primary") }, dataBackground: { lineStyle: { color: muted, opacity: 1 }, areaStyle: { color: muted } }, selectedDataBackground: { lineStyle: { color: tone("primary"), opacity: 1 }, areaStyle: { color: tone("primary") } } },
     tooltip: { backgroundColor: surface, borderColor: line, textStyle: { color: text } },
     visualMap: { inRange: { color: [blend("primary", 15, "base-100"), tone("primary")] }, textStyle: { color: muted } },
     calendar: { itemStyle: { color: "transparent", borderColor: line }, splitLine: { lineStyle: { color: muted } }, dayLabel: { color: muted }, monthLabel: { color: muted }, yearLabel: { color: muted } },
@@ -1599,7 +1600,7 @@ const zoomable = tile => (["line", "area", "scatter"].includes(tile.preset) || f
 // The local view's components: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
 const zoomParts = () => [
   { type: "inside", xAxisIndex: 0, zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false },
-  { type: "slider", xAxisIndex: 0, height: 20, bottom: 0 },
+  { type: "slider", xAxisIndex: 0, height: 20, bottom: 7 }, // the library draws the band its move handle's 7 px lower: at 0 the low parts of the outline are cut off
   { type: "inside", yAxisIndex: 0, disabled: true, filterMode: "none" },
 ];
 // The dimensions a chart's click and bound legend set (spec 0013 §2): with the span targets, what Clear selection clears.

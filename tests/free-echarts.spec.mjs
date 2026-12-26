@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { cliArgs, cliCommand } from "./cli.mjs";
+import { sliderOutline } from "./slider-outline.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const example = path.join(root, "examples/free-echarts");
@@ -183,13 +184,15 @@ tiles:
       const instance = (await import(charts.url)).getInstanceByDom(node);
       const parts = instance.getOption().dataZoom;
       const at = parts.findIndex(part => part.type === "slider");
-      const view = instance.getViewOfComponentModel(instance.getModel().getComponent("dataZoom", at));
-      return { sliders: parts.filter(part => part.type === "slider").length, start: parts[at].start, end: parts[at].end, outline: view._displayables.dataShadowSegs.map(group => group.childAt(0).shape.points.length) };
+      return { sliders: parts.filter(part => part.type === "slider").length, start: parts[at].start, end: parts[at].end };
     });
-    const whole = await slider(image);
-    expect(whole).toMatchObject({ sliders: 1, start: 0, end: 100 });
-    expect(whole.outline.length).toBeGreaterThan(0);
-    for (const points of whole.outline) expect(points).toBe(12); // ten days, and the two points that close the area
+    expect(await slider(image)).toEqual({ sliders: 1, start: 0, end: 100 });
+    // The rising series is painted under the window that is the whole axis: no column of one colour, and not all alike.
+    const painted = async () => {
+      await expect.poll(() => sliderOutline(image).then(({ flat }) => flat)).toBe(0);
+      expect((await sliderOutline(image)).shapes).toBeGreaterThan(1);
+    };
+    await painted();
     await chart.getByRole("button", { name: "Zoom", exact: true }).click();
     const button = name => chart.getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name, exact: true });
     const zoom = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
@@ -197,7 +200,7 @@ tiles:
     for (const name of ["30 days", "90 days", "All"]) await expect(button(name)).toBeDisabled();
     await button("7 days").click();
     await expect.poll(zoom).toBe("free:2026-12-04..2026-12-10");
-    expect((await slider(image)).outline).toEqual(whole.outline);
+    await painted(); // beside the window of seven days too
     await expect(rows).toBeVisible();
     await button("All").click();
     await expect.poll(zoom).toBeNull();

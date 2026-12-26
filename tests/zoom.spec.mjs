@@ -218,6 +218,17 @@ tiles:
         y: {field: y, type: quantitative}
         opacity: {condition: {param: span, value: 1}, value: 0.25}
 `);
+  fs.writeFileSync(path.join(tmp, "category-filter.yaml"), `title: Category filter
+name: category-filter
+sources:
+  t: {read: "(SELECT i AS n, 'L' || i::VARCHAR AS x, i % 10 AS y FROM range(0, 101) t(i))"}
+ranges:
+  n: {col: n}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
+  - {type: echarts, preset: line, title: Categories, sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY n"}
+`);
+  fs.writeFileSync(path.join(tmp, "category-survivors.yaml"), fs.readFileSync(path.join(tmp, "category-filter.yaml"), "utf8").replace("i % 10 AS y", "i AS y"));
   fs.writeFileSync(path.join(tmp, "log-axes.yaml"), `title: Log axes
 name: log-axes
 sources:
@@ -287,7 +298,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points", "log-axes"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -966,6 +977,75 @@ test("zoom and undo retain inclusive authored Vega selection endpoints", async (
   expect(params.get("y")).toBe("40..60");
   await shows(page, "Selected rows", "21");
   await expect.poll(selected, { timeout: 3000 }).toEqual(expected);
+});
+
+test("a disjoint filter resets the category window for zoom and moves", async ({ page }) => {
+  await open(page, "category-filter");
+  const chart = tile(page, "Categories");
+  const categories = () => zoomCategories(page, "Categories");
+  const labels = (start, end) => Array.from({ length: end - start + 1 }, (_, i) => `L${start + i}`);
+  await shows(page, "Rows", "101");
+  await expect.poll(categories, { timeout: 5000 }).toEqual(labels(0, 100));
+  const box = await chart.getByRole("img").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  await expect.poll(async () => (await categories()).length, { timeout: 5000 }).toBeLessThan(101);
+  await page.evaluate(() => { location.hash = "n=85.."; });
+  await shows(page, "Rows", "16");
+  await expect.poll(categories, { timeout: 5000 }).toEqual(labels(85, 100));
+  await page.evaluate(() => { location.hash = ""; });
+  await shows(page, "Rows", "101");
+  await expect.soft.poll(categories, { timeout: 3000 }).toEqual(labels(0, 100));
+  // Start afresh before testing navigation so the filter-clear check above has no new zoom.
+  await page.reload();
+  await shows(page, "Rows", "101");
+  await expect.poll(categories, { timeout: 5000 }).toEqual(labels(0, 100));
+  const again = await chart.getByRole("img").boundingBox();
+  await page.mouse.move(again.x + again.width / 2, again.y + again.height / 2);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  await expect.poll(async () => (await categories()).length, { timeout: 5000 }).toBeLessThan(101);
+  await page.evaluate(() => { location.hash = "n=85.."; });
+  await shows(page, "Rows", "16");
+  await expect.poll(categories, { timeout: 5000 }).toEqual(labels(85, 100));
+  const panel = await openZoom(chart);
+  await panel.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.soft.poll(categories, { timeout: 3000 }).toEqual(labels(89, 96));
+  const left = panel.getByRole("button", { name: "Move left", exact: true });
+  const right = panel.getByRole("button", { name: "Move right", exact: true });
+  await expect.soft(left).toBeEnabled({ timeout: 3000 });
+  await expect.soft(right).toBeEnabled({ timeout: 3000 });
+  if (await left.isEnabled() && await right.isEnabled()) {
+    await left.click();
+    await expect.soft.poll(categories, { timeout: 3000 }).not.toEqual(labels(89, 96));
+    await right.click();
+    await expect.soft.poll(categories, { timeout: 3000 }).toEqual(labels(89, 96));
+  }
+});
+
+test("a partial filter keeps only the surviving category window when cleared", async ({ page }) => {
+  await open(page, "category-survivors");
+  const chart = tile(page, "Categories");
+  const categories = () => zoomCategories(page, "Categories");
+  const labels = (start, end) => Array.from({ length: end - start + 1 }, (_, i) => `L${start + i}`);
+  await shows(page, "Rows", "101");
+  await expect.poll(categories, { timeout: 5000 }).toEqual(labels(0, 100));
+  const box = await chart.getByRole("img").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  // origin/main a019f799: five centred wheel ticks yield L19..L81; filtering at 40 leaves L40..L81.
+  await expect.poll(categories, { timeout: 5000 }).toEqual(labels(19, 81));
+  await page.evaluate(() => { location.hash = "n=40.."; });
+  await shows(page, "Rows", "61");
+  await expect.poll(categories, { timeout: 5000 }).toEqual(labels(40, 81));
+  await page.evaluate(() => { location.hash = ""; });
+  await shows(page, "Rows", "101");
+  await expect.soft.poll(categories, { timeout: 3000 }).toEqual(labels(40, 81));
 });
 
 for (const [title, group, expected] of [

@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { countHashWrites, hashWrites, pageHash } from "./hash-writes.mjs";
+import { sliderOutline } from "./slider-outline.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -379,12 +380,53 @@ tiles:
   - {type: echarts, preset: line, id: sparse, title: Sparse days, sql: "SELECT day AS x, y FROM t WHERE day >= DATE '2026-11-01' AND day <> DATE '2026-12-04' ORDER BY day DESC"}
 `);
   fs.writeFileSync(path.join(tmp, "calendar-days-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "calendar-days.yaml"), "utf8")}`);
+  // Spec 0022 §3 at the edges of the data, 20 days that end on 2026-12-10: a row without a date and no dated row at all; axes that
+  // run on to the end of December (Vega's \`nice\` and fixed domain, a free chart's \`max\`); samples at noon beside a daily peer; and
+  // 100 days of peaks and troughs for the slider's outline.
+  fs.writeFileSync(path.join(tmp, "calendar-edges.yaml"), `title: Calendar edges
+name: calendar-edges
+sources:
+  t: {read: "(SELECT DATE '2026-12-10' - CAST(i AS INTEGER) AS day, 20 - i AS y FROM range(0, 20) t(i))"}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t"}
+  - {type: echarts, preset: line, id: gap, title: Undated row, sql: "SELECT day AS x, y FROM t WHERE day >= DATE '2026-12-01' UNION ALL SELECT NULL::DATE, 18 ORDER BY x"}
+  - {type: echarts, preset: line, id: undated, title: No dates, sql: "SELECT NULL::DATE AS x, 18 AS y"}
+  - type: vega
+    id: nice
+    title: Padded month
+    sql: "SELECT day AS x, y FROM t ORDER BY day"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: temporal, scale: {type: utc, nice: month}}, y: {field: y, type: quantitative}}
+  - type: vega
+    id: fixed
+    title: Fixed months
+    sql: "SELECT day AS x, y FROM t ORDER BY day"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: temporal, scale: {type: utc, domain: ["2026-11-01", "2026-12-31"]}}, y: {field: y, type: quantitative}}
+  - type: echarts
+    id: max
+    title: Free month
+    sql: "SELECT day, y FROM t ORDER BY day"
+    bind: {x: day, y: y}
+    option: {xAxis: {type: time, max: "2026-12-31"}, series: [{type: line}]}
+  - type: vega
+    title: Noon points
+    zoom: {sync: noon}
+    sql: "SELECT day + INTERVAL '12 hours' AS x, y FROM t ORDER BY day"
+    spec:
+      mark: point
+      encoding: {x: {field: x, type: temporal, scale: {type: utc, nice: false}}, y: {field: y, type: quantitative}}
+  - {type: echarts, preset: line, title: Noon peer, zoom: {sync: noon}, sql: "SELECT day AS x, y FROM t ORDER BY day"}
+  - {type: echarts, preset: line, id: waves, title: Waves, sql: "SELECT DATE '2026-12-10' - CAST(i AS INTEGER) AS x, CASE WHEN i % 10 < 5 THEN 90 ELSE 10 END AS y FROM range(0, 100) t(i) ORDER BY x"}
+`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-default", "pan-peer", "calendar-days", "calendar-days-de"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -3457,23 +3499,102 @@ for (const title of ["Line days", "Vega days"]) {
   });
 }
 
-test("the one slider outlines the whole series behind any window", async ({ page }) => {
-  const { errors, button } = await calendar(page, "Line days");
+const edges = (page, title) => calendar(page, title, { config: "calendar-edges", rows: "20" });
+// A Vega chart's points inside its plot: the others are clipped away, not removed.
+const vegaPoints = (page, title) => tile(page, title).evaluate(node => {
+  const plot = node.querySelector("g.mark-group path.background").getBoundingClientRect();
+  const inside = mark => (({ x, width }) => x + width / 2 >= plot.left - 0.5 && x + width / 2 <= plot.right + 0.5)(mark.getBoundingClientRect());
+  return [...node.querySelectorAll("g.mark-symbol path")].filter(inside).length;
+});
+
+test("a row without a date keeps its place on the axis and is no day for the shortcuts", async ({ page }) => {
+  const { errors, chart, button } = await edges(page, "Undated row");
+  await expect(chart.getByRole("alert")).toHaveCount(0);
   await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
-  // The points of the outline drawn in the slider: the library closes the area with two more than the series has.
-  const slider = () => tile(page, "Line days").getByRole("img").evaluate(async node => {
-    const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
-    const chart = (await import(charts.url)).getInstanceByDom(node);
-    const parts = chart.getOption().dataZoom;
-    const view = chart.getViewOfComponentModel(chart.getModel().getComponent("dataZoom", parts.findIndex(part => part.type === "slider")));
-    return { sliders: parts.filter(part => part.type === "slider").length, outline: view._displayables.dataShadowSegs.map(group => group.childAt(0).shape.points.length) };
-  });
-  const whole = await slider();
-  expect(whole.sliders).toBe(1);
-  expect(whole.outline.length).toBeGreaterThan(0);
-  for (const points of whole.outline) expect(points).toBe(102); // 100 days
+  // Ten dated days, Dec 1–10: the longer shortcuts are the view it already has.
+  for (const name of ["30 days", "90 days", "All"]) await expect(button(name)).toBeDisabled();
   await button("7 days").click();
-  await expect.poll(() => lineDays(page)).toEqual(["2026-12-04", "2026-12-10"]);
-  expect(await slider()).toEqual(whole); // the plot shows seven days, the slider still all of them
+  await expect.poll(() => zoomParam(page)).toBe("gap:2026-12-04..2026-12-10");
+  expect(await zoomCategories(page, "Undated row")).toEqual(["2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"]);
+  await button("All").click();
+  await expect.poll(() => zoomParam(page)).toBeNull();
+  expect(await zoomCategories(page, "Undated row")).toHaveLength(11); // the undated row is still an entry
+  await page.keyboard.press("Escape");
+  // No dated row at all: the chart is drawn, and no shortcut has anything to show.
+  const none = tile(page, "No dates");
+  await none.scrollIntoViewIfNeeded();
+  await expect(none.getByRole("img")).toBeVisible();
+  await expect(none.getByRole("alert")).toHaveCount(0);
+  const panel = await openZoom(none);
+  for (const name of ["7 days", "30 days", "90 days", "All"]) await expect(panel.getByRole("button", { name, exact: true })).toBeDisabled();
   expect(errors).toEqual([]);
 });
+
+// 20 days of rows, Nov 21 – Dec 10, on an axis that runs to the end of December: the shortcuts count from the last row.
+for (const [title, id] of [["Padded month", "nice"], ["Fixed months", "fixed"]]) {
+  test(`${title}: day shortcuts end on the last day with a row, and All keeps the axis as written`, async ({ page }) => {
+    const { errors, chart, button } = await edges(page, title);
+    await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+    for (const name of ["30 days", "90 days", "All"]) await expect(button(name)).toBeDisabled();
+    const ticks = () => chart.locator(".role-axis-label").allInnerTexts();
+    const written = await ticks();
+    expect(await vegaPoints(page, title)).toBe(20);
+    await button("7 days").click();
+    await expect.poll(() => zoomParam(page)).toBe(`${id}:2026-12-04..2026-12-10`);
+    await expect.poll(() => vegaPoints(page, title)).toBe(7);
+    await button("All").click();
+    await expect.poll(() => zoomParam(page)).toBeNull();
+    await expect.poll(ticks).toEqual(written);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a free chart's day shortcuts end on the last day with a row, not on its axis' own maximum", async ({ page }) => {
+  const { errors, button } = await edges(page, "Free month");
+  await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+  for (const name of ["30 days", "90 days", "All"]) await expect(button(name)).toBeDisabled();
+  const written = await xLabels(page, "Free month");
+  await button("7 days").click();
+  await expect.poll(() => zoomParam(page)).toBe("max:2026-12-04..2026-12-10");
+  await button("All").click();
+  await expect.poll(() => zoomParam(page)).toBeNull();
+  await expect.poll(() => xLabels(page, "Free month")).toEqual(written);
+  expect(errors).toEqual([]);
+});
+
+test("a window's last day holds that day's samples, and its link names days only", async ({ page }) => {
+  const { errors, button } = await edges(page, "Noon points");
+  await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+  expect(await vegaPoints(page, "Noon points")).toBe(20);
+  await button("7 days").click();
+  await expect.poll(() => zoomParam(page)).toBe("noon:2026-12-04..2026-12-10");
+  await expect.poll(() => vegaPoints(page, "Noon points")).toBe(7); // the noon of Dec 10 is one of them
+  await expect.poll(() => zoomCategories(page, "Noon peer").then(days => [days[0], days.at(-1)])).toEqual(["2026-12-04", "2026-12-10"]);
+  await button("All").click();
+  await expect.poll(() => zoomParam(page)).toBeNull();
+  await expect.poll(() => vegaPoints(page, "Noon points")).toBe(20);
+  await button("Undo zoom").click();
+  await expect.poll(() => zoomParam(page)).toBe("noon:2026-12-04..2026-12-10");
+  await expect.poll(() => vegaPoints(page, "Noon points")).toBe(7);
+  expect(errors).toEqual([]);
+});
+
+for (const width of [1280, 320]) {
+  test(`the one slider paints the whole series behind any window at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { errors, chart, button } = await edges(page, "Waves");
+    await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+    // Peaks and troughs, both painted in every column: under the window that is the whole axis, and beside the one of seven days.
+    const painted = async () => {
+      await expect.poll(() => sliderOutline(chart.getByRole("img")).then(({ flat }) => flat)).toBe(0);
+      const { sliders, shapes } = await sliderOutline(chart.getByRole("img"));
+      expect(sliders).toBe(1);
+      expect(shapes).toBeGreaterThan(1);
+    };
+    await painted();
+    await button("7 days").click();
+    await expect.poll(() => zoomParam(page)).toBe("waves:2026-12-04..2026-12-10");
+    await painted();
+    expect(errors).toEqual([]);
+  });
+}

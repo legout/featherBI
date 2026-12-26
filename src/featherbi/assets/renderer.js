@@ -1103,16 +1103,17 @@ function zoomStep(way, { lo, hi, a, b, unit }) {
   return (from === a && width === size) || !(width > 0) ? undefined : [from, from + width - unit];
 }
 // Spec 0022 §3, the shortcuts of a date axis: the last `count` calendar days, the last one counted in, ending on the last day with data
-// (not today) and never longer than the data. Infinity is All. `span` is the linked axis as zoomStep reads it; a category axis also
-// lists its `days` in order. The link's window, null for the whole axis, undefined where the axis holds no days.
+// (not today) and never longer than the data. Infinity is All. `span` is the linked axis as zoomStep reads it, with the `days` it
+// plots in order: every day of a category axis, the first and last of a time axis. Those are the rows' days, not the axis' extent,
+// which an author may have widened. The link's window, null for the whole axis, undefined where the axis plots no days.
 const ZOOM_DAYS = { days7: 7, days30: 30, days90: 90, all: Infinity };
 function zoomDays(count, span) {
-  const days = span?.days ?? (span?.unit === DAY_MS && Number.isFinite(span.lo) && Number.isFinite(span.hi) ? [dayOf(span.lo), dayOf(span.hi)] : []);
+  const days = span?.days ?? [];
   if (!days.length) return undefined;
   const [first, end] = [days[0], days.at(-1)];
   const from = count === Infinity ? first : dayOf(Date.parse(end) - (count - 1) * DAY_MS);
   // A day without a row is no entry of a category axis: its window begins on the first day inside that has one.
-  return from <= first ? null : { start: span.days ? days.find(day => day >= from) : from, end };
+  return from <= first ? null : { start: span.unit === 1 ? days.find(day => day >= from) : from, end };
 }
 // A button's meaning on a physical axis: zooming is for both, a move for its own.
 const ZOOM_WAY = { in: { x: "in", y: "in" }, out: { x: "out", y: "out" }, left: { x: "back" }, right: { x: "forth" }, down: { y: "back" }, up: { y: "forth" } };
@@ -1408,6 +1409,17 @@ function zoomLink(tile, getChart) {
     return first < 0 ? undefined : [first, axis.data.findLastIndex(v => held.includes(v))];
   };
   const hold = (axis, [a, b]) => (axis.type === "category" ? axis.data.slice(a, b + 1) : [a, b]);
+  // The days a date axis plots, in order (see zoomDays): the entries of a category axis that are days (a row without a date is none,
+  // and the rows may come newest first), else the first and last day of the series' rows, which a fixed `min` or `max` does not move.
+  const plotted = (name, axis) => {
+    if (axis.type === "category") return axis.data.filter(v => /^\d{4}-\d\d-\d\d$/.test(v)).sort();
+    let [lo, hi] = [Infinity, -Infinity];
+    getChart().getModel().eachSeries(series => {
+      const data = series.getData();
+      if ((series.get(`${name}AxisIndex`) ?? 0) === 0) for (const dim of data.mapDimensionsAll(name)) [lo, hi] = (([a, b]) => [Math.min(lo, a), Math.max(hi, b)])(data.getDataExtent(dim));
+    });
+    return lo <= hi ? [dayOf(lo), dayOf(hi)] : [];
+  };
   // The library sizes an axis by the rows inside the other axis' window, so it would clip or drop a window on y whenever x moves. While the
   // page draws a window on y, the x zoom therefore leaves the rows in (the plot clips them). A scatter's two number axes are each a window
   // of their own: a linked window on x leaves its y alone, until that window ends.
@@ -1465,8 +1477,7 @@ function zoomLink(tile, getChart) {
         const primary = name === tile.zoomAxis;
         const held = primary ? zoomNow(key) : own[name];
         const [a, b] = !held ? [axis.lo, axis.hi] : (primary ? valuesOf(axis, held) : place(axis, held)) ?? [];
-        const days = primary && date && axis.type === "category" ? [...axis.data].sort() : undefined; // the rows may come newest first
-        return [name, { lo: axis.lo, hi: axis.hi, a, b, unit: axis.type === "category" ? 1 : primary && date ? DAY_MS : 0, flip: Boolean(axis.inverse), days }];
+        return [name, { lo: axis.lo, hi: axis.hi, a, b, unit: axis.type === "category" ? 1 : primary && date ? DAY_MS : 0, flip: Boolean(axis.inverse), days: axis.days }];
       }));
     },
     // What a button's step [a, b] on an axis is to the page: the link's window, or this chart's own.
@@ -1487,7 +1498,7 @@ function zoomLink(tile, getChart) {
       axes = Object.fromEntries(["x", "y"].flatMap(name => {
         const [index, axis] = [zoomIndexIn(option, name), option?.[`${name}Axis`]?.[0]];
         const extent = index < 0 ? undefined : chart.getModel().getComponent("dataZoom", index)?.getAxisProxy(name, 0)?._extent;
-        return !extent || !axis || (axis.type === "category" && !Array.isArray(axis.data)) ? [] : [[name, { lo: extent[0], hi: extent[1], type: axis.type, data: axis.data, inverse: axis.inverse }]];
+        return !extent || !axis || (axis.type === "category" && !Array.isArray(axis.data)) ? [] : [[name, { lo: extent[0], hi: extent[1], type: axis.type, data: axis.data, inverse: axis.inverse, days: date && name === tile.zoomAxis ? plotted(name, axis) : undefined }]];
       }));
       for (const name of Object.keys(axes)) if (name !== tile.zoomAxis && !(name in own)) own = { ...own, [name]: null };
       // A category window is the entries that are still there (a filter took the others): it never grows back, and with none left it ends.
@@ -2293,14 +2304,19 @@ function mountVega(tile, handle) {
   let local = null; // the other axis' window, [low, high]
   let full = {}; // {axis: [low, high]}: what each unzoomed axis shows, the scale's own domain (transform, fixed domain, nice and zero included)
   let seen; // those extents at the last query
+  let times = []; // a date axis' rows as instants, in order: the day shortcuts end on the last of them, not on the scale's padded or fixed end
   // Read while the view is unzoomed: a zoomed scale shows the window, not its own domain.
   const measure = () => {
     const domain = name => (d => [Math.min(...d), Math.max(...d)])(view.scale(name).domain().map(Number));
     full = !generated || !view || !has(view) ? {} : { [tile.zoomAxis]: domain(tile.zoomAxis), ...(side && has(view, sideSignal) ? { [side.role]: domain(side.role) } : {}) };
+    // shortcut: the field is read from the query's rows as Vega parsed them, so a field the spec derives has none and falls back to the scale's domain; upgrade when such a chart needs the shortcuts.
+    times = date && tile.zoomAxis in full ? view.data("rows").map(row => (row[field] == null ? NaN : Number(row[field]))).filter(Number.isFinite).sort((a, b) => a - b) : [];
   };
+  // A window ends with its last day, that day's rows counted in (spec 0022 §3): at its last row of that day, at midnight when it has none.
+  const dayEnd = day => (at => (last => (last > at ? last : at))(times.findLast(t => t < at + DAY_MS)))(Date.parse(day));
   // The page's windows into the view's signals; the next run draws them.
   const show = (window, other = local) => {
-    view.signal(signal, window ? (date ? [Date.parse(window.start), Date.parse(window.end)] : [window.start, window.end]) : null);
+    view.signal(signal, window ? (date ? [Date.parse(window.start), dayEnd(window.end)] : [window.start, window.end]) : null);
     if (side && has(view, sideSignal)) view.signal(sideSignal, other);
   };
   const group = {
@@ -2323,7 +2339,8 @@ function mountVega(tile, handle) {
       return Object.fromEntries(Object.entries(view ? full : {}).map(([name, [lo, hi]]) => {
         const primary = name === tile.zoomAxis;
         const [a, b] = !primary ? local ?? [lo, hi] : !now ? [lo, hi] : date ? [Date.parse(now.start), Date.parse(now.end)] : [now.start, now.end];
-        return [name, { lo, hi, a, b, unit: primary && date ? DAY_MS : 0, flip: flip(name) }];
+        const days = !primary || !date ? undefined : (times.length ? [times[0], times.at(-1)] : [lo, hi]).filter(Number.isFinite).map(dayOf);
+        return [name, { lo, hi, a, b, unit: primary && date ? DAY_MS : 0, flip: flip(name), days }];
       }));
     },
     windowOf: (name, [a, b]) => (name !== tile.zoomAxis ? [a, b] : date ? { start: dayOf(a), end: dayOf(b) } : { start: a, end: b }),

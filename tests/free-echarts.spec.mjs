@@ -87,6 +87,8 @@ tiles:
     });
     await expect.poll(window).toEqual({ start: 20, end: 80 });
     await expect.soft(chart.getByRole("button", { name: "Zoom", exact: true })).toHaveCount(0, { timeout: 3000 });
+    await page.getByRole("checkbox", { name: "Dark theme" }).check();
+    await expect.soft.poll(window, { timeout: 3000 }).toEqual({ start: 20, end: 80 });
     await expect(chart.getByRole("button", { name: "Zoom box", exact: true })).toHaveAttribute("aria-pressed", "true");
     await chart.getByRole("button", { name: "Reset zoom", exact: true }).click();
     await expect.poll(window).toEqual({ start: 0, end: 100 });

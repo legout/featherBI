@@ -475,12 +475,54 @@ tiles:
   - {type: echarts, preset: line, id: off, title: "Off", zoom: false, sql: "SELECT day AS x, y FROM t ORDER BY day"}
 `);
   fs.writeFileSync(path.join(tmp, "guides-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guides.yaml"), "utf8")}`);
+  // The guide where a chart is less plain (#425): sevenths and instants five seconds apart (the last a quarter second later), whose labels are long; 10 001 points on
+  // an axis, several to a pixel; the numbers 0–10 beside a clamped Vega scale that shows 3–7 only, a row without a y, marks that
+  // Vega draws at a mean and at the month of a day, a number axis against names, a tooltip without a line, and a failing query.
+  const point = (title, sync, sql, x, y = "{field: y, type: quantitative}", mark = "point") => `  - type: vega
+    title: ${title}
+    zoom: {sync: ${sync}}
+    sql: "${sql}"
+    spec:
+      mark: ${mark}
+      encoding: {x: ${x}, y: ${y}}
+`;
+  fs.writeFileSync(path.join(tmp, "guide-edges.yaml"), `title: Guide edges
+name: guide-edges
+sources:
+  n: {read: "(SELECT i AS q, i % 2 AS odd, ['Sales', 'Support', 'Research'][1 + i % 3] AS dept FROM range(1, 11) t(i))"}
+  small: {read: "(SELECT i AS x, i % 10 AS y FROM range(0, 11) t(i))"}
+  dense: {read: "(SELECT i AS x, i % 7 AS y FROM range(0, 10001) t(i))"}
+  ticks: {read: "(SELECT TIMESTAMP '2026-12-10 12:34:05' + to_milliseconds(CAST(5000 * i + CASE WHEN i = 9 THEN 250 ELSE 0 END AS INTEGER)) AS x, i AS y FROM range(0, 10) t(i))"}
+  months: {read: "(SELECT DATE '2026-09-15' + to_months(CAST(i AS INTEGER)) AS x, i AS y FROM range(0, 3) t(i))"}
+params:
+  growth: {type: number, label: Growth, default: 10, min: 0, max: 50, step: 5}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM n"}
+  - {type: echarts, preset: scatter, title: Sevenths, zoom: {sync: sevenths}, sql: "SELECT q / 7.0 AS x, q AS y FROM n WHERE q <= 7 ORDER BY q"}
+${point("Seconds", "seconds", "SELECT x, y FROM ticks ORDER BY x", "{field: x, type: temporal, scale: {type: utc}}")}  - {type: echarts, preset: scatter, title: Dense points, zoom: {sync: dense}, sql: "SELECT x, y FROM dense ORDER BY x"}
+${point("Dense line", "dense", "SELECT x, y FROM dense ORDER BY x", "{field: x, type: quantitative}", undefined, "line")}  - {type: echarts, preset: scatter, title: Small points, zoom: {sync: small}, sql: "SELECT x, y FROM small ORDER BY x"}
+${point("Clamped", "small", "SELECT x, y FROM small ORDER BY x", "{field: x, type: quantitative, scale: {domain: [3, 7], clamp: true}}")}  - {type: echarts, preset: scatter, title: Holes, zoom: {sync: small}, sql: "SELECT q AS x, NULLIF(q, 4) AS y FROM n ORDER BY q"}
+${point("Means", "small", "SELECT q, odd FROM n ORDER BY q", "{aggregate: mean, field: q, type: quantitative}", "{field: odd, type: nominal}")}${point("Months", "months", "SELECT x, y FROM months ORDER BY x", "{field: x, timeUnit: utcyearmonth, type: temporal, scale: {type: utc}}")}  - type: echarts
+    title: Departments
+    zoom: {sync: small}
+    sql: "SELECT q, dept FROM n ORDER BY q"
+    bind: {x: q, y: dept}
+    option: {yAxis: {type: category}, series: [{type: scatter}]}
+  - type: echarts
+    title: Bare tooltip
+    zoom: {sync: small}
+    sql: "SELECT x, y FROM small ORDER BY x"
+    bind: {x: x, y: y}
+    option: {tooltip: {trigger: axis, axisPointer: {type: none}}, series: [{type: line}]}
+  - {type: echarts, preset: scatter, title: Failing points, zoom: {sync: small}, sql: "SELECT q AS x, CASE WHEN {{param:growth}} = 50 THEN error('planned') ELSE q END AS y FROM n ORDER BY q"}
+${point("Failing view", "small", "SELECT q AS x, CASE WHEN {{param:growth}} = 50 THEN error('planned') ELSE q END AS y FROM n ORDER BY q", "{field: x, type: quantitative}")}`);
+  fs.writeFileSync(path.join(tmp, "guide-edges-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guide-edges.yaml"), "utf8")}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-brush", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges", "guides", "guides-de"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-brush", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges", "guides", "guides-de", "guide-edges", "guide-edges-de"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -3798,6 +3840,11 @@ async function expectGuide(page, title, x, label) {
   await expect.poll(async () => (await guideShown(page, title))?.label, { message: title }).toBe(label);
   expect(Math.abs((await guideShown(page, title)).x - x), `${title} at ${x}`).toBeLessThanOrEqual(1);
 }
+// The label lies whole inside the guide's layer, which clips what leaves it.
+async function expectLabelWhole(page, title) {
+  const [layer, label] = await guideOf(page, title).evaluate(node => [node, node.children[1]].map(part => (({ left, top, right, bottom }) => ({ left, top, right, bottom }))(part.getBoundingClientRect())));
+  for (const [side, sign] of [["left", 1], ["top", 1], ["right", -1], ["bottom", -1]]) expect(sign * (label[side] - layer[side]), `${title}: the label's ${side} edge`).toBeGreaterThanOrEqual(-0.5);
+}
 const expectNoGuide = (page, title) => expect.poll(() => guideShown(page, title), { message: title }).toBeNull();
 // The mouse a little beside a day's point, with no button held: the guide goes to the plotted day, not to the pointer. A scroll
 // moves the plot away from under the mouse, which is the pointer leaving it: expected places are read before the hover.
@@ -4089,13 +4136,11 @@ for (const origin of ["Scatter days", "Vega days"]) {
     for (const [key, label] of [["End", "10.12.2026"], ["Home", "01.12.2026"]]) {
       await page.keyboard.press(key);
       await expect(guide).toHaveAttribute("aria-valuetext", label);
-      // The label stays whole inside the page at either end of the axis, on the chart and on its peer of the other engine.
+      // The label stays whole inside the plot at either end of the axis, on the chart and on its peer of the other engine.
       for (const title of ["Scatter days", "Vega days"]) {
         const text = guideOf(page, title).getByText(label, { exact: true });
         await expect(text).toBeVisible();
-        const box = await text.boundingBox();
-        expect(box.x, title).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width, title).toBeLessThanOrEqual(320);
+        await expectLabelWhole(page, title);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     }
@@ -4104,3 +4149,192 @@ for (const origin of ["Scatter days", "Vega days"]) {
     expect(errors).toEqual([]);
   });
 }
+
+// The less plain charts of the guide-edges fixture (#425).
+async function edgeGuides(page, config = "guide-edges", hash = "") {
+  const errors = await open(page, config, hash);
+  await shows(page, "Rows", "10");
+  for (const title of ["Sevenths", "Dense points", "Small points", "Holes", "Bare tooltip"]) await expect(tile(page, title).getByRole("img")).toBeVisible();
+  for (const [title, marks] of [["Seconds", 10], ["Clamped", 11], ["Months", 3]]) await expect(tile(page, title).locator("g.mark-symbol path")).toHaveCount(marks);
+  await expect(tile(page, "Dense line").locator("g.mark-line path")).toHaveCount(1);
+  return errors;
+}
+// The x of each drawn Vega point of a tile, in viewport pixels, from left to right.
+const markXs = (page, title) => tile(page, title).locator("g.mark-symbol path").evaluateAll(nodes => nodes.map(node => (box => box.x + box.width / 2)(node.getBoundingClientRect())).sort((a, b) => a - b));
+async function stepTo(page, title, keys, label) {
+  const guide = guideOf(page, title);
+  await guide.focus();
+  for (const key of keys) await page.keyboard.press(key);
+  await expect(guide).toHaveAttribute("aria-valuetext", label);
+}
+
+for (const [title, home, end] of [["Sevenths", "0,14285714285714285", "1"], ["Seconds", "10.12.2026, 12:34:05", "10.12.2026, 12:34:50,250"]]) {
+  test(`a long German guide label of ${title} stays whole inside its plot at 320px and doubled text`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    const errors = await edgeGuides(page, "guide-edges-de");
+    await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+    for (const [key, label] of [["Home", home], ["End", end]]) {
+      await stepTo(page, title, [key], label);
+      await expect(guideOf(page, title).getByText(label, { exact: true })).toBeVisible();
+      await expectLabelWhole(page, title);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a guide names the second and the part of a second of an instant", async ({ page }) => {
+  const errors = await edgeGuides(page);
+  const xs = await markXs(page, "Seconds");
+  // Instants five seconds apart are different coordinates: each has its own text, shown and announced.
+  for (const [keys, label, mark] of [[["Home"], "12/10/2026, 12:34:05 PM", 0], [["ArrowRight"], "12/10/2026, 12:34:10 PM", 1], [["End"], "12/10/2026, 12:34:50.250 PM", 9]]) {
+    await stepTo(page, "Seconds", keys, label);
+    await expectGuide(page, "Seconds", xs[mark], label);
+  }
+  expect(errors).toEqual([]);
+});
+
+for (const width of [1440, 320]) {
+  test(`keyboard steps on an axis with several points to a pixel stay inside the window at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const errors = await edgeGuides(page, "guide-edges", "#zoom=dense:2500..7500");
+    // 10 001 whole numbers: the window 2500–7500 holds 2500 and 7500, and no number beside them, however close on screen.
+    for (const title of ["Dense points", "Dense line"]) {
+      await stepTo(page, title, ["Home"], "2,500");
+      await stepTo(page, title, ["ArrowLeft"], "2,500");
+      await stepTo(page, title, ["ArrowRight"], "2,501");
+      await stepTo(page, title, ["End"], "7,500");
+      await stepTo(page, title, ["ArrowRight"], "7,500");
+      await expect(guideOf(page, title === "Dense points" ? "Dense line" : "Dense points")).toHaveAttribute("aria-valuetext", "7,500");
+    }
+    expect(zoomParam(page)).toBe("dense:2500..7500");
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a peer whose scale is clamped shows no guide for a number outside what it shows", async ({ page }) => {
+  const errors = await edgeGuides(page);
+  const xs = await markXs(page, "Clamped"); // 0–10 on a scale that shows 3–7: the marks outside are drawn at its ends
+  await stepTo(page, "Small points", ["End"], "10");
+  await expectNoGuide(page, "Clamped");
+  await expect(guideOf(page, "Clamped")).toHaveAttribute("aria-valuetext", "No guide");
+  await stepTo(page, "Small points", ["ArrowLeft", "ArrowLeft", "ArrowLeft"], "7");
+  await expectGuide(page, "Clamped", xs[10], "7");
+  await stepTo(page, "Small points", ["ArrowLeft", "ArrowLeft"], "5");
+  await expectGuide(page, "Clamped", (xs[0] + xs[10]) / 2, "5");
+  // Its own keys step through what it shows.
+  await stepTo(page, "Clamped", ["Home"], "3");
+  await stepTo(page, "Clamped", ["End"], "7");
+  expect(errors).toEqual([]);
+});
+
+test("a guide's line is painted over the plot, also on a grid line", async ({ page }) => {
+  const errors = await edgeGuides(page);
+  // The axis 0–10 has a tick and a grid line at 4: the guide's line lies on it.
+  await stepTo(page, "Small points", ["Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "4");
+  await expectGuide(page, "Small points", (await chartPoint(page, "Small points", [4, 4])).x, "4");
+  const strip = await guideOf(page, "Small points").evaluate(node => (box => ({ x: Math.round(box.x) - 1, y: Math.round(box.y + box.height / 2), width: 3, height: Math.floor(box.height / 3) }))(node.children[0].getBoundingClientRect()));
+  const shot = () => page.screenshot({ clip: strip });
+  const guided = await shot();
+  await page.keyboard.press("Escape");
+  await expectNoGuide(page, "Small points");
+  expect(guided.equals(await shot()), "the plot looks the same with and without the guide").toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test("a guide skips a row that draws no point", async ({ page }) => {
+  const errors = await edgeGuides(page);
+  // x = 1…10 with no y at 4: the fourth point is 5.
+  await stepTo(page, "Holes", ["Home", "ArrowRight", "ArrowRight"], "3");
+  await stepTo(page, "Holes", ["ArrowRight"], "5");
+  await stepTo(page, "Holes", ["ArrowLeft"], "3");
+  // Pointed at just right of 4, the guide goes to a drawn point: 5 is the nearer one.
+  const [four, five] = [await chartPoint(page, "Holes", [4, 4]), await chartPoint(page, "Holes", [5, 5])];
+  await page.mouse.move(four.x + 2, four.y);
+  await page.mouse.move((four.x + five.x) / 2 + 3, four.y, { steps: 3 });
+  await expect(guideOf(page, "Holes")).toHaveAttribute("aria-valuetext", "5");
+  await expect(guideOf(page, "Small points")).toHaveAttribute("aria-valuetext", "5");
+  expect(errors).toEqual([]);
+});
+
+test("a guide follows the marks Vega draws from an aggregate and from a time unit", async ({ page }) => {
+  const errors = await edgeGuides(page);
+  // The means of the odd and of the even numbers of 1…10 are 5 and 6: two points, against the names of the two groups.
+  await expect(tile(page, "Means").locator("g.mark-symbol path")).toHaveCount(2);
+  let xs = await markXs(page, "Means");
+  await stepTo(page, "Means", ["Home"], "5");
+  await expectGuide(page, "Means", xs[0], "5");
+  await stepTo(page, "Means", ["End"], "6");
+  await expectGuide(page, "Means", xs[1], "6");
+  await expect(guideOf(page, "Small points")).toHaveAttribute("aria-valuetext", "6");
+  // 15 Sep, 15 Oct and 15 Nov drawn by month: the marks are at the first of each.
+  xs = await markXs(page, "Months");
+  for (const [key, label, mark] of [["Home", "09/01/2026", 0], ["ArrowRight", "10/01/2026", 1], ["End", "11/01/2026", 2]]) {
+    await stepTo(page, "Months", [key], label);
+    await expectGuide(page, "Months", xs[mark], label);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("points on a number axis against names have the guide", async ({ page }) => {
+  const errors = await edgeGuides(page);
+  await expect(tile(page, "Departments").getByRole("img")).toBeVisible();
+  // 5 is one of Research's numbers.
+  const at = (await chartPoint(page, "Departments", [5, "Research"])).x;
+  await stepTo(page, "Small points", ["Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "5");
+  await expectGuide(page, "Departments", at, "5");
+  await expectGuide(page, "Means", (await markXs(page, "Means"))[0], "5");
+  await stepTo(page, "Departments", ["Home"], "1");
+  await stepTo(page, "Departments", ["End"], "10");
+  await expect(guideOf(page, "Small points")).toHaveAttribute("aria-valuetext", "10");
+  expect(errors).toEqual([]);
+});
+
+test("the keyboard takes the guide over from the pointer, and a chart whose tooltip draws no line gets the page's", async ({ page }) => {
+  const errors = await guides(page);
+  // The mouse rests on 6 Dec of a line chart, whose library shows its own line and tooltip there.
+  const guide = guideOf(page, "Line days");
+  await guide.focus();
+  await hoverDay(page, "Line days", 6);
+  const tooltip = tile(page, "Line days").getByRole("img").getByText("2026-12-06", { exact: true });
+  await expect(tooltip).toBeVisible();
+  await expectNoGuide(page, "Line days");
+  // End: one coordinate is left, the page's line on 10 Dec.
+  const ten = (await dayPoint(page, "Line days", 10)).x;
+  await page.keyboard.press("End");
+  await expectGuide(page, "Line days", ten, "12/10/2026");
+  await expect(tooltip).toBeHidden();
+  expect(errors).toEqual([]);
+  // A tooltip by axis that draws no line of its own: the hovered chart shows the page's line.
+  const more = await edgeGuides(page);
+  const [six, seven] = [await chartPoint(page, "Bare tooltip", [6, 6]), await chartPoint(page, "Bare tooltip", [7, 7])];
+  await page.mouse.move(six.x - 10, (six.y + seven.y) / 2);
+  await page.mouse.move(six.x + 3, (six.y + seven.y) / 2, { steps: 3 });
+  await expectGuide(page, "Bare tooltip", six.x, "6");
+  expect(more).toEqual([]);
+});
+
+test("a chart that failed has no guide stop", async ({ page }) => {
+  // The query fails from the first paint on.
+  await open(page, "guide-edges", "#p.growth=50");
+  await shows(page, "Rows", "10");
+  await expect(tile(page, "Small points").getByRole("img")).toBeVisible();
+  for (const title of ["Failing points", "Failing view"]) {
+    await expect(tile(page, title).getByRole("alert")).toBeVisible();
+    await expect(guideOf(page, title)).toHaveCount(0);
+  }
+  // It is drawn, and fails after a change: the stop leaves with the failure and comes back with the next plot.
+  await edgeGuides(page);
+  for (const title of ["Failing points", "Failing view"]) await expect(guideOf(page, title)).toBeVisible();
+  const growth = page.getByRole("spinbutton", { name: "Growth" });
+  await growth.fill("50");
+  await growth.press("Enter");
+  for (const title of ["Failing points", "Failing view"]) {
+    await expect(tile(page, title).getByRole("alert")).toBeVisible();
+    await expect(guideOf(page, title)).toHaveCount(0);
+  }
+  await stepTo(page, "Small points", ["Home"], "0");
+  await growth.fill("10");
+  await growth.press("Enter");
+  for (const title of ["Failing points", "Failing view"]) await expect(guideOf(page, title)).toBeVisible();
+});

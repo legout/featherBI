@@ -517,6 +517,12 @@ ${point("Means", "small", "SELECT q, odd FROM n ORDER BY q", "{aggregate: mean, 
     option: {tooltip: {trigger: axis, axisPointer: {type: none}}, series: [{type: line}]}
   - {type: echarts, preset: scatter, title: Failing points, zoom: {sync: small}, sql: "SELECT q AS x, CASE WHEN {{param:growth}} = 50 THEN error('planned') ELSE q END AS y FROM n ORDER BY q"}
 ${point("Failing view", "small", "SELECT q AS x, CASE WHEN {{param:growth}} = 50 THEN error('planned') ELSE q END AS y FROM n ORDER BY q", "{field: x, type: quantitative}")}${point("Fixed range", "small", "SELECT q AS x, q AS y FROM n ORDER BY q", "{field: x, type: quantitative, scale: {domain: [0, 10], range: [0, 400]}}", undefined, "{type: point, clip: true}")}  - {type: echarts, preset: line, title: Letters, zoom: {sync: small}, sql: "SELECT chr(CAST(64 + q AS INTEGER)) AS x, q AS y FROM n ORDER BY q"}
+  - type: echarts
+    title: Click letters
+    zoom: {sync: small}
+    sql: "SELECT chr(CAST(64 + q AS INTEGER)) AS x, q AS y FROM n ORDER BY q"
+    bind: {x: x, y: y}
+    option: {xAxis: {type: category}, tooltip: {trigger: axis, triggerOn: click}, series: [{type: line}]}
 `);
   fs.writeFileSync(path.join(tmp, "guide-edges-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guide-edges.yaml"), "utf8")}`);
 });
@@ -4277,6 +4283,32 @@ test("a line of numbers over names keeps its library's line under the pointer, a
   // As a peer it shows the line too.
   await stepTo(page, "Small points", ["End"], "10");
   await expect.poll(async () => (await guideShown(page, "Letters"))?.label).toBe("10");
+  // A tooltip that opens on a click draws nothing under a moving pointer: the hovered plot has the page's line, across it at 8.
+  const clicked = tile(page, "Click letters").getByRole("img").getByText("C", { exact: true });
+  const there = (await chartPoint(page, "Small points", [8, 8])).x;
+  const [letter, height] = [await chartPoint(page, "Click letters", ["C", 3]), await chartPoint(page, "Click letters", ["H", 8])];
+  const pageLine = async () => {
+    await expect.poll(async () => (await guideShown(page, "Click letters"))?.label).toBe("8");
+    const { y, width } = await guideOf(page, "Click letters").evaluate(node => (box => ({ y: box.y + box.height / 2, width: box.width }))(node.firstElementChild.getBoundingClientRect()));
+    expect(Math.abs(y - height.y)).toBeLessThanOrEqual(1);
+    expect(width).toBeGreaterThan(100); // drawn across the plot
+  };
+  await page.mouse.move(letter.x - 10, height.y + 2);
+  await page.mouse.move(letter.x, height.y + 2, { steps: 3 });
+  await pageLine();
+  await expect(clicked).toBeHidden();
+  await expectGuide(page, "Small points", there, "8");
+  // The author's click opens the library's tooltip and line: that one line is left on the plot, the peer keeps its own.
+  await page.mouse.click(letter.x, height.y + 2);
+  await expect(clicked).toBeVisible();
+  await expectNoGuide(page, "Click letters");
+  await expectGuide(page, "Small points", there, "8");
+  // The pointer left and came back: the library's line went, the page's is there again.
+  await page.mouse.move(letter.x, height.y + 2 - 2000);
+  await expect(clicked).toBeHidden();
+  await page.mouse.move(letter.x - 10, height.y + 2);
+  await page.mouse.move(letter.x, height.y + 2, { steps: 3 });
+  await pageLine();
   expect(errors).toEqual([]);
 });
 

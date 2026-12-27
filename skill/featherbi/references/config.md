@@ -143,6 +143,8 @@ tiles:
 | `moveUp` | Move up | Nach oben |
 | `pan` | Pan | Verschieben |
 | `zoomPanOn` | Zoom, Pan on | Zoom, Verschieben an |
+| `zoomDays` | {n} days | {n} Tage |
+| `zoomAll` | All | Alle |
 | `clearSelection` | Clear selection | Auswahl aufheben |
 | `rowsFiltered` | {n} rows (filtered) | {n} Zeilen (gefiltert) |
 | `rowsFirst` | first 1 000 rows | erste 1 000 Zeilen |

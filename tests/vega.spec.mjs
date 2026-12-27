@@ -131,6 +131,15 @@ tiles:
       encoding:
         x: {field: category, type: nominal}
         y: {field: amount, type: quantitative}
+  - type: vega
+    title: Authored days
+    sql: "SELECT day, amount FROM sales ORDER BY day"
+    spec:
+      params: [{name: viewport, select: {type: interval, encodings: [x]}, bind: scales}]
+      mark: point
+      encoding:
+        x: {field: day, type: temporal, scale: {type: utc}}
+        y: {field: amount, type: quantitative}
 `);
     file = path.join(dir, "out.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", file]), { cwd: dir, stdio: "pipe" });
@@ -480,6 +489,37 @@ tiles:
     await page.mouse.up();
     await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
     await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1); // both axes in one change
+  });
+  // Spec 0022 §3: ten days that end on 2025-01-10, so 7 days are Jan 4–10 and the longer shortcuts are the whole axis.
+  test("Vega day shortcuts move the view, not the date filter, and leave an authored scale binding alone", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href);
+    const chart = tile(page, "Daily sales"), sales = tile(page, "Sales").getByText("55", { exact: true });
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(sales).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    await chart.getByRole("button", { name: "Zoom", exact: true }).click();
+    const button = name => chart.getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name, exact: true });
+    const zoom = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await expect(button("7 days")).toBeEnabled({ timeout: 1500 });
+    for (const name of ["30 days", "90 days", "All"]) await expect(button(name)).toBeDisabled();
+    await button("7 days").click();
+    await expect.poll(zoom).toMatch(/:2025-01-04\.\.2025-01-10$/);
+    await expect(button("7 days")).toBeDisabled();
+    await expect(sales).toBeVisible();
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("date")).toBeNull();
+    await button("90 days").click(); // clipped to the ten days there are
+    await expect.poll(zoom).toBeNull();
+    await button("Undo zoom").click();
+    await expect.poll(zoom).toMatch(/:2025-01-04\.\.2025-01-10$/);
+    await button("Undo zoom").click();
+    await expect.poll(zoom).toBeNull();
+    await expect(button("Undo zoom")).toBeDisabled();
+    await expect(sales).toBeVisible();
+    await page.keyboard.press("Escape");
+    // The author's own viewport parameter is the tile's zoom: no panel, so no shortcuts.
+    const authored = tile(page, "Authored days");
+    await expect(authored.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    for (const name of ["Zoom", "7 days", "All"]) await expect(authored.getByRole("button", { name, exact: true })).toHaveCount(0);
   });
   test("ordinary Vega date selection reaches the intended days", async ({ page }) => {
     await countHashWrites(page);

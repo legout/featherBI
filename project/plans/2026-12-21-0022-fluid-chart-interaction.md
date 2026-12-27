@@ -24,3 +24,5 @@ Issues own scope, checks and dependencies. Phase 1 covers selection and navigati
 | Verification | [V · Integrated verification (#428)](https://github.com/legout/featherBI/issues/428) | #427 | 1–6 |
 
 Note, 2026-12-25 (owner decision): the **Edit selection** form moved from C1 (#422) to [#459](https://github.com/legout/featherBI/issues/459), dragging an existing selection to [#458](https://github.com/legout/featherBI/issues/458); C1 (#422) delivers the repairs of the gestures that already exist.
+
+Note, 2026-12-26 (owner decision, C3 #424): the time-axis shortcuts **7 days**, **30 days**, **90 days** and **All** live inside the existing **Zoom** panel only, on charts whose linked axis holds dates; they are not always visible in the toolbar. A shortcut that would change nothing is disabled like the panel's other buttons; one that is longer than the data shows the whole axis. On a daily category axis the window begins on the first day inside it that has a row.

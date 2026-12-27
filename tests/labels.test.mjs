@@ -11,6 +11,7 @@ const slots = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
 test("en and de have the same keys, and each German text keeps its English slots", () => {
   assert.deepEqual(Object.keys(tables.de).sort(), Object.keys(tables.en).sort());
   for (const [key, en] of Object.entries(tables.en)) assert.deepEqual(slots(tables.de[key]), slots(en), key);
+  assert.deepEqual(slots(tables.en.zoomDays), ["n"]); // a count is `{n}` (spec 0018 §5), as an author's override writes it
 });
 
 test("table filter promotion has localized text in both languages", () => {

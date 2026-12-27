@@ -521,6 +521,54 @@ tiles:
     await expect(authored.getByLabel("Vega visualization").locator("svg")).toBeVisible();
     for (const name of ["Zoom", "7 days", "All"]) await expect(authored.getByRole("button", { name, exact: true })).toHaveCount(0);
   });
+  // Spec 0022 §4 (#425): the guide only reads a view's scale. The points lie at x = 1, 2, 3, 4; the selection x 1..2, y 1..2 holds 11.
+  test("a guide on a view with an authored selection and scale binding keeps both, and follows the author's zoom", async ({ page }) => {
+    const errors = [];
+    page.on("console", m => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", e => errors.push(String(e)));
+    await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
+    const chart = tile(page, "Authored scale"), total = tile(page, "Total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("11", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const center = async i => (box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }))(await marks.nth(i).boundingBox());
+    const guide = chart.getByRole("slider", { name: "Authored scale: Guide" });
+    // The line and its label are all the guide's layer holds.
+    const shown = () => guide.evaluate(node => (([line, label]) => (line.checkVisibility() ? { x: (box => box.x + box.width / 2)(line.getBoundingClientRect()), label: label.textContent } : null))(node.children));
+    const at = async (i, label) => {
+      await expect.poll(async () => (await shown())?.label).toBe(label);
+      await expect.poll(async () => Math.abs((await shown()).x - (await center(i)).x)).toBeLessThanOrEqual(1);
+    };
+    // The mouse beside the third point, no button held: the guide is on that point's x, and nothing is selected.
+    const third = await center(2);
+    await page.mouse.move(third.x + 4, third.y + 15);
+    await page.mouse.move(third.x + 3, third.y + 15);
+    await at(2, "3");
+    // The author's own wheel zoom still works, and the guide stays on x = 3 where the scale now has it.
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -300);
+    await page.keyboard.up("Control");
+    await expect.poll(async () => (await center(2)).x, { timeout: 5000 }).not.toBe(third.x);
+    await at(2, "3");
+    // By keyboard: the plotted coordinates, one after the other.
+    await guide.focus();
+    await page.keyboard.press("End");
+    const last = await guide.getAttribute("aria-valuetext");
+    await page.keyboard.press("ArrowLeft");
+    await expect(guide).toHaveAttribute("aria-valuetext", String(Number(last) - 1));
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toBeNull();
+    await expect(guide).toBeFocused();
+    await expect(total.getByText("11", { exact: true })).toBeVisible();
+    const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+    expect([params.get("x"), params.get("y")]).toEqual(["1..2", "1..2"]);
+    // A number axis over categories has no guide.
+    await expect(tile(page, "Region bars").getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(tile(page, "Region bars").getByRole("slider")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
   test("ordinary Vega date selection reaches the intended days", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href);

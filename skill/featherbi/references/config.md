@@ -145,6 +145,8 @@ tiles:
 | `zoomPanOn` | Zoom, Pan on | Zoom, Verschieben an |
 | `zoomDays` | {n} days | {n} Tage |
 | `zoomAll` | All | Alle |
+| `guide` | {title}: Guide | {title}: Hilfslinie |
+| `guideNone` | No guide | Keine Hilfslinie |
 | `clearSelection` | Clear selection | Auswahl aufheben |
 | `rowsFiltered` | {n} rows (filtered) | {n} Zeilen (gefiltert) |
 | `rowsFirst` | first 1 000 rows | erste 1 000 Zeilen |

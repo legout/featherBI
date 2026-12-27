@@ -1972,7 +1972,7 @@ test.describe("Pan pinch", () => {
     await touch("touchStart", [point(-40, 1), point(40, 2)]);
     for (const d of [52, 64, 76, 88]) await touch("touchMove", [point(-d, 1), point(d, 2)]);
     await expect.poll(window).toMatch(/^numbers:/);
-    await touch("touchEnd", [point(-88, 1)]);
+    await touch("touchEnd", [point(88, 2)]);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const reached = window();
     expect(reached).toMatch(/^numbers:/);

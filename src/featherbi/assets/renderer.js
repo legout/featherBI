@@ -2304,13 +2304,16 @@ function mountVega(tile, handle) {
   let local = null; // the other axis' window, [low, high]
   let full = {}; // {axis: [low, high]}: what each unzoomed axis shows, the scale's own domain (transform, fixed domain, nice and zero included)
   let seen; // those extents at the last query
-  let times = []; // a date axis' rows as instants, in order: the day shortcuts end on the last of them, not on the scale's padded or fixed end
+  let times = []; // a date axis' plotted instants, in order: the day shortcuts end on the last of them, not on the scale's padded or fixed end
+  // What the author's marks draw, after the spec's transforms (a filter, a calculated field): the field of each drawn item's row.
+  // A window clips items and removes none, so a zoomed view reads the same.
+  const plotted = node => (node.marktype === "group" ? node.items.flatMap(item => item.items.flatMap(plotted)) : node.role === "mark" ? node.items.map(item => item.datum?.[field]) : []);
   // Read while the view is unzoomed: a zoomed scale shows the window, not its own domain.
   const measure = () => {
     const domain = name => (d => [Math.min(...d), Math.max(...d)])(view.scale(name).domain().map(Number));
     full = !generated || !view || !has(view) ? {} : { [tile.zoomAxis]: domain(tile.zoomAxis), ...(side && has(view, sideSignal) ? { [side.role]: domain(side.role) } : {}) };
-    // shortcut: the field is read from the query's rows as Vega parsed them, so a field the spec derives has none and falls back to the scale's domain; upgrade when such a chart needs the shortcuts.
-    times = date && tile.zoomAxis in full ? view.data("rows").map(row => (row[field] == null ? NaN : Number(row[field]))).filter(Number.isFinite).sort((a, b) => a - b) : [];
+    // shortcut: the field is read from the drawn rows, so one they lack under its own name (an aggregate's) falls back to the scale's domain; upgrade when such a chart needs the shortcuts.
+    times = date && tile.zoomAxis in full ? plotted(view.scenegraph().root).map(t => (t == null ? NaN : Number(t))).filter(Number.isFinite).sort((a, b) => a - b) : [];
   };
   // A window ends with its last day, that day's rows counted in (spec 0022 §3): at its last row of that day, at midnight when it has none.
   const dayEnd = day => (at => (last => (last > at ? last : at))(times.findLast(t => t < at + DAY_MS)))(Date.parse(day));

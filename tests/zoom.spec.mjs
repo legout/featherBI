@@ -4298,11 +4298,15 @@ test("a line of numbers over names keeps its library's line under the pointer, a
   await pageLine();
   await expect(clicked).toBeHidden();
   await expectGuide(page, "Small points", there, "8");
-  // The author's click opens the library's tooltip and line: that one line is left on the plot, the peer keeps its own.
+  // The author's click opens the library's tooltip and line, and the press took the guide away. The pointer moves on: that one
+  // line is left on the plot, the peer follows.
   await page.mouse.click(letter.x, height.y + 2);
   await expect(clicked).toBeVisible();
   await expectNoGuide(page, "Click letters");
+  await page.mouse.move(letter.x + 3, height.y + 2, { steps: 3 });
   await expectGuide(page, "Small points", there, "8");
+  await expect(clicked).toBeVisible();
+  await expectNoGuide(page, "Click letters");
   // The pointer left and came back: the library's line went, the page's is there again.
   await page.mouse.move(letter.x, height.y + 2 - 2000);
   await expect(clicked).toBeHidden();

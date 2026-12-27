@@ -1837,10 +1837,13 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
         return !days ? on : isDay(days[Math.round(on)]) ? Date.parse(days[Math.round(on)]) : NaN;
       },
       // An axis tooltip draws its line on the chart's base axis, which may be the other one (a line of numbers over names): the
-      // plot under the pointer keeps that one line. A tooltip whose pointer is `none` draws no line.
+      // plot under the pointer keeps that one line. A tooltip whose pointer is `none` draws no line, and one that opens on a click
+      // only draws it once clicked, until the pointer leaves.
       own() {
         const tooltip = model().getComponent("tooltip");
-        return tooltip?.get("show") !== false && tooltip?.get("trigger") === "axis" && tooltip.get(["axisPointer", "type"]) !== "none";
+        if (tooltip?.get("show") === false || tooltip?.get("trigger") !== "axis" || tooltip.get(["axisPointer", "type"]) === "none") return false;
+        const on = model().getComponent("axisPointer")?.get("triggerOn") || tooltip.get("triggerOn") || "mousemove|click"; // as the library reads it
+        return on.includes("mousemove") || [name, across].some(axis => model().getComponent(axis, 0)?.get(["axisPointer", "status"]) === "show");
       },
       calm() {
         getChart()?.dispatchAction({ type: "hideTip" }); // the pointer's chart may be gone by the time a peer's keys call

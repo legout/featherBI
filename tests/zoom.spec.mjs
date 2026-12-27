@@ -289,6 +289,7 @@ tiles:
       encoding: {x: {field: x, type: quantitative}, y: {field: y, type: quantitative}}
 `);
   const panFilter = fs.readFileSync(path.join(tmp, "pan-filter.yaml"), "utf8");
+  fs.writeFileSync(path.join(tmp, "pan-brush.yaml"), panFilter.replace("title: ECharts points, zoom:", "title: ECharts points, brush: n, zoom:"));
   fs.writeFileSync(path.join(tmp, "pan-default.yaml"), panFilter.replace("      padding: 32\n", ""));
   fs.writeFileSync(path.join(tmp, "pan-peer.yaml"), panFilter.replace('SELECT n AS x, n AS y FROM t WHERE {{filters:t}} ORDER BY n', 'SELECT n AS x, n AS y FROM t ORDER BY n'));
   fs.writeFileSync(path.join(tmp, "wheel-groups.yaml"), fs.readFileSync(path.join(tmp, "linked-filter.yaml"), "utf8") + `  - {type: echarts, preset: scatter, title: C, zoom: {sync: other}, sql: "SELECT n AS x, n AS y FROM t ORDER BY n"}
@@ -452,7 +453,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-brush", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -1874,6 +1875,36 @@ test("filter refresh keeps history for an unchanged domain and clears it for a c
 
 test.describe("Pan pinch", () => {
   test.use({ hasTouch: true });
+  for (const steps of [1, 4]) test(`full-view Pan pinch with ${steps} move(s) matches Zoom box and is one step`, async ({ page }) => {
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, "ECharts points");
+    const center = await chartPoint(page, "ECharts points", [50, 50]);
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    const cdp = await page.context().newCDPSession(page);
+    const points = distance => [{ x: center.x - distance, y: center.y, id: 1 }, { x: center.x + distance, y: center.y, id: 2 }];
+    const pinch = async () => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(40) });
+      for (let i = 1; i <= steps; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(40 + 60 * i / steps) });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    await expect(zoomBox(page, "ECharts points")).toHaveAttribute("aria-pressed", "true");
+    await pinch();
+    await expect.poll(window).toMatch(/^numbers:/);
+    const expected = window();
+    const panel = await openZoom(chart);
+    const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+    await undo.click();
+    await expect.poll(window).toBeNull();
+    await panel.getByRole("button", { name: "Pan", exact: true }).click();
+    await pinch();
+    await expect.soft.poll(window, { timeout: 1500 }).toBe(expected);
+    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+    await expect.soft(undo).toBeEnabled({ timeout: 1500 });
+    if (await undo.isEnabled()) await undo.click();
+    await expect.soft.poll(window).toBeNull();
+    await expect.soft(undo).toBeDisabled();
+  });
   test("a second finger landing without movement adds no Pan step", async ({ page }) => {
     await open(page, "linked-controls", "#zoom=numbers:25..75");
     await shows(page, "Rows", "21");
@@ -1884,12 +1915,95 @@ test.describe("Pan pinch", () => {
     await panel.getByRole("button", { name: "Pan", exact: true }).click();
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{...center, id: 1}] });
+    const mark = tile(page, "Vega points").locator("g.role-mark path").nth(8);
+    await expect(mark).toBeVisible();
+    await mark.evaluate(node => {
+      window.landingFrames = [];
+      window.captureLanding = true;
+      const sample = () => {
+        if (!window.captureLanding) return;
+        window.landingFrames.push(node.getBoundingClientRect().x);
+        requestAnimationFrame(sample);
+      };
+      sample();
+    });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{...center, id: 1}, {x: center.x + 40, y: center.y, id: 2}] });
+    await page.waitForTimeout(150);
+    const frames = await page.evaluate(() => { window.captureLanding = false; return window.landingFrames; });
+    expect(frames.length).toBeGreaterThan(2);
+    expect(Math.max(...frames) - Math.min(...frames)).toBeLessThan(1);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
     await expect.soft.poll(window, { timeout: 2000 }).toBe("numbers:25..75");
     await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
     await expect.soft(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 2000 });
+  });
+  for (const move of [0, 45]) test(`anchored Pan landing and ${move}px movement preserve a brush after the click delay`, async ({ page }) => {
+    await open(page, "pan-brush", "#n=15..85&zoom=g:25..75");
+    await shows(page, "Rows", "71");
+    const chart = tile(page, "ECharts points");
+    const plot = await numericPlot(page, "ECharts points");
+    const x = plot.left + plot.width / 2, y = plot.top + plot.height * 0.85;
+    const panel = await openZoom(chart);
+    await panel.getByRole("button", { name: "Pan", exact: true }).click();
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+    const first = { x: x - 40, y, id: 1 };
+    await touch("touchStart", [first]);
+    await page.waitForTimeout(560);
+    await touch("touchStart", [first, { x: x + 40, y, id: 2 }]);
+    if (move) await touch("touchMove", [first, { x: x + 40 + move, y, id: 2 }]);
+    await touch("touchEnd", []);
+    await page.waitForTimeout(600);
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("n")).toBe("15..85");
+    await shows(page, "Rows", "71");
+  });
+  test("regripping a Pan pinch keeps the reached window and one undo", async ({ page }) => {
+    await open(page, "linked-controls");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, "ECharts points");
+    const center = await chartPoint(page, "ECharts points", [50, 50]);
+    const panel = await openZoom(chart);
+    await panel.getByRole("button", { name: "Pan", exact: true }).click();
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+    const point = (x, id) => ({ x: center.x + x, y: center.y, id });
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await touch("touchStart", [point(-40, 1), point(40, 2)]);
+    for (const d of [52, 64, 76, 88]) await touch("touchMove", [point(-d, 1), point(d, 2)]);
+    await expect.poll(window).toMatch(/^numbers:/);
+    await touch("touchEnd", [point(88, 2)]);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const reached = window();
+    expect(reached).toMatch(/^numbers:/);
+    await touch("touchStart", [point(-88, 1), point(40, 2)]);
+    await touch("touchEnd", []);
+    await expect.soft.poll(window, { timeout: 2000 }).toBe(reached);
+    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+    const undo = panel.getByRole("button", { name: "Undo zoom", exact: true });
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect.poll(window).toBeNull();
+    await expect(undo).toBeDisabled();
+  });
+  test("Reset during a Pan touch remains reset after release", async ({ page }) => {
+    await open(page, "linked-controls", "#zoom=numbers:25..75");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, "ECharts points");
+    const center = await chartPoint(page, "ECharts points", [50, 50]);
+    const panel = await openZoom(chart);
+    await panel.getByRole("button", { name: "Pan", exact: true }).click();
+    const reset = chart.getByRole("button", { name: "Reset zoom", exact: true });
+    const cdp = await page.context().newCDPSession(page);
+    const first = { x: center.x - 40, y: center.y, id: 1 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first, { x: center.x + 40, y: center.y, id: 2 }] });
+    await reset.focus();
+    await page.keyboard.press("Enter");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom"), { timeout: 2000 }).toBeNull();
+    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+    await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
   });
 });
 

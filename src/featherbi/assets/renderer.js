@@ -1811,8 +1811,13 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
       start = event.touches.length === 2 && current ? { at: read(event), start: current.start, end: current.end } : null;
       pinching = false;
       // ECharts answers the landing of a second finger with a zoom step of its own, before either finger moves. With Pan on that
-      // finger brings back the windows of the press (#460), so its landing stays here; the moves of the two reach ECharts as before.
-      if (active === "pan" && event.touches.length === 2) event.stopPropagation();
+      // finger brings back the windows of the press (#460), so its landing stays here: nothing is drawn, published or clicked. ECharts
+      // measures each move of a pinch against the pair before it, so it is given the landed pair and the first move counts (#467).
+      if (active !== "pan" || event.touches.length !== 2) return;
+      event.stopPropagation();
+      // shortcut: the pair goes into the chart library's gesture track, which its public API does not expose; without it the pinch only loses its first move. Upgrade when it does.
+      const { handler } = chart?.getZr() ?? {};
+      handler?._gestureMgr?.clear()._doTrack?.(event, undefined, handler.proxy.dom);
     }, { capture: true, passive: true });
     plot.addEventListener("touchend", () => { start = null; }, { capture: true, passive: true });
     plot.addEventListener("touchmove", event => {
@@ -1843,10 +1848,10 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   plot.addEventListener("pointerdown", event => {
     if (event.isPrimary) dragged = panPress = false;
     // The second finger turns the rectangle gesture into ECharts' pinch; its later primary release applies no selection.
-    if (zoom && !event.isPrimary && stop) {
+    if (zoom && !event.isPrimary && (stop || panPress)) {
       multiTouch = true;
-      dragged = true;
-      stop(); // the shape in progress (box, rectangle or lasso) is dropped, never completed
+      dragged = true; // with Pan too: two fingers are never a click that clears the selection (#467)
+      stop?.(); // the shape in progress (box, rectangle or lasso) is dropped, never completed
       return;
     }
     const rect = area();

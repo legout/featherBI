@@ -1213,6 +1213,122 @@ function zoomPan(member, event, { width, height }, ended) {
 document.addEventListener("keydown", event => event.key === "Escape" && panEnd?.(false));
 addEventListener("pointerdown", event => !event.isPrimary && panEnd?.(false), true); // before the charts' own listeners: their pinch begins on the window of the press
 brushTools.push(() => panStale?.() && panEnd(true));
+// Spec 0022 §4, Inspection (#425): a guide line at one coordinate of the linked axis, on every chart of the zoom slot. It is transient:
+// never in the link, the filters, the selection or the zoom history, and no query runs. `guided` = {slot, value, from, keys}: the
+// coordinate as the axis' number (a date as its instant), the chart it was pointed at on, and whether the keyboard put it there.
+const guidePlaces = new Set(); // each chart's fit to `guided`
+let guided = null;
+function guideShow(next) {
+  if (!next && !guided) return;
+  guided = next;
+  for (const place of guidePlaces) place();
+}
+// A press anywhere (every drag tool, Pan, a slider, a finger), the window losing the focus, Escape and page Reset end it.
+addEventListener("pointerdown", () => guideShow(null), true);
+addEventListener("blur", () => guideShow(null));
+document.addEventListener("keydown", event => event.key === "Escape" && guideShow(null)); // an open Zoom panel takes Escape first (above)
+zoomResets.push(() => guideShow(null));
+const STAMP = new Intl.DateTimeFormat(config.locale ?? "en-US", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+const guideText = (date, value) => (!date ? AXIS : value % DAY_MS ? STAMP : DAY).format(value);
+// One chart's guide: a layer over the plot inside `parent`, which is also the keyboard's way to it: one tab stop with a slider's
+// keys, stepping through the coordinates the chart plots inside its window. `member` is the chart's place in its zoom slot, and
+// `chart` reads the plot, in the layer's pixels:
+//   rect(layer)       the plot area, null while nothing is drawn
+//   coords()          the coordinates it plots on the linked axis
+//   at(value, rect)   where its own scale puts a coordinate along that axis, undefined where the scale has no place for it
+//   value(pixel, rect) the coordinate at a place
+//   own()             true where the chart library draws its own line under the pointer
+// A peer puts the line where its own scale has the coordinate and hides it outside its window; it never moves it to a sample of its
+// own and shows no value, so nothing is made up between samples.
+function guideMount(tile, parent, member, chart) {
+  const upright = member.axis === "x";
+  // The ring is drawn inside: the layer's own edge is the tile's, which clips.
+  const layer = parent.appendChild(el("div", "pointer-events-none absolute inset-0 overflow-hidden outline-primary -outline-offset-2 focus-visible:outline-2 print:hidden"));
+  layer.tabIndex = 0;
+  layer.setAttribute("role", "slider");
+  layer.setAttribute("aria-label", say("guide", { title: tile.title }));
+  layer.setAttribute("aria-orientation", upright ? "horizontal" : "vertical");
+  layer.setAttribute("aria-valuemin", "0");
+  const line = layer.appendChild(el("div", "absolute bg-base-content"));
+  const label = layer.appendChild(el("div", "absolute rounded-field bg-base-content px-1 text-xs whitespace-nowrap text-base-100"));
+  let coords = null; // sorted, each once; read again after a paint
+  const all = () => (coords ??= [...new Set(chart.coords())].filter(Number.isFinite).sort((a, b) => a - b));
+  // Where the coordinate lies inside the plot, undefined outside it.
+  const seen = (rect, value) => {
+    const at = chart.at(value, rect);
+    const [from, size] = upright ? [rect.x, rect.width] : [rect.y, rect.height];
+    return at !== undefined && at >= from - 0.5 && at <= from + size + 0.5 ? at : undefined;
+  };
+  let idle = false;
+  const place = () => {
+    if (!guided && idle) return; // nothing to take away
+    idle = !guided;
+    const rect = guided?.slot === member.slot ? chart.rect(layer) : null;
+    const at = rect ? seen(rect, guided.value) : undefined;
+    const text = at === undefined ? say("guideNone") : guideText(member.date, guided.value);
+    layer.setAttribute("aria-valuetext", text);
+    layer.setAttribute("aria-valuenow", String(at === undefined ? 0 : all().indexOf(guided.value) + 1));
+    // The chart under the pointer keeps the line and tooltip of its library, and gets no second line.
+    line.hidden = label.hidden = at === undefined || (guided.from === member && !guided.keys && chart.own());
+    if (line.hidden) return;
+    label.textContent = text;
+    const fit = (middle, size, room) => `${Math.max(0, Math.min(room - size, middle - size / 2))}px`;
+    Object.assign(line.style, upright ? { left: `${at - 0.5}px`, top: `${rect.y}px`, width: "1px", height: `${rect.height}px` } : { left: `${rect.x}px`, top: `${at - 0.5}px`, width: `${rect.width}px`, height: "1px" });
+    Object.assign(label.style, upright ? { left: fit(at, label.offsetWidth, layer.clientWidth), top: `${rect.y}px` } : { left: `${rect.x}px`, top: fit(at, label.offsetHeight, layer.clientHeight) });
+  };
+  guidePlaces.add(place);
+  const off = () => guided?.from === member && guideShow(null);
+  // Mouse and pen only, no button held: a press belongs to the tools, and a finger has no hover (no new touch gesture).
+  parent.addEventListener("pointermove", event => {
+    if (event.pointerType === "touch" || event.buttons || pressed.size) return;
+    const rect = chart.rect(layer);
+    const box = layer.getBoundingClientRect();
+    const [x, y] = [event.clientX - box.left, event.clientY - box.top];
+    if (!rect || x < rect.x || x > rect.x + rect.width || y < rect.y || y > rect.y + rect.height) return void off();
+    // The plotted coordinate nearest to the pointer: one of the two around the pointer's own, whichever lies inside the plot.
+    const [pixel, list] = [upright ? x : y, all()];
+    const here = chart.value(pixel, rect);
+    const next = Number.isFinite(here) ? (i => (i < 0 ? list.length : i))(list.findIndex(c => c >= here)) : -1;
+    const value = [list[next - 1], list[next]].filter(c => c !== undefined && seen(rect, c) !== undefined).sort((a, b) => Math.abs(chart.at(a, rect) - pixel) - Math.abs(chart.at(b, rect) - pixel))[0];
+    if (value === undefined) off();
+    else if (guided?.from !== member || guided.value !== value || guided.keys) guideShow({ slot: member.slot, value, from: member });
+  });
+  parent.addEventListener("pointerleave", off);
+  // The keyboard: Right and Up to the next plotted coordinate inside the window, Left and Down to the one before, Home and End to
+  // the first and last. It stops at the window's edge and never moves the window.
+  layer.addEventListener("keydown", event => {
+    const way = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, Home: "first", End: "last" }[event.key];
+    const rect = chart.rect(layer);
+    if (!way || !rect || pressed.size || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    // The first and last plotted coordinate inside the plot, looked for from the coordinates at its two edges (a pixel further out):
+    // a long series is not placed point by point. An axis that names no coordinate there (a day axis' other entries) is read whole.
+    const [from, size] = upright ? [rect.x, rect.width] : [rect.y, rect.height];
+    const edges = [chart.value(from - 1, rect), chart.value(from + size + 1, rect)];
+    const [low, high] = edges.every(Number.isFinite) ? edges.sort((a, b) => a - b) : [-Infinity, Infinity];
+    const list = all();
+    const first = list.findIndex(c => c >= low && seen(rect, c) !== undefined);
+    if (first < 0) return;
+    const last = list.findLastIndex(c => c <= high && seen(rect, c) !== undefined);
+    const now = guided?.from === member ? list.indexOf(guided.value) : -1;
+    const next = way === "first" || ((now < first || now > last) && way === 1) ? first : way === "last" || now < first || now > last ? last : Math.max(first, Math.min(last, now + way));
+    guideShow({ slot: member.slot, value: list[next], from: member, keys: true });
+  });
+  layer.addEventListener("blur", off);
+  place();
+  return {
+    layer,
+    place, // after the chart drew again (a zoom, a resize): the guide stays at its coordinate
+    stale: () => (coords = null), // the chart plots other coordinates
+    // After a paint with the rows of another state: no guide is left, and a chart that plots no coordinate is no tab stop.
+    painted() {
+      coords = null;
+      guideShow(null);
+      layer.hidden = !chart.rect(layer) || !all().length;
+      layer.setAttribute("aria-valuemax", String(all().length));
+    },
+  };
+}
 const resetZoomButton = () => toolButton(say("resetZoom"), toolIcon("M4 4v6h6", "M5 15a7 7 0 1 0 1-8M4 10"));
 // A magnifier with a plus and with a minus, an arrow turning back, and an arrow for each direction.
 const ZOOM_BUTTONS = [
@@ -1663,6 +1779,63 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const link = zoom ? zoomLink(tile, getChart) : null;
   const managed = zoom && !authoredZoom(tile); // the page's own zoom: buttons, steps and Undo (spec 0022 §3)
   const frame = host.appendChild(el("div", "relative flex size-full flex-col"));
+  // Spec 0022 §4: the guide of a chart with a linked date or number axis. Beside the plot, not in it: the plot is one image to a
+  // screen reader. A value axis over categories (a bar's) has none.
+  if (link && tile.zoomAxis) {
+    const [name, across] = [`${tile.zoomAxis}Axis`, `${{ x: "y", y: "x" }[tile.zoomAxis]}Axis`];
+    const finder = { [`${name}Index`]: 0 };
+    const isDay = v => /^\d{4}-\d\d-\d\d$/.test(v);
+    const model = () => getChart()?.getModel();
+    // A category axis' entries (a line's days), null on a time or value axis.
+    const entries = () => (axis => (axis?.get("type") === "category" ? [].concat(axis.get("data") ?? []) : null))(model()?.getComponent(name, 0));
+    let index = { of: null, at: new Map() }; // each entry's position, for the entries it was read from
+    const guide = guideMount(tile, frame, link, {
+      rect: () => area(),
+      coords() {
+        const days = entries();
+        if (!model()?.getComponent(name, 0) || model().getComponent(across, 0)?.get("type") === "category") return [];
+        if (days) return link.date ? days.filter(isDay).map(day => Date.parse(day)) : [];
+        const out = [];
+        // Every row of the series the reader sees, also those outside the window: a legend-hidden series is none of them.
+        model().eachSeries(series => {
+          if (series.coordinateSystem?.type !== "cartesian2d" || (series.get(`${name}Index`) ?? 0) !== 0) return;
+          const data = series.getRawData();
+          for (const dim of data.mapDimensionsAll(tile.zoomAxis)) data.each(dim, v => out.push(v));
+        });
+        return out;
+      },
+      at(value) {
+        const days = entries();
+        if (days && index.of !== model().getComponent(name, 0).get("data")) index = { of: model().getComponent(name, 0).get("data"), at: new Map(days.map((day, i) => [day, i])) };
+        // A day axis has a place for its own days only: a day it has no row for, or a time of day, has none.
+        const on = !days ? value : link.date && value % DAY_MS === 0 ? index.at.get(dayOf(value)) : undefined;
+        const at = on === undefined ? NaN : getChart().convertToPixel(finder, on);
+        return Number.isFinite(at) ? at : undefined;
+      },
+      value(pixel) {
+        const days = entries();
+        const on = getChart().convertFromPixel(finder, pixel);
+        return !days ? on : isDay(days[Math.round(on)]) ? Date.parse(days[Math.round(on)]) : NaN;
+      },
+      // An axis tooltip draws its line on the chart's base axis: the category axis, else the time axis, else x.
+      own() {
+        const [tooltip, type] = [model().getComponent("tooltip"), axis => model().getComponent(axis, 0)?.get("type")];
+        return tooltip?.get("show") !== false && tooltip?.get("trigger") === "axis" && (type(name) === "category" || (type(across) !== "category" && (type(name) === "time" || (type(across) !== "time" && tile.zoomAxis === "x"))));
+      },
+    });
+    const paint = link.paint;
+    let wired = null; // the chart whose events the guide follows
+    link.paint = () => {
+      paint();
+      const chart = getChart();
+      if (chart && wired !== chart) {
+        wired = chart;
+        chart.on("rendered", guide.place);
+        for (const type of ["legendselectchanged", "legendselectall", "legendinverseselect"]) chart.on(type, guide.stale);
+      }
+      guide.painted();
+    };
+  }
   // In the shell's toolbar beside the heading, outside the plot; a handle without one keeps an overlay (above the no-data text, so the tile keeps its design height).
   const bar = handle.toolbar ? handle.toolbar.appendChild(el("div", "chart-actions flex shrink-0 flex-nowrap justify-end gap-1")) : frame.appendChild(el("div", "absolute right-0 top-0 z-10 flex justify-end gap-1"));
   bar.setAttribute("role", "group");
@@ -2380,6 +2553,36 @@ function mountVega(tile, handle) {
     });
     group.paint();
   };
+  // Spec 0022 §4: the guide of a view with a linked date or number axis, an author's own scale binding included: it only reads
+  // the scale. A number axis over categories (a bar's) has none.
+  const guide = !tile.zoomKey || tile.zoom === false || ["nominal", "ordinal"].includes([tile.spec, ...vegaUnits(tile.spec)].map(u => u.encoding?.[{ x: "y", y: "x" }[tile.zoomAxis]]).find(e => typeof e?.field === "string")?.type) ? null : guideMount(tile, handle.host, group, {
+    // The plot lies in the drawing at the view's origin, inside its padding.
+    rect(layer) {
+      const marks = view?.container().querySelector(".marks");
+      if (!marks) return null;
+      const [at, box, [left, top], pad] = [marks.getBoundingClientRect(), layer.getBoundingClientRect(), view.origin(), view.padding()];
+      return { x: at.left - box.left + left + pad.left, y: at.top - box.top + top + pad.top, width: view.width(), height: view.height() };
+    },
+    coords: () => (view ? plotted(view.scenegraph().root).map(t => (t == null ? NaN : Number(t))) : []),
+    // A view without a scale of the axis' name (an author's own layout) has no place for a guide.
+    at(value, rect) {
+      try {
+        const at = view.scale(tile.zoomAxis)(value);
+        return Number.isFinite(at) ? at + rect[tile.zoomAxis] : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    value(pixel, rect) {
+      try {
+        return Number(view.scale(tile.zoomAxis).invert(pixel - rect[tile.zoomAxis]));
+      } catch {
+        return NaN;
+      }
+    },
+    own: () => false,
+  });
+  if (guide) handle.host.classList.add("relative");
   const whole = side ? { [side.role]: null } : {};
   if (tile.zoomKey && tile.zoom !== false) {
     if (!zoomViews.has(slot)) zoomViews.set(slot, new Set());
@@ -2428,6 +2631,16 @@ function mountVega(tile, handle) {
     }
     view = embedded;
     pending.clear();
+    if (guide) {
+      handle.host.append(guide.layer); // the embed emptied the host
+      // After every run of the view (a zoom, a resize), the guide is put where the scale now has its coordinate.
+      const ran = () => {
+        if (view !== embedded) return;
+        guide.place();
+        embedded.runAfter(ran, true);
+      };
+      embedded.runAfter(ran, true);
+    }
     drawn = rowsKey(rows);
     embedded.addEventListener("click", (event, item) => {
       const dims = [].concat(tile.click ?? []);
@@ -2491,6 +2704,7 @@ function mountVega(tile, handle) {
         drawn = key;
       } else await embed();
       group.ranged();
+      guide?.painted();
     } finally {
       if (current()) handle.update({ busy: false });
     }

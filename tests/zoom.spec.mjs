@@ -477,7 +477,8 @@ tiles:
   fs.writeFileSync(path.join(tmp, "guides-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guides.yaml"), "utf8")}`);
   // The guide where a chart is less plain (#425): sevenths and instants five seconds apart (the last a quarter second later), whose labels are long; 10 001 points on
   // an axis, several to a pixel; the numbers 0–10 beside a clamped Vega scale that shows 3–7 only, a row without a y, marks that
-  // Vega draws at a mean and at the month of a day, a number axis against names, a tooltip without a line, and a failing query.
+  // Vega draws at a mean and at the month of a day, a number axis against names, a tooltip without a line, a failing query, a
+  // Vega scale of a fixed 400 pixels whose plot clips what a narrow tile has no room for, and a line of numbers over letters.
   const point = (title, sync, sql, x, y = "{field: y, type: quantitative}", mark = "point") => `  - type: vega
     title: ${title}
     zoom: {sync: ${sync}}
@@ -515,7 +516,8 @@ ${point("Means", "small", "SELECT q, odd FROM n ORDER BY q", "{aggregate: mean, 
     bind: {x: x, y: y}
     option: {tooltip: {trigger: axis, axisPointer: {type: none}}, series: [{type: line}]}
   - {type: echarts, preset: scatter, title: Failing points, zoom: {sync: small}, sql: "SELECT q AS x, CASE WHEN {{param:growth}} = 50 THEN error('planned') ELSE q END AS y FROM n ORDER BY q"}
-${point("Failing view", "small", "SELECT q AS x, CASE WHEN {{param:growth}} = 50 THEN error('planned') ELSE q END AS y FROM n ORDER BY q", "{field: x, type: quantitative}")}`);
+${point("Failing view", "small", "SELECT q AS x, CASE WHEN {{param:growth}} = 50 THEN error('planned') ELSE q END AS y FROM n ORDER BY q", "{field: x, type: quantitative}")}${point("Fixed range", "small", "SELECT q AS x, q AS y FROM n ORDER BY q", "{field: x, type: quantitative, scale: {domain: [0, 10], range: [0, 400]}}", undefined, "{type: point, clip: true}")}  - {type: echarts, preset: line, title: Letters, zoom: {sync: small}, sql: "SELECT chr(CAST(64 + q AS INTEGER)) AS x, q AS y FROM n ORDER BY q"}
+`);
   fs.writeFileSync(path.join(tmp, "guide-edges-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guide-edges.yaml"), "utf8")}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -3834,7 +3836,7 @@ async function dayPoint(page, title, day) {
 const guideShown = (page, title) => guideOf(page, title).evaluate(node => {
   const [line, label] = node.children; // the layer holds the line and its label, nothing else
   const box = line.getBoundingClientRect();
-  return line.checkVisibility() ? { x: box.x + box.width / 2, label: label.checkVisibility() ? label.textContent : null } : null;
+  return line.checkVisibility() ? { x: box.x + box.width / 2, y: box.y + box.height / 2, label: label.checkVisibility() ? label.textContent : null } : null;
 });
 async function expectGuide(page, title, x, label) {
   await expect.poll(async () => (await guideShown(page, title))?.label, { message: title }).toBe(label);
@@ -4228,6 +4230,56 @@ test("a peer whose scale is clamped shows no guide for a number outside what it 
   expect(errors).toEqual([]);
 });
 
+test("a scale of a fixed pixel range has no guide where its narrowed plot clips the number", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors = await edgeGuides(page);
+  await expect(tile(page, "Fixed range").locator("g.mark-symbol path")).toHaveCount(10);
+  // 1…10 on a scale of 0–10 over 400 pixels, in a plot that clips: wide, all ten are drawn inside it.
+  await stepTo(page, "Fixed range", ["End"], "10");
+  await expectGuide(page, "Fixed range", (await markXs(page, "Fixed range"))[9], "10");
+  // Narrow, the plot is about 200 pixels wide: 5 (at 200) is the last number it draws, and 10 is still inside the scale's domain.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const plot = () => tile(page, "Fixed range").locator("svg.marks").evaluate(node => node.getBoundingClientRect().width);
+  await expect.poll(plot).toBeLessThan(360);
+  expect(await plot()).toBeGreaterThan(200);
+  await expectNoGuide(page, "Fixed range"); // the 10 the keys left is no longer drawn
+  const five = (await markXs(page, "Fixed range"))[4];
+  await stepTo(page, "Fixed range", ["End"], "5");
+  await expectGuide(page, "Fixed range", five, "5");
+  await stepTo(page, "Fixed range", ["ArrowRight"], "5");
+  await stepTo(page, "Fixed range", ["Home"], "1");
+  // A peer's 10 has no place in it either, and its 5 has.
+  await stepTo(page, "Small points", ["End"], "10");
+  await expectNoGuide(page, "Fixed range");
+  await expect(guideOf(page, "Fixed range")).toHaveAttribute("aria-valuetext", "No guide");
+  await stepTo(page, "Small points", ["Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "5");
+  await expectGuide(page, "Fixed range", five, "5");
+  expect(errors).toEqual([]);
+});
+
+test("a line of numbers over names keeps its library's line under the pointer, and the page's for peers and keys", async ({ page }) => {
+  const errors = await edgeGuides(page);
+  await expect(tile(page, "Letters").getByRole("img")).toBeVisible();
+  // A–J against 1…10: the linked axis is the numbers', the library's own line stands on the letter. Pointed at C, at the height of 8.
+  const peer = (await chartPoint(page, "Small points", [8, 8])).x; // read first: reading a place scrolls its plot into view
+  const [c, eight] = [await chartPoint(page, "Letters", ["C", 3]), await chartPoint(page, "Letters", ["H", 8])];
+  await page.mouse.move(c.x - 10, eight.y + 2);
+  await page.mouse.move(c.x, eight.y + 2, { steps: 3 });
+  await expect(tile(page, "Letters").getByRole("img").getByText("C", { exact: true })).toBeVisible(); // the library's tooltip
+  await expectGuide(page, "Small points", peer, "8");
+  await expect(guideOf(page, "Letters")).toHaveAttribute("aria-valuetext", "8");
+  await expectNoGuide(page, "Letters"); // no second line on the hovered plot
+  // The keys put the page's line on it, across the plot at the number.
+  await stepTo(page, "Letters", ["Home"], "1");
+  await expect.poll(async () => (await guideShown(page, "Letters"))?.label).toBe("1");
+  expect(Math.abs((await guideShown(page, "Letters")).y - (await chartPoint(page, "Letters", ["A", 1])).y)).toBeLessThanOrEqual(1);
+  await expect(tile(page, "Letters").getByRole("img").getByText("C", { exact: true })).toBeHidden();
+  // As a peer it shows the line too.
+  await stepTo(page, "Small points", ["End"], "10");
+  await expect.poll(async () => (await guideShown(page, "Letters"))?.label).toBe("10");
+  expect(errors).toEqual([]);
+});
+
 test("a guide's line is painted over the plot, also on a grid line", async ({ page }) => {
   const errors = await edgeGuides(page);
   // The axis 0–10 has a tick and a grid line at 4: the guide's line lies on it.
@@ -4304,6 +4356,21 @@ test("the keyboard takes the guide over from the pointer, and a chart whose tool
   await page.keyboard.press("End");
   await expectGuide(page, "Line days", ten, "12/10/2026");
   await expect(tooltip).toBeHidden();
+  // The same from another chart's stop: the mouse rests on 6 Dec of the line chart, and the keys of the Vega view take over.
+  await hoverDay(page, "Line days", 6);
+  await expect(tooltip).toBeVisible();
+  await expectNoGuide(page, "Line days");
+  await guideOf(page, "Vega days").focus();
+  await hoverDay(page, "Line days", 6); // the focus scrolled the page: the mouse is on the day again
+  await expect(tooltip).toBeVisible();
+  await page.keyboard.press("End");
+  await expectGuide(page, "Line days", (await dayPoint(page, "Line days", 10)).x, "12/10/2026");
+  await expect(tooltip).toBeHidden();
+  // The mouse moves again: the line chart has its library's line and tooltip back, and no second line.
+  await hoverDay(page, "Line days", 7);
+  await expect(tile(page, "Line days").getByRole("img").getByText("2026-12-07", { exact: true })).toBeVisible();
+  await expectNoGuide(page, "Line days");
+  await expect(guideOf(page, "Vega days")).toHaveAttribute("aria-valuetext", "12/07/2026");
   expect(errors).toEqual([]);
   // A tooltip by axis that draws no line of its own: the hovered chart shows the page's line.
   const more = await edgeGuides(page);

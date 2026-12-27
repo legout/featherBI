@@ -1218,6 +1218,7 @@ brushTools.push(() => panStale?.() && panEnd(true));
 // coordinate as the axis' number (a date as its instant), the chart it was pointed at on, and whether the keyboard put it there.
 const guidePlaces = new Set(); // each chart's fit to `guided`
 let guided = null;
+let guideCalm = null; // takes away the library's line and tooltip of the chart the pointer was last over
 function guideShow(next) {
   if (!next && !guided) return;
   guided = next;
@@ -1236,11 +1237,12 @@ const guideText = (date, value) => (!date ? AXIS : value % DAY_MS === 0 ? DAY : 
 // `chart` reads the plot, in the layer's pixels:
 //   rect(layer)       the plot area, null while nothing is drawn
 //   coords()          the coordinates it plots on the linked axis
-//   at(value, rect)   where its own scale puts a coordinate along that axis, undefined where the scale has no place for it or
-//                     the coordinate is outside what the scale shows (its domain, not a pixel: several coordinates share one)
+//   at(value, rect)   where its own scale puts a coordinate along that axis, undefined where the scale has no place for it, the
+//                     coordinate is outside what the scale shows (its domain, not a pixel: several coordinates share one), or
+//                     its place is outside the plot
 //   span()            what the scale shows, [low, high], null where it has no such two ends (a day axis' entries)
 //   value(pixel, rect) the coordinate at a place
-//   own()             true where the chart library draws its own line under the pointer
+//   own()             true where the chart library draws its own line under the pointer, along either axis
 //   calm()            takes the library's own line and tooltip away, where it has them
 // A peer puts the line where its own scale has the coordinate and hides it outside its window; it never moves it to a sample of its
 // own and shows no value, so nothing is made up between samples.
@@ -1286,6 +1288,7 @@ function guideMount(tile, parent, member, chart) {
   // Mouse and pen only, no button held: a press belongs to the tools, and a finger has no hover (no new touch gesture).
   parent.addEventListener("pointermove", event => {
     if (layer.hidden || event.pointerType === "touch" || event.buttons || pressed.size) return;
+    guideCalm = chart.calm;
     const rect = chart.rect(layer);
     const box = layer.getBoundingClientRect();
     const [x, y] = [event.clientX - box.left, event.clientY - box.top];
@@ -1315,7 +1318,7 @@ function guideMount(tile, parent, member, chart) {
     const last = list.findLastIndex(c => c <= high && chart.at(c, rect) !== undefined);
     const now = guided?.from === member ? list.indexOf(guided.value) : -1;
     const next = way === "first" || ((now < first || now > last) && way === 1) ? first : way === "last" || now < first || now > last ? last : Math.max(first, Math.min(last, now + way));
-    chart.calm(); // the pointer may rest on another coordinate: one line is left, the keyboard's
+    guideCalm?.(); // the pointer may rest on another coordinate, of this chart or of a peer: one line is left, the keyboard's
     guideShow({ slot: member.slot, value: list[next], from: member, keys: true });
   });
   layer.addEventListener("blur", off);
@@ -1833,15 +1836,15 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
         const on = getChart().convertFromPixel(finder, pixel);
         return !days ? on : isDay(days[Math.round(on)]) ? Date.parse(days[Math.round(on)]) : NaN;
       },
-      // An axis tooltip draws its line on the chart's base axis: the category axis, else the time axis, else x. One whose pointer
-      // is `none` draws no line.
+      // An axis tooltip draws its line on the chart's base axis, which may be the other one (a line of numbers over names): the
+      // plot under the pointer keeps that one line. A tooltip whose pointer is `none` draws no line.
       own() {
-        const [tooltip, type] = [model().getComponent("tooltip"), axis => model().getComponent(axis, 0)?.get("type")];
-        return tooltip?.get("show") !== false && tooltip?.get("trigger") === "axis" && tooltip.get(["axisPointer", "type"]) !== "none" && (type(name) === "category" || (type(across) !== "category" && (type(name) === "time" || (type(across) !== "time" && tile.zoomAxis === "x"))));
+        const tooltip = model().getComponent("tooltip");
+        return tooltip?.get("show") !== false && tooltip?.get("trigger") === "axis" && tooltip.get(["axisPointer", "type"]) !== "none";
       },
       calm() {
-        getChart().dispatchAction({ type: "hideTip" });
-        getChart().dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+        getChart()?.dispatchAction({ type: "hideTip" }); // the pointer's chart may be gone by the time a peer's keys call
+        getChart()?.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
       },
     });
     const paint = link.paint;
@@ -2606,12 +2609,13 @@ function mountVega(tile, handle) {
     },
     coords: () => (view ? drawnAt(view.scenegraph().root).map(t => (t == null ? NaN : Number(t))) : []),
     // A view without a scale of the axis' name (an author's own layout) has no place for a guide. A clamped scale draws what is
-    // outside its domain at its end: such a coordinate is not shown.
+    // outside its domain at its end: such a coordinate is not shown. Nor is one that a scale of a fixed pixel range puts outside
+    // the plot, however the domain holds it.
     at(value, rect) {
       try {
         const [low, high] = domain(tile.zoomAxis);
         const at = value >= low && value <= high ? view.scale(tile.zoomAxis)(value) : NaN;
-        return Number.isFinite(at) ? at + rect[tile.zoomAxis] : undefined;
+        return at >= -0.01 && at <= rect[tile.zoomAxis === "x" ? "width" : "height"] + 0.01 ? at + rect[tile.zoomAxis] : undefined; // the plot's edge, to a rounding
       } catch {
         return undefined;
       }

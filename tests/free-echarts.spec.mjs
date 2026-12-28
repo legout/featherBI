@@ -217,6 +217,130 @@ tiles:
   }
 });
 
+test("a free legend has the same keyboard isolation in German, without narrow or doubled-text overflow", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-inspection-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Inspektion
+name: inspektion
+locale: de-DE
+sources:
+  t: {read: "(VALUES (1,1),(2,2),(3,3)) v(x, y)"}
+tiles:
+  - {type: kpi, title: Zeilen, sql: "SELECT COUNT(*) AS value FROM t"}
+  - type: echarts
+    title: Reihen
+    sql: "SELECT x, y FROM t ORDER BY x"
+    bind: {x: x, y: y}
+    option: {legend: {}, series: [{type: line, name: Revenue}, {type: line, name: Expenses}, {type: line, name: Profit}, {type: line, name: Forecast}]}
+`);
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const errors = [];
+    const network = [];
+    page.on("console", message => message.type() === "error" && errors.push(message.text()));
+    page.on("pageerror", error => errors.push(String(error)));
+    page.on("request", request => /^https?:/.test(request.url()) && network.push(request.url()));
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(pathToFileURL(html).href);
+    const chart = page.getByRole("group", { name: "Reihen", exact: true });
+    const image = chart.getByRole("img");
+    await expect(image).toBeVisible();
+    const shown = () => image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getOption().legend[0].selected;
+    });
+    const point = name => image.evaluate(async (node, name) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const instance = (await import(charts.url)).getInstanceByDom(node);
+      const text = instance.getZr().storage.getDisplayList().find(e => e.style?.text === name);
+      const rect = text.getBoundingRect().clone();
+      rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
+      const box = node.getBoundingClientRect();
+      return { x: box.x + rect.x + rect.width / 2, y: box.y + rect.y + rect.height / 2 };
+    }, name);
+    const b = await point("Expenses");
+    await page.mouse.click(b.x, b.y);
+    const resting = { Revenue: true, Expenses: false, Profit: true, Forecast: true };
+    await expect.poll(shown).toEqual(resting);
+    const panel = chart.getByRole("group", { name: "Prüfen", exact: true });
+    const fits = async () => {
+      const result = await panel.evaluate(node => {
+        const outer = node.getBoundingClientRect();
+        const items = [...node.querySelectorAll("button")].map(button => {
+          const rect = button.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: button.clientWidth, height: button.clientHeight, scrollWidth: button.scrollWidth, scrollHeight: button.scrollHeight };
+        });
+        return { outer: { left: outer.left, right: outer.right }, pageWidth: document.documentElement.scrollWidth <= innerWidth, panelWidth: node.clientWidth, panelScrollWidth: node.scrollWidth, items };
+      });
+      expect(result.pageWidth).toBe(true);
+      expect(result.panelScrollWidth).toBeLessThanOrEqual(result.panelWidth + 1);
+      for (const item of result.items) {
+        expect(item.left).toBeGreaterThanOrEqual(result.outer.left - 1);
+        expect(item.right).toBeLessThanOrEqual(result.outer.right + 1);
+        expect(item.scrollWidth).toBeLessThanOrEqual(item.width + 1);
+        expect(item.scrollHeight).toBeLessThanOrEqual(item.height + 1);
+      }
+      for (let i = 0; i < result.items.length; i++) for (let j = i + 1; j < result.items.length; j++) {
+        const a = result.items[i], b = result.items[j];
+        expect(a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top).toBe(false);
+      }
+    };
+    await chart.getByRole("button", { name: "Prüfen", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await fits();
+    const isolate = chart.getByRole("button", { name: "Nur Forecast anzeigen", exact: true });
+    await isolate.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(shown).toEqual({ Revenue: false, Expenses: false, Profit: false, Forecast: true });
+    await fits();
+    await chart.getByRole("button", { name: "Forecast wiederherstellen", exact: true }).click();
+    await expect.poll(shown).toEqual(resting);
+    await page.keyboard.press("Escape");
+    const c = await point("Forecast");
+    await page.mouse.dblclick(c.x, c.y);
+    await expect.poll(shown).toEqual({ Revenue: false, Expenses: false, Profit: false, Forecast: true });
+    await page.mouse.dblclick(c.x, c.y);
+    await expect.poll(shown).toEqual(resting);
+    expect(new URL(page.url()).hash).toBe("");
+    await expect(page.getByRole("group", { name: "Zeilen", exact: true }).getByText("3", { exact: true })).toBeVisible();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    await chart.getByRole("button", { name: "Prüfen", exact: true }).click();
+    await expect(panel).toBeVisible();
+    await chart.getByRole("button", { name: "Nur Revenue anzeigen", exact: true }).click();
+    await expect(chart.getByRole("button", { name: "Revenue wiederherstellen", exact: true })).toBeVisible();
+    await fits();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    const inspect = chart.getByRole("button", { name: "Prüfen", exact: true });
+    await inspect.focus();
+    const pageScroll = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+    for (const width of [1024, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(inspect).toBeFocused();
+      await expect.poll(() => inspect.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        const clip = node.closest(".chart-toolbar").getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const ring = Math.max(0, (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0));
+        const width = Math.max(0, Math.min(rect.right + ring, clip.right) - Math.max(rect.left - ring, clip.left));
+        const height = Math.max(0, Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top));
+        return width * height / ((rect.width + 2 * ring) * rect.height);
+      })).toBeGreaterThan(0.99);
+      expect(await page.evaluate(() => ({ x: scrollX, y: scrollY }))).toEqual(pageScroll);
+    }
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(inspect).toBeFocused();
+    expect(errors).toEqual([]);
+    expect(network).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a free tile draws its bound rows with axes and a click on a bar filters the KPI", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-"));
   try {

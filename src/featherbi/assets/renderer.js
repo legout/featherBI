@@ -2226,8 +2226,9 @@ function legendBinding(tile) {
   if (dim === undefined) return null;
   const hidden = new Set();
   const pending = new Map();
-  const cancel = name => {
-    for (const [timer, other] of pending) if (name === undefined || name === other) {
+  let firstClick, lastClick;
+  const cancel = pair => {
+    for (const [timer, event] of pending) if (!pair || event === firstClick || event === lastClick) {
       clearTimeout(timer);
       pending.delete(timer);
     }
@@ -2240,6 +2241,8 @@ function legendBinding(tile) {
       zoomResets.push(() => cancel());
       // ECharts' legend event carries no mouse event: note the modifiers of the click that is being dispatched.
       host.addEventListener("click", event => {
+        firstClick = lastClick;
+        lastClick = event;
         keys = { alt: event.altKey, toggle: event.ctrlKey || event.metaKey, add: event.shiftKey };
         setTimeout(() => (keys = {}));
       }, true);
@@ -2254,11 +2257,13 @@ function legendBinding(tile) {
         // ECharts has toggled the entry: put the local hide state back, then filter if no double-click follows.
         chart.setOption({ legend: { selected: Object.fromEntries(Object.keys(shown).map(n => [n, !hidden.has(n)])) } });
         const current = { ...keys };
+        // Modified clicks are not the ordinary clicks whose pair becomes an isolation double-click; keep their filter update synchronous.
+        if (current.toggle || current.add) return pick([dim], [name], true, Boolean(current.add), true);
         const timer = setTimeout(() => {
           pending.delete(timer);
-          pick([dim], [name], Boolean(current.toggle), Boolean(current.add), true);
+          pick([dim], [name], false, false, true);
         }, 500);
-        pending.set(timer, name);
+        pending.set(timer, lastClick);
       });
     },
     // The legend and series follow the filter state (also after a link or Reset): the selected entries are bold, the others dim.
@@ -2393,7 +2398,7 @@ function chartInspection(tile, handle, getChart, legend) {
         form.appendChild(label);
         return input;
       });
-      const error = el("p", "m-0 w-full text-xs text-error");
+      const error = el("p", "m-0 w-full text-xs");
       error.setAttribute("role", "alert");
       form.onsubmit = event => {
         event.preventDefault();
@@ -2430,9 +2435,28 @@ function chartInspection(tile, handle, getChart, legend) {
     panel.replaceChildren(...parts);
   };
   if (toggle) {
-    const bar = handle.toolbar.appendChild(el("div", "chart-actions flex shrink-0 flex-nowrap justify-end gap-1"));
+    const bar = handle.toolbar.querySelector(".chart-actions") ?? handle.toolbar.appendChild(el("div", "chart-actions flex shrink-0 flex-nowrap justify-end gap-1"));
+    bar.classList.add("ms-auto");
     bar.appendChild(toggle);
     toggle.disabled = true;
+    // Keep the title's pre-Inspect wrap; the added action takes its width from the toolbar's existing horizontal overflow.
+    const row = handle.toolbar.parentElement;
+    const title = handle.toolbar.previousElementSibling;
+    let width;
+    const fit = () => {
+      width = row.clientWidth;
+      row.style.removeProperty("flex-wrap");
+      title.style.removeProperty("flex");
+      toggle.hidden = true;
+      const original = title.getBoundingClientRect();
+      const wrapped = handle.toolbar.getBoundingClientRect().top > original.top;
+      toggle.hidden = false;
+      if (wrapped) return; // the original narrow/doubled-text layout already gives the toolbar its own row
+      row.style.flexWrap = "nowrap";
+      title.style.flex = `1 0 ${original.width}px`;
+    };
+    queueMicrotask(fit); // after the tile's Download control has joined the toolbar
+    new ResizeObserver(() => row.clientWidth !== width && fit()).observe(row);
     panel = el("div", "m-0 w-72 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto flex-col gap-1 rounded-box border border-base-300 bg-base-100 p-2 text-base-content shadow-md open:flex print:hidden!");
     bar.after(panel);
     panel.popover = "auto";
@@ -2461,25 +2485,34 @@ function chartInspection(tile, handle, getChart, legend) {
   handle.host.addEventListener("click", event => {
     if (event.detail === 1 && isolated === null) nativePrior = visibility();
   }, true);
+  let pressed = null;
+  const legendHit = target => {
+    let index, component;
+    for (let node = target; node && (index === undefined || component === undefined); node = node.parent) {
+      // shortcut: ECharts emits no legend dblclick event, so read the hit item and component from its internal ZRender metadata; upgrade when it does.
+      if (node.__legendDataIndex !== undefined) index = node.__legendDataIndex;
+      if (node.__ecComponentInfo?.mainType === "legend") component = node.__ecComponentInfo.index;
+    }
+    return index === undefined ? null : { index, component };
+  };
   const inspection = {
+    // A native legend click can repaint and detach the second target; the first press of the same item retains its component.
+    press(event) {
+      const hit = legendHit(event.target);
+      if (!hit || hit.component !== undefined || hit.index !== pressed?.index) pressed = hit;
+    },
     // A ZRender legend target is its text or the group containing the marker and text. Returning true keeps double-click zoom out.
     doubleClick(event) {
-      let index;
-      for (let node = event.target; node && index === undefined; node = node.parent) {
-        // shortcut: ZRender marks a legend item with this internal index, but ECharts emits no legend dblclick event; upgrade when it does.
-        if (node.__legendDataIndex !== undefined) index = node.__legendDataIndex;
-      }
-      if (index === undefined) return false;
-      const entries = names();
-      const candidates = new Set();
-      getChart().getModel().eachComponent("legend", model => {
-        if (model.get("selectedMode") === false) return;
-        const name = model.getData()[index]?.get("name");
-        if (entries.includes(name)) candidates.add(name);
-      });
-      if (candidates.size !== 1) return false;
-      const [name] = candidates;
-      legend?.cancel(name);
+      const hit = legendHit(event.target);
+      const target = hit?.component !== undefined || hit?.index !== pressed?.index ? hit : pressed;
+      pressed = null;
+      if (!target || target.component === undefined) return false;
+      const { index, component } = target;
+      const model = getChart().getModel().getComponent("legend", component);
+      if (!model || model.get("selectedMode") === false) return false;
+      const name = model.getData()[index]?.get("name");
+      if (!names().includes(name)) return false;
+      legend?.cancel(true);
       isolate(name, nativePrior);
       nativePrior = null;
       return true;
@@ -2528,7 +2561,10 @@ function mountFreeChart(tile, handle) {
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(node);
     if (tools) chart.getZr().on("click", tools.onClick);
-    if (inspection) chart.getZr().on("dblclick", event => inspection.doubleClick(event) || (zoomable(tile) && tools?.onDoubleClick(event)));
+    if (inspection) {
+      chart.getZr().on("mousedown", inspection.press);
+      chart.getZr().on("dblclick", event => inspection.doubleClick(event) || (zoomable(tile) && tools?.onDoubleClick(event)));
+    }
     if (zoomable(tile)) {
       if (!inspection) chart.getZr().on("dblclick", tools.onDoubleClick);
       chart.on("datazoom", event => link?.publish(event));
@@ -2636,7 +2672,10 @@ function mountChart(tile, handle) {
     }));
     if (tools) chart.getZr().on("click", tools.onClick);
     legend?.attach(chart, node);
-    if (inspection) chart.getZr().on("dblclick", event => inspection.doubleClick(event) || (zoomable(tile) && tools?.onDoubleClick(event)));
+    if (inspection) {
+      chart.getZr().on("mousedown", inspection.press);
+      chart.getZr().on("dblclick", event => inspection.doubleClick(event) || (zoomable(tile) && tools?.onDoubleClick(event)));
+    }
     if (zoomable(tile)) {
       if (!inspection) chart.getZr().on("dblclick", tools.onDoubleClick);
       chart.on("datazoom", event => link?.publish(event));

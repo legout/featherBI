@@ -42,6 +42,8 @@ featherbi --help
 
 Output modes: default (one file in `dist/`, JS from a CDN), `--offline` (everything inlined), `--split` (folder, serve it over HTTP). The page runs on upstream `duckdb-wasm` unless the config sets `engine: haybarn`; both work with `--offline`. The config reference is `skill/featherbi/references/config.md`; worked examples are in `examples/`.
 
+Every chart tile's **Download** menu exports its rows as CSV, Parquet or Excel and, for ECharts and Vega-Lite, the current plot as PNG. The PNG is rendered locally at twice the displayed resolution, including axes, the visible legend, the current zoom and committed selection; tile controls, tooltips and hover guides are omitted. It contains only the chart, not its title or the rest of the dashboard. Zoom changes the view, not the filters; a committed selection is filter state. Exporting does not change either. If the browser cannot render the PNG, the page reports the error and remains usable.
+
 With an agent, install the skill (`npx skills add legout/featherbi`) and ask: "build a dashboard of revenue by region and month from `data/sales.parquet`". It profiles the data, writes `dashboard.yaml` and runs the CLI. The skill is authoring guidance only; the CLI does not need it.
 
 ## Development

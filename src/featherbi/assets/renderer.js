@@ -161,18 +161,27 @@ function splitStamp(raw, unit) {
   const fraction = digits ? String(part).padStart(digits, "0").replace(/0+$/, "") : "";
   return [new Date(Number((BigInt(raw) - part) / scale) * 1000), fraction && `.${fraction}`];
 }
-// The Download button in a tile's toolbar (spec 0012 §1): one menu, three formats, of the tile's current rows.
+// The Download button in a tile's toolbar (spec 0012 §1): row formats for every tile, and a chart's own local PNG.
 // Beside a Zoom button (`tight`) the toolbar asks for the same width as without it, so the tile's title wraps where it did and the tile
 // keeps its height: the button's 1.75rem (itself and a gap) are the gap it gives up (`-ms-1`) and 1.5rem of the menu's blank padding. The
 // menu is as wide as its label then (`w-auto`), its arrow moved with the padding.
 const TIGHT_SELECT = "w-auto ps-0 pe-4 bg-[position:calc(100%-8px)_calc(1px+50%),calc(100%-4.1px)_calc(1px+50%)]";
-function downloadButton(handle, tile, tight = false) {
+function downloadButton(handle, tile, tight = false, png) {
   if (!handle.toolbar) return;
-  // `selected:<format>` is the same file of the table's selected rows only (spec 0021 §5).
-  const run = async value => exportTile(engine, value.startsWith("selected:") ? { ...tile, statement: tile.selectedStatement } : tile, `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-"))(value.replace("selected:", "")); // the engine exists once the page has started
+  const name = `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-");
+  const run = async value => {
+    if (value === "png") {
+      const url = await png();
+      if (!url.startsWith("data:image/png;base64,")) throw new Error("The browser returned no PNG");
+      return save(`${name}.png`, Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), c => c.charCodeAt(0)));
+    }
+    // `selected:<format>` is the same file of the table's selected rows only (spec 0021 §5).
+    return exportTile(engine, value.startsWith("selected:") ? { ...tile, statement: tile.selectedStatement } : tile, name)(value.replace("selected:", "")); // the engine exists once the page has started
+  };
   const select = el("select", `select select-ghost select-xs max-w-[7rem] shrink-0 ${tight ? TIGHT_SELECT : ""}`);
   select.setAttribute("aria-label", say("downloadTile", { title: tile.title }));
   select.append(new Option(say("download"), ""), new Option("CSV", "csv"), new Option("Parquet", "parquet"), new Option("Excel", "xlsx"));
+  if (png) select.append(new Option("PNG", "png"));
   select.onchange = async () => {
     if (!select.value) return;
     select.disabled = true;
@@ -229,6 +238,15 @@ function save(name, bytes) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// Spec 0022 §4: only the chart, at its current window and legend/selection state. Native zoom controls, tooltips and
+// axis-pointer guides stay out; the page's toolbar and HTML guide are never part of the canvas in the first place.
+function chartPng(chart) {
+  if (!chart) throw new Error("Chart is not ready");
+  chart.dispatchAction({ type: "hideTip" });
+  chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+  return chart.getDataURL({ type: "png", pixelRatio: 2, excludeComponents: ["toolbox", "dataZoom"] });
 }
 
 // A custom result reads Arrow's raw integer slots: the row getters round timestamps and decimals.
@@ -2586,7 +2604,7 @@ function mountFreeChart(tile, handle) {
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
   const inspection = chartInspection(tile, handle, () => chart, legend);
-  downloadButton(handle, tile, Boolean(tools?.managed));
+  downloadButton(handle, tile, Boolean(tools?.managed), () => chartPng(chart));
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
     for (const [name, geo] of Object.entries(config.maps ?? {})) echarts.registerMap(name, geo);
@@ -2662,7 +2680,7 @@ function mountChart(tile, handle) {
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
   const inspection = chartInspection(tile, handle, () => chart, legend);
-  downloadButton(handle, tile, Boolean(tools?.managed));
+  downloadButton(handle, tile, Boolean(tools?.managed), () => chartPng(chart));
 
   const start = () => {
     const node = tools?.plot ?? handle.host;
@@ -2976,7 +2994,15 @@ function mountVega(tile, handle) {
     });
     showPan();
   });
-  downloadButton(handle, tile, generated);
+  downloadButton(handle, tile, generated, async () => {
+    if (!view) throw new Error("Chart is not ready");
+    if (native !== null) {
+      abandon(); // an unfinished brush is not a committed selection
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    await writes;
+    return view.toImageURL("png", 2);
+  });
   if (generated) {
     handle.host.addEventListener("dblclick", reset);
     // Vega zooms on Ctrl/Cmd + wheel itself: the step is read once its view has run.

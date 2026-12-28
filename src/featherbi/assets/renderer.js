@@ -181,11 +181,15 @@ function downloadButton(handle, tile, tight = false, png) {
   const select = el("select", `select select-ghost select-xs max-w-[7rem] shrink-0 ${tight ? TIGHT_SELECT : ""}`);
   select.setAttribute("aria-label", say("downloadTile", { title: tile.title }));
   select.append(new Option(say("download"), ""), new Option("CSV", "csv"), new Option("Parquet", "parquet"), new Option("Excel", "xlsx"));
-  if (png) select.append(new Option("PNG", "png"));
+  const pngOption = png ? new Option("PNG", "png") : null;
+  if (pngOption) {
+    pngOption.disabled = true; // until the first populated render
+    select.append(pngOption);
+  }
   select.onchange = async () => {
     if (!select.value) return;
     select.disabled = true;
-    try { await run(select.value); } catch (e) { fail(say("downloadFailed", { title: tile.title, error: engineLine(e) }), e); }
+    try { await run(select.value); } catch (e) { fail(say(select.value === "png" ? "downloadPngFailed" : "downloadFailed", { title: tile.title, error: engineLine(e) }), e); }
     select.disabled = false;
     select.value = "";
   };
@@ -194,7 +198,9 @@ function downloadButton(handle, tile, tight = false, png) {
   const group = el("optgroup", "");
   group.label = say("downloadSelected");
   group.append(new Option("CSV", "selected:csv"), new Option("Parquet", "selected:parquet"), new Option("Excel", "selected:xlsx"));
-  return offered => (offered ? select.append(group) : group.remove());
+  const selected = offered => (offered ? select.append(group) : group.remove());
+  selected.png = available => { if (pngOption) pngOption.disabled = !available; };
+  return selected;
 }
 
 // A tile's data as a file the reader saves (spec 0012 §1). The engine writes it and the page reads it back as one blob.
@@ -244,9 +250,23 @@ function save(name, bytes) {
 // axis-pointer guides stay out; the page's toolbar and HTML guide are never part of the canvas in the first place.
 function chartPng(chart) {
   if (!chart) throw new Error("Chart is not ready");
-  chart.dispatchAction({ type: "hideTip" });
-  chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
-  return chart.getDataURL({ type: "png", pixelRatio: 2, excludeComponents: ["toolbox", "dataZoom"] });
+  const excluded = [];
+  try {
+    for (const type of ["toolbox", "dataZoom", "tooltip"]) chart.getModel().eachComponent(type, component => {
+      const view = chart.getViewOfComponentModel(component);
+      // Rich-text tooltip content is added to ZRender directly, outside the tooltip component's group.
+      for (const element of [view?.group, view?._tooltipContent?.el]) if (element) {
+        excluded.push([element, element.ignore]);
+        element.ignore = true;
+      }
+    });
+    chart.dispatchAction({ type: "hideTip" });
+    chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+    return chart.getDataURL({ type: "png", pixelRatio: 2 });
+  } finally {
+    // A canvas exception must not hide authored components from the live chart.
+    for (const [element, ignore] of excluded) element.ignore = ignore;
+  }
 }
 
 // A custom result reads Arrow's raw integer slots: the row getters round timestamps and decimals.
@@ -2604,7 +2624,7 @@ function mountFreeChart(tile, handle) {
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
   const inspection = chartInspection(tile, handle, () => chart, legend);
-  downloadButton(handle, tile, Boolean(tools?.managed), () => chartPng(chart));
+  const download = downloadButton(handle, tile, Boolean(tools?.managed), () => chartPng(chart));
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
     for (const [name, geo] of Object.entries(config.maps ?? {})) echarts.registerMap(name, geo);
@@ -2657,6 +2677,7 @@ function mountFreeChart(tile, handle) {
         inspection?.paint();
         link?.paint();
       }
+      download?.png(Boolean(rows.length));
     } catch (error) {
       if (current()) link?.failed?.();
       throw error;
@@ -2680,7 +2701,7 @@ function mountChart(tile, handle) {
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
   const inspection = chartInspection(tile, handle, () => chart, legend);
-  downloadButton(handle, tile, Boolean(tools?.managed), () => chartPng(chart));
+  const download = downloadButton(handle, tile, Boolean(tools?.managed), () => chartPng(chart));
 
   const start = () => {
     const node = tools?.plot ?? handle.host;
@@ -2754,6 +2775,7 @@ function mountChart(tile, handle) {
         link?.paint();
         keys = [];
       }
+      download?.png(Boolean(rows.length));
     } catch (error) {
       if (current()) link?.failed?.();
       throw error;
@@ -2994,7 +3016,7 @@ function mountVega(tile, handle) {
     });
     showPan();
   });
-  downloadButton(handle, tile, generated, async () => {
+  const download = downloadButton(handle, tile, generated, async () => {
     if (!view) throw new Error("Chart is not ready");
     if (native !== null) {
       abandon(); // an unfinished brush is not a committed selection
@@ -3103,6 +3125,7 @@ function mountVega(tile, handle) {
       } else await embed();
       group.ranged();
       guide?.painted();
+      download?.png(Boolean(rows.length));
     } catch (error) {
       if (current()) guide?.failed();
       throw error;

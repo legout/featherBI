@@ -268,6 +268,12 @@ tiles:
     sql: "SELECT x, series, v AS y FROM t WHERE {{filters:t}} ORDER BY series, x"
     bind: {x: x, y: y, color: series}
     option: {legend: {formatter: 'Team {name}', icon: circle}, series: [{type: line}]}
+  - type: echarts
+    title: Split legend
+    select: {color: series}
+    sql: "SELECT x, series, v AS y FROM t WHERE {{filters:t}} ORDER BY series, x"
+    bind: {x: x, y: y, color: series}
+    option: {legend: [{left: 20, data: [A, B], formatter: 'Team {name}', icon: circle}, {right: 20, data: [C], formatter: 'Team {name}', icon: circle}], series: [{type: line}]}
 `);
   fs.writeFileSync(path.join(tmp, "legend-modes.yaml"), `title: Legend modes
 sources:
@@ -843,6 +849,29 @@ test.describe("legend and colour inspection", () => {
     })));
     expect(await contrast()).toEqual([expect.any(Number), expect.any(Number)]);
     expect((await contrast()).every(value => value >= 3)).toBe(true);
+    await panel.getByRole("spinbutton", { name: "Highlight minimum" }).fill("6");
+    await panel.getByRole("spinbutton", { name: "Highlight maximum" }).fill("3");
+    await panel.getByRole("button", { name: "Apply", exact: true }).click();
+    const alert = panel.getByRole("alert");
+    await expect(alert).toHaveText("The minimum is above the maximum. Lower the minimum, or raise the maximum.");
+    const alertContrast = await alert.evaluate(node => {
+      const pixel = color => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext("2d");
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const luminance = rgb => {
+        const [r, g, b] = rgb.map(v => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const text = luminance(pixel(getComputedStyle(node).color));
+      const background = luminance(pixel(getComputedStyle(node.closest("[popover]")).backgroundColor));
+      return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+    });
+    expect(alertContrast).toBeGreaterThanOrEqual(4.5);
     await page.keyboard.press("Escape");
     await page.getByRole("checkbox", { name: "Dark theme" }).check();
     await tile(page, "Colour").getByRole("button", { name: "Inspect", exact: true }).click();
@@ -906,9 +935,11 @@ test.describe("legend and colour inspection", () => {
   test("a bound legend double-click isolates without filtering and a single click still filters", async ({ page }) => {
     const errors = await open(page, "bound-inspection", "", true);
     await shows(page, "Rows", "9");
-    const shown = () => tile(page, "Bound legend").getByRole("img").evaluate(async node => {
+    const shown = (title = "Bound legend") => tile(page, title).getByRole("img").evaluate(async node => {
       const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
-      return (await import(charts.url)).getInstanceByDom(node).getOption().legend[0].selected;
+      const legends = (await import(charts.url)).getInstanceByDom(node).getOption().legend;
+      const selected = Object.assign({}, ...legends.map(part => part.selected));
+      return Object.fromEntries(["A", "B", "C"].map(name => [name, selected[name] !== false]));
     });
     const b = await legendPoint(page, "Bound legend", "B", "Team B");
     await page.mouse.click(b.x, b.y);
@@ -941,19 +972,42 @@ test.describe("legend and colour inspection", () => {
     expect(await pageHash(page)).toBe(zoomed);
     await page.mouse.dblclick(marker.x, marker.y);
     await expect.poll(shown).toEqual({ A: true, B: true, C: true });
+    await tile(page, "Split legend").getByRole("button", { name: "Zoom", exact: true }).click();
+    await tile(page, "Split legend").getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name: "Zoom in" }).click();
+    await page.keyboard.press("Escape");
+    const splitZoomed = await pageHash(page);
+    const splitC = await legendPoint(page, "Split legend", "C", "Team C");
+    await page.mouse.dblclick(splitC.x, splitC.y);
+    await expect.poll(() => shown("Split legend")).toEqual({ A: false, B: false, C: true });
+    await page.waitForTimeout(600);
+    await shows(page, "Rows", "9");
+    expect(await pageHash(page)).toBe(splitZoomed);
     expect(errors).toEqual([]);
   });
   test("a bound double-click cancels only its own pair and preserves an earlier single click", async ({ page }) => {
     const errors = await open(page, "bound-inspection", "", true);
+    const shown = () => tile(page, "Bound legend").getByRole("img").evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const legends = (await import(charts.url)).getInstanceByDom(node).getOption().legend;
+      const selected = Object.assign({}, ...legends.map(part => part.selected));
+      return Object.fromEntries(["A", "B", "C"].map(name => [name, selected[name] !== false]));
+    });
+    const marker = await legendMarkerPoint(page, "Bound legend", "A");
+    await page.mouse.click(marker.x, marker.y);
+    await page.waitForTimeout(200);
+    const same = await legendPoint(page, "Bound legend", "A", "Team A");
+    await page.mouse.dblclick(same.x, same.y);
+    await expect.poll(shown).toEqual({ A: true, B: false, C: false });
+    await page.waitForTimeout(900);
+    await shows(page, "Rows", "3");
+    expect(await pageHash(page)).toBe("#series=A");
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await shows(page, "Rows", "9");
     const a = await legendPoint(page, "Bound legend", "A", "Team A");
     await page.mouse.click(a.x, a.y);
     await page.waitForTimeout(150);
     const c = await legendPoint(page, "Bound legend", "C", "Team C");
     await page.mouse.dblclick(c.x, c.y);
-    const shown = () => tile(page, "Bound legend").getByRole("img").evaluate(async node => {
-      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
-      return (await import(charts.url)).getInstanceByDom(node).getOption().legend[0].selected;
-    });
     await expect.poll(shown).toEqual({ A: false, B: false, C: true });
     await page.waitForTimeout(900);
     await shows(page, "Rows", "3");

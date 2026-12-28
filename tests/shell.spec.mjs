@@ -141,8 +141,21 @@ tiles:
   }));
 }
 
-test('plain shell zoom controls stay within the supplied toolbar and work', async ({ page }) => scratch(async dir => {
-  const url = variant(dir, source => source.replace("const value = tile.type === 'kpi'", "if (toolbar) { toolbar.setAttribute('role', 'group'); toolbar.setAttribute('aria-label', 'Renderer toolbar'); }\n      const value = tile.type === 'kpi'"));
+test('plain shell zoom and Inspect controls respect a wrapped custom toolbar', async ({ page }) => scratch(async dir => {
+  const url = variant(dir, source => source.replace("const value = tile.type === 'kpi'", `if (toolbar) {
+        const custom = document.createElement('div');
+        custom.dataset.customToolbarRow = '';
+        custom.style.flexWrap = 'wrap';
+        toolbar.before(custom);
+        custom.append(toolbar);
+        toolbar.setAttribute('role', 'group');
+        toolbar.setAttribute('aria-label', 'Renderer toolbar');
+      }
+      const value = tile.type === 'kpi'`), { extra: ['--offline'] });
+  const errors = [], network = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  page.on('console', message => message.type() === 'error' && errors.push(message.text()));
+  page.on('request', request => /^https?:/.test(request.url()) && network.push(request.url()));
   await page.goto(url);
   await revenueIs(page, '$2,260.50');
   const chart = tile(page, 'Revenue vs target by region');
@@ -157,6 +170,14 @@ test('plain shell zoom controls stay within the supplied toolbar and work', asyn
   await expect(panel.getByRole('button', { name: 'Undo zoom', exact: true })).toBeEnabled();
   await toggle.click();
   await expect(panel).toBeHidden();
+  await expect(chart.locator('[data-custom-toolbar-row]')).toHaveCSS('flex-wrap', 'wrap');
+  const inspect = toolbar.getByRole('button', { name: 'Inspect', exact: true });
+  await expect(inspect).toBeVisible();
+  await inspect.click();
+  await expect(chart.getByRole('group', { name: 'Inspect', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  expect(errors).toEqual([]);
+  expect(network).toEqual([]);
 }));
 
 test('a navigation while the shell module loads wins over the hash read before it', async ({ page }) => scratch(async dir => {

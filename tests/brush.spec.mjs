@@ -942,15 +942,28 @@ test.describe("legend and colour inspection", () => {
       return Object.fromEntries(["A", "B", "C"].map(name => [name, selected[name] !== false]));
     });
     const b = await legendPoint(page, "Bound legend", "B", "Team B");
-    await page.mouse.click(b.x, b.y);
-    await shows(page, "Rows", "3");
-    expect(await pageHash(page)).toBe("#series=B");
     const cForToggle = await legendPoint(page, "Bound legend", "C", "Team C");
+    await page.mouse.click(b.x, b.y);
+    await page.waitForTimeout(150); // a separate plain pick is still pending when the modified pick arrives
     await page.keyboard.down("ControlOrMeta");
     await page.mouse.click(cForToggle.x, cForToggle.y);
     await page.keyboard.up("ControlOrMeta");
     await shows(page, "Rows", "6");
     expect(await pageHash(page)).toBe("#series=B&series=C");
+    await page.waitForTimeout(600); // the earlier plain pick must not overwrite the newer modified pick
+    await shows(page, "Rows", "6");
+    expect(await pageHash(page)).toBe("#series=B&series=C");
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await shows(page, "Rows", "9");
+    const aForAdd = await legendPoint(page, "Bound legend", "A", "Team A");
+    await page.mouse.click(aForAdd.x, aForAdd.y);
+    await shows(page, "Rows", "3");
+    await page.keyboard.down("Shift");
+    await page.mouse.click(aForAdd.x, aForAdd.y);
+    await page.keyboard.up("Shift");
+    await page.waitForTimeout(600);
+    await shows(page, "Rows", "3"); // Shift adds; it never toggles an existing value off
+    expect(await pageHash(page)).toBe("#series=A");
     await page.getByRole("button", { name: "Reset", exact: true }).click();
     await shows(page, "Rows", "9");
     await tile(page, "Bound legend").getByRole("button", { name: "Zoom", exact: true }).click();
@@ -982,6 +995,32 @@ test.describe("legend and colour inspection", () => {
     await page.waitForTimeout(600);
     await shows(page, "Rows", "9");
     expect(await pageHash(page)).toBe(splitZoomed);
+    for (const modifier of ["ControlOrMeta", "Shift"]) {
+      await page.getByRole("button", { name: "Reset", exact: true }).click();
+      await shows(page, "Rows", "9");
+      const b = await legendPoint(page, "Bound legend", "B", "Team B");
+      await page.mouse.click(b.x, b.y);
+      await shows(page, "Rows", "3");
+      const c = await legendPoint(page, "Bound legend", "C", "Team C");
+      await page.keyboard.down("ControlOrMeta");
+      await page.mouse.click(c.x, c.y);
+      await page.keyboard.up("ControlOrMeta");
+      await shows(page, "Rows", "6");
+      await tile(page, "Bound legend").getByRole("button", { name: "Zoom", exact: true }).click();
+      await tile(page, "Bound legend").getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name: "Zoom in" }).click();
+      await page.keyboard.press("Escape");
+      const zoom = new URLSearchParams((await pageHash(page)).slice(1)).get("zoom");
+      const a = await legendPoint(page, "Bound legend", "A", "Team A");
+      await page.keyboard.down(modifier);
+      await page.mouse.dblclick(a.x, a.y);
+      await page.keyboard.up(modifier);
+      await page.waitForTimeout(600);
+      await expect.poll(shown).toEqual({ A: true, B: true, C: true }); // only a plain double-click isolates
+      const params = new URLSearchParams((await pageHash(page)).slice(1));
+      expect(params.getAll("series")).toEqual(modifier === "Shift" ? ["A", "B", "C"] : ["B", "C"]);
+      expect(params.get("zoom")).toBe(zoom);
+      await shows(page, "Rows", modifier === "Shift" ? "9" : "6");
+    }
     expect(errors).toEqual([]);
   });
   test("a bound double-click cancels only its own pair and preserves an earlier single click", async ({ page }) => {

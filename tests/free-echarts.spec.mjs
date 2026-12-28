@@ -309,6 +309,17 @@ tiles:
     await chart.getByRole("button", { name: "Nur Revenue anzeigen", exact: true }).click();
     await expect(chart.getByRole("button", { name: "Revenue wiederherstellen", exact: true })).toBeVisible();
     await fits();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const inspect = chart.getByRole("button", { name: "Prüfen", exact: true });
+    await inspect.focus();
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await expect(inspect).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(inspect).toBeFocused();
     expect(errors).toEqual([]);
     expect(network).toEqual([]);
   } finally {

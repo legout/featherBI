@@ -2228,9 +2228,16 @@ function legendBinding(tile) {
   const pending = new Map();
   let firstClick, lastClick;
   const cancel = pair => {
-    for (const [timer, event] of pending) if (!pair || event === firstClick || event === lastClick) {
+    for (const [timer, { event }] of pending) if (!pair || event === firstClick || event === lastClick) {
       clearTimeout(timer);
       pending.delete(timer);
+    }
+  };
+  const settle = () => {
+    for (const [timer, { name }] of pending) {
+      clearTimeout(timer);
+      pending.delete(timer);
+      pick([dim], [name], false, false, true);
     }
   };
   let keys = {};
@@ -2258,12 +2265,15 @@ function legendBinding(tile) {
         chart.setOption({ legend: { selected: Object.fromEntries(Object.keys(shown).map(n => [n, !hidden.has(n)])) } });
         const current = { ...keys };
         // Modified clicks are not the ordinary clicks whose pair becomes an isolation double-click; keep their filter update synchronous.
-        if (current.toggle || current.add) return pick([dim], [name], true, Boolean(current.add), true);
+        if (current.toggle || current.add) {
+          settle(); // an earlier independent plain pick precedes this synchronous modifier
+          return pick([dim], [name], Boolean(current.toggle), Boolean(current.add), true);
+        }
         const timer = setTimeout(() => {
           pending.delete(timer);
           pick([dim], [name], false, false, true);
         }, 500);
-        pending.set(timer, lastClick);
+        pending.set(timer, { event: lastClick, name });
       });
     },
     // The legend and series follow the filter state (also after a link or Reset): the selected entries are bold, the others dim.
@@ -2436,27 +2446,35 @@ function chartInspection(tile, handle, getChart, legend) {
   };
   if (toggle) {
     const bar = handle.toolbar.querySelector(".chart-actions") ?? handle.toolbar.appendChild(el("div", "chart-actions flex shrink-0 flex-nowrap justify-end gap-1"));
-    bar.classList.add("ms-auto");
     bar.appendChild(toggle);
     toggle.disabled = true;
-    // Keep the title's pre-Inspect wrap; the added action takes its width from the toolbar's existing horizontal overflow.
+    // Only the default shell's labelled title row gets measured; a custom shell owns its toolbar ancestry and styles.
     const row = handle.toolbar.parentElement;
     const title = handle.toolbar.previousElementSibling;
-    let width;
-    const fit = () => {
-      width = row.clientWidth;
-      row.style.removeProperty("flex-wrap");
-      title.style.removeProperty("flex");
-      toggle.hidden = true;
-      const original = title.getBoundingClientRect();
-      const wrapped = handle.toolbar.getBoundingClientRect().top > original.top;
-      toggle.hidden = false;
-      if (wrapped) return; // the original narrow/doubled-text layout already gives the toolbar its own row
-      row.style.flexWrap = "nowrap";
-      title.style.flex = `1 0 ${original.width}px`;
-    };
-    queueMicrotask(fit); // after the tile's Download control has joined the toolbar
-    new ResizeObserver(() => row.clientWidth !== width && fit()).observe(row);
+    const titleId = handle.host.closest("[aria-labelledby]")?.getAttribute("aria-labelledby");
+    if (handle.toolbar.classList.contains("chart-toolbar") && titleId && title?.contains(document.getElementById(titleId))) {
+      bar.classList.add("ms-auto");
+      // Keep the title's pre-Inspect wrap; the added action takes its width from the toolbar's existing horizontal overflow.
+      let width;
+      const fit = () => {
+        width = row.clientWidth;
+        row.style.removeProperty("flex-wrap");
+        title.style.removeProperty("flex");
+        const focused = document.activeElement === toggle;
+        const scrollLeft = handle.toolbar.scrollLeft;
+        toggle.hidden = true;
+        const original = title.getBoundingClientRect();
+        const wrapped = handle.toolbar.getBoundingClientRect().top > original.top;
+        toggle.hidden = false;
+        if (focused) toggle.focus({ preventScroll: true });
+        handle.toolbar.scrollLeft = scrollLeft;
+        if (wrapped) return; // the original narrow/doubled-text layout already gives the toolbar its own row
+        row.style.flexWrap = "nowrap";
+        title.style.flex = `1 0 ${original.width}px`;
+      };
+      queueMicrotask(fit); // after the tile's Download control has joined the toolbar
+      new ResizeObserver(() => row.clientWidth !== width && fit()).observe(row);
+    }
     panel = el("div", "m-0 w-72 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto flex-col gap-1 rounded-box border border-base-300 bg-base-100 p-2 text-base-content shadow-md open:flex print:hidden!");
     bar.after(panel);
     panel.popover = "auto";
@@ -2512,6 +2530,11 @@ function chartInspection(tile, handle, getChart, legend) {
       if (!model || model.get("selectedMode") === false) return false;
       const name = model.getData()[index]?.get("name");
       if (!names().includes(name)) return false;
+      const mouse = event.event;
+      if (mouse?.altKey || mouse?.ctrlKey || mouse?.metaKey || mouse?.shiftKey) {
+        nativePrior = null;
+        return true; // only an unmodified double-click isolates; a modified pair never resets zoom either
+      }
       legend?.cancel(true);
       isolate(name, nativePrior);
       nativePrior = null;

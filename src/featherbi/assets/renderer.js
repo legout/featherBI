@@ -2468,9 +2468,20 @@ function chartInspection(tile, handle, getChart, legend) {
         toggle.hidden = false;
         if (focused) toggle.focus({ preventScroll: true });
         handle.toolbar.scrollLeft = scrollLeft;
-        if (wrapped) return; // the original narrow/doubled-text layout already gives the toolbar its own row
-        row.style.flexWrap = "nowrap";
-        title.style.flex = `1 0 ${original.width}px`;
+        if (!wrapped) {
+          row.style.flexWrap = "nowrap";
+          title.style.flex = `1 0 ${original.width}px`;
+        }
+        if (focused) {
+          const rect = toggle.getBoundingClientRect();
+          const clip = handle.toolbar.getBoundingClientRect();
+          const style = getComputedStyle(toggle);
+          const ring = Math.max(0, (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0));
+          let delta = 0;
+          if (rect.left - ring < clip.left) delta = rect.left - ring - clip.left;
+          else if (rect.right + ring > clip.right) delta = rect.right + ring - clip.right;
+          handle.toolbar.scrollLeft += delta;
+        }
       };
       queueMicrotask(fit); // after the tile's Download control has joined the toolbar
       new ResizeObserver(() => row.clientWidth !== width && fit()).observe(row);

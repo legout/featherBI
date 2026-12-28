@@ -312,10 +312,24 @@ tiles:
     await page.keyboard.press("Escape");
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     const inspect = chart.getByRole("button", { name: "Prüfen", exact: true });
     await inspect.focus();
-    await page.setViewportSize({ width: 1024, height: 900 });
-    await expect(inspect).toBeFocused();
+    const pageScroll = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+    for (const width of [1024, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(inspect).toBeFocused();
+      await expect.poll(() => inspect.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        const clip = node.closest(".chart-toolbar").getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const ring = Math.max(0, (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0));
+        const width = Math.max(0, Math.min(rect.right + ring, clip.right) - Math.max(rect.left - ring, clip.left));
+        const height = Math.max(0, Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top));
+        return width * height / ((rect.width + 2 * ring) * rect.height);
+      })).toBeGreaterThan(0.99);
+      expect(await page.evaluate(() => ({ x: scrollX, y: scrollY }))).toEqual(pageScroll);
+    }
     await page.keyboard.press("Enter");
     await expect(panel).toBeVisible();
     await page.keyboard.press("Escape");

@@ -42,6 +42,7 @@ sources:
   t: {read: "(SELECT i AS x, i + 1 AS y FROM range(0, 5) t(i))"}
 ranges:
   x: {col: x}
+  y: {col: y}
 tiles:
   - {type: kpi, title: Selected, sql: "SELECT SUM(y) AS value FROM t WHERE {{filters:t}}"}
   - type: echarts
@@ -53,13 +54,14 @@ tiles:
     option:
       color: ['#ff0000', '#00ff00', '#0000ff']
       legend: {}
-      tooltip: {trigger: axis, axisPointer: {type: line, lineStyle: {color: '#ff00ff', width: 7}}}
+      tooltip: {trigger: axis, renderMode: richText, alwaysShowContent: true, backgroundColor: '#ff00ff', axisPointer: {type: line, lineStyle: {color: '#ff00ff', width: 7}}}
       xAxis: {type: category, axisLine: {lineStyle: {color: '#123456', width: 3}}}
       yAxis: {type: value, axisLine: {show: true, lineStyle: {color: '#123456', width: 3}}}
       series:
         - {type: bar, name: A}
         - {type: bar, name: B}
         - {type: bar, name: C}
+  - {type: echarts, preset: scatter, title: Preset export, sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY x"}
 `);
     const html = path.join(dir, "page.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
@@ -130,8 +132,11 @@ tiles:
       return count;
     });
     await expect.poll(() => magenta(image.locator("canvas").first())).toBeGreaterThan(0);
+    await page.mouse.move(0, 0); // alwaysShowContent leaves the richText tooltip pinned after the pointer leaves
+    await expect.poll(() => magenta(image.locator("canvas").first())).toBeGreaterThan(0);
     const saved = page.waitForEvent("download");
     const menu = chart.getByRole("combobox", { name: "Download Export", exact: true });
+    const presetMenu = page.getByRole("group", { name: "Preset export", exact: true }).getByRole("combobox", { name: "Download Preset export", exact: true });
     await menu.selectOption("png");
     const download = await saved;
     expect(download.suggestedFilename()).toBe("PNG - Export.png");
@@ -160,7 +165,7 @@ tiles:
     expect(colors.red).toBeGreaterThan(20);
     expect(colors.blue).toBeGreaterThan(20);
     expect(colors.green).toBe(0); // B stays hidden after isolate and restore
-    expect(colors.magenta).toBe(0); // the hover guide is not exported
+    expect(colors.magenta).toBe(0); // neither the pinned richText tooltip nor the hover guide is exported
     expect(colors.axis).toBeGreaterThan(10);
     expect(colors.legendRed).toBeGreaterThan(0);
     expect(colors.legendBlue).toBeGreaterThan(0);
@@ -170,7 +175,37 @@ tiles:
     expect(params().get("x")).toBe("1..2");
     expect(params().get("zoom")).toBe("export:1..3");
     await expect(selected.getByText("5", { exact: true })).toBeVisible();
-    expect(errors).toEqual([]);
+    // A local encoder failure has a localized recovery, without technical detail in the alert.
+    await page.evaluate(() => {
+      const original = HTMLCanvasElement.prototype.toDataURL;
+      HTMLCanvasElement.prototype.toDataURL = function () {
+        HTMLCanvasElement.prototype.toDataURL = original;
+        return "data:,";
+      };
+    });
+    await menu.selectOption("png");
+    const failure = page.getByRole("alert").filter({ hasText: "Export" });
+    await expect.soft(failure).toHaveText("PNG download of Export failed. Try PNG again, or download the rows as CSV, Parquet or Excel.", { timeout: 3000 });
+    await expect.soft(failure).not.toContainText("browser", { timeout: 3000 });
+    // No plot means no PNG action on either ECharts path; row formats stay available and PNG returns with the rows.
+    const low = page.getByRole("spinbutton", { name: "y minimum" });
+    const high = page.getByRole("spinbutton", { name: "y maximum" });
+    await high.fill("2.9");
+    await high.blur();
+    await low.fill("2.1");
+    await low.blur();
+    await expect(chart.getByText("No data for the current filters.", { exact: true })).toBeVisible();
+    for (const current of [menu, presetMenu]) {
+      await expect(current.getByRole("option", { name: "PNG", exact: true })).toBeDisabled({ timeout: 3000 });
+      await expect(current.getByRole("option", { name: "CSV", exact: true })).toBeEnabled();
+    }
+    await low.fill("1");
+    await low.blur();
+    await high.fill("5");
+    await high.blur();
+    for (const current of [menu, presetMenu]) await expect(current.getByRole("option", { name: "PNG", exact: true })).toBeEnabled();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/Error|no PNG/);
     expect(network).toEqual([]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -391,7 +426,7 @@ tiles:
     title: Reihen
     sql: "SELECT x, y FROM t ORDER BY x"
     bind: {x: x, y: y}
-    option: {legend: {}, series: [{type: line, name: Revenue}, {type: line, name: Expenses}, {type: line, name: Profit}, {type: line, name: Forecast}]}
+    option: {legend: {}, dataZoom: [{type: slider, start: 25, end: 75, minSpan: 20, backgroundColor: '#ffff00'}], series: [{type: line, name: Revenue}, {type: line, name: Expenses}, {type: line, name: Profit}, {type: line, name: Forecast}]}
 `);
     const html = path.join(dir, "page.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
@@ -418,6 +453,17 @@ tiles:
       const box = node.getBoundingClientRect();
       return { x: box.x + rect.x + rect.width / 2, y: box.y + rect.y + rect.height / 2 };
     }, name);
+    const yellow = () => image.locator("canvas").first().evaluate(node => {
+      const { data } = node.getContext("2d").getImageData(0, 0, node.width, node.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] > 200 && data[i + 2] < 80 && data[i + 3] > 150) count++;
+      return count;
+    });
+    const authoredZoom = () => image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const zoom = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
+      return { start: zoom.start, end: zoom.end, minSpan: zoom.minSpan, backgroundColor: zoom.backgroundColor };
+    });
     const b = await point("Expenses");
     await page.mouse.click(b.x, b.y);
     const resting = { Revenue: true, Expenses: false, Profit: true, Forecast: true };
@@ -494,24 +540,30 @@ tiles:
     await expect(panel).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(inspect).toBeFocused();
-    // A browser-side export failure is localized, and both retry and chart interaction still work.
-    await image.evaluate(async node => {
-      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
-      const instance = (await import(charts.url)).getInstanceByDom(node), original = instance.getDataURL;
-      instance.getDataURL = () => {
-        instance.getDataURL = original;
+    // A throw from the real canvas encoder happens after ECharts has hidden excluded components.
+    await expect.poll(yellow).toBeGreaterThan(0);
+    await page.evaluate(() => {
+      const original = HTMLCanvasElement.prototype.toDataURL;
+      HTMLCanvasElement.prototype.toDataURL = function () {
+        HTMLCanvasElement.prototype.toDataURL = original;
         throw new Error("forced PNG");
       };
     });
     const menu = chart.getByRole("combobox", { name: "Reihen herunterladen", exact: true });
     await menu.selectOption("png");
-    await expect(page.getByRole("alert").filter({ hasText: "Herunterladen von Reihen fehlgeschlagen" })).toBeVisible();
+    const failure = page.getByRole("alert").filter({ hasText: "Reihen" });
+    await expect.soft(failure).toHaveText("PNG-Download von Reihen fehlgeschlagen. Versuchen Sie PNG erneut oder laden Sie die Zeilen als CSV, Parquet oder Excel herunter.", { timeout: 3000 });
+    await expect.soft(failure).not.toContainText("forced PNG", { timeout: 3000 });
     await expect(menu).toBeEnabled();
     await expect(menu).toHaveValue("");
+    await page.setViewportSize({ width: 330, height: 900 });
+    await expect.poll(yellow).toBeGreaterThan(0); // the authored live slider survives the failed capture and a resize
+    expect(await authoredZoom()).toEqual({ start: 25, end: 75, minSpan: 20, backgroundColor: "#ffff00" });
     const saved = page.waitForEvent("download");
     await menu.selectOption("png");
     const download = await saved;
     expect(fs.readFileSync(await download.path()).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    await expect.poll(yellow).toBeGreaterThan(0);
     await inspect.click();
     await chart.getByRole("button", { name: "Nur Expenses anzeigen", exact: true }).click();
     await expect.poll(shown).toEqual({ Revenue: false, Expenses: true, Profit: false, Forecast: false });

@@ -39,6 +39,7 @@ sources:
   t: {read: "(SELECT i AS x, i + 1 AS y, IF(i % 2 = 0, 'A', 'B') AS series FROM range(0, 5) t(i))"}
 ranges:
   x: {col: x}
+  y: {col: y}
 tiles:
   - {type: kpi, title: Selected, sql: "SELECT SUM(y) AS value FROM t WHERE {{filters:t}}"}
   - type: vega
@@ -131,14 +132,16 @@ tiles:
     await expect(selected.getByText("5", { exact: true })).toBeVisible();
     // Force one local renderer failure: German error, no stuck menu, continued zoom and a successful retry.
     await page.evaluate(() => {
-      const original = vega.View.prototype.toImageURL;
-      vega.View.prototype.toImageURL = () => {
-        vega.View.prototype.toImageURL = original;
+      const original = globalThis.vega.View.prototype.toImageURL;
+      globalThis.vega.View.prototype.toImageURL = () => {
+        globalThis.vega.View.prototype.toImageURL = original;
         return Promise.reject(new Error("forced PNG"));
       };
     });
     await menu.selectOption("png");
-    await expect(page.getByRole("alert").filter({ hasText: "Herunterladen von Export fehlgeschlagen" })).toBeVisible();
+    const failure = page.getByRole("alert").filter({ hasText: "Export" });
+    await expect.soft(failure).toHaveText("PNG-Download von Export fehlgeschlagen. Versuchen Sie PNG erneut oder laden Sie die Zeilen als CSV, Parquet oder Excel herunter.", { timeout: 3000 });
+    await expect.soft(failure).not.toContainText("forced PNG", { timeout: 3000 });
     await expect(menu).toBeEnabled();
     await expect(menu).toHaveValue("");
     const moved = await center(marks.nth(2));
@@ -150,6 +153,21 @@ tiles:
     const retry = page.waitForEvent("download");
     await menu.selectOption("png");
     expect(fs.readFileSync(await (await retry).path()).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    // Empty views expose row downloads only; PNG returns when a populated repaint restores the plot.
+    const low = page.getByRole("spinbutton", { name: "y minimum" });
+    const high = page.getByRole("spinbutton", { name: "y maximum" });
+    await high.fill("2.9");
+    await high.blur();
+    await low.fill("2.1");
+    await low.blur();
+    await expect(selected.getByText("–", { exact: true })).toBeVisible();
+    await expect(menu.getByRole("option", { name: "PNG", exact: true })).toBeDisabled({ timeout: 3000 });
+    await expect(menu.getByRole("option", { name: "CSV", exact: true })).toBeEnabled();
+    await low.fill("1");
+    await low.blur();
+    await high.fill("5");
+    await high.blur();
+    await expect(menu.getByRole("option", { name: "PNG", exact: true })).toBeEnabled();
     await page.setViewportSize({ width: 320, height: 900 });
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

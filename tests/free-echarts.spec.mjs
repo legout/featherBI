@@ -231,7 +231,7 @@ tiles:
     title: Reihen
     sql: "SELECT x, y FROM t ORDER BY x"
     bind: {x: x, y: y}
-    option: {legend: {}, series: [{type: line, name: A}, {type: line, name: B}, {type: line, name: C}]}
+    option: {legend: {}, series: [{type: line, name: Revenue}, {type: line, name: Expenses}, {type: line, name: Profit}, {type: line, name: Forecast}]}
 `);
     const html = path.join(dir, "page.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
@@ -258,29 +258,57 @@ tiles:
       const box = node.getBoundingClientRect();
       return { x: box.x + rect.x + rect.width / 2, y: box.y + rect.y + rect.height / 2 };
     }, name);
-    const b = await point("B");
+    const b = await point("Expenses");
     await page.mouse.click(b.x, b.y);
-    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    const resting = { Revenue: true, Expenses: false, Profit: true, Forecast: true };
+    await expect.poll(shown).toEqual(resting);
+    const panel = chart.getByRole("group", { name: "Prüfen", exact: true });
+    const fits = async () => {
+      const result = await panel.evaluate(node => {
+        const outer = node.getBoundingClientRect();
+        const items = [...node.querySelectorAll("button")].map(button => {
+          const rect = button.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: button.clientWidth, height: button.clientHeight, scrollWidth: button.scrollWidth, scrollHeight: button.scrollHeight };
+        });
+        return { outer: { left: outer.left, right: outer.right }, pageWidth: document.documentElement.scrollWidth <= innerWidth, panelWidth: node.clientWidth, panelScrollWidth: node.scrollWidth, items };
+      });
+      expect(result.pageWidth).toBe(true);
+      expect(result.panelScrollWidth).toBeLessThanOrEqual(result.panelWidth + 1);
+      for (const item of result.items) {
+        expect(item.left).toBeGreaterThanOrEqual(result.outer.left - 1);
+        expect(item.right).toBeLessThanOrEqual(result.outer.right + 1);
+        expect(item.scrollWidth).toBeLessThanOrEqual(item.width + 1);
+        expect(item.scrollHeight).toBeLessThanOrEqual(item.height + 1);
+      }
+      for (let i = 0; i < result.items.length; i++) for (let j = i + 1; j < result.items.length; j++) {
+        const a = result.items[i], b = result.items[j];
+        expect(a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top).toBe(false);
+      }
+    };
     await chart.getByRole("button", { name: "Prüfen", exact: true }).focus();
     await page.keyboard.press("Enter");
-    const isolate = chart.getByRole("button", { name: "Nur C anzeigen", exact: true });
+    await fits();
+    const isolate = chart.getByRole("button", { name: "Nur Forecast anzeigen", exact: true });
     await isolate.focus();
     await page.keyboard.press("Enter");
-    await expect.poll(shown).toEqual({ A: false, B: false, C: true });
-    await chart.getByRole("button", { name: "C wiederherstellen", exact: true }).click();
-    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    await expect.poll(shown).toEqual({ Revenue: false, Expenses: false, Profit: false, Forecast: true });
+    await fits();
+    await chart.getByRole("button", { name: "Forecast wiederherstellen", exact: true }).click();
+    await expect.poll(shown).toEqual(resting);
     await page.keyboard.press("Escape");
-    const c = await point("C");
+    const c = await point("Forecast");
     await page.mouse.dblclick(c.x, c.y);
-    await expect.poll(shown).toEqual({ A: false, B: false, C: true });
+    await expect.poll(shown).toEqual({ Revenue: false, Expenses: false, Profit: false, Forecast: true });
     await page.mouse.dblclick(c.x, c.y);
-    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    await expect.poll(shown).toEqual(resting);
     expect(new URL(page.url()).hash).toBe("");
     await expect(page.getByRole("group", { name: "Zeilen", exact: true }).getByText("3", { exact: true })).toBeVisible();
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     await chart.getByRole("button", { name: "Prüfen", exact: true }).click();
-    await expect(chart.getByRole("group", { name: "Prüfen", exact: true })).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(panel).toBeVisible();
+    await chart.getByRole("button", { name: "Nur Revenue anzeigen", exact: true }).click();
+    await expect(chart.getByRole("button", { name: "Revenue wiederherstellen", exact: true })).toBeVisible();
+    await fits();
     expect(errors).toEqual([]);
     expect(network).toEqual([]);
   } finally {

@@ -217,6 +217,77 @@ tiles:
   }
 });
 
+test("a free legend has the same keyboard isolation in German, without narrow or doubled-text overflow", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-inspection-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Inspektion
+name: inspektion
+locale: de-DE
+sources:
+  t: {read: "(VALUES (1,1),(2,2),(3,3)) v(x, y)"}
+tiles:
+  - {type: kpi, title: Zeilen, sql: "SELECT COUNT(*) AS value FROM t"}
+  - type: echarts
+    title: Reihen
+    sql: "SELECT x, y FROM t ORDER BY x"
+    bind: {x: x, y: y}
+    option: {legend: {}, series: [{type: line, name: A}, {type: line, name: B}, {type: line, name: C}]}
+`);
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const errors = [];
+    const network = [];
+    page.on("console", message => message.type() === "error" && errors.push(message.text()));
+    page.on("pageerror", error => errors.push(String(error)));
+    page.on("request", request => /^https?:/.test(request.url()) && network.push(request.url()));
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(pathToFileURL(html).href);
+    const chart = page.getByRole("group", { name: "Reihen", exact: true });
+    const image = chart.getByRole("img");
+    await expect(image).toBeVisible();
+    const shown = () => image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getOption().legend[0].selected;
+    });
+    const point = name => image.evaluate(async (node, name) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const instance = (await import(charts.url)).getInstanceByDom(node);
+      const text = instance.getZr().storage.getDisplayList().find(e => e.style?.text === name);
+      const rect = text.getBoundingRect().clone();
+      rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
+      const box = node.getBoundingClientRect();
+      return { x: box.x + rect.x + rect.width / 2, y: box.y + rect.y + rect.height / 2 };
+    }, name);
+    const b = await point("B");
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    await chart.getByRole("button", { name: "Prüfen", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const isolate = chart.getByRole("button", { name: "Nur C anzeigen", exact: true });
+    await isolate.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(shown).toEqual({ A: false, B: false, C: true });
+    await chart.getByRole("button", { name: "C wiederherstellen", exact: true }).click();
+    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    await page.keyboard.press("Escape");
+    const c = await point("C");
+    await page.mouse.dblclick(c.x, c.y);
+    await expect.poll(shown).toEqual({ A: false, B: false, C: true });
+    await page.mouse.dblclick(c.x, c.y);
+    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    expect(new URL(page.url()).hash).toBe("");
+    await expect(page.getByRole("group", { name: "Zeilen", exact: true }).getByText("3", { exact: true })).toBeVisible();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    await chart.getByRole("button", { name: "Prüfen", exact: true }).click();
+    await expect(chart.getByRole("group", { name: "Prüfen", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    expect(network).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a free tile draws its bound rows with axes and a click on a bar filters the KPI", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-"));
   try {

@@ -2225,9 +2225,19 @@ function legendBinding(tile) {
   const dim = tile.click == null ? tile.select?.color : undefined;
   if (dim === undefined) return null;
   const hidden = new Set();
+  const pending = new Set();
   let keys = {};
   return {
+    // A double-click is isolation only, never the two filter changes of its constituent clicks.
+    cancel() {
+      for (const timer of pending) clearTimeout(timer);
+      pending.clear();
+    },
     attach(chart, host) {
+      zoomResets.push(() => {
+        for (const timer of pending) clearTimeout(timer);
+        pending.clear();
+      });
       // ECharts' legend event carries no mouse event: note the modifiers of the click that is being dispatched.
       host.addEventListener("click", event => {
         keys = { alt: event.altKey, toggle: event.ctrlKey || event.metaKey, add: event.shiftKey };
@@ -2241,9 +2251,14 @@ function legendBinding(tile) {
           }
           return;
         }
-        // ECharts has toggled the entry: put the local hide state back, then filter.
+        // ECharts has toggled the entry: put the local hide state back, then filter if no double-click follows.
         chart.setOption({ legend: { selected: Object.fromEntries(Object.keys(shown).map(n => [n, !hidden.has(n)])) } });
-        pick([dim], [name], Boolean(keys.toggle), Boolean(keys.add), true);
+        const current = { ...keys };
+        const timer = setTimeout(() => {
+          pending.delete(timer);
+          pick([dim], [name], Boolean(current.toggle), Boolean(current.add), true);
+        }, 500);
+        pending.add(timer);
       });
     },
     // The legend and series follow the filter state (also after a link or Reset): the selected entries are bold, the others dim.
@@ -2273,6 +2288,203 @@ function legendBinding(tile) {
   };
 }
 
+// The legend entries of an option: explicit legend data, else series names or pie/funnel datum names.
+function legendNames(option) {
+  const legends = [].concat(option?.legend ?? []).filter(Boolean);
+  if (!legends.length) return [];
+  const all = [].concat(option.series ?? []).flatMap(item => item.type === "pie" || item.type === "funnel" ? (item.data ?? []).map(d => d.name) : typeof item.name === "string" ? [item.name] : []);
+  return [...new Set(legends.flatMap(legend => Array.isArray(legend.data) ? legend.data.map(item => String(typeof item === "string" ? item : item.name)) : all))];
+}
+
+// Spec 0022 §4: legend isolation and colour highlighting are inspection only. An author-supplied visualMap stays untouched.
+let inspectOpen = null;
+const placeInspect = () => {
+  if (!inspectOpen) return;
+  const { panel, toggle, host } = inspectOpen;
+  if (!toggle.offsetWidth || host.getBoundingClientRect().bottom <= 0 || toggle.getBoundingClientRect().top >= innerHeight) panel.hidePopover();
+  else placeAt(panel, toggle, (at, width) => at.right - width);
+};
+for (const type of ["scroll", "resize"]) addEventListener(type, placeInspect, { capture: true, passive: true });
+addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !inspectOpen) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const { panel, toggle } = inspectOpen;
+  panel.hidePopover();
+  toggle.focus();
+}, true);
+function chartInspection(tile, handle, getChart, legend) {
+  const hasLegend = Boolean(tile.option?.legend || (tile.preset && config.presets[tile.preset].option.legend));
+  const hasColour = Boolean(tile.preset && config.presets[tile.preset].option.visualMap && tile.option?.visualMap === undefined);
+  if (!hasLegend && !hasColour) return null;
+  let isolated = null;
+  let prior = null;
+  let restore = null;
+  let range = null;
+  let legendButtons = new Map();
+  const names = () => legendNames(getChart()?.getOption());
+  const visibility = () => {
+    const selected = Object.assign({}, ...[].concat(getChart()?.getOption().legend ?? []).map(part => part.selected));
+    return Object.fromEntries(names().map(name => [name, selected[name] !== false]));
+  };
+  const show = selected => {
+    for (const [name, on] of Object.entries(selected)) getChart()?.dispatchAction({ type: on ? "legendSelect" : "legendUnSelect", name });
+  };
+  const colourScale = () => hasColour ? getChart()?.getOption().visualMap?.[0] : null;
+  const applyColour = () => {
+    const scale = colourScale();
+    if (!scale) return;
+    const chart = getChart();
+    chart.setOption({ visualMap: [{ outOfRange: { opacity: range ? 0.15 : 1 } }] });
+    chart.dispatchAction({ type: "selectDataRange", visualMapIndex: 0, selected: range ?? [scale.min, scale.max] });
+  };
+  const isolate = name => {
+    if (isolated === name) {
+      show(prior);
+      isolated = prior = null;
+    } else {
+      if (isolated === null) prior = visibility();
+      isolated = name;
+      show(Object.fromEntries(names().map(other => [other, other === name])));
+    }
+    for (const [other, button] of legendButtons) {
+      const on = isolated === other;
+      button.textContent = say(on ? "restoreSeries" : "isolateSeries", { name: other });
+      button.setAttribute("aria-pressed", String(on));
+      button.classList.toggle("btn-active", on);
+    }
+  };
+  const toggle = handle.toolbar ? toolButton(say("inspect"), toolIcon("M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z", "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z")) : null;
+  let panel = null;
+  const fill = () => {
+    if (!panel) return;
+    const parts = [];
+    legendButtons = new Map();
+    const entries = names();
+    if (entries.length) {
+      const group = el("div", "flex w-full flex-wrap gap-1");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", say("seriesVisibility"));
+      for (const name of entries) {
+        const button = el("button", "btn btn-xs btn-ghost min-w-0 flex-1 whitespace-normal", say(isolated === name ? "restoreSeries" : "isolateSeries", { name }));
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(isolated === name));
+        button.classList.toggle("btn-active", isolated === name);
+        button.onclick = () => isolate(name);
+        legendButtons.set(name, button);
+        group.appendChild(button);
+      }
+      parts.push(group);
+    }
+    const scale = colourScale();
+    if (scale) {
+      const form = el("form", "flex w-full flex-wrap items-end gap-1 border-t border-base-300 pt-1");
+      form.setAttribute("role", "group");
+      form.setAttribute("aria-label", say("colourHighlight"));
+      const inputs = ["highlightMinimum", "highlightMaximum"].map((key, i) => {
+        const label = el("label", "min-w-0 flex-1 basis-24 text-xs", say(key));
+        const input = el("input", "input input-xs mt-1 w-full min-w-0");
+        input.type = "number";
+        input.required = true;
+        input.step = "any";
+        input.value = String(range?.[i] ?? (i ? scale.max : scale.min));
+        label.appendChild(input);
+        form.appendChild(label);
+        return input;
+      });
+      form.onsubmit = event => {
+        event.preventDefault();
+        const [min, max] = inputs.map(input => input.valueAsNumber);
+        inputs[0].setCustomValidity(min > max ? say("minAboveMax") : "");
+        if (!form.reportValidity() || min > max) return;
+        range = [min, max];
+        applyColour();
+        reset.disabled = false;
+      };
+      inputs[0].oninput = () => inputs[0].setCustomValidity("");
+      const apply = el("button", "btn btn-xs btn-primary", say("apply"));
+      apply.type = "submit";
+      const reset = el("button", "btn btn-xs btn-ghost", say("reset"));
+      reset.type = "button";
+      reset.disabled = !range;
+      reset.onclick = () => {
+        range = null;
+        inputs.forEach((input, i) => (input.value = String(i ? scale.max : scale.min)));
+        reset.disabled = true;
+        applyColour();
+      };
+      form.append(apply, reset);
+      parts.push(form);
+    }
+    panel.replaceChildren(...parts);
+  };
+  if (toggle) {
+    const bar = handle.toolbar.appendChild(el("div", "chart-actions flex shrink-0 flex-nowrap justify-end gap-1"));
+    bar.appendChild(toggle);
+    toggle.disabled = true;
+    panel = el("div", "m-0 w-72 max-w-[calc(100vw-1rem)] flex-col gap-1 rounded-box border border-base-300 bg-base-100 p-2 text-base-content shadow-md open:flex print:hidden!");
+    bar.after(panel);
+    panel.popover = "auto";
+    panel.setAttribute("role", "group");
+    panel.setAttribute("aria-label", say("inspect"));
+    toggle.popoverTargetElement = panel;
+    toggle.setAttribute("aria-expanded", "false");
+    panel.addEventListener("beforetoggle", event => {
+      const open = event.newState === "open";
+      toggle.setAttribute("aria-expanded", String(open));
+      if (open) {
+        fill();
+        inspectOpen = { panel, toggle, host: handle.host };
+        requestAnimationFrame(placeInspect);
+        hideToolTip();
+      } else {
+        panel.replaceChildren();
+        if (inspectOpen?.panel === panel) inspectOpen = null;
+      }
+    });
+    toggle.addEventListener("click", event => event.detail === 0 && requestAnimationFrame(() => panel.querySelector("button:not(:disabled), input")?.focus()));
+    const moved = new ResizeObserver(placeInspect);
+    for (const node of [toggle, handle.host, document.documentElement]) moved.observe(node);
+  }
+  const inspection = {
+    // A ZRender legend target is its text or the group containing the marker and text. Returning true keeps double-click zoom out.
+    doubleClick(event) {
+      const entries = names();
+      let name;
+      for (let node = event.target; node && !name; node = node.parent) {
+        // shortcut: ZRender marks a legend item with this internal index, but ECharts emits no legend dblclick event; upgrade when it does.
+        if (node.__legendDataIndex === undefined) continue;
+        const own = node.style?.text;
+        if (entries.includes(String(own))) name = String(own);
+        const child = node.children?.().find(item => entries.includes(String(item.style?.text)));
+        if (child) name = String(child.style.text);
+      }
+      if (!name) return false;
+      legend?.cancel();
+      isolate(name);
+      return true;
+    },
+    paint() {
+      if (toggle) toggle.disabled = !names().length && !colourScale();
+      if (restore) {
+        show(restore);
+        restore = null;
+      }
+      if (isolated && names().includes(isolated)) show(Object.fromEntries(names().map(name => [name, name === isolated])));
+      if (range) applyColour();
+    },
+    reset() {
+      legend?.cancel();
+      if (isolated !== null) restore = prior;
+      isolated = prior = null;
+      range = null;
+      panel?.hidePopover();
+    },
+  };
+  zoomResets.push(inspection.reset);
+  return inspection;
+}
+
 let echarts; // the chart library, loaded once when the dashboard has a chart tile
 const charts = [];
 let vegaEmbed; // vega-embed, loaded once when the dashboard has a vega tile
@@ -2286,6 +2498,7 @@ function mountFreeChart(tile, handle) {
   const tools = spanAxes(tile).length || tile.lasso || regionTarget(tile) || zoomable(tile) ? mountTools(tile, handle, () => chart, (series, raw) => sources[series.seriesIndex]?.[raw]) : null;
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
+  const inspection = chartInspection(tile, handle, () => chart, legend);
   downloadButton(handle, tile, Boolean(tools?.managed));
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
@@ -2295,8 +2508,9 @@ function mountFreeChart(tile, handle) {
     charts.push(chart);
     new ResizeObserver(() => chart.resize()).observe(node);
     if (tools) chart.getZr().on("click", tools.onClick);
+    if (inspection) chart.getZr().on("dblclick", event => inspection.doubleClick(event) || tools?.onDoubleClick(event));
     if (zoomable(tile)) {
-      chart.getZr().on("dblclick", tools.onDoubleClick);
+      if (!inspection) chart.getZr().on("dblclick", tools.onDoubleClick);
       chart.on("datazoom", event => link?.publish(event));
     }
     // A click filters the dashboard by the clicked row's `click` column, which `bind` names by role: `click: [region]` is a
@@ -2327,10 +2541,12 @@ function mountFreeChart(tile, handle) {
         sources = [];
         const option = freeOption(tile, rows, sources);
         chart.setOption(legend ? legend.decorate(option) : option, true);
+        inspection?.paint();
         link?.paint();
         tools?.refit?.();
       } else {
         chart.clear();
+        inspection?.paint();
         link?.paint();
       }
     } catch (error) {
@@ -2355,6 +2571,7 @@ function mountChart(tile, handle) {
   const tools = !brushTargets(tile).length && !zoomable(tile) && !tile.lasso ? null : mountTools(tile, handle, () => chart, (_, raw) => keys[raw]);
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
+  const inspection = chartInspection(tile, handle, () => chart, legend);
   downloadButton(handle, tile, Boolean(tools?.managed));
 
   const start = () => {
@@ -2399,8 +2616,9 @@ function mountChart(tile, handle) {
     }));
     if (tools) chart.getZr().on("click", tools.onClick);
     legend?.attach(chart, node);
+    if (inspection) chart.getZr().on("dblclick", event => inspection.doubleClick(event) || tools?.onDoubleClick(event));
     if (zoomable(tile)) {
-      chart.getZr().on("dblclick", tools.onDoubleClick);
+      if (!inspection) chart.getZr().on("dblclick", tools.onDoubleClick);
       chart.on("datazoom", event => link?.publish(event));
     }
   };
@@ -2416,10 +2634,12 @@ function mountChart(tile, handle) {
         const option = chartOption(tile, preset, rows);
         legend?.decorate(option);
         chart.setOption(option, true);
+        inspection?.paint();
         link?.paint();
         keys = rows; // the painted rows, published with the paint they belong to; a lasso reads each mark's [KEY]
       } else {
         chart.clear();
+        inspection?.paint();
         link?.paint();
         keys = [];
       }

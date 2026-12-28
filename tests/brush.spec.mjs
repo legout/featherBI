@@ -240,21 +240,50 @@ tiles:
   - { type: echarts, preset: line, title: Revenue by day and region, brush: date, sql: "SELECT order_date AS x, region AS series, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1, 2 ORDER BY 1, 2" }
   - { type: echarts, preset: scatter, title: Orders by day and amount, brush: [date, amount], sql: "SELECT order_date AS x, revenue AS y FROM sales WHERE {{filters:sales}} ORDER BY 1, 2" }
 `);
+  // Spec 0022 §4 example 5: three named series and a preset-generated continuous colour scale beside an author's own scale.
+  fs.writeFileSync(path.join(tmp, "inspection.yaml"), `title: Inspection
+name: inspection
+sources:
+  t: {read: "(VALUES (1,'A',1),(2,'A',2),(3,'A',3),(1,'B',4),(2,'B',5),(3,'B',6),(1,'C',7),(2,'C',8),(3,'C',9)) v(x, series, v)"}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t"}
+  - {type: echarts, preset: line, title: Series, sql: "SELECT x, series, v AS y FROM t ORDER BY series, x"}
+  - {type: echarts, preset: heatmap, title: Colour, sql: "SELECT x, series AS y, v AS value FROM t ORDER BY series, x"}
+  - type: echarts
+    title: Authored colour
+    sql: "SELECT x, v AS y FROM t ORDER BY series, x"
+    bind: {x: x, y: y}
+    option: {visualMap: {min: 1, max: 9, dimension: 1, calculable: true, inRange: {color: ['#ff0000', '#0000ff']}}, series: [{type: scatter}]}
+`);
+  fs.writeFileSync(path.join(tmp, "bound-inspection.yaml"), `title: Bound inspection
+sources:
+  t: {read: "(VALUES (1,'A',1),(2,'A',2),(3,'A',3),(1,'B',4),(2,'B',5),(3,'B',6),(1,'C',7),(2,'C',8),(3,'C',9)) v(x, series, v)"}
+dims:
+  series: {col: series}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM t WHERE {{filters:t}}"}
+  - type: echarts
+    title: Bound legend
+    select: {color: series}
+    sql: "SELECT x, series, v AS y FROM t WHERE {{filters:t}} ORDER BY series, x"
+    bind: {x: x, y: y, color: series}
+    option: {legend: {}, series: [{type: line}]}
+`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 // Built once per worker. -> the page's URL
-function built(config) {
-  const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, "--out", out]), { cwd: tmp, stdio: "pipe" });
+function built(config, offline = false) {
+  const out = path.join(tmp, `${config}${offline ? "-offline" : ""}.html`);
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(offline ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
-async function open(page, config, hash = "") {
+async function open(page, config, hash = "", offline = false) {
   const errors = [];
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", e => errors.push(String(e)));
   await page.emulateMedia({ reducedMotion: "reduce" }); // no draw-in animation: a point is where the chart reports it
-  await page.goto(built(config) + hash);
+  await page.goto(built(config, offline) + hash);
   return errors;
 }
 const tile = (page, title) => page.getByRole("group", { name: title, exact: true });
@@ -700,6 +729,139 @@ const inChart = (page, title, act) =>
     if (act === "x labels") return chart.getModel().getComponent("xAxis").axis.getViewLabels().map(label => label.formattedLabel);
     chart.dispatchAction({ type: "legendToggleSelect", name: act });
   }, act);
+
+const legendPoint = (page, title, name) => tile(page, title).getByRole("img").evaluate(async (node, name) => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const chart = (await import(charts.url)).getInstanceByDom(node);
+  const text = chart.getZr().storage.getDisplayList().find(e => e.style?.text === name);
+  const rect = text.getBoundingRect().clone();
+  rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
+  const box = node.getBoundingClientRect();
+  return { x: box.x + rect.x + rect.width / 2, y: box.y + rect.y + rect.height / 2 };
+}, name);
+
+test.describe("legend and colour inspection", () => {
+  test.use({ hasTouch: true });
+  test("isolation restores A+C, colour highlighting keeps rows, and Reset clears only inspection", async ({ page, browserName }) => {
+    const network = [];
+    page.on("request", request => /^https?:/.test(request.url()) && network.push(request.url()));
+    await countHashWrites(page);
+    const errors = await open(page, "inspection", "", true);
+    await shows(page, "Rows", "9");
+    const image = title => tile(page, title).getByRole("img");
+    const shown = () => image("Series").evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getOption().legend[0].selected;
+    });
+    await expect(image("Series")).toBeVisible();
+    const b = await legendPoint(page, "Series", "B");
+    await page.mouse.click(b.x, b.y); // ordinary single-click toggle: A+C visible, B hidden
+    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    await tile(page, "Series").getByRole("button", { name: "Zoom", exact: true }).click();
+    await tile(page, "Series").getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name: "Zoom in" }).click();
+    await page.keyboard.press("Escape");
+    const zoomed = await pageHash(page);
+    expect(zoomed).toContain("zoom=");
+    expect(await hashWrites(page)).toBe(1);
+    const c = await legendPoint(page, "Series", "C");
+    await page.mouse.dblclick(c.x, c.y);
+    await expect.poll(shown).toEqual({ A: false, B: false, C: true });
+    expect(await pageHash(page)).toBe(zoomed); // no filter, link or zoom-history input
+    await page.mouse.dblclick(c.x, c.y);
+    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    expect(await pageHash(page)).toBe(zoomed);
+    expect(await hashWrites(page)).toBe(1);
+    await tile(page, "Series").getByRole("button", { name: "Zoom", exact: true }).click();
+    await expect(tile(page, "Series").getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name: "Undo zoom" })).toBeEnabled();
+    await page.keyboard.press("Escape");
+    if (browserName === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [b] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+      await page.waitForTimeout(600); // no delayed compatibility click may follow the cancelled touch
+      await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    }
+    const seriesInspect = tile(page, "Series").getByRole("button", { name: "Inspect", exact: true });
+    await seriesInspect.focus();
+    await page.keyboard.press("Enter");
+    const isolate = tile(page, "Series").getByRole("button", { name: "Isolate C", exact: true });
+    await isolate.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(shown).toEqual({ A: false, B: false, C: true });
+    await page.keyboard.press("Escape");
+
+    const authored = () => image("Authored colour").evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getOption().visualMap[0];
+    });
+    const untouched = await authored();
+    await expect(tile(page, "Authored colour").getByRole("button", { name: "Inspect", exact: true })).toHaveCount(0);
+    await tile(page, "Colour").getByRole("button", { name: "Inspect", exact: true }).click();
+    const panel = tile(page, "Colour").getByRole("group", { name: "Inspect", exact: true });
+    await panel.getByRole("spinbutton", { name: "Highlight minimum" }).fill("3");
+    await panel.getByRole("spinbutton", { name: "Highlight maximum" }).fill("7");
+    await panel.getByRole("button", { name: "Apply", exact: true }).click();
+    const paint = () => image("Colour").evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const chart = (await import(charts.url)).getInstanceByDom(node);
+      const data = chart.getModel().getSeriesByIndex(0).getData();
+      return { range: chart.getOption().visualMap[0].range, count: data.count(), opacity: Array.from({ length: data.count() }, (_, i) => data.getItemVisual(i, "style")?.opacity ?? 1) };
+    });
+    // SQL order is A1,B1,C1,A2,B2,C2,A3,B3,C3: values 1,4,7,2,5,8,3,6,9.
+    await expect.poll(paint).toEqual({ range: [3, 7], count: 9, opacity: [0.15, 0.15, 1, 1, 1, 1, 1, 0.15, 0.15] });
+    await shows(page, "Rows", "9");
+    expect(await pageHash(page)).toBe(zoomed);
+    expect(await authored()).toEqual(untouched);
+    await panel.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect.poll(paint).toEqual({ range: [1, 9], count: 9, opacity: Array(9).fill(1) });
+    await panel.getByRole("spinbutton", { name: "Highlight minimum" }).fill("3");
+    await panel.getByRole("spinbutton", { name: "Highlight maximum" }).fill("7");
+    await panel.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect.poll(paint).toEqual({ range: [3, 7], count: 9, opacity: [0.15, 0.15, 1, 1, 1, 1, 1, 0.15, 0.15] });
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    await expect.poll(paint).toEqual({ range: [1, 9], count: 9, opacity: Array(9).fill(1) });
+    await shows(page, "Rows", "9");
+    expect(await pageHash(page)).toBe("");
+    expect(await authored()).toEqual(untouched);
+    const again = await legendPoint(page, "Series", "B");
+    await page.mouse.click(again.x, again.y);
+    await expect.poll(shown).toEqual({ A: true, B: true, C: true }); // ordinary toggles still work after inspection
+    expect(errors).toEqual([]);
+    expect(network).toEqual([]);
+  });
+  test("a bound legend double-click isolates without filtering and a single click still filters", async ({ page }) => {
+    const errors = await open(page, "bound-inspection", "", true);
+    await shows(page, "Rows", "9");
+    const shown = () => tile(page, "Bound legend").getByRole("img").evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getOption().legend[0].selected;
+    });
+    const b = await legendPoint(page, "Bound legend", "B");
+    await page.mouse.click(b.x, b.y);
+    await shows(page, "Rows", "3");
+    expect(await pageHash(page)).toBe("#series=B");
+    const cForToggle = await legendPoint(page, "Bound legend", "C");
+    await page.keyboard.down("ControlOrMeta");
+    await page.mouse.click(cForToggle.x, cForToggle.y);
+    await page.keyboard.up("ControlOrMeta");
+    await shows(page, "Rows", "6");
+    expect(await pageHash(page)).toBe("#series=B&series=C");
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await shows(page, "Rows", "9");
+    const c = await legendPoint(page, "Bound legend", "C");
+    await page.mouse.dblclick(c.x, c.y);
+    await expect.poll(shown).toEqual({ A: false, B: false, C: true });
+    await page.waitForTimeout(600); // longer than the deferred ordinary legend click
+    await shows(page, "Rows", "9");
+    expect(await pageHash(page)).toBe("");
+    await page.mouse.dblclick(c.x, c.y);
+    await expect.poll(shown).toEqual({ A: true, B: true, C: true });
+    expect(errors).toEqual([]);
+  });
+});
 
 // EU and US each have a line. 285 is a height above both (at most 270) and between the gridlines.
 test("the marked span stays when the first series is hidden in the legend", async ({ page }) => {

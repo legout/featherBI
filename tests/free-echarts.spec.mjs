@@ -426,7 +426,7 @@ tiles:
     title: Reihen
     sql: "SELECT x, y FROM t ORDER BY x"
     bind: {x: x, y: y}
-    option: {legend: {}, dataZoom: [{type: slider, start: 25, end: 75, minSpan: 20, backgroundColor: '#ffff00'}], series: [{type: line, name: Revenue}, {type: line, name: Expenses}, {type: line, name: Profit}, {type: line, name: Forecast}]}
+    option: {legend: {}, toolbox: {feature: {restore: {}}, iconStyle: {borderColor: '#00ff00'}}, tooltip: {trigger: axis, renderMode: richText, alwaysShowContent: true, backgroundColor: '#ff00ff'}, dataZoom: [{type: slider, start: 25, end: 75, minSpan: 20, backgroundColor: '#ffff00'}], series: [{type: line, name: Revenue}, {type: line, name: Expenses}, {type: line, name: Profit}, {type: line, name: Forecast}]}
 `);
     const html = path.join(dir, "page.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
@@ -435,6 +435,9 @@ tiles:
     page.on("console", message => message.type() === "error" && errors.push(message.text()));
     page.on("pageerror", error => errors.push(String(error)));
     page.on("request", request => /^https?:/.test(request.url()) && network.push(request.url()));
+    await page.addInitScript(() => {
+      if (window.devicePixelRatio !== 2) Object.defineProperty(window, "devicePixelRatio", { get: () => 2 });
+    });
     await page.setViewportSize({ width: 320, height: 900 });
     await page.goto(pathToFileURL(html).href);
     const chart = page.getByRole("group", { name: "Reihen", exact: true });
@@ -459,6 +462,35 @@ tiles:
       for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] > 200 && data[i + 2] < 80 && data[i + 3] > 150) count++;
       return count;
     });
+    const magenta = () => image.locator("canvas").evaluateAll(nodes => nodes.reduce((total, node) => {
+      const { data } = node.getContext("2d").getImageData(0, 0, node.width, node.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 80 && data[i + 2] > 200 && data[i + 3] > 150) count++;
+      return total + count;
+    }, 0));
+    const green = () => image.locator("canvas").first().evaluate(node => {
+      const { data } = node.getContext("2d").getImageData(0, 0, node.width, node.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] < 80 && data[i + 1] > 200 && data[i + 2] < 80 && data[i + 3] > 150) count++;
+      return count;
+    });
+    const liveControls = async () => {
+      await expect.poll(yellow).toBeGreaterThan(0);
+      await expect.poll(magenta).toBeGreaterThan(0);
+      await expect.poll(green).toBeGreaterThan(0);
+    };
+    const cleanPng = async download => {
+      const png = await pngPixels(page, download);
+      const colors = { yellow: 0, magenta: 0, green: 0 };
+      for (let i = 0; i < png.data.length; i += 4) {
+        const [r, g, b, a] = png.data.slice(i, i + 4);
+        if (a <= 150) continue;
+        if (r > 200 && g > 200 && b < 80) colors.yellow++;
+        if (r > 200 && g < 80 && b > 200) colors.magenta++;
+        if (r < 80 && g > 200 && b < 80) colors.green++;
+      }
+      expect(colors).toEqual({ yellow: 0, magenta: 0, green: 0 });
+    };
     const authoredZoom = () => image.evaluate(async node => {
       const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
       const zoom = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
@@ -540,8 +572,23 @@ tiles:
     await expect(panel).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(inspect).toBeFocused();
+    const hover = await image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const instance = (await import(charts.url)).getInstanceByDom(node);
+      const [x, y] = instance.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [2, 2]);
+      const box = node.getBoundingClientRect();
+      return { x: box.x + x, y: box.y + y };
+    });
+    await page.mouse.move(hover.x, hover.y, { steps: 5 });
+    await page.mouse.move(0, 0); // alwaysShowContent leaves the richText tooltip pinned after the pointer leaves
+    await expect.poll(magenta, { timeout: 3000 }).toBeGreaterThan(0);
+    await liveControls();
+    const menu = chart.getByRole("combobox", { name: "Reihen herunterladen", exact: true });
+    const saved = page.waitForEvent("download");
+    await menu.selectOption("png");
+    await cleanPng(await saved);
+    await liveControls(); // an ordinary successful export restores every live control
     // A throw from the real canvas encoder happens after ECharts has hidden excluded components.
-    await expect.poll(yellow).toBeGreaterThan(0);
     await page.evaluate(() => {
       const original = HTMLCanvasElement.prototype.toDataURL;
       HTMLCanvasElement.prototype.toDataURL = function () {
@@ -549,21 +596,20 @@ tiles:
         throw new Error("forced PNG");
       };
     });
-    const menu = chart.getByRole("combobox", { name: "Reihen herunterladen", exact: true });
     await menu.selectOption("png");
     const failure = page.getByRole("alert").filter({ hasText: "Reihen" });
     await expect.soft(failure).toHaveText("PNG-Download von Reihen fehlgeschlagen. Versuchen Sie PNG erneut oder laden Sie die Zeilen als CSV, Parquet oder Excel herunter.", { timeout: 3000 });
     await expect.soft(failure).not.toContainText("forced PNG", { timeout: 3000 });
     await expect(menu).toBeEnabled();
     await expect(menu).toHaveValue("");
+    await liveControls(); // no resize is needed to restore the authored controls after a failed capture
     await page.setViewportSize({ width: 330, height: 900 });
-    await expect.poll(yellow).toBeGreaterThan(0); // the authored live slider survives the failed capture and a resize
+    await liveControls();
     expect(await authoredZoom()).toEqual({ start: 25, end: 75, minSpan: 20, backgroundColor: "#ffff00" });
-    const saved = page.waitForEvent("download");
+    const retrySaved = page.waitForEvent("download");
     await menu.selectOption("png");
-    const download = await saved;
-    expect(fs.readFileSync(await download.path()).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
-    await expect.poll(yellow).toBeGreaterThan(0);
+    await cleanPng(await retrySaved);
+    await liveControls(); // sample only after the retry has painted
     await inspect.click();
     await chart.getByRole("button", { name: "Nur Expenses anzeigen", exact: true }).click();
     await expect.poll(shown).toEqual({ Revenue: false, Expenses: true, Profit: false, Forecast: false });

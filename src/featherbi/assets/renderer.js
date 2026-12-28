@@ -266,6 +266,7 @@ function chartPng(chart) {
   } finally {
     // A canvas exception must not hide authored components from the live chart.
     for (const [element, ignore] of excluded) element.ignore = ignore;
+    chart.getZr().refresh();
   }
 }
 

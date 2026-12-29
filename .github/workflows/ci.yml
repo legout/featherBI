@@ -120,9 +120,14 @@ jobs:
       - run: uv sync --locked
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: >-
-          npx playwright test --project=chromium --workers=1
-          --shard=${{ matrix.shard }}/4
+      - run: |
+          if [ "${{ matrix.shard }}" = 4 ]; then
+            npx playwright test --project=chromium --workers=1 \
+              '/tests/zoom\.spec\.mjs$'
+          else
+            npx playwright test --project=chromium --workers=1 \
+              --shard=${{ matrix.shard }}/3 '^(?!.*/tests/zoom\.spec\.mjs$)'
+          fi
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

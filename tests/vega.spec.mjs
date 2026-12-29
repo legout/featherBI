@@ -1019,7 +1019,7 @@ tiles:
     await check("x=..40", 0, 40, 41, null);
 
     // #463: a numeric range on a measure-sorted ordinal axis tests values, not their screen positions.
-    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Vega sorted ordinal selection
+    const ordinalConfig = `title: Vega sorted ordinal selection
 sources:
   points: {read: "(VALUES (0,0),(1,10),(2,45),(3,55),(4,50),(5,60),(6,66),(7,75),(8,80),(9,90),(10,100)) t(k,y)"}
 ranges:
@@ -1040,7 +1040,8 @@ tiles:
         x: {field: k, type: ordinal, sort: {field: y, order: ascending}}
         y: {field: y, type: quantitative}
         opacity: {condition: {param: span, value: 1}, value: 0.25}
-`);
+`;
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), ordinalConfig);
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
     await page.goto(pathToFileURL(html).href);
     await page.reload(); // load the new document before its different range names enter the fragment
@@ -1064,6 +1065,41 @@ tiles:
     await zoomButton("Zoom out").click();
     await expect.poll(ordinalZoom).toBeNull();
     await expect.poll(ordinalOpacities).toEqual(expected);
+
+    // An open or absent companion range must not replace the exact ordinal members with pixel neighbours.
+    for (const hash of ["k=2..3&y=40..", "k=2..3"]) {
+      await page.goto(`${pathToFileURL(html).href}#${hash}`);
+      await page.reload();
+      await expect(selected.getByText("2", { exact: true })).toBeVisible();
+      await expect.poll(ordinalOpacities).toEqual(expected);
+      await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+      await zoomButton("Zoom in").click();
+      await expect.poll(ordinalZoom).toMatch(/^p:/);
+      await expect.poll(ordinalOpacities).toEqual(expected);
+      await zoomButton("Undo zoom").click();
+      await expect.poll(ordinalZoom).toBeNull();
+      await expect.poll(ordinalOpacities).toEqual(expected);
+    }
+
+    // Clearing an x-only exact tuple removes its shading, even for one or zero members, without resetting zoom.
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), ordinalConfig
+      .replace("select: {x: k, y: y}", "select: {x: k}")
+      .replace("encodings: [x, y]", "encodings: [x]")
+      .replace("mark: point", "mark: bar")
+      .replace("sort: {field: y, order: ascending}", "sort: [10,0,1,3,7,9,4,2,6,8,5]"));
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const ordinalBars = ordinal.locator('g.mark-rect.role-mark path[aria-label^="k:"]');
+    const barOpacities = () => Promise.all(Array.from({ length: 11 }, (_, i) => ordinalBars.nth(i).evaluate(node => getComputedStyle(node).opacity)));
+    for (const [range, count] of [["3..3", "1"], ["2.2..2.9", "0"]]) {
+      await page.goto(`${pathToFileURL(html).href}#k=${range}&zoom=p:25..75`);
+      await page.reload();
+      await expect(selected.getByText(count, { exact: true })).toBeVisible();
+      await expect(ordinalBars).toHaveCount(11);
+      await ordinal.getByRole("button", { name: "Clear selection", exact: true }).press("Enter");
+      await expect(selected.getByText("11", { exact: true })).toBeVisible();
+      await expect.poll(ordinalZoom).toBe("p:25..75");
+      await expect.poll(barOpacities).toEqual(Array(11).fill("1"));
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

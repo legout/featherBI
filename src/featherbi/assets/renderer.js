@@ -3242,6 +3242,11 @@ async function vegaExact(view, links) {
     const link = links.find(link => view.featherbi[link.role].name === name);
     const fields = view.signal(`${name}_tuple_fields`) ?? [];
     const held = view.data(`${name}_store`) ?? [];
+    const active = links.some(link => view.featherbi[link.role].name === name && isBrushed(link.target));
+    if (!active) {
+      if (held.length) await view.change(`${name}_store`, vega.changeset().remove(() => true)).runAsync();
+      continue;
+    }
     const values = fields.map(({ field, type }, i) => {
       const linked = links.find(link => link.field === field && view.featherbi[link.role].name === name);
       if (type !== "R") {
@@ -3250,17 +3255,13 @@ async function vegaExact(view, links) {
         return held[0]?.values[i] ?? null;
       }
       const target = linked?.target;
-      if (target === undefined || !isBrushed(target)) return null;
-      const ends = brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max].map(v => (v == null ? NaN : Number(v)));
+      if (target === undefined) return null;
+      const domain = view.scale(linked.role).domain();
+      if (!isBrushed(target)) return domain;
+      const ends = (brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max]).map((v, i) => Number(v == null ? domain[i] : v));
       return ends.every(Number.isFinite) ? ends : null;
     });
-    if (!fields.length) continue;
-    if (values.includes(null)) {
-      // Empty spans do not remove an exact tuple; an open endpoint is active, so clear only with no active linked target.
-      const active = links.some(link => view.featherbi[link.role].name === name && isBrushed(link.target));
-      if (held.length && !active) await view.change(`${name}_store`, vega.changeset().remove(() => true)).runAsync();
-      continue;
-    }
+    if (!fields.length || values.includes(null)) continue;
     if (held.length === 1 && JSON.stringify(held[0].values) === JSON.stringify(values)) continue;
     // A clamped pixel span can leave no tuple; the bound parameter still supplies the unit for the exact filter tuple.
     await view.change(`${name}_store`, vega.changeset().remove(() => true).insert({ unit: held[0]?.unit ?? view.featherbi[link.role].unit, fields, values })).runAsync();

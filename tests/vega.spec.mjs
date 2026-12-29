@@ -953,6 +953,7 @@ test("a vega tile's selection sets the filters and follows them, and an author `
 });
 
 test("a Vega selection outside its zoomed window keeps exactly its filtered points lit", async ({ page }) => {
+  test.setTimeout(240_000); // the added zoom/filter edit journeys extend this multi-fixture offline test
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-zoom-selection-"));
   try {
     const config = `title: Vega zoom selection
@@ -1066,10 +1067,53 @@ tiles:
     await expect.poll(ordinalZoom).toBeNull();
     await expect.poll(ordinalOpacities).toEqual(expected);
 
+    // Editing filters under zoom must not turn the inactive y viewport into selection bounds.
+    await page.evaluate(() => { location.hash = "k=2..3"; });
+    await expect.poll(ordinalOpacities).toEqual(expected);
+    if (!await zoomButton("Zoom in").isVisible()) await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+    await zoomButton("Zoom in").click();
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).fill("9");
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).press("Tab");
+    const throughNine = Array.from({ length: 11 }, (_, i) => i >= 2 && i <= 9 ? "1" : "0.25");
+    await expect(selected.getByText("8", { exact: true })).toBeVisible();
+    await expect.poll(ordinalOpacities).toEqual(throughNine);
+    expect(await pageHash(page)).toBe("#k=2..9&zoom=p:25..75");
+    await zoomButton("Undo zoom").click();
+    await expect.poll(ordinalOpacities).toEqual(throughNine);
+    await expect(selected.getByText("8", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#k=2..9");
+
+    await zoomButton("Zoom in").click();
+    await page.getByRole("spinbutton", { name: "k minimum", exact: true }).fill("0");
+    await page.getByRole("spinbutton", { name: "k minimum", exact: true }).press("Tab");
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).fill("10");
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).press("Tab");
+    await expect(selected.getByText("11", { exact: true })).toBeVisible();
+    await expect.poll(ordinalOpacities).toEqual(Array(11).fill("1"));
+    expect(await pageHash(page)).toBe("#k=0..10&zoom=p:25..75");
+    await zoomButton("Undo zoom").click();
+    await expect.poll(ordinalOpacities).toEqual(Array(11).fill("1"));
+    await expect(selected.getByText("11", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#k=0..10");
+
+    // An open companion bound likewise comes from its filter, not the visible y window.
+    await page.evaluate(() => { location.hash = "k=2..3&y=40.."; });
+    await expect.poll(ordinalOpacities).toEqual(expected);
+    if (!await zoomButton("Zoom in").isVisible()) await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+    await zoomButton("Zoom in").click();
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).fill("9");
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).press("Tab");
+    await page.getByRole("spinbutton", { name: "y minimum", exact: true }).fill("80");
+    await page.getByRole("spinbutton", { name: "y minimum", exact: true }).press("Tab");
+    await expect(selected.getByText("2", { exact: true })).toBeVisible();
+    await expect.poll(ordinalOpacities).toEqual(Array.from({ length: 11 }, (_, i) => i === 8 || i === 9 ? "1" : "0.25"));
+    expect(await pageHash(page)).toBe("#k=2..9&y=80..&zoom=p:25..75");
+
     // An open or absent companion range must not replace the exact ordinal members with pixel neighbours.
     for (const hash of ["k=2..3&y=40..", "k=2..3"]) {
       await page.goto(`${pathToFileURL(html).href}#${hash}`);
       await page.reload();
+      expect(await pageHash(page)).toBe(`#${hash}`);
       await expect(selected.getByText("2", { exact: true })).toBeVisible();
       await expect.poll(ordinalOpacities).toEqual(expected);
       await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();

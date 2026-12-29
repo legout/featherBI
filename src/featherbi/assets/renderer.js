@@ -3108,7 +3108,7 @@ function mountVega(tile, handle) {
       }
       for (const link of links) await vegaWrite(view, link, view.featherbi[link.role], rows);
       await view.runAsync(); // the intervals' spans in one run: both axes of one parameter arrive together
-      await vegaExact(view, links);
+      await vegaExact(view, links, rows);
     } finally {
       syncing = false;
       quiet = false;
@@ -3237,7 +3237,7 @@ function vegaApply(pairs) {
 // A drawn interval lives in the view as pixels, and its values come back from them a hair off: an end mark of the filter's range would
 // fall out of it. Where every axis of an interval has a closed range in the filter state, the selection holds exactly those values.
 // Only an axis the selection stores as a continuous range (type `R`): one stored as a list of members (a band or point axis) keeps them.
-async function vegaExact(view, links) {
+async function vegaExact(view, links, rows) {
   for (const name of new Set(links.filter(link => brushKind(link.target) !== "dim").map(link => view.featherbi[link.role].name))) {
     const link = links.find(link => view.featherbi[link.role].name === name);
     const fields = view.signal(`${name}_tuple_fields`) ?? [];
@@ -3256,7 +3256,11 @@ async function vegaExact(view, links) {
       }
       const target = linked?.target;
       if (target === undefined) return null;
-      const domain = view.scale(linked.role).domain();
+      // A zoomed scale is only the viewport; inactive and open bounds span the queried data instead.
+      const domain = rows.reduce(([low, high], row) => {
+        const value = Number(row[linked.field]);
+        return Number.isFinite(value) ? [Math.min(low, value), Math.max(high, value)] : [low, high];
+      }, [Infinity, -Infinity]);
       if (!isBrushed(target)) return domain;
       const ends = (brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max]).map((v, i) => Number(v == null ? domain[i] : v));
       return ends.every(Number.isFinite) ? ends : null;

@@ -42,6 +42,10 @@ featherbi --help
 
 Output modes: default (one file in `dist/`, JS from a CDN), `--offline` (everything inlined), `--split` (folder, serve it over HTTP). The page runs on upstream `duckdb-wasm` unless the config sets `engine: haybarn`; both work with `--offline`. The config reference is `skill/featherbi/references/config.md`; worked examples are in `examples/`.
 
+On supported charts, **Zoom**, **Pan** and **Undo zoom** adjust the viewport without changing filters. Linked guides compare the same time or numeric coordinate across eligible plots. ECharts **Inspect** isolates legend series and adjusts highlighting on preset-generated continuous colour scales. Authored free-ECharts `dataZoom` and Vega scale bindings stay in charge of their navigation; an author-supplied `visualMap` keeps its own behavior and has no page highlighting controls.
+
+Every chart tile's **Download** menu exports its rows as CSV, Parquet or Excel and, for ECharts and Vega-Lite, the current plot as PNG. The PNG is rendered locally at twice the displayed resolution, including axes, the visible legend, the current zoom and committed selection; tile controls, tooltips and hover guides are omitted. It contains only the chart, not its title or the rest of the dashboard, and is offered only while a plot is available. Zoom changes the view, not the filters; a committed selection is filter state. Exporting does not change either. If the browser cannot render the PNG, retry it or download the rows instead; the dashboard remains usable.
+
 With an agent, install the skill (`npx skills add legout/featherbi`) and ask: "build a dashboard of revenue by region and month from `data/sales.parquet`". It profiles the data, writes `dashboard.yaml` and runs the CLI. The skill is authoring guidance only; the CLI does not need it.
 
 ## Development

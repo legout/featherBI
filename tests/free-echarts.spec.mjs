@@ -17,6 +17,205 @@ function stage(dir) {
   fs.copyFileSync(path.join(example, "dashboard.yaml"), path.join(dir, "dashboard.yaml"));
 }
 
+async function pngPixels(page, download) {
+  const bytes = fs.readFileSync(await download.path());
+  expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  return page.evaluate(async base64 => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [image.width, image.height];
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    return { width: canvas.width, height: canvas.height, data: Array.from(data) };
+  }, bytes.toString("base64"));
+}
+
+test("a free chart exports its current zoom, selection and visible legend as a local PNG", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-png-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: PNG
+name: png
+sources:
+  t: {read: "(SELECT i AS x, i + 1 AS y FROM range(0, 5) t(i))"}
+ranges:
+  x: {col: x}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Selected, sql: "SELECT SUM(y) AS value FROM t WHERE {{filters:t}}"}
+  - type: echarts
+    id: export
+    title: Export
+    select: {x: x}
+    sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY x"
+    bind: {x: x, y: y}
+    option:
+      color: ['#ff0000', '#00ff00', '#0000ff']
+      legend: {}
+      tooltip: {trigger: axis, renderMode: richText, alwaysShowContent: true, backgroundColor: '#ff00ff', axisPointer: {type: line, lineStyle: {color: '#ff00ff', width: 7}}}
+      xAxis: {type: category, axisLine: {lineStyle: {color: '#123456', width: 3}}}
+      yAxis: {type: value, axisLine: {show: true, lineStyle: {color: '#123456', width: 3}}}
+      series:
+        - {type: bar, name: A}
+        - {type: bar, name: B}
+        - {type: bar, name: C}
+  - {type: echarts, preset: scatter, title: Preset export, sql: "SELECT x, y FROM t WHERE {{filters:t}} ORDER BY x"}
+`);
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const errors = [], network = [];
+    page.on("console", message => message.type() === "error" && errors.push(message.text()));
+    page.on("pageerror", error => errors.push(String(error)));
+    page.on("request", request => /^https?:/.test(request.url()) && network.push(request.url()));
+    await page.goto(pathToFileURL(html).href + "#x=1..2");
+    const selected = page.getByRole("group", { name: "Selected", exact: true });
+    await expect(selected.getByText("5", { exact: true })).toBeVisible();
+    const chart = page.getByRole("group", { name: "Export", exact: true });
+    const image = chart.getByRole("img");
+    await expect(image).toBeVisible();
+    const shown = () => image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getOption().legend[0].selected;
+    });
+    const point = name => image.evaluate(async (node, name) => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const instance = (await import(charts.url)).getInstanceByDom(node);
+      const text = instance.getZr().storage.getDisplayList().find(e => e.style?.text === name);
+      const rect = text.getBoundingRect().clone();
+      rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
+      const box = node.getBoundingClientRect();
+      return { x: box.x + rect.x + rect.width / 2, y: box.y + rect.y + rect.height / 2 };
+    }, name);
+    const b = await point("B");
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    const inspect = chart.getByRole("button", { name: "Inspect", exact: true });
+    await inspect.focus();
+    // Queue an early reader focus ahead of Inspect's deferred initial focus.
+    await inspect.evaluate(button => button.addEventListener("click", () => {
+      requestAnimationFrame(() => [...button.popoverTargetElement.querySelectorAll("button")].find(item => item.textContent === "Isolate C")?.focus());
+    }, { capture: true, once: true }));
+    await page.keyboard.press("Enter");
+    const isolate = chart.getByRole("button", { name: "Isolate C", exact: true });
+    await expect(isolate).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(shown).toEqual({ A: false, B: false, C: true });
+    await chart.getByRole("button", { name: "Restore C", exact: true }).click();
+    await expect.poll(shown).toEqual({ A: true, B: false, C: true });
+    await page.keyboard.press("Escape");
+    const zoom = chart.getByRole("button", { name: "Zoom", exact: true });
+    await zoom.focus();
+    await page.keyboard.press("Enter");
+    const zoomIn = chart.getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name: "Zoom in", exact: true });
+    await zoomIn.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    const params = () => new URLSearchParams(new URL(page.url()).hash.slice(1));
+    await expect.poll(() => params().get("zoom")).toBe("export:1..3");
+    expect(params().get("x")).toBe("1..2");
+    const gridTop = await image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      return (await import(charts.url)).getInstanceByDom(node).getModel().getComponent("grid").coordinateSystem.getRect().y;
+    });
+    const selection = await image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const instance = (await import(charts.url)).getInstanceByDom(node);
+      const pixel = document.createElement("canvas").getContext("2d");
+      pixel.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--color-primary");
+      pixel.fillRect(0, 0, 1, 1);
+      return { x: [1, 2].map(value => instance.convertToPixel({ xAxisIndex: 0 }, value)), color: Array.from(pixel.getImageData(0, 0, 1, 1).data) };
+    });
+    const box = await image.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const magenta = canvas => canvas.evaluate(node => {
+      const { data } = node.getContext("2d").getImageData(0, 0, node.width, node.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 80 && data[i + 2] > 200 && data[i + 3] > 150) count++;
+      return count;
+    });
+    await expect.poll(() => magenta(image.locator("canvas").first())).toBeGreaterThan(0);
+    await page.mouse.move(0, 0); // alwaysShowContent leaves the richText tooltip pinned after the pointer leaves
+    await expect.poll(() => magenta(image.locator("canvas").first())).toBeGreaterThan(0);
+    const saved = page.waitForEvent("download");
+    const menu = chart.getByRole("combobox", { name: "Download Export", exact: true });
+    const presetMenu = page.getByRole("group", { name: "Preset export", exact: true }).getByRole("combobox", { name: "Download Preset export", exact: true });
+    await menu.selectOption("png");
+    const download = await saved;
+    expect(download.suggestedFilename()).toBe("PNG - Export.png");
+    const png = await pngPixels(page, download);
+    expect(png.width).toBeGreaterThanOrEqual(Math.floor(box.width * 2));
+    const colors = { red: 0, green: 0, blue: 0, magenta: 0, axis: 0, legendRed: 0, legendBlue: 0, selection: [0, 0] };
+    const columns = new Map();
+    for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) {
+      const i = (y * png.width + x) * 4, [r, g, b, a] = png.data.slice(i, i + 4);
+      const red = r > 180 && g < 100 && b < 100 && a > 20;
+      const blue = b > 180 && r < 100 && g < 100 && a > 20;
+      if (red) colors.red++;
+      if (blue) colors.blue++;
+      if (g > 180 && r < 100 && b < 100 && a > 20) colors.green++;
+      if (r > 200 && g < 80 && b > 200 && a > 150) colors.magenta++;
+      if (Math.abs(r - 18) < 8 && Math.abs(g - 52) < 8 && Math.abs(b - 86) < 8 && a > 150) colors.axis++;
+      if (y < gridTop * 2 && red && a > 150) colors.legendRed++;
+      if (y < gridTop * 2 && blue && a > 150) colors.legendBlue++;
+      if (y >= gridTop * 2 && red) columns.set(x, (columns.get(x) ?? 0) + 1);
+      if (a > 50 && selection.color.slice(0, 3).every((value, channel) => Math.abs(png.data[i + channel] - value) < 12)) selection.x.forEach((at, axis) => { if (Math.abs(x - at * 2) <= 3) colors.selection[axis]++; });
+    }
+    const runs = counts => {
+      const xs = [...counts].filter(([, n]) => n > 2).map(([x]) => x).sort((a, b) => a - b);
+      return xs.reduce((n, x, i) => n + (i === 0 || x > xs[i - 1] + 1 ? 1 : 0), 0);
+    };
+    expect(colors.red).toBeGreaterThan(20);
+    expect(colors.blue).toBeGreaterThan(20);
+    expect(colors.green).toBe(0); // B stays hidden after isolate and restore
+    expect(colors.magenta).toBe(0); // neither the pinned richText tooltip nor the hover guide is exported
+    expect(colors.axis).toBeGreaterThan(10);
+    expect(colors.legendRed).toBeGreaterThan(0);
+    expect(colors.legendBlue).toBeGreaterThan(0);
+    expect(runs(columns)).toBe(3); // the current 1..3 viewport, not all five categories
+    expect(colors.selection[0]).toBeGreaterThan(0); // both borders of the committed 1..2 mark area
+    expect(colors.selection[1]).toBeGreaterThan(0);
+    expect(params().get("x")).toBe("1..2");
+    expect(params().get("zoom")).toBe("export:1..3");
+    await expect(selected.getByText("5", { exact: true })).toBeVisible();
+    // A local encoder failure has a localized recovery, without technical detail in the alert.
+    await page.evaluate(() => {
+      const original = HTMLCanvasElement.prototype.toDataURL;
+      HTMLCanvasElement.prototype.toDataURL = function () {
+        HTMLCanvasElement.prototype.toDataURL = original;
+        return "data:,";
+      };
+    });
+    await menu.selectOption("png");
+    const failure = page.getByRole("alert").filter({ hasText: "Export" });
+    await expect.soft(failure).toHaveText("PNG download of Export failed. Try PNG again, or download the rows as CSV, Parquet or Excel.", { timeout: 3000 });
+    await expect.soft(failure).not.toContainText("browser", { timeout: 3000 });
+    // No plot means no PNG action on either ECharts path; row formats stay available and PNG returns with the rows.
+    const low = page.getByRole("spinbutton", { name: "y minimum" });
+    const high = page.getByRole("spinbutton", { name: "y maximum" });
+    await high.fill("2.9");
+    await high.blur();
+    await low.fill("2.1");
+    await low.blur();
+    await expect(chart.getByText("No data for the current filters.", { exact: true })).toBeVisible();
+    for (const current of [menu, presetMenu]) {
+      await expect(current.getByRole("option", { name: "PNG", exact: true })).toBeDisabled({ timeout: 3000 });
+      await expect(current.getByRole("option", { name: "CSV", exact: true })).toBeEnabled();
+    }
+    await low.fill("1");
+    await low.blur();
+    await high.fill("5");
+    await high.blur();
+    for (const current of [menu, presetMenu]) await expect(current.getByRole("option", { name: "PNG", exact: true })).toBeEnabled();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/Error|no PNG/);
+    expect(network).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("authored dataZoom stays intact and map tiles have no zoom buttons", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "free-echarts-zoom-"));
   try {
@@ -231,7 +430,7 @@ tiles:
     title: Reihen
     sql: "SELECT x, y FROM t ORDER BY x"
     bind: {x: x, y: y}
-    option: {legend: {}, series: [{type: line, name: Revenue}, {type: line, name: Expenses}, {type: line, name: Profit}, {type: line, name: Forecast}]}
+    option: {legend: {}, toolbox: {feature: {restore: {}}, iconStyle: {borderColor: '#00ff00'}}, tooltip: {trigger: axis, renderMode: richText, alwaysShowContent: true, backgroundColor: '#ff00ff'}, dataZoom: [{type: slider, start: 25, end: 75, minSpan: 20, backgroundColor: '#ffff00'}], series: [{type: line, name: Revenue}, {type: line, name: Expenses}, {type: line, name: Profit}, {type: line, name: Forecast}]}
 `);
     const html = path.join(dir, "page.html");
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
@@ -240,6 +439,9 @@ tiles:
     page.on("console", message => message.type() === "error" && errors.push(message.text()));
     page.on("pageerror", error => errors.push(String(error)));
     page.on("request", request => /^https?:/.test(request.url()) && network.push(request.url()));
+    await page.addInitScript(() => {
+      if (window.devicePixelRatio !== 2) Object.defineProperty(window, "devicePixelRatio", { get: () => 2 });
+    });
     await page.setViewportSize({ width: 320, height: 900 });
     await page.goto(pathToFileURL(html).href);
     const chart = page.getByRole("group", { name: "Reihen", exact: true });
@@ -258,6 +460,46 @@ tiles:
       const box = node.getBoundingClientRect();
       return { x: box.x + rect.x + rect.width / 2, y: box.y + rect.y + rect.height / 2 };
     }, name);
+    const yellow = () => image.locator("canvas").first().evaluate(node => {
+      const { data } = node.getContext("2d").getImageData(0, 0, node.width, node.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] > 200 && data[i + 2] < 80 && data[i + 3] > 150) count++;
+      return count;
+    });
+    const magenta = () => image.locator("canvas").evaluateAll(nodes => nodes.reduce((total, node) => {
+      const { data } = node.getContext("2d").getImageData(0, 0, node.width, node.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 80 && data[i + 2] > 200 && data[i + 3] > 150) count++;
+      return total + count;
+    }, 0));
+    const green = () => image.locator("canvas").first().evaluate(node => {
+      const { data } = node.getContext("2d").getImageData(0, 0, node.width, node.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] < 80 && data[i + 1] > 200 && data[i + 2] < 80 && data[i + 3] > 150) count++;
+      return count;
+    });
+    const liveControls = async () => {
+      await expect.poll(yellow).toBeGreaterThan(0);
+      await expect.poll(magenta).toBeGreaterThan(0);
+      await expect.poll(green).toBeGreaterThan(0);
+    };
+    const cleanPng = async download => {
+      const png = await pngPixels(page, download);
+      const colors = { yellow: 0, magenta: 0, green: 0 };
+      for (let i = 0; i < png.data.length; i += 4) {
+        const [r, g, b, a] = png.data.slice(i, i + 4);
+        if (a <= 150) continue;
+        if (r > 200 && g > 200 && b < 80) colors.yellow++;
+        if (r > 200 && g < 80 && b > 200) colors.magenta++;
+        if (r < 80 && g > 200 && b < 80) colors.green++;
+      }
+      expect(colors).toEqual({ yellow: 0, magenta: 0, green: 0 });
+    };
+    const authoredZoom = () => image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const zoom = (await import(charts.url)).getInstanceByDom(node).getOption().dataZoom[0];
+      return { start: zoom.start, end: zoom.end, minSpan: zoom.minSpan, backgroundColor: zoom.backgroundColor };
+    });
     const b = await point("Expenses");
     await page.mouse.click(b.x, b.y);
     const resting = { Revenue: true, Expenses: false, Profit: true, Forecast: true };
@@ -334,7 +576,49 @@ tiles:
     await expect(panel).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(inspect).toBeFocused();
-    expect(errors).toEqual([]);
+    const hover = await image.evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const instance = (await import(charts.url)).getInstanceByDom(node);
+      const [x, y] = instance.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [2, 2]);
+      const box = node.getBoundingClientRect();
+      return { x: box.x + x, y: box.y + y };
+    });
+    await page.mouse.move(hover.x, hover.y, { steps: 5 });
+    await page.mouse.move(0, 0); // alwaysShowContent leaves the richText tooltip pinned after the pointer leaves
+    await expect.poll(magenta, { timeout: 3000 }).toBeGreaterThan(0);
+    await liveControls();
+    const menu = chart.getByRole("combobox", { name: "Reihen herunterladen", exact: true });
+    const saved = page.waitForEvent("download");
+    await menu.selectOption("png");
+    await cleanPng(await saved);
+    await liveControls(); // an ordinary successful export restores every live control
+    // A throw from the real canvas encoder happens after ECharts has hidden excluded components.
+    await page.evaluate(() => {
+      const original = HTMLCanvasElement.prototype.toDataURL;
+      HTMLCanvasElement.prototype.toDataURL = function () {
+        HTMLCanvasElement.prototype.toDataURL = original;
+        throw new Error("forced PNG");
+      };
+    });
+    await menu.selectOption("png");
+    const failure = page.getByRole("alert").filter({ hasText: "Reihen" });
+    await expect.soft(failure).toHaveText("PNG-Download von Reihen fehlgeschlagen. Versuchen Sie PNG erneut oder laden Sie die Zeilen als CSV, Parquet oder Excel herunter.", { timeout: 3000 });
+    await expect.soft(failure).not.toContainText("forced PNG", { timeout: 3000 });
+    await expect(menu).toBeEnabled();
+    await expect(menu).toHaveValue("");
+    await liveControls(); // no resize is needed to restore the authored controls after a failed capture
+    await page.setViewportSize({ width: 330, height: 900 });
+    await liveControls();
+    expect(await authoredZoom()).toEqual({ start: 25, end: 75, minSpan: 20, backgroundColor: "#ffff00" });
+    const retrySaved = page.waitForEvent("download");
+    await menu.selectOption("png");
+    await cleanPng(await retrySaved);
+    await liveControls(); // sample only after the retry has painted
+    await inspect.click();
+    await chart.getByRole("button", { name: "Nur Expenses anzeigen", exact: true }).click();
+    await expect.poll(shown).toEqual({ Revenue: false, Expenses: true, Profit: false, Forecast: false });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/Error|forced PNG/); // Firefox reports only "Error" to console.on
     expect(network).toEqual([]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

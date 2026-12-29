@@ -161,22 +161,35 @@ function splitStamp(raw, unit) {
   const fraction = digits ? String(part).padStart(digits, "0").replace(/0+$/, "") : "";
   return [new Date(Number((BigInt(raw) - part) / scale) * 1000), fraction && `.${fraction}`];
 }
-// The Download button in a tile's toolbar (spec 0012 §1): one menu, three formats, of the tile's current rows.
+// The Download button in a tile's toolbar (spec 0012 §1): row formats for every tile, and a chart's own local PNG.
 // Beside a Zoom button (`tight`) the toolbar asks for the same width as without it, so the tile's title wraps where it did and the tile
 // keeps its height: the button's 1.75rem (itself and a gap) are the gap it gives up (`-ms-1`) and 1.5rem of the menu's blank padding. The
 // menu is as wide as its label then (`w-auto`), its arrow moved with the padding.
 const TIGHT_SELECT = "w-auto ps-0 pe-4 bg-[position:calc(100%-8px)_calc(1px+50%),calc(100%-4.1px)_calc(1px+50%)]";
-function downloadButton(handle, tile, tight = false) {
+function downloadButton(handle, tile, tight = false, png) {
   if (!handle.toolbar) return;
-  // `selected:<format>` is the same file of the table's selected rows only (spec 0021 §5).
-  const run = async value => exportTile(engine, value.startsWith("selected:") ? { ...tile, statement: tile.selectedStatement } : tile, `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-"))(value.replace("selected:", "")); // the engine exists once the page has started
+  const name = `${page.title} - ${tile.title}`.replace(/[^\w\u00c0-\uffff -]/g, "-");
+  const run = async value => {
+    if (value === "png") {
+      const url = await png();
+      if (!url.startsWith("data:image/png;base64,")) throw new Error("The browser returned no PNG");
+      return save(`${name}.png`, Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), c => c.charCodeAt(0)));
+    }
+    // `selected:<format>` is the same file of the table's selected rows only (spec 0021 §5).
+    return exportTile(engine, value.startsWith("selected:") ? { ...tile, statement: tile.selectedStatement } : tile, name)(value.replace("selected:", "")); // the engine exists once the page has started
+  };
   const select = el("select", `select select-ghost select-xs max-w-[7rem] shrink-0 ${tight ? TIGHT_SELECT : ""}`);
   select.setAttribute("aria-label", say("downloadTile", { title: tile.title }));
   select.append(new Option(say("download"), ""), new Option("CSV", "csv"), new Option("Parquet", "parquet"), new Option("Excel", "xlsx"));
+  const pngOption = png ? new Option("PNG", "png") : null;
+  if (pngOption) {
+    pngOption.disabled = true; // until the first populated render
+    select.append(pngOption);
+  }
   select.onchange = async () => {
     if (!select.value) return;
     select.disabled = true;
-    try { await run(select.value); } catch (e) { fail(say("downloadFailed", { title: tile.title, error: engineLine(e) }), e); }
+    try { await run(select.value); } catch (e) { fail(say(select.value === "png" ? "downloadPngFailed" : "downloadFailed", { title: tile.title, error: engineLine(e) }), e); }
     select.disabled = false;
     select.value = "";
   };
@@ -185,7 +198,9 @@ function downloadButton(handle, tile, tight = false) {
   const group = el("optgroup", "");
   group.label = say("downloadSelected");
   group.append(new Option("CSV", "selected:csv"), new Option("Parquet", "selected:parquet"), new Option("Excel", "selected:xlsx"));
-  return offered => (offered ? select.append(group) : group.remove());
+  const selected = offered => (offered ? select.append(group) : group.remove());
+  selected.png = available => { if (pngOption) pngOption.disabled = !available; };
+  return selected;
 }
 
 // A tile's data as a file the reader saves (spec 0012 §1). The engine writes it and the page reads it back as one blob.
@@ -229,6 +244,30 @@ function save(name, bytes) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// Spec 0022 §4: only the chart, at its current window and legend/selection state. Native zoom controls, tooltips and
+// axis-pointer guides stay out; the page's toolbar and HTML guide are never part of the canvas in the first place.
+function chartPng(chart) {
+  if (!chart) throw new Error("Chart is not ready");
+  const excluded = [];
+  try {
+    for (const type of ["toolbox", "dataZoom", "tooltip"]) chart.getModel().eachComponent(type, component => {
+      const view = chart.getViewOfComponentModel(component);
+      // Rich-text tooltip content is added to ZRender directly, outside the tooltip component's group.
+      for (const element of [view?.group, view?._tooltipContent?.el]) if (element) {
+        excluded.push([element, element.ignore]);
+        element.ignore = true;
+      }
+    });
+    chart.dispatchAction({ type: "hideTip" });
+    chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+    return chart.getDataURL({ type: "png", pixelRatio: 2 });
+  } finally {
+    // A canvas exception must not hide authored components from the live chart.
+    for (const [element, ignore] of excluded) element.ignore = ignore;
+    chart.getZr().refresh();
+  }
 }
 
 // A custom result reads Arrow's raw integer slots: the row getters round timestamps and decimals.
@@ -2506,7 +2545,9 @@ function chartInspection(tile, handle, getChart, legend) {
         if (inspectOpen?.panel === panel) inspectOpen = null;
       }
     });
-    toggle.addEventListener("click", event => event.detail === 0 && requestAnimationFrame(() => panel.querySelector("button:not(:disabled), input")?.focus()));
+    toggle.addEventListener("click", event => event.detail === 0 && requestAnimationFrame(() => {
+      if (inspectOpen?.panel === panel && document.activeElement === toggle) panel.querySelector("button:not(:disabled), input")?.focus();
+    }));
     const moved = new ResizeObserver(placeInspect);
     for (const node of [toggle, handle.host, document.documentElement]) moved.observe(node);
   }
@@ -2586,7 +2627,7 @@ function mountFreeChart(tile, handle) {
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
   const inspection = chartInspection(tile, handle, () => chart, legend);
-  downloadButton(handle, tile, Boolean(tools?.managed));
+  const download = downloadButton(handle, tile, Boolean(tools?.managed), () => chartPng(chart));
   const start = () => {
     // The map geometries this page carries, registered once the library is there.
     for (const [name, geo] of Object.entries(config.maps ?? {})) echarts.registerMap(name, geo);
@@ -2639,6 +2680,7 @@ function mountFreeChart(tile, handle) {
         inspection?.paint();
         link?.paint();
       }
+      download?.png(Boolean(rows.length));
     } catch (error) {
       if (current()) link?.failed?.();
       throw error;
@@ -2662,7 +2704,7 @@ function mountChart(tile, handle) {
   const link = tools?.link; // a zoomable chart's place in its zoom slot
   if (!tools) mountClear(handle, ownedDims(tile));
   const inspection = chartInspection(tile, handle, () => chart, legend);
-  downloadButton(handle, tile, Boolean(tools?.managed));
+  const download = downloadButton(handle, tile, Boolean(tools?.managed), () => chartPng(chart));
 
   const start = () => {
     const node = tools?.plot ?? handle.host;
@@ -2736,6 +2778,7 @@ function mountChart(tile, handle) {
         link?.paint();
         keys = [];
       }
+      download?.png(Boolean(rows.length));
     } catch (error) {
       if (current()) link?.failed?.();
       throw error;
@@ -2976,7 +3019,15 @@ function mountVega(tile, handle) {
     });
     showPan();
   });
-  downloadButton(handle, tile, generated);
+  const download = downloadButton(handle, tile, generated, async () => {
+    if (!view) throw new Error("Chart is not ready");
+    if (native !== null) {
+      abandon(); // an unfinished brush is not a committed selection
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    await writes;
+    return view.toImageURL("png", 2);
+  });
   if (generated) {
     handle.host.addEventListener("dblclick", reset);
     // Vega zooms on Ctrl/Cmd + wheel itself: the step is read once its view has run.
@@ -3077,6 +3128,7 @@ function mountVega(tile, handle) {
       } else await embed();
       group.ranged();
       guide?.painted();
+      download?.png(Boolean(rows.length));
     } catch (error) {
       if (current()) guide?.failed();
       throw error;

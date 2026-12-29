@@ -13,6 +13,175 @@ import { countHashWrites, hashWrites, pageHash } from "./hash-writes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
+async function pngPixels(page, download) {
+  const bytes = fs.readFileSync(await download.path());
+  expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  return page.evaluate(async base64 => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [image.width, image.height];
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    return { width: canvas.width, height: canvas.height, data: Array.from(data) };
+  }, bytes.toString("base64"));
+}
+
+test("a Vega view exports its authored zoom, selection and legend offline and recovers from PNG failure", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-png-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Vega PNG
+name: vega-png
+locale: de-DE
+sources:
+  t: {read: "(SELECT i AS x, i + 1 AS y, IF(i % 2 = 0, 'A', 'B') AS series FROM range(0, 5) t(i))"}
+ranges:
+  x: {col: x}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Selected, sql: "SELECT SUM(y) AS value FROM t WHERE {{filters:t}}"}
+  - type: vega
+    id: export
+    title: Export
+    select: {x: x}
+    sql: "SELECT x, y, series FROM t WHERE {{filters:t}} ORDER BY x"
+    spec:
+      height: 220
+      params:
+        - {name: span, select: {type: interval, encodings: [x]}}
+        - {name: viewport, select: {type: interval, encodings: [x], translate: false}, bind: scales}
+      mark: {type: point, filled: true, size: 400, clip: true}
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        color: {field: series, type: nominal, scale: {range: ['#ff0000', '#0000ff']}}
+        opacity: {condition: {param: span, value: 1}, value: 0.25}
+        tooltip: [{field: y, type: quantitative}]
+      config: {axis: {domainColor: '#123456', domainWidth: 3}}
+`);
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const errors = [], network = [];
+    page.on("console", message => message.type() === "error" && errors.push(message.text()));
+    page.on("pageerror", error => errors.push(String(error)));
+    page.on("request", request => /^https?:/.test(request.url()) && network.push(request.url()));
+    await page.goto(pathToFileURL(html).href + "#x=1..2");
+    const selected = page.getByRole("group", { name: "Selected", exact: true });
+    await expect(selected.getByText("5", { exact: true })).toBeVisible();
+    const chart = page.getByRole("group", { name: "Export", exact: true });
+    const svg = chart.getByLabel("Vega visualization", { exact: true }).locator("svg");
+    await expect(svg).toBeVisible();
+    const marks = chart.locator("g.mark-symbol.role-mark path");
+    await expect(marks).toHaveCount(5);
+    const center = async locator => {
+      const box = await locator.boundingBox();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const before = await center(marks.nth(2));
+    await page.mouse.move(before.x + 4, before.y + 15);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -300);
+    await page.keyboard.up("Control");
+    await expect.poll(async () => (await center(marks.nth(2))).x).not.toBe(before.x);
+    const after = await center(marks.nth(2));
+    const params = () => new URLSearchParams(new URL(page.url()).hash.slice(1));
+    expect(params().get("zoom")).toMatch(/^export:/);
+    expect(params().get("x")).toBe("1..2");
+    // Hover the plotted point and its linked guide; neither the HTML tooltip nor the guide is part of the exported view.
+    await page.mouse.move(after.x, after.y);
+    const saved = page.waitForEvent("download");
+    const menu = chart.getByRole("combobox", { name: "Export herunterladen", exact: true });
+    await menu.selectOption("png");
+    const download = await saved;
+    expect(download.suggestedFilename()).toBe("Vega PNG - Export.png");
+    const png = await pngPixels(page, download);
+    const svgBox = await svg.boundingBox();
+    const legendBox = await chart.locator("g.role-legend").first().boundingBox();
+    const pixel = (x, y) => {
+      const i = (Math.round(y) * png.width + Math.round(x)) * 4;
+      return png.data.slice(i, i + 4);
+    };
+    const colors = { red: 0, blue: 0, axis: 0, legendRed: 0, legendBlue: 0 };
+    for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) {
+      const [r, g, b, a] = pixel(x, y);
+      const red = r > 180 && g < 100 && b < 100 && a > 100;
+      const blue = b > 180 && r < 100 && g < 100 && a > 100;
+      if (red) colors.red++;
+      if (blue) colors.blue++;
+      if (Math.abs(r - 18) < 8 && Math.abs(g - 52) < 8 && Math.abs(b - 86) < 8 && a > 100) colors.axis++;
+      const inLegend = x >= (legendBox.x - svgBox.x) * 2 && x < (legendBox.x + legendBox.width - svgBox.x) * 2 && y >= (legendBox.y - svgBox.y) * 2 && y < (legendBox.y + legendBox.height - svgBox.y) * 2;
+      if (inLegend && red) colors.legendRed++;
+      if (inLegend && blue) colors.legendBlue++;
+    }
+    expect(colors.red).toBeGreaterThan(10);
+    expect(colors.blue).toBeGreaterThan(10);
+    expect(colors.axis).toBeGreaterThan(10);
+    expect(colors.legendRed).toBeGreaterThan(0);
+    expect(colors.legendBlue).toBeGreaterThan(0);
+    const current = pixel((after.x - svgBox.x) * 2 + 8, (after.y - svgBox.y) * 2); // beside the white gridline through the point
+    const detail = JSON.stringify({ width: png.width, height: png.height, svgBox, after, current });
+    expect(current[0], detail).toBeGreaterThan(180); // x=2 is the red A point at its zoomed position
+    expect(current[1], detail).toBeLessThan(100);
+    expect(current[2], detail).toBeLessThan(100);
+    const brush = await chart.locator("g.span_brush_bg path").boundingBox();
+    const brushed = pixel((brush.x + 3 - svgBox.x) * 2, (brush.y + 3 - svgBox.y) * 2);
+    expect(brushed[3]).toBeGreaterThan(0); // the committed interval is painted in the image
+    expect(params().get("x")).toBe("1..2");
+    await expect(selected.getByText("5", { exact: true })).toBeVisible();
+    // Force one local renderer failure: German error, no stuck menu, continued zoom and a successful retry.
+    await page.evaluate(() => {
+      const original = globalThis.vega.View.prototype.toImageURL;
+      globalThis.vega.View.prototype.toImageURL = () => {
+        globalThis.vega.View.prototype.toImageURL = original;
+        return Promise.reject(new Error("forced PNG"));
+      };
+    });
+    await menu.selectOption("png");
+    const failure = page.getByRole("alert").filter({ hasText: "Export" });
+    await expect.soft(failure).toHaveText("PNG-Download von Export fehlgeschlagen. Versuchen Sie PNG erneut oder laden Sie die Zeilen als CSV, Parquet oder Excel herunter.", { timeout: 3000 });
+    await expect.soft(failure).not.toContainText("forced PNG", { timeout: 3000 });
+    await expect(menu).toBeEnabled();
+    await expect(menu).toHaveValue("");
+    const moved = await center(marks.nth(2));
+    await page.mouse.move(moved.x, moved.y);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -300);
+    await page.keyboard.up("Control");
+    await expect.poll(async () => (await center(marks.nth(2))).x).not.toBe(moved.x);
+    const retry = page.waitForEvent("download");
+    await menu.selectOption("png");
+    expect(fs.readFileSync(await (await retry).path()).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    // Empty views expose row downloads only; PNG returns when a populated repaint restores the plot.
+    const low = page.getByRole("spinbutton", { name: "y minimum" });
+    const high = page.getByRole("spinbutton", { name: "y maximum" });
+    await high.fill("2.9");
+    await high.blur();
+    await low.fill("2.1");
+    await low.blur();
+    await expect(selected.getByText("–", { exact: true })).toBeVisible();
+    await expect(menu.getByRole("option", { name: "PNG", exact: true })).toBeDisabled({ timeout: 3000 });
+    await expect(menu.getByRole("option", { name: "CSV", exact: true })).toBeEnabled();
+    await low.fill("1");
+    await low.blur();
+    await high.fill("5");
+    await high.blur();
+    await expect(menu.getByRole("option", { name: "PNG", exact: true })).toBeEnabled();
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await menu.scrollIntoViewIfNeeded();
+    await menu.focus();
+    await expect(menu).toBeFocused();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/Error|forced PNG/); // Firefox reports only "Error" to console.on
+    expect(network).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test.describe("editable Vega selections", () => {
   let dir, file;
   test.beforeAll(() => {

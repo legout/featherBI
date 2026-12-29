@@ -1984,11 +1984,12 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     for (const type of ["touchend", "touchcancel"]) addEventListener(type, event => !event.touches.length && done());
   }
   const wheeled = managed ? zoomWheel(link) : null;
-  // Reset zoom is no step: it leaves nothing to undo. The page's windows end for the group, and this chart's own with them; an
-  // author's dataZoom is reset on the chart, which reports it.
+  // Reset zoom is no step: it leaves nothing to undo. A live Pan ends where it is, so a later second finger cannot restore its press
+  // window. The page's windows end for the group, and this chart's own with them; an author's dataZoom is reset on the chart, which reports it.
   const resetZoom = () => {
     const chart = getChart();
     if (!chart) return;
+    panEnd?.(true);
     held = null;
     if (managed) zoomShow(link.slot, null, link, link.whole());
     else for (const [dataZoomIndex] of (chart.getOption()?.dataZoom ?? []).entries()) chart.dispatchAction({ type: "dataZoom", dataZoomIndex, start: 0, end: 100 });

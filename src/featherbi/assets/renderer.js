@@ -3243,8 +3243,13 @@ async function vegaExact(view, links) {
     const fields = view.signal(`${name}_tuple_fields`) ?? [];
     const held = view.data(`${name}_store`) ?? [];
     const values = fields.map(({ field, type }, i) => {
-      if (type !== "R") return held[0]?.values[i] ?? null;
-      const target = links.find(link => link.field === field && view.featherbi[link.role].name === name)?.target;
+      const linked = links.find(link => link.field === field && view.featherbi[link.role].name === name);
+      if (type !== "R") {
+        // A sorted ordinal's pixel neighbours need not be its numeric neighbours.
+        if (linked && brushKind(linked.target) === "range" && isBrushed(linked.target)) return view.scale(linked.role).domain().filter(value => inBrush(linked.target, value));
+        return held[0]?.values[i] ?? null;
+      }
+      const target = linked?.target;
       if (target === undefined || !isBrushed(target)) return null;
       const ends = brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max].map(v => (v == null ? NaN : Number(v)));
       return ends.every(Number.isFinite) ? ends : null;

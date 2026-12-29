@@ -1012,8 +1012,10 @@ tiles:
     // A continuous x-only interval keeps open endpoints active, not confused with no linked selection.
     fs.writeFileSync(path.join(dir, "dashboard.yaml"), config.replace("select: {x: x, y: y}", "select: {x: x}").replace("encodings: [x, y]", "encodings: [x]"));
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
-    await page.goto(pathToFileURL(html).href + "#x=50..");
-    await verify("x=50..", 50, 100, 51, null);
+    await page.goto(pathToFileURL(html).href + "#x=40..60");
+    await page.reload(); // the same path with a new fragment alone would keep the previous xy document
+    await verify("x=40..60", 40, 60, 21, null);
+    await check("x=50..", 50, 100, 51, null);
     await check("x=..40", 0, 40, 41, null);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

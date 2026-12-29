@@ -3248,8 +3248,9 @@ async function vegaExact(view, links) {
     });
     if (!fields.length) continue;
     if (values.includes(null)) {
-      // Empty spans do not remove an exact tuple; clear it once every value in the linked selection is gone.
-      if (held.length && values.every(value => value === null)) await view.change(`${name}_store`, vega.changeset().remove(() => true)).runAsync();
+      // Empty spans do not remove an exact tuple; an open endpoint is active, so clear only with no active linked target.
+      const active = links.some(link => view.featherbi[link.role].name === name && isBrushed(link.target));
+      if (held.length && !active) await view.change(`${name}_store`, vega.changeset().remove(() => true)).runAsync();
       continue;
     }
     if (held.length === 1 && JSON.stringify(held[0].values) === JSON.stringify(values)) continue;

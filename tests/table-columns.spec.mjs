@@ -1054,9 +1054,79 @@ for (const [name, viewport] of [["390 px, where it covers the page", { width: 39
     // Nothing under it takes a pointer either: the pager stays on its page.
     await page.mouse.click(8, viewport.height - 8);
     await expect(drawer).toBeVisible();
+    await page.setViewportSize(viewport.width === 390 ? { width: 1440, height: 900 } : { width: 390, height: 844 });
+    await expect(drawer).toBeVisible();
+    expect(await drawer.evaluate(node => node.matches(":modal")), "still modal after crossing the layout breakpoint").toBe(true);
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();
     await expect(inspect).toBeFocused();
+
+    // The browser stop after the last field Copy leaves no focused tile. Modal restoration must still find the viewer.
+    await inspect.focus();
+    await page.keyboard.press("Enter");
+    const otherViewport = viewport.width === 390 ? { width: 1440, height: 900 } : { width: 390, height: 844 };
+    for (const next of [viewport, otherViewport]) {
+      await drawer.getByRole("button", { name: "Copy Rev", exact: true }).focus();
+      for (let stop = 0; stop < 2 && !(await page.evaluate(() => document.activeElement === document.body)); stop++) await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      await page.setViewportSize(next);
+      await expect(drawer).toBeVisible();
+      expect(await drawer.evaluate(node => node.matches(":modal")), `modal after the browser stop, ${next.width} px`).toBe(true);
+      expect(await drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
+      expect(await focusSeen(page), `visible focus after the browser stop, ${next.width} px`).toBe("seen");
+    }
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(inspect).toBeFocused();
+
+    if (viewport.width === 1440) {
+      // With Query docked, crossing to its narrow layout must not hide the open viewer's ancestor.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByRole("button", { name: "Query", exact: true }).click();
+      const editor = page.getByRole("textbox", { name: "SQL statement", exact: true });
+      await expect(editor).toBeVisible();
+      await inspect.focus();
+      await page.keyboard.press("Enter");
+      await expect(drawer.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(drawer).toBeVisible();
+      expect(await drawer.evaluate(node => node.matches(":modal")), "modal with Query docked").toBe(true);
+      expect((await drawer.boundingBox()).width).toBeGreaterThan(0);
+      expect(await drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
+      expect(await focusSeen(page), "visible focus with Query docked").toBe("seen");
+      await drawer.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(drawer).toBeHidden();
+      const back = page.getByRole("button", { name: "Back", exact: true });
+      await expect(back).toBeFocused();
+      expect(await focusSeen(page), "Query Back has the focus returned by the viewer").toBe("seen");
+      await editor.click();
+      await expect(editor).toBeFocused();
+
+      // Widening before Close restores the row, not Query's narrow Back destination (spec 0021 §5).
+      for (const method of ["pointer Close", "Escape"]) {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await inspect.focus();
+        await page.keyboard.press("Enter");
+        await expect(drawer.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(drawer).toBeVisible();
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await expect(drawer).toBeVisible();
+        expect(await drawer.evaluate(node => node.matches(":modal")), `modal after the docked round trip, ${method}`).toBe(true);
+        if (method === "pointer Close") await drawer.getByRole("button", { name: "Close", exact: true }).click();
+        else await page.keyboard.press("Escape");
+        await expect(drawer).toBeHidden();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await expect(inspect, `settled focus after ${method}`).toBeFocused();
+        expect(await focusSeen(page), `visible row focus after ${method}`).toBe("seen");
+        await page.keyboard.press("Enter");
+        await expect(drawer).toBeVisible();
+        await expect(editor).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(drawer).toBeHidden();
+        await expect(inspect).toBeFocused();
+      }
+    }
     expect(errors).toEqual([]);
   });
 }
@@ -1117,6 +1187,23 @@ test("on a click: table a double click on an inspectable cell opens the row view
   await page.keyboard.press("Enter");
   await expect(drawer.getByRole("button", { name: "Copy doc", exact: true })).toBeFocused();
   await expect(kpi(page)).toContainText("$850.00");
+  expect(errors).toEqual([]);
+});
+
+test("Back to a filtered link wins over an inspectable row click that is still waiting", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Rowclick");
+  await expect(rows(tile)).toHaveCount(12);
+  await page.evaluate(() => { location.hash = "region=US"; });
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await page.evaluate(() => { location.hash = ""; });
+  await expect(kpi(page)).toContainText("$2,260.50");
+  // One browser task makes the ordering deterministic: EU's inspectable JSON click waits, then Back restores the US link.
+  await cells(tile, 0).nth(2).evaluate(node => { node.click(); history.back(); });
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await page.waitForTimeout(600);
+  expect(new URL(page.url()).hash).toBe("#region=US");
+  await expect(kpi(page)).toContainText("$1,410.50");
   expect(errors).toEqual([]);
 });
 

@@ -814,9 +814,13 @@ test.describe("legend and colour inspection", () => {
     }
     const seriesInspect = tile(page, "Series").getByRole("button", { name: "Inspect", exact: true });
     await seriesInspect.focus();
+    // Queue an early reader focus ahead of Inspect's deferred initial focus.
+    await seriesInspect.evaluate(button => button.addEventListener("click", () => {
+      requestAnimationFrame(() => [...button.popoverTargetElement.querySelectorAll("button")].find(item => item.textContent === "Isolate C")?.focus());
+    }, { capture: true, once: true }));
     await page.keyboard.press("Enter");
     const isolate = tile(page, "Series").getByRole("button", { name: "Isolate C", exact: true });
-    await isolate.focus();
+    await expect(isolate).toBeFocused();
     await page.keyboard.press("Enter");
     await expect.poll(shown).toEqual({ A: false, B: false, C: true });
     await page.keyboard.press("Escape");

@@ -93,9 +93,13 @@ tiles:
     await expect.poll(shown).toEqual({ A: true, B: false, C: true });
     const inspect = chart.getByRole("button", { name: "Inspect", exact: true });
     await inspect.focus();
+    // Queue an early reader focus ahead of Inspect's deferred initial focus.
+    await inspect.evaluate(button => button.addEventListener("click", () => {
+      requestAnimationFrame(() => [...button.popoverTargetElement.querySelectorAll("button")].find(item => item.textContent === "Isolate C")?.focus());
+    }, { capture: true, once: true }));
     await page.keyboard.press("Enter");
     const isolate = chart.getByRole("button", { name: "Isolate C", exact: true });
-    await isolate.focus();
+    await expect(isolate).toBeFocused();
     await page.keyboard.press("Enter");
     await expect.poll(shown).toEqual({ A: false, B: false, C: true });
     await chart.getByRole("button", { name: "Restore C", exact: true }).click();

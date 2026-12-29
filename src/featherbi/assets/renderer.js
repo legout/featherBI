@@ -2545,7 +2545,9 @@ function chartInspection(tile, handle, getChart, legend) {
         if (inspectOpen?.panel === panel) inspectOpen = null;
       }
     });
-    toggle.addEventListener("click", event => event.detail === 0 && requestAnimationFrame(() => panel.querySelector("button:not(:disabled), input")?.focus()));
+    toggle.addEventListener("click", event => event.detail === 0 && requestAnimationFrame(() => {
+      if (inspectOpen?.panel === panel && document.activeElement === toggle) panel.querySelector("button:not(:disabled), input")?.focus();
+    }));
     const moved = new ResizeObserver(placeInspect);
     for (const node of [toggle, handle.host, document.documentElement]) moved.observe(node);
   }

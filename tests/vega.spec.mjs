@@ -955,7 +955,7 @@ test("a vega tile's selection sets the filters and follows them, and an author `
 test("a Vega selection outside its zoomed window keeps exactly its filtered points lit", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-zoom-selection-"));
   try {
-    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Vega zoom selection
+    const config = `title: Vega zoom selection
 sources:
   points: {read: "(SELECT i AS x, i AS y FROM range(0, 101) t(i))"}
 ranges:
@@ -976,8 +976,9 @@ tiles:
         x: {field: x, type: quantitative}
         y: {field: y, type: quantitative}
         opacity: {condition: {param: span, value: 1}, value: 0.25}
-`);
+`;
     const html = path.join(dir, "out.html");
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), config);
     execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
     const chart = page.getByRole("group", { name: "Points", exact: true });
     const selected = page.getByRole("group", { name: "Selected", exact: true });
@@ -1007,6 +1008,13 @@ tiles:
     await check("x=80..90&y=80..90", 80, 90, 11, null);
     await check("x=60..80&y=80..90&zoom=p:25..75", 80, 80, 1, "p:25..75");
     await check("x=60..80&y=80..90", 80, 80, 1, null);
+
+    // A continuous x-only interval keeps open endpoints active, not confused with no linked selection.
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), config.replace("select: {x: x, y: y}", "select: {x: x}").replace("encodings: [x, y]", "encodings: [x]"));
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(html).href + "#x=50..");
+    await verify("x=50..", 50, 100, 51, null);
+    await check("x=..40", 0, 40, 41, null);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

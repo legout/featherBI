@@ -156,7 +156,23 @@ test("default design: global Min and Max keep room for their text at 320 px with
   await revenueIs(page, "$2,260.50");
   await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  const range = page.getByRole("group", { name: "revenue", exact: true }).first();
+  const range = page.getByRole("complementary", { name: "Filters", exact: true }).getByRole("group", { name: "revenue", exact: true });
+  const textFits = async (input, text) => {
+    const measured = await input.evaluate((node, text) => {
+      const style = getComputedStyle(node);
+      const context = document.createElement("canvas").getContext("2d");
+      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      return {
+        text: context.measureText(text).width,
+        room: node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth),
+      };
+    }, text);
+    expect(measured.room, `${text}: rendered text ${measured.text}px in ${measured.room}px`).toBeGreaterThanOrEqual(measured.text);
+  };
+  for (const name of ["revenue minimum", "revenue maximum"]) {
+    const input = range.getByRole("spinbutton", { name, exact: true });
+    await textFits(input, await input.getAttribute("placeholder"));
+  }
   for (const [name, value] of [["revenue minimum", "150"], ["revenue maximum", "200"]]) {
     const input = range.getByRole("spinbutton", { name, exact: true });
     await input.fill(value);
@@ -167,6 +183,14 @@ test("default design: global Min and Max keep room for their text at 320 px with
     }), name).toBeGreaterThan(32);
     await expect(input).toHaveValue(value);
   }
+  const maximum = range.getByRole("spinbutton", { name: "revenue maximum", exact: true });
+  await maximum.fill("230.5");
+  await expect(maximum).toBeFocused();
+  await textFits(maximum, "230.5");
+  await page.keyboard.press("Tab");
+  await expect(maximum).toHaveValue("230.5");
+  await textFits(maximum, "230.5");
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toBe("#revenue=150..230.5");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 

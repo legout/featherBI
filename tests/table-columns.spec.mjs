@@ -1060,6 +1060,48 @@ for (const [name, viewport] of [["390 px, where it covers the page", { width: 39
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();
     await expect(inspect).toBeFocused();
+
+    // The browser stop after the last field Copy leaves no focused tile. Modal restoration must still find the viewer.
+    await inspect.focus();
+    await page.keyboard.press("Enter");
+    const otherViewport = viewport.width === 390 ? { width: 1440, height: 900 } : { width: 390, height: 844 };
+    for (const next of [viewport, otherViewport]) {
+      await drawer.getByRole("button", { name: "Copy Rev", exact: true }).focus();
+      for (let stop = 0; stop < 2 && !(await page.evaluate(() => document.activeElement === document.body)); stop++) await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      await page.setViewportSize(next);
+      await expect(drawer).toBeVisible();
+      expect(await drawer.evaluate(node => node.matches(":modal")), `modal after the browser stop, ${next.width} px`).toBe(true);
+      expect(await drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
+      expect(await focusSeen(page), `visible focus after the browser stop, ${next.width} px`).toBe("seen");
+    }
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(inspect).toBeFocused();
+
+    if (viewport.width === 1440) {
+      // With Query docked, crossing to its narrow layout must not hide the open viewer's ancestor.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByRole("button", { name: "Query", exact: true }).click();
+      const editor = page.getByRole("textbox", { name: "SQL statement", exact: true });
+      await expect(editor).toBeVisible();
+      await inspect.focus();
+      await page.keyboard.press("Enter");
+      await expect(drawer.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(drawer).toBeVisible();
+      expect(await drawer.evaluate(node => node.matches(":modal")), "modal with Query docked").toBe(true);
+      expect((await drawer.boundingBox()).width).toBeGreaterThan(0);
+      expect(await drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
+      expect(await focusSeen(page), "visible focus with Query docked").toBe("seen");
+      await drawer.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(drawer).toBeHidden();
+      const back = page.getByRole("button", { name: "Back", exact: true });
+      await expect(back).toBeFocused();
+      expect(await focusSeen(page), "Query Back has the focus returned by the viewer").toBe("seen");
+      await editor.click();
+      await expect(editor).toBeFocused();
+    }
     expect(errors).toEqual([]);
   });
 }

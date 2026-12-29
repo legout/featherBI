@@ -796,10 +796,12 @@ export function mount(root, page, actions) {
   // afterwards, with the menu they had open. `focus` scrolls it into the window; a table's own focus rule follows.
   const place = () => {
     const active = document.activeElement;
-    const home = slots.flatMap(({ column, boxes }) => (column ? [] : boxes)).find(box => box.contains(active)); // the tile, not a list in it that is a group too
+    const moving = slots.flatMap(({ column, boxes }) => (column ? [] : boxes));
+    const home = moving.find(box => box.contains(active)); // the tile, not a list in it that is a group too
     const within = home ? active : null;
     const open = home ? [...home.querySelectorAll(":popover-open")] : [];
-    const modal = home?.querySelector("dialog:modal");
+    // The browser stop after a modal's last control leaves no focused tile; the open viewer is still among the moving tiles.
+    const modal = moving.map(box => box.querySelector("dialog:modal")).find(Boolean);
     // Commit an edited input before moving its tile: Firefox otherwise restores its text but never sends change on a later blur.
     within?.blur();
     for (const { kpis, lead, tiles, boxes, column } of slots) {
@@ -871,9 +873,19 @@ export function mount(root, page, actions) {
       const beside = page.queryPlacement !== "tab" && wide.matches;
       const full = beside && maximized;
       pane.hidden = !open;
-      // A document design hides its dashboard on the screen only, so the page still prints under a full-width Query pane.
-      if (D.column) dashboard.classList.toggle("fb-screen-off", open && (!beside || full));
-      else dashboard.hidden = open && (!beside || full);
+      const concealed = open && (!beside || full);
+      const modal = concealed ? dashboard.querySelector("dialog:modal") : null;
+      // A top-layer viewer still needs a visible ancestor. Once it closes, hide the dashboard and leave focus in Query.
+      if (modal) modal.addEventListener("close", () => {
+        showQuery(isOpen);
+        requestAnimationFrame(() => back.focus()); // native dialog focus restoration runs after the close event
+      }, { once: true });
+      else {
+        // A document design hides its dashboard on the screen only, so the page still prints under a full-width Query pane.
+        if (D.column) dashboard.classList.toggle("fb-screen-off", concealed);
+        else dashboard.hidden = concealed;
+        if (concealed && dashboard.contains(document.activeElement)) back.focus();
+      }
       pane.className = `flex flex-col border-base-300 bg-base-100 ${beside && !full ? "lg:sticky lg:top-0 lg:h-screen lg:w-[min(28rem,40vw)] lg:shrink-0 lg:self-start lg:border-l" : "h-[85vh] min-h-96 w-full"}`;
       back.textContent = page.queryPlacement === "tab" ? say("dashboard") : beside ? say("close") : say("back");
       maximize.hidden = !beside;
@@ -1042,7 +1054,7 @@ export function mount(root, page, actions) {
     return /^0*$/.test(digits.slice(point)) ? `${sign}${digits.slice(0, point).padEnd(point, "0")}` : n;
   };
   const rangeControl = ({ name, min, max }, i) => {
-    const wrap = el("div", D.field);
+    const wrap = el("div", `${D.field} col-span-full`);
     wrap.setAttribute("role", "group");
     wrap.setAttribute("aria-label", name);
     wrap.append(el("span", "text-base-content/80", name));

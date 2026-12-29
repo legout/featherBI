@@ -28,6 +28,8 @@ const settleClick = apply => {
   clearTimeout(click.timer);
   if (apply) click.apply();
 };
+// A later link is the reader's newer intent: its filters win over a click that is still waiting for a possible double click.
+addEventListener("hashchange", () => settleClick(false));
 const CROSS = ["M6 6l12 12", "M18 6L6 18"];
 const COPY_ICON = ["M9 9h11v11H9z", "M5 15V5h10"];
 // A filter control's boundary: 3:1 against the surface it stands on (WCAG 1.4.11), which DaisyUI's 20 % line is not.

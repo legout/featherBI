@@ -799,6 +799,9 @@ export function mount(root, page, actions) {
     const home = slots.flatMap(({ column, boxes }) => (column ? [] : boxes)).find(box => box.contains(active)); // the tile, not a list in it that is a group too
     const within = home ? active : null;
     const open = home ? [...home.querySelectorAll(":popover-open")] : [];
+    const modal = home?.querySelector("dialog:modal");
+    // Commit an edited input before moving its tile: Firefox otherwise restores its text but never sends change on a later blur.
+    within?.blur();
     for (const { kpis, lead, tiles, boxes, column } of slots) {
       if (column) continue;
       const grids = [kpis, lead, tiles].filter(Boolean);
@@ -807,6 +810,11 @@ export function mount(root, page, actions) {
       else grids[0].before(...boxes);
     }
     closeRows();
+    // Moving an open dialog drops its modality but leaves it open; showModal restores Escape, focus and pointer containment.
+    if (modal) {
+      modal.removeAttribute("open"); // showModal rejects an already-open non-modal dialog; removing the attribute emits no close event
+      modal.showModal();
+    }
     for (const popover of open) popover.showPopover();
     if (within && document.activeElement !== within) within.focus();
   };
@@ -1038,7 +1046,7 @@ export function mount(root, page, actions) {
     wrap.setAttribute("role", "group");
     wrap.setAttribute("aria-label", name);
     wrap.append(el("span", "text-base-content/80", name));
-    const row = wrap.appendChild(el("div", "flex gap-2"));
+    const row = wrap.appendChild(el("div", "flex flex-wrap gap-2"));
     const inputs = [["rangeMinimum", say("min"), min], ["rangeMaximum", say("max"), max]].map(([end, short, bound]) => {
       const input = row.appendChild(el("input", ""));
       input.type = "number";
@@ -1095,7 +1103,7 @@ export function mount(root, page, actions) {
         for (const [i, input] of inputs.entries()) {
           const value = i ? range.max : range.min;
           input.value = value ?? "";
-          input.className = `input input-sm w-full min-w-0 tabular-nums${value == null ? "" : D.on}`;
+          input.className = `input input-sm min-w-0 flex-1 basis-24 tabular-nums${value == null ? "" : D.on}`;
         }
         settle(null, null);
       },

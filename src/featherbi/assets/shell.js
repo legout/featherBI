@@ -878,7 +878,10 @@ export function mount(root, page, actions) {
       // A top-layer viewer still needs a visible ancestor. Once it closes, hide the dashboard and leave focus in Query.
       if (modal) modal.addEventListener("close", () => {
         showQuery(isOpen);
-        requestAnimationFrame(() => back.focus()); // native dialog focus restoration runs after the close event
+        requestAnimationFrame(() => {
+          // Native dialog focus restoration runs after the close event; do not override it when the dashboard is visible.
+          if (isOpen && (page.queryPlacement === "tab" || !wide.matches || maximized)) back.focus();
+        });
       }, { once: true });
       else {
         // A document design hides its dashboard on the screen only, so the page still prints under a full-width Query pane.

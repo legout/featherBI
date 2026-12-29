@@ -1101,6 +1101,31 @@ for (const [name, viewport] of [["390 px, where it covers the page", { width: 39
       expect(await focusSeen(page), "Query Back has the focus returned by the viewer").toBe("seen");
       await editor.click();
       await expect(editor).toBeFocused();
+
+      // Widening before Close restores the row, not Query's narrow Back destination (spec 0021 §5).
+      for (const method of ["pointer Close", "Escape"]) {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await inspect.focus();
+        await page.keyboard.press("Enter");
+        await expect(drawer.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(drawer).toBeVisible();
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await expect(drawer).toBeVisible();
+        expect(await drawer.evaluate(node => node.matches(":modal")), `modal after the docked round trip, ${method}`).toBe(true);
+        if (method === "pointer Close") await drawer.getByRole("button", { name: "Close", exact: true }).click();
+        else await page.keyboard.press("Escape");
+        await expect(drawer).toBeHidden();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await expect(inspect, `settled focus after ${method}`).toBeFocused();
+        expect(await focusSeen(page), `visible row focus after ${method}`).toBe("seen");
+        await page.keyboard.press("Enter");
+        await expect(drawer).toBeVisible();
+        await expect(editor).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(drawer).toBeHidden();
+        await expect(inspect).toBeFocused();
+      }
     }
     expect(errors).toEqual([]);
   });

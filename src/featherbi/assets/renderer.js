@@ -1205,6 +1205,7 @@ const MIN_DRAG = 4; // pixels; up to it the gesture is a click (the chart librar
 // Escape, a second finger and a cancelled pointer bring the windows of the press back; a change of the filters ends it where it is.
 // `ended(dragged, before)` runs once: whether it went further than a click, and the windows it began on.
 let panEnd = null; // ends the Pan drag in progress; with `keep` the windows reached stay
+let panSlot = null; // the zoom group of that drag
 let panStale = null; // true once the filters are not those it began on
 function zoomPan(member, event, { width, height }, ended) {
   panEnd?.(true); // a press whose release never arrived
@@ -1237,7 +1238,7 @@ function zoomPan(member, event, { width, height }, ended) {
     removeEventListener("pointerup", release);
     removeEventListener("pointercancel", release);
     document.removeEventListener("selectstart", noSelect);
-    panEnd = panStale = null;
+    panEnd = panSlot = panStale = null;
     if (!keep) zoomShow(member.slot, before.window, member, before.local, true);
     ended(dragged, before);
   };
@@ -1247,6 +1248,7 @@ function zoomPan(member, event, { width, height }, ended) {
   addEventListener("pointercancel", release);
   document.addEventListener("selectstart", noSelect);
   panEnd = end;
+  panSlot = member.slot;
   panStale = () => heldKey() !== began;
 }
 document.addEventListener("keydown", event => event.key === "Escape" && panEnd?.(false));
@@ -1984,11 +1986,12 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     for (const type of ["touchend", "touchcancel"]) addEventListener(type, event => !event.touches.length && done());
   }
   const wheeled = managed ? zoomWheel(link) : null;
-  // Reset zoom is no step: it leaves nothing to undo. The page's windows end for the group, and this chart's own with them; an
-  // author's dataZoom is reset on the chart, which reports it.
+  // Reset zoom is no step: it leaves nothing to undo. A live Pan in this zoom group ends where it is, so a later second finger cannot
+  // restore its press window. The page's windows end for the group, and this chart's own with them; an author's dataZoom reports its reset.
   const resetZoom = () => {
     const chart = getChart();
     if (!chart) return;
+    if (panSlot === link.slot) panEnd?.(true);
     held = null;
     if (managed) zoomShow(link.slot, null, link, link.whole());
     else for (const [dataZoomIndex] of (chart.getOption()?.dataZoom ?? []).entries()) chart.dispatchAction({ type: "dataZoom", dataZoomIndex, start: 0, end: 100 });

@@ -2015,6 +2015,40 @@ test.describe("Pan pinch", () => {
     await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
     await expect.soft(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 2000 });
   });
+  test("Reset of an unrelated group does not commit a cancelled Pan", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await open(page, "isolated-controls", "#zoom=numbers:25..75&zoom=other:20..80");
+    await shows(page, "Rows", "21");
+    const chart = tile(page, "ECharts points");
+    const other = tile(page, "Other group");
+    const mark = tile(page, "Vega points").locator("g.role-mark path").nth(8);
+    await expect(mark).toBeVisible();
+    const initialX = (await mark.boundingBox()).x;
+    const center = await chartPoint(page, "ECharts points", [50, 50]);
+    const panel = await openZoom(chart);
+    await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+    await panel.getByRole("button", { name: "Pan", exact: true }).click();
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+    const first = { x: center.x, y: center.y, id: 1 };
+    const moved = { ...first, x: first.x + 34 };
+    await touch("touchStart", [first]);
+    await touch("touchMove", [moved]);
+    const reset = other.getByRole("button", { name: "Reset zoom", exact: true });
+    await other.getByRole("button", { name: "Zoom", exact: true }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(reset).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => zoomWindow(page, "Other group")).toEqual({ start: 0, end: 100 });
+    await touch("touchStart", [moved, { x: moved.x + 20, y: moved.y, id: 2 }]);
+    await touch("touchEnd", []);
+    const windows = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).getAll("zoom");
+    await expect.soft.poll(windows, { timeout: 2000 }).toEqual(["numbers:25..75"]);
+    await expect.soft.poll(() => zoomWindow(page, "ECharts points"), { timeout: 2000 }).toEqual({ start: 25, end: 75 });
+    await expect.soft.poll(async () => Math.abs((await mark.boundingBox()).x - initialX), { timeout: 2000 }).toBeLessThanOrEqual(1);
+    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
+    await expect.soft(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled({ timeout: 2000 });
+  });
   for (const move of [0, 45]) test(`anchored Pan landing and ${move}px movement preserve a brush after the click delay`, async ({ page }) => {
     await open(page, "pan-brush", "#n=15..85&zoom=g:25..75");
     await shows(page, "Rows", "71");
@@ -2063,7 +2097,7 @@ test.describe("Pan pinch", () => {
     await expect.poll(window).toBeNull();
     await expect(undo).toBeDisabled();
   });
-  test("Reset during a Pan touch remains reset after release", async ({ page }) => {
+  for (const timing of ["before landing", "after landing"]) test(`Reset ${timing} during a Pan touch remains reset after release`, async ({ page }) => {
     await open(page, "linked-controls", "#zoom=numbers:25..75");
     await shows(page, "Rows", "21");
     const chart = tile(page, "ECharts points");
@@ -2073,14 +2107,22 @@ test.describe("Pan pinch", () => {
     const reset = chart.getByRole("button", { name: "Reset zoom", exact: true });
     const cdp = await page.context().newCDPSession(page);
     const first = { x: center.x - 40, y: center.y, id: 1 };
+    const second = { x: center.x + 40, y: center.y, id: 2 };
+    const window = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first, { x: center.x + 40, y: center.y, id: 2 }] });
-    await reset.focus();
+    if (timing === "after landing") await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first, second] });
+    await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(reset).toBeFocused();
     await page.keyboard.press("Enter");
+    await expect.poll(window).toBeNull();
+    await expect.poll(() => zoomWindow(page, "ECharts points")).toEqual({ start: 0, end: 100 });
+    if (timing === "before landing") await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first, second] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom"), { timeout: 2000 }).toBeNull();
+    await expect.soft.poll(window, { timeout: 2000 }).toBeNull();
+    await expect.soft.poll(() => zoomWindow(page, "ECharts points"), { timeout: 2000 }).toEqual({ start: 0, end: 100 });
     await chart.getByRole("button", { name: "Zoom, Pan on", exact: true }).click();
-    await expect(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
+    await expect.soft(panel.getByRole("button", { name: "Undo zoom", exact: true })).toBeDisabled();
   });
 });
 

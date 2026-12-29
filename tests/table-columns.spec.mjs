@@ -1054,6 +1054,9 @@ for (const [name, viewport] of [["390 px, where it covers the page", { width: 39
     // Nothing under it takes a pointer either: the pager stays on its page.
     await page.mouse.click(8, viewport.height - 8);
     await expect(drawer).toBeVisible();
+    await page.setViewportSize(viewport.width === 390 ? { width: 1440, height: 900 } : { width: 390, height: 844 });
+    await expect(drawer).toBeVisible();
+    expect(await drawer.evaluate(node => node.matches(":modal")), "still modal after crossing the layout breakpoint").toBe(true);
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();
     await expect(inspect).toBeFocused();
@@ -1117,6 +1120,23 @@ test("on a click: table a double click on an inspectable cell opens the row view
   await page.keyboard.press("Enter");
   await expect(drawer.getByRole("button", { name: "Copy doc", exact: true })).toBeFocused();
   await expect(kpi(page)).toContainText("$850.00");
+  expect(errors).toEqual([]);
+});
+
+test("Back to a filtered link wins over an inspectable row click that is still waiting", async ({ page }) => {
+  const errors = await open(page);
+  const tile = table(page, "Rowclick");
+  await expect(rows(tile)).toHaveCount(12);
+  await page.evaluate(() => { location.hash = "region=US"; });
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await page.evaluate(() => { location.hash = ""; });
+  await expect(kpi(page)).toContainText("$2,260.50");
+  // One browser task makes the ordering deterministic: EU's inspectable JSON click waits, then Back restores the US link.
+  await cells(tile, 0).nth(2).evaluate(node => { node.click(); history.back(); });
+  await expect(kpi(page)).toContainText("$1,410.50");
+  await page.waitForTimeout(600);
+  expect(new URL(page.url()).hash).toBe("#region=US");
+  await expect(kpi(page)).toContainText("$1,410.50");
   expect(errors).toEqual([]);
 });
 

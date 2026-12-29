@@ -14,11 +14,31 @@ import { filterButton, setFilter } from "./filter-control.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const OTHER_DESIGNS = ["market-desk", "timetable-board", "visible-grid"];
 const TITLES = ["Revenue", "Revenue vs target by region", "Orders", "Revenue by channel", "Region × month", "Sales rows", "Revenue by region \\(SQL\\)", "Note"]; // config order
+const FOCUS = `title: Focus
+name: focus
+sources:
+  sales: {read: "read_parquet('sales.parquet')"}
+dims:
+  region: {col: region}
+ranges:
+  revenue: {col: revenue}
+layout: tabs
+sections:
+  - title: Overview
+    tiles:
+      - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"}
+      - {type: table, title: Sales, source: sales, columns: [order_date, region, channel, revenue]}
+      - {type: control, title: Bounds, controls: [revenue]}
+  - title: Detail
+    tiles:
+      - {type: kpi, title: Orders, sql: "SELECT COUNT(*) AS value FROM sales WHERE {{filters:sales}}"}
+`;
 
 let tmp;
 test.beforeAll(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "design-"));
   for (const file of ["sales.parquet", "targets.xlsx"]) fs.copyFileSync(`${root}fixtures/hand/${file}`, path.join(tmp, file));
+  fs.writeFileSync(path.join(tmp, "focus.yaml"), FOCUS);
   const yaml = fs.readFileSync(`${root}fixtures/hand/acceptance.yaml`, "utf8");
   const edits = [
     ["    title: Revenue vs target by region\n", "    title: Revenue vs target by region\n    size: large\n"],
@@ -130,30 +150,46 @@ const FILTERS_AT = {
   "visible-grid": (at, tiles) => expect(at.x + at.width, "in a column left of the tiles").toBeLessThanOrEqual(Math.min(...tiles.map(t => t.x))),
 };
 
+test("default design: global Min and Max keep room for their text at 320 px with doubled text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(built("focus.yaml", "--offline"));
+  await revenueIs(page, "$2,260.50");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const range = page.getByRole("group", { name: "revenue", exact: true }).first();
+  for (const [name, value] of [["revenue minimum", "150"], ["revenue maximum", "200"]]) {
+    const input = range.getByRole("spinbutton", { name, exact: true });
+    await input.fill(value);
+    // At 200% text one digit is about one font-size wide. Padding and borders must leave at least that much content room.
+    expect(await input.evaluate(node => {
+      const style = getComputedStyle(node);
+      return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+    }), name).toBeGreaterThan(32);
+    await expect(input).toHaveValue(value);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test("a range typed in a control tile is applied on blur after crossing the layout breakpoint", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(built("focus.yaml", "--offline"));
+  await revenueIs(page, "$2,260.50");
+  const input = tile(page, "Bounds").getByRole("spinbutton", { name: "revenue minimum", exact: true });
+  await input.focus();
+  await page.keyboard.type("150");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect.poll(() => decodeURIComponent(new URL(page.url()).hash)).toBe("#revenue=150..");
+  await expect(input).toHaveValue("150");
+  await revenueIs(page, "$1,900.50");
+});
+
 // #443 (WCAG 2.4.7): crossing the layout breakpoint moves every tile to another parent, and a moved node loses the focus.
 // The control the reader was on has it afterwards, in sight; an open menu stays open under it. By element (the same node
 // is the active one) and by geometry (its middle is in the window, and nothing lies over it there). Larger text in the
 // browser crosses the same media query (its rem is the browser's text size, which a test cannot set), so the resize stands for it.
 test("a focused control keeps the focus, in sight, when a resize moves the tiles to the other layout", async ({ page }) => {
-  fs.writeFileSync(path.join(tmp, "focus.yaml"), `title: Focus
-name: focus
-sources:
-  sales: {read: "read_parquet('sales.parquet')"}
-dims:
-  region: {col: region}
-ranges:
-  revenue: {col: revenue}
-layout: tabs
-sections:
-  - title: Overview
-    tiles:
-      - {type: kpi, title: Revenue, format: currency, sql: "SELECT SUM(revenue) AS value FROM sales WHERE {{filters:sales}}"}
-      - {type: table, title: Sales, source: sales, columns: [order_date, region, channel, revenue]}
-      - {type: control, title: Bounds, controls: [revenue]}
-  - title: Detail
-    tiles:
-      - {type: kpi, title: Orders, sql: "SELECT COUNT(*) AS value FROM sales WHERE {{filters:sales}}"}
-`);
   const errors = watch(page);
   const [wide, narrow] = [{ width: 1440, height: 900 }, { width: 320, height: 800 }];
   await page.setViewportSize(wide);

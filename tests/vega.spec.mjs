@@ -982,23 +982,28 @@ tiles:
     const chart = page.getByRole("group", { name: "Points", exact: true });
     const selected = page.getByRole("group", { name: "Selected", exact: true });
     const marks = chart.locator("g.mark-symbol.role-mark path");
-    const opacities = () => marks.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity));
-    const check = async (hash, low, high, count, zoom) => {
-      await page.evaluate(value => { location.hash = value; }, hash);
+    const opacities = () => Promise.all(Array.from({ length: 101 }, (_, i) => marks.nth(i).evaluate(node => getComputedStyle(node).opacity)));
+    const verify = async (hash, low, high, count, zoom) => {
       await expect(selected.getByText(String(count), { exact: true })).toBeVisible();
       await expect(marks).toHaveCount(101);
-      await expect.poll(opacities).toEqual(Array.from({ length: 101 }, (_, i) => i >= low && i <= high ? "1" : "0.25"));
+      await expect.poll(opacities).toEqual(Array.from({ length: 101 }, (_, i) => low === null || i >= low && i <= high ? "1" : "0.25"));
       const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
       const expected = new URLSearchParams(hash);
       expect(params.get("x")).toBe(expected.get("x"));
       expect(params.get("y")).toBe(expected.get("y"));
       expect(params.get("zoom")).toBe(zoom);
     };
+    const check = async (hash, low, high, count, zoom) => {
+      await page.evaluate(value => { location.hash = value; }, hash);
+      await verify(hash, low, high, count, zoom);
+    };
 
     await page.goto(pathToFileURL(html).href + "#x=40..60&y=40..60&zoom=p:25..75");
-    await expect(selected.getByText("21", { exact: true })).toBeVisible();
-    await expect.poll(opacities).toEqual(Array.from({ length: 101 }, (_, i) => i >= 40 && i <= 60 ? "1" : "0.25"));
+    await verify("x=40..60&y=40..60&zoom=p:25..75", 40, 60, 21, "p:25..75");
     await check("x=80..90&y=80..90&zoom=p:25..75", 80, 90, 11, "p:25..75");
+    await chart.getByRole("button", { name: "Clear selection", exact: true }).press("Enter");
+    await verify("", null, null, 101, "p:25..75");
+    await check("", null, null, 101, null);
     await check("x=80..90&y=80..90", 80, 90, 11, null);
     await check("x=60..80&y=80..90&zoom=p:25..75", 80, 80, 1, "p:25..75");
     await check("x=60..80&y=80..90", 80, 80, 1, null);

@@ -3246,7 +3246,13 @@ async function vegaExact(view, links) {
       const ends = brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max].map(v => (v == null ? NaN : Number(v)));
       return ends.every(Number.isFinite) ? ends : null;
     });
-    if (!fields.length || values.includes(null) || (held.length === 1 && JSON.stringify(held[0].values) === JSON.stringify(values))) continue;
+    if (!fields.length) continue;
+    if (values.includes(null)) {
+      // Empty spans do not remove an exact tuple; clear it once every value in the linked selection is gone.
+      if (held.length && values.every(value => value === null)) await view.change(`${name}_store`, vega.changeset().remove(() => true)).runAsync();
+      continue;
+    }
+    if (held.length === 1 && JSON.stringify(held[0].values) === JSON.stringify(values)) continue;
     // A clamped pixel span can leave no tuple; the bound parameter still supplies the unit for the exact filter tuple.
     await view.change(`${name}_store`, vega.changeset().remove(() => true).insert({ unit: held[0]?.unit ?? view.featherbi[link.role].unit, fields, values })).runAsync();
   }

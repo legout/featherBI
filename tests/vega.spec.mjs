@@ -952,6 +952,76 @@ test("a vega tile's selection sets the filters and follows them, and an author `
   }
 });
 
+test("a Vega selection outside its zoomed window keeps exactly its filtered points lit", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-zoom-selection-"));
+  try {
+    const config = `title: Vega zoom selection
+sources:
+  points: {read: "(SELECT i AS x, i AS y FROM range(0, 101) t(i))"}
+ranges:
+  x: {col: x}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Selected, sql: "SELECT COUNT(*) AS value FROM points WHERE {{filters:points}}"}
+  - type: vega
+    title: Points
+    select: {x: x, y: y}
+    zoom: {sync: p}
+    sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY x"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.25}
+`;
+    const html = path.join(dir, "out.html");
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), config);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const chart = page.getByRole("group", { name: "Points", exact: true });
+    const selected = page.getByRole("group", { name: "Selected", exact: true });
+    const marks = chart.locator("g.mark-symbol.role-mark path");
+    const opacities = () => Promise.all(Array.from({ length: 101 }, (_, i) => marks.nth(i).evaluate(node => getComputedStyle(node).opacity)));
+    const verify = async (hash, low, high, count, zoom) => {
+      await expect(selected.getByText(String(count), { exact: true })).toBeVisible();
+      await expect(marks).toHaveCount(101);
+      await expect.poll(opacities).toEqual(Array.from({ length: 101 }, (_, i) => low === null || i >= low && i <= high ? "1" : "0.25"));
+      const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+      const expected = new URLSearchParams(hash);
+      expect(params.get("x")).toBe(expected.get("x"));
+      expect(params.get("y")).toBe(expected.get("y"));
+      expect(params.get("zoom")).toBe(zoom);
+    };
+    const check = async (hash, low, high, count, zoom) => {
+      await page.evaluate(value => { location.hash = value; }, hash);
+      await verify(hash, low, high, count, zoom);
+    };
+
+    await page.goto(pathToFileURL(html).href + "#x=40..60&y=40..60&zoom=p:25..75");
+    await verify("x=40..60&y=40..60&zoom=p:25..75", 40, 60, 21, "p:25..75");
+    await check("x=80..90&y=80..90&zoom=p:25..75", 80, 90, 11, "p:25..75");
+    await chart.getByRole("button", { name: "Clear selection", exact: true }).press("Enter");
+    await verify("", null, null, 101, "p:25..75");
+    await check("", null, null, 101, null);
+    await check("x=80..90&y=80..90", 80, 90, 11, null);
+    await check("x=60..80&y=80..90&zoom=p:25..75", 80, 80, 1, "p:25..75");
+    await check("x=60..80&y=80..90", 80, 80, 1, null);
+
+    // A continuous x-only interval keeps open endpoints active, not confused with no linked selection.
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), config.replace("select: {x: x, y: y}", "select: {x: x}").replace("encodings: [x, y]", "encodings: [x]"));
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(html).href + "#x=40..60");
+    await page.reload(); // the same path with a new fragment alone would keep the previous xy document
+    await verify("x=40..60", 40, 60, 21, null);
+    await check("x=50..", 50, 100, 51, null);
+    await check("x=..40", 0, 40, 41, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Spec 0013 §5 over a CLI-built page: the three selection tiles of one dashboard share the filters. Sixteen states, revenue
 // 10 x alphabetical position, so Baden-Württemberg + Bayern + Berlin = 10 + 20 + 30 = 60 and Bayern + Berlin = 50.
 const selectionPage = async (page, tiles) => {

@@ -1017,6 +1017,53 @@ tiles:
     await verify("x=40..60", 40, 60, 21, null);
     await check("x=50..", 50, 100, 51, null);
     await check("x=..40", 0, 40, 41, null);
+
+    // #463: a numeric range on a measure-sorted ordinal axis tests values, not their screen positions.
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Vega sorted ordinal selection
+sources:
+  points: {read: "(VALUES (0,0),(1,10),(2,45),(3,55),(4,50),(5,60),(6,66),(7,75),(8,80),(9,90),(10,100)) t(k,y)"}
+ranges:
+  k: {col: k}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Selected, sql: "SELECT COUNT(*) AS value FROM points WHERE {{filters:points}}"}
+  - type: vega
+    title: Sorted ordinal
+    select: {x: k, y: y}
+    zoom: {sync: p}
+    sql: "SELECT k, y FROM points WHERE {{filters:points}} ORDER BY k"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+      mark: point
+      encoding:
+        x: {field: k, type: ordinal, sort: {field: y, order: ascending}}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.25}
+`);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(html).href);
+    await page.reload(); // load the new document before its different range names enter the fragment
+    await page.evaluate(() => { location.hash = "k=2..3&y=40..60"; });
+    const ordinal = page.getByRole("group", { name: "Sorted ordinal", exact: true });
+    const ordinalMarks = ordinal.locator("g.mark-symbol.role-mark path");
+    await expect(selected.getByText("2", { exact: true })).toBeVisible();
+    await expect(ordinalMarks).toHaveCount(11);
+    const ordinalOpacities = () => Promise.all(Array.from({ length: 11 }, (_, i) => ordinalMarks.nth(i).evaluate(node => getComputedStyle(node).opacity)));
+    const expected = Array.from({ length: 11 }, (_, i) => i === 2 || i === 3 ? "1" : "0.25");
+    const x = async i => (await ordinalMarks.nth(i).boundingBox()).x;
+    expect(await x(2)).toBeLessThan(await x(4));
+    expect(await x(4)).toBeLessThan(await x(3));
+    await expect.poll(ordinalOpacities).toEqual(expected);
+    await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+    const zoomButton = name => ordinal.getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name, exact: true });
+    const ordinalZoom = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await zoomButton("Zoom in").click();
+    await expect.poll(ordinalZoom).toMatch(/^p:/);
+    await expect.poll(ordinalOpacities).toEqual(expected);
+    await zoomButton("Zoom out").click();
+    await expect.poll(ordinalZoom).toBeNull();
+    await expect.poll(ordinalOpacities).toEqual(expected);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

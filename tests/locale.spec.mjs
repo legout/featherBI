@@ -118,6 +118,8 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     // An author's own clearance for a bottom legend, without the slider; and ordinary days beside the same eight-digit totals.
     { type: "echarts", preset: "scatter", title: "Epoch legend", size: "wide", zoom: false, option: { xAxis: { axisLabel: { formatter: "{value} ms" } }, grid: { bottom: 28 }, legend: { bottom: 0 }, series: [{ name: "Tageswerte" }] }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, i AS y FROM range(0, 10) t(i)" },
     { type: "echarts", preset: "scatter", title: "German totals", size: "wide", sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, 10000000 + 100000 * i AS y FROM range(0, 10) t(i)" },
+    // The same totals with an author's larger labels on both axes: the y labels count toward the date margin, not on top of it.
+    { type: "echarts", preset: "scatter", title: "Large totals", size: "wide", option: { xAxis: { axisLabel: { fontSize: 18 } }, yAxis: { axisLabel: { fontSize: 18 } } }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, 10000000 + 100000 * i AS y FROM range(0, 10) t(i)" },
     { type: "echarts", preset: "scatter", title: "Authored time", size: "wide", option: { xAxis: { type: "time", axisLabel: { formatter: "{dd}.{MM}." } } }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, i AS y FROM range(0, 10) t(i)" },
     { type: "table", title: "Days", sql: "SELECT order_date, SUM(revenue) AS revenue, COUNT(*) * 1000 AS n, AVG(revenue)::DOUBLE / 3 AS third FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
   ];
@@ -157,22 +159,26 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     await drawn(page, "Authored time");
     await drawn(page, "Epoch legend");
     await drawn(page, "German totals");
+    await drawn(page, "Large totals");
     await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 2, true);
     await expectPaintedXAxis(page, "Epoch totals", /^\d{1,3}(,\d{3})+ ms$/, 2, true);
     await expectPaintedXAxis(page, "Epoch legend", /^\d{1,3}(,\d{3})+ ms$/, 2, true, "Tageswerte");
     await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 2, true);
+    await expectPaintedXAxis(page, "Large totals", /^\d\d\.12\.2026$/, 2, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/, 2);
     await page.setViewportSize({ width: 320, height: 700 });
     await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Epoch totals", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Epoch legend", /^\d{1,3}(,\d{3})+ ms$/, 1, true, "Tageswerte");
     await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 1, true);
+    await expectPaintedXAxis(page, "Large totals", /^\d\d\.12\.2026$/, 1, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/);
     await page.addStyleTag({ content: "html { font-size: 200% !important }" });
     await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Epoch totals", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Epoch legend", /^\d{1,3}(,\d{3})+ ms$/, 1, true, "Tageswerte");
     await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 1, true);
+    await expectPaintedXAxis(page, "Large totals", /^\d\d\.12\.2026$/, 1, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/);
   }, true);
 });

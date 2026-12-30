@@ -598,13 +598,13 @@ function vegaTheme() {
 
 // Vega-Lite dims a bound legend's labels with its marks; labels stay readable while the symbols still show the selection.
 function vegaReadableLegend(spec) {
-  const visit = node => {
-    if (!node || typeof node !== "object") return;
-    for (const legend of node.legends ?? []) {
+  // Only compiled scopes (the root and its group marks) hold guides; row values and metadata are never walked.
+  const visit = scope => {
+    for (const legend of scope.legends ?? []) {
       const labels = legend.encode?.labels;
       if (labels?.interactive && Array.isArray(labels.update?.opacity)) labels.update.opacity = { value: legend.labelOpacity ?? 1 };
     }
-    for (const child of Object.values(node)) if (child && typeof child === "object") visit(child);
+    for (const mark of scope.marks ?? []) if (mark.type === "group") visit(mark);
   };
   visit(spec);
   return spec;

@@ -89,7 +89,7 @@ tiles:
   - type: vega
     title: Chart
     select: {x: qty, color: region}
-    sql: "SELECT amount, region FROM t WHERE {{filters:t}} ORDER BY amount"
+    sql: "SELECT amount, region, amount AS legends FROM t WHERE {{filters:t}} ORDER BY amount"
     spec:
       params:
         - {name: span, select: {type: interval, encodings: [x]}}
@@ -121,6 +121,8 @@ tiles:
     const chart = page.getByRole("group", { name: "Chart", exact: true });
     const legendB = chart.locator("g.role-legend").getByText("B", { exact: true });
     const referenceChart = () => (referencePage ?? page).getByRole("group", { name: "Chart", exact: true });
+    // The unplotted numeric column named like a Vega scope key is data, never a guide: every row still draws.
+    await expect(referenceChart().locator("g.mark-symbol.role-mark path")).toHaveCount(7);
     const legendOffset = async name => {
       const reference = referenceChart();
       const item = name === "B" ? reference.locator("g.role-legend").getByText("B", { exact: true }) : reference.locator("g.role-legend g.mark-symbol path").first();

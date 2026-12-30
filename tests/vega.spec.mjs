@@ -29,8 +29,52 @@ async function pngPixels(page, download) {
   }, bytes.toString("base64"));
 }
 
-for (const renderer of ["svg", "canvas"]) test(`an authored Vega ${renderer} legend selection preserves the chart's interval`, async ({ page }) => {
+// WCAG 1.4.3: composite the label's painted colour and opacity over the page backgrounds, as the browser does.
+const svgTextContrast = label => label.evaluate(node => {
+  const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  const luminance = () => [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const paint = (color, alpha = 1) => Object.assign(context, { globalAlpha: alpha, fillStyle: color }).fillRect(0, 0, 1, 1);
+  const backgrounds = [];
+  for (let n = node; n; n = n.parentElement) backgrounds.unshift(getComputedStyle(n).backgroundColor);
+  paint("#fff");
+  for (const background of backgrounds) paint(background);
+  const behind = luminance();
+  let opacity = 1;
+  for (let n = node; n; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity);
+  paint(getComputedStyle(node).fill, opacity);
+  const text = luminance();
+  return (Math.max(text, behind) + 0.05) / (Math.min(text, behind) + 0.05);
+});
+
+// Canvas has no label DOM: read its painted pixels in the corresponding SVG label's rectangle and use the strongest glyph pixel.
+const canvasTextContrast = (canvas, rect) => canvas.evaluate((node, rect) => {
+  const bounds = node.getBoundingClientRect();
+  const sx = Math.max(0, Math.floor(rect.x * node.width / bounds.width));
+  const sy = Math.max(0, Math.floor(rect.y * node.height / bounds.height));
+  const width = Math.min(node.width - sx, Math.ceil(rect.width * node.width / bounds.width));
+  const height = Math.min(node.height - sy, Math.ceil(rect.height * node.height / bounds.height));
+  const copy = Object.assign(document.createElement("canvas"), { width, height });
+  const context = copy.getContext("2d", { willReadFrequently: true });
+  const luminance = data => [...data].slice(0, 3).map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const paint = (color, alpha = 1) => Object.assign(context, { globalAlpha: alpha, fillStyle: color }).fillRect(0, 0, width, height);
+  const backgrounds = [];
+  for (let n = node; n; n = n.parentElement) backgrounds.unshift(getComputedStyle(n).backgroundColor);
+  paint("#fff");
+  for (const background of backgrounds) paint(background);
+  const behind = luminance(context.getImageData(0, 0, 1, 1).data);
+  context.drawImage(node, sx, sy, width, height, 0, 0, width, height);
+  const { data } = context.getImageData(0, 0, width, height);
+  let strongest = 1;
+  for (let i = 0; i < data.length; i += 4) {
+    const text = luminance(data.subarray(i, i + 3));
+    strongest = Math.max(strongest, (Math.max(text, behind) + 0.05) / (Math.min(text, behind) + 0.05));
+  }
+  return strongest;
+}, rect);
+
+for (const renderer of ["svg", "canvas"]) test(`an authored Vega ${renderer} legend keeps labels readable and selection preserves the chart's interval`, async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-legend-interval-"));
+  let referencePage;
   try {
     const dashboard = `title: Legend interval
 name: legend-interval
@@ -45,7 +89,7 @@ tiles:
   - type: vega
     title: Chart
     select: {x: qty, color: region}
-    sql: "SELECT amount, region FROM t WHERE {{filters:t}} ORDER BY amount"
+    sql: "SELECT amount, region, amount AS legends FROM t WHERE {{filters:t}} ORDER BY amount"
     spec:
       params:
         - {name: span, select: {type: interval, encodings: [x]}}
@@ -62,30 +106,75 @@ tiles:
       fs.writeFileSync(path.join(dir, "dashboard.yaml"), spec);
       execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", output]), { cwd: dir, stdio: "pipe" });
     };
-    let symbolOffset;
     if (renderer === "canvas") {
-      // The SVG and canvas use the same Vega layout; locate the legend symbol in the SVG reference.
+      // Canvas uses the SVG layout as its public coordinate reference.
       const referenceHtml = path.join(dir, "reference.html");
       build(dashboard, referenceHtml);
-      await page.goto(pathToFileURL(referenceHtml).href + "#qty=2..4");
-      const reference = page.getByRole("group", { name: "Chart", exact: true });
-      const symbol = reference.locator("g.role-legend g.mark-symbol path").first();
-      await expect(symbol).toBeVisible();
-      const [svgBox, symbolBox] = await Promise.all([reference.locator("svg.marks").boundingBox(), symbol.boundingBox()]);
-      symbolOffset = { x: symbolBox.x + symbolBox.width / 2 - svgBox.x, y: symbolBox.y + symbolBox.height / 2 - svgBox.y };
+      referencePage = await page.context().newPage();
+      await referencePage.goto(pathToFileURL(referenceHtml).href + "#region=A&qty=2..4");
     }
     build(renderer === "canvas" ? dashboard.replace("    spec:\n      params:", "    spec:\n      usermeta: {embedOptions: {renderer: canvas}}\n      params:") : dashboard, html);
     await countHashWrites(page);
-    await page.goto(pathToFileURL(html).href + "#qty=2..4");
+    await page.goto(pathToFileURL(html).href + "#region=A&qty=2..4");
     const total = page.getByRole("group", { name: "Total", exact: true });
-    await expect(total.getByText("9", { exact: true })).toBeVisible(); // 2 + 3 + 4
+    await expect(total.getByText("6", { exact: true })).toBeVisible(); // A: 2 + 4
     const chart = page.getByRole("group", { name: "Chart", exact: true });
+    const legendB = chart.locator("g.role-legend").getByText("B", { exact: true });
+    const referenceChart = () => (referencePage ?? page).getByRole("group", { name: "Chart", exact: true });
+    // The unplotted numeric column named like a Vega scope key is data, never a guide: every row still draws.
+    await expect(referenceChart().locator("g.mark-symbol.role-mark path")).toHaveCount(7);
+    const legendOffset = async name => {
+      const reference = referenceChart();
+      const item = name === "B" ? reference.locator("g.role-legend").getByText("B", { exact: true }) : reference.locator("g.role-legend g.mark-symbol path").first();
+      await expect(item).toBeVisible();
+      const [svgBox, box] = await Promise.all([reference.locator("svg.marks").boundingBox(), item.boundingBox()]);
+      return { x: box.x - svgBox.x, y: box.y - svgBox.y, width: box.width, height: box.height };
+    };
+    const setView = async (scheme, size) => {
+      for (const current of [page, referencePage].filter(Boolean)) {
+        await current.setViewportSize(size);
+        await current.getByRole("checkbox", { name: "Dark theme", exact: true }).setChecked(scheme === "dark");
+        await expect(current.locator("html")).toHaveAttribute("data-theme", scheme === "dark" ? "night" : "winter");
+      }
+    };
+    for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) for (const scheme of ["light", "dark"]) {
+      await setView(scheme, size);
+      // B's mark stays dimmed; only its still-interactive label must not dim.
+      await expect(referenceChart().locator("g.mark-symbol.role-mark path").nth(1)).toHaveCSS("opacity", "0.35");
+      if (renderer === "svg") {
+        await expect(legendB).toBeVisible();
+        expect(await svgTextContrast(legendB), `${renderer} ${scheme} ${size.width}px`).toBeGreaterThanOrEqual(4.5);
+      } else {
+        const rect = await legendOffset("B");
+        const canvas = chart.locator("canvas");
+        await expect(canvas).toBeVisible();
+        expect(await canvasTextContrast(canvas, rect), `${renderer} ${scheme} ${size.width}px`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    // B's label itself remains a working legend control at the narrow dark size.
+    if (renderer === "svg") await legendB.click();
+    else {
+      const rect = await legendOffset("B");
+      await chart.locator("canvas").click({ position: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } });
+    }
+    await expect.soft(page.getByRole("status")).toHaveText("Filters applied: region B; qty 2 – 4.", { timeout: 5000 });
+    await expect.soft(total.getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await pageHash(page)).toBe("#region=B&qty=2..4");
+    expect.soft(await hashWrites(page)).toBe(1);
+
+    // Retain the original A legend and interval journey at desktop light.
+    const desktop = { width: 1440, height: 900 };
+    await page.goto(pathToFileURL(html).href + "#qty=2..4");
+    await setView("light", desktop);
+    await page.evaluate(() => { window.rangeChanges = []; });
+    await expect(total.getByText("9", { exact: true })).toBeVisible(); // 2 + 3 + 4
     const legendA = chart.locator("g.role-legend").getByText("A", { exact: true });
     const clickLegendA = async shift => {
       if (renderer === "svg") return legendA.click(shift ? { modifiers: ["Shift"] } : {});
+      const rect = await legendOffset("A");
       const canvas = chart.locator("canvas");
       await expect(canvas).toBeVisible();
-      await canvas.click({ position: symbolOffset, modifiers: shift ? ["Shift"] : [] });
+      await canvas.click({ position: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }, modifiers: shift ? ["Shift"] : [] });
     };
     await clickLegendA(false);
     await expect.soft(page.getByRole("status")).toHaveText("Filters applied: region A; qty 2 – 4.", { timeout: 5000 });
@@ -101,6 +190,7 @@ tiles:
     await expect.soft(total.getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
     expect.soft(await pageHash(page)).toBe("#qty=2..4");
   } finally {
+    await referencePage?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

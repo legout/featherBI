@@ -3262,7 +3262,13 @@ async function vegaExact(view, links, rows) {
         return Number.isFinite(value) ? [Math.min(low, value), Math.max(high, value)] : [low, high];
       }, [Infinity, -Infinity]);
       if (!isBrushed(target)) return domain;
-      const ends = (brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max]).map((v, i) => Number(v == null ? domain[i] : v));
+      const range = brushKind(target) === "date" ? null : rangeOf(state.ranges, target);
+      const ends = (brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [range.min, range.max]).map((v, i) => Number(v == null ? domain[i] : v));
+      // An open bound beyond the queried extent is empty: pin it to the explicit end instead of reversing the pair.
+      if (range && (range.min == null) !== (range.max == null) && ends[0] > ends[1]) {
+        const at = range.min == null ? ends[1] : ends[0];
+        return [at, at];
+      }
       return ends.every(Number.isFinite) ? ends : null;
     });
     if (!fields.length || values.includes(null)) continue;

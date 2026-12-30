@@ -1022,7 +1022,9 @@ tiles:
     // #463: a numeric range on a measure-sorted ordinal axis tests values, not their screen positions.
     const ordinalConfig = `title: Vega sorted ordinal selection
 sources:
-  points: {read: "(VALUES (0,0),(1,10),(2,45),(3,55),(4,50),(5,60),(6,66),(7,75),(8,80),(9,90),(10,100)) t(k,y)"}
+  points: {read: "(SELECT *, IF(k >= 2, 'A', 'B') AS region FROM (VALUES (0,0),(1,10),(2,45),(3,55),(4,50),(5,60),(6,66),(7,75),(8,80),(9,90),(10,100)) t(k,y))"}
+dims:
+  region: {col: region}
 ranges:
   k: {col: k}
   y: {col: y}
@@ -1051,7 +1053,10 @@ tiles:
     const ordinalMarks = ordinal.locator("g.mark-symbol.role-mark path");
     await expect(selected.getByText("2", { exact: true })).toBeVisible();
     await expect(ordinalMarks).toHaveCount(11);
-    const ordinalOpacities = () => Promise.all(Array.from({ length: 11 }, (_, i) => ordinalMarks.nth(i).evaluate(node => getComputedStyle(node).opacity)));
+    const ordinalOpacities = async () => {
+      const count = await ordinalMarks.count();
+      return Promise.all(Array.from({ length: count }, (_, i) => ordinalMarks.nth(i).evaluate(node => getComputedStyle(node).opacity)));
+    };
     const expected = Array.from({ length: 11 }, (_, i) => i === 2 || i === 3 ? "1" : "0.25");
     const x = async i => (await ordinalMarks.nth(i).boundingBox()).x;
     expect(await x(2)).toBeLessThan(await x(4));
@@ -1108,6 +1113,52 @@ tiles:
     await expect(selected.getByText("2", { exact: true })).toBeVisible();
     await expect.poll(ordinalOpacities).toEqual(Array.from({ length: 11 }, (_, i) => i === 8 || i === 9 ? "1" : "0.25"));
     expect(await pageHash(page)).toBe("#k=2..9&y=80..&zoom=p:25..75");
+
+    // On restricted rows, an open bound beyond the available extent is empty, never a reversed interval with a false match.
+    for (const [region, members, bound, value, filter] of [
+      ["A", 9, "maximum", "20", "..20"],
+      ["B", 2, "minimum", "20", "20.."],
+    ]) {
+      const keys = region === "A" ? "2..9" : "0..1";
+      await page.goto(`${pathToFileURL(html).href}#region=${region}&k=${keys}`);
+      await page.reload();
+      if (!await zoomButton("Zoom in").isVisible()) await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+      await zoomButton("Zoom in").click();
+      await expect.poll(ordinalZoom).toMatch(/^p:/);
+      const zoomed = await ordinalZoom();
+      const input = page.getByRole("spinbutton", { name: `y ${bound}`, exact: true });
+      await input.fill(value);
+      await input.press("Tab");
+      await expect(selected.getByText("0", { exact: true })).toBeVisible();
+      await expect(ordinalMarks).toHaveCount(members);
+      await expect.soft.poll(ordinalOpacities, { timeout: 5000 }).toEqual(Array(members).fill("0.25"));
+      expect(await pageHash(page)).toBe(`#region=${region}&k=${keys}&y=${filter}&zoom=${zoomed}`);
+      if (!await zoomButton("Undo zoom").isVisible()) await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+      await zoomButton("Undo zoom").click();
+      await expect.poll(ordinalZoom).toBeNull();
+      await expect(selected.getByText("0", { exact: true })).toBeVisible();
+      await expect.soft.poll(ordinalOpacities, { timeout: 5000 }).toEqual(Array(members).fill("0.25"));
+      expect(await pageHash(page)).toBe(`#region=${region}&k=${keys}&y=${filter}`);
+    }
+
+    // Inclusive available edges and nonempty open ranges keep their real matches on the same restricted rows.
+    for (const [region, filter, count, lit] of [
+      ["A", "..45", 1, [2]],
+      ["A", "90..", 1, [9]],
+      ["A", "..60", 4, [2, 3, 4, 5]],
+      ["B", "10..", 1, [1]],
+      ["B", "0..", 2, [0, 1]],
+    ]) {
+      const first = region === "A" ? 2 : 0;
+      const keys = region === "A" ? "2..9" : "0..1";
+      const members = region === "A" ? 9 : 2;
+      await page.goto(`${pathToFileURL(html).href}#region=${region}&k=${keys}&y=${filter}`);
+      await page.reload();
+      await expect(selected.getByText(String(count), { exact: true })).toBeVisible();
+      await expect(ordinalMarks).toHaveCount(members);
+      await expect.poll(ordinalOpacities).toEqual(Array.from({ length: members }, (_, i) => lit.includes(first + i) ? "1" : "0.25"));
+      expect(await pageHash(page)).toBe(`#region=${region}&k=${keys}&y=${filter}`);
+    }
 
     // An open or absent companion range must not replace the exact ordinal members with pixel neighbours.
     for (const hash of ["k=2..3&y=40..", "k=2..3"]) {

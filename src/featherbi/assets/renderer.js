@@ -848,7 +848,10 @@ function chartOption(tile, preset, rows) {
       const step = unit * (ratio < 1.5 ? 1 : ratio < 2.5 ? 2 : ratio < 4 ? 3 : ratio < 7 ? 5 : 10);
       const last = step > 0 ? Number((Math.ceil(top / step) * step).toPrecision(12)) : top; // one x has no range
       bound.grid = { ...bound.grid, right: Math.max(16, Math.ceil(pixel.measureText(AXIS.format(last)).width / 2) + 2) };
-      bound.xAxis.axisLabel = { ...bound.xAxis.axisLabel, hideOverlap: true };
+      // An axis the author ends at the largest x paints that x instead, as long as it is written: it ends at the edge, unless the author aligns it.
+      const own = tile.option?.xAxis?.axisLabel;
+      const ends = tile.option?.xAxis?.max === "dataMax" && own?.align === undefined && own?.alignMaxLabel === undefined;
+      bound.xAxis.axisLabel = { ...bound.xAxis.axisLabel, hideOverlap: true, ...(ends ? { alignMaxLabel: "right" } : {}) };
     }
   }
   // Immediate by default; explicit durations opt back into ECharts motion.

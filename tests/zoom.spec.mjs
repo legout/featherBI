@@ -4174,11 +4174,46 @@ test.describe("guide touch", () => {
   });
 });
 
+// The actually painted x-axis labels, between the grid and its slider, as transformed CSS-pixel boxes on the canvas.
+const paintedXLabels = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const chart = (await import(charts.url)).getInstanceByDom(node);
+  const candidates = new Set(chart.getModel().getComponent("xAxis").axis.getViewLabels().map(label => label.formattedLabel));
+  const grid = chart.getModel().getComponent("grid").coordinateSystem.getRect();
+  return chart.getZr().storage.getDisplayList().filter(text => !text.invisible && candidates.has(text.style?.text)).map(text => {
+    const rect = text.getBoundingRect().clone();
+    rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
+    return { text: text.style.text, x: rect.x, y: rect.y, right: rect.x + rect.width, bottom: rect.y + rect.height };
+  }).filter(label => label.y >= grid.y + grid.height && label.y < node.clientHeight - 36).sort((a, b) => a.x - b.x);
+});
+async function expectGermanScatterDates(page) {
+  // Let the real chart finish its resize before reading its painted text.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect.poll(async () => (await paintedXLabels(page, "Scatter days")).every(label => /^\d\d\.12\.2026$/.test(label.text))).toBe(true);
+  const labels = await paintedXLabels(page, "Scatter days");
+  expect(labels.length).toBeGreaterThan(1);
+  expect(new Set(labels.map(label => label.text)).size).toBe(labels.length);
+  const canvas = await tile(page, "Scatter days").getByRole("img").evaluate(node => ({ width: node.clientWidth, height: node.clientHeight }));
+  for (const [index, label] of labels.entries()) {
+    const day = Date.parse(`2026-12-${label.text.slice(0, 2)}T00:00:00Z`);
+    expect(day).toBeGreaterThanOrEqual(Date.parse("2026-12-01T00:00:00Z"));
+    expect(day).toBeLessThanOrEqual(Date.parse("2026-12-10T00:00:00Z"));
+    expect(label.x).toBeGreaterThanOrEqual(0);
+    expect(label.y).toBeGreaterThanOrEqual(0);
+    expect(label.right).toBeLessThanOrEqual(canvas.width);
+    expect(label.bottom).toBeLessThanOrEqual(canvas.height);
+    if (index) expect(label.x).toBeGreaterThanOrEqual(labels[index - 1].right);
+  }
+}
+
 for (const origin of ["Scatter days", "Vega days"]) {
   test(`German ${origin} guide works by keyboard at 320px and doubled text`, async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 700 });
+    await page.setViewportSize({ width: 1440, height: 900 });
     const errors = await guides(page, "guides-de");
+    if (origin === "Scatter days") await expectGermanScatterDates(page);
+    await page.setViewportSize({ width: 320, height: 700 });
     await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+    if (origin === "Scatter days") await expectGermanScatterDates(page);
     const guide = guideOf(page, origin);
     await expect(guide).toHaveAccessibleName(`${origin}: Hilfslinie`);
     await expect(guide).toHaveAttribute("aria-valuetext", "Keine Hilfslinie");

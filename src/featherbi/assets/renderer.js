@@ -744,6 +744,7 @@ function freeOption(tile, rows, sources = []) {
 
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
 function chartOption(tile, preset, rows) {
+  const dateX = rows.dates.includes("x");
   // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
   // would read as an index, so it becomes text: `2025-01-05`, or the exact instant as `stampTexts` writes it.
   const spans = spanAxes(tile);
@@ -780,7 +781,7 @@ function chartOption(tile, preset, rows) {
   if (along?.type === "category" && !along.data) along.data = BIND.uniq([].concat(bound.dataset)[0].source, spans[0].column);
   // A scatter over days has a time axis in UTC, as its values are; with a `locale` its labels are that locale's dates.
   // Before the value axes get their number labels below.
-  if (onX === "date" && tile.preset === "scatter" && bound.xAxis.type === "value") {
+  if ((dateX || onX === "date") && tile.preset === "scatter" && bound.xAxis.type === "value") {
     bound.useUTC = true;
     bound.xAxis = { ...bound.xAxis, type: "time", ...(config.locale ? { axisLabel: { ...bound.xAxis.axisLabel, hideOverlap: true, formatter: v => DAY.format(new Date(v)) } } : {}) };
   }

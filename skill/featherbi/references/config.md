@@ -128,6 +128,7 @@ tiles:
 | `downloadFailed` | Download of {title} failed: {error} | Herunterladen von {title} fehlgeschlagen: {error} |
 | `downloadPngFailed` | PNG download of {title} failed. Try PNG again, or download the rows as CSV, Parquet or Excel. | PNG-Download von {title} fehlgeschlagen. Versuchen Sie PNG erneut oder laden Sie die Zeilen als CSV, Parquet oder Excel herunter. |
 | `noData` | No data for the current filters. | Keine Daten für die aktuellen Filter. |
+| `chartTooNarrow` | Not enough width for this chart. Use Download to get its data. | Zu wenig Platz für dieses Diagramm. Die Daten gibt es über „Download“. |
 | `chartActions` | Chart actions | Diagrammaktionen |
 | `selectRange` | Select range | Bereich auswählen |
 | `rectangle` | Rectangle | Rechteck |

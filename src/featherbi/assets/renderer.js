@@ -3108,7 +3108,7 @@ function mountVega(tile, handle) {
       }
       for (const link of links) await vegaWrite(view, link, view.featherbi[link.role], rows);
       await view.runAsync(); // the intervals' spans in one run: both axes of one parameter arrive together
-      await vegaExact(view, links);
+      await vegaExact(view, links, rows);
     } finally {
       syncing = false;
       quiet = false;
@@ -3237,25 +3237,41 @@ function vegaApply(pairs) {
 // A drawn interval lives in the view as pixels, and its values come back from them a hair off: an end mark of the filter's range would
 // fall out of it. Where every axis of an interval has a closed range in the filter state, the selection holds exactly those values.
 // Only an axis the selection stores as a continuous range (type `R`): one stored as a list of members (a band or point axis) keeps them.
-async function vegaExact(view, links) {
+async function vegaExact(view, links, rows) {
   for (const name of new Set(links.filter(link => brushKind(link.target) !== "dim").map(link => view.featherbi[link.role].name))) {
     const link = links.find(link => view.featherbi[link.role].name === name);
     const fields = view.signal(`${name}_tuple_fields`) ?? [];
     const held = view.data(`${name}_store`) ?? [];
-    const values = fields.map(({ field, type }, i) => {
-      if (type !== "R") return held[0]?.values[i] ?? null;
-      const target = links.find(link => link.field === field && view.featherbi[link.role].name === name)?.target;
-      if (target === undefined || !isBrushed(target)) return null;
-      const ends = brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [rangeOf(state.ranges, target).min, rangeOf(state.ranges, target).max].map(v => (v == null ? NaN : Number(v)));
-      return ends.every(Number.isFinite) ? ends : null;
-    });
-    if (!fields.length) continue;
-    if (values.includes(null)) {
-      // Empty spans do not remove an exact tuple; an open endpoint is active, so clear only with no active linked target.
-      const active = links.some(link => view.featherbi[link.role].name === name && isBrushed(link.target));
-      if (held.length && !active) await view.change(`${name}_store`, vega.changeset().remove(() => true)).runAsync();
+    const active = links.some(link => view.featherbi[link.role].name === name && isBrushed(link.target));
+    if (!active) {
+      if (held.length) await view.change(`${name}_store`, vega.changeset().remove(() => true)).runAsync();
       continue;
     }
+    const values = fields.map(({ field, type }, i) => {
+      const linked = links.find(link => link.field === field && view.featherbi[link.role].name === name);
+      if (type !== "R") {
+        // A sorted ordinal's pixel neighbours need not be its numeric neighbours.
+        if (linked && brushKind(linked.target) === "range" && isBrushed(linked.target)) return view.scale(linked.role).domain().filter(value => inBrush(linked.target, value));
+        return held[0]?.values[i] ?? null;
+      }
+      const target = linked?.target;
+      if (target === undefined) return null;
+      // A zoomed scale is only the viewport; inactive and open bounds span the queried data instead.
+      const domain = rows.reduce(([low, high], row) => {
+        const value = Number(row[linked.field]);
+        return Number.isFinite(value) ? [Math.min(low, value), Math.max(high, value)] : [low, high];
+      }, [Infinity, -Infinity]);
+      if (!isBrushed(target)) return domain;
+      const range = brushKind(target) === "date" ? null : rangeOf(state.ranges, target);
+      const ends = (brushKind(target) === "date" ? [Date.parse(state.from), Date.parse(state.to) + DAY_MS - 1] : [range.min, range.max]).map((v, i) => Number(v == null ? domain[i] : v));
+      // An open bound beyond the queried extent is empty: pin it to the explicit end instead of reversing the pair.
+      if (range && (range.min == null) !== (range.max == null) && ends[0] > ends[1]) {
+        const at = range.min == null ? ends[1] : ends[0];
+        return [at, at];
+      }
+      return ends.every(Number.isFinite) ? ends : null;
+    });
+    if (!fields.length || values.includes(null)) continue;
     if (held.length === 1 && JSON.stringify(held[0].values) === JSON.stringify(values)) continue;
     // A clamped pixel span can leave no tuple; the bound parameter still supplies the unit for the exact filter tuple.
     await view.change(`${name}_store`, vega.changeset().remove(() => true).insert({ unit: held[0]?.unit ?? view.featherbi[link.role].unit, fields, values })).runAsync();

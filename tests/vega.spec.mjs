@@ -953,6 +953,7 @@ test("a vega tile's selection sets the filters and follows them, and an author `
 });
 
 test("a Vega selection outside its zoomed window keeps exactly its filtered points lit", async ({ page }) => {
+  test.setTimeout(240_000); // the added zoom/filter edit journeys extend this multi-fixture offline test
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-zoom-selection-"));
   try {
     const config = `title: Vega zoom selection
@@ -1017,6 +1018,183 @@ tiles:
     await verify("x=40..60", 40, 60, 21, null);
     await check("x=50..", 50, 100, 51, null);
     await check("x=..40", 0, 40, 41, null);
+
+    // #463: a numeric range on a measure-sorted ordinal axis tests values, not their screen positions.
+    const ordinalConfig = `title: Vega sorted ordinal selection
+sources:
+  points: {read: "(SELECT *, IF(k >= 2, 'A', 'B') AS region FROM (VALUES (0,0),(1,10),(2,45),(3,55),(4,50),(5,60),(6,66),(7,75),(8,80),(9,90),(10,100)) t(k,y))"}
+dims:
+  region: {col: region}
+ranges:
+  k: {col: k}
+  y: {col: y}
+tiles:
+  - {type: kpi, title: Selected, sql: "SELECT COUNT(*) AS value FROM points WHERE {{filters:points}}"}
+  - type: vega
+    title: Sorted ordinal
+    select: {x: k, y: y}
+    zoom: {sync: p}
+    sql: "SELECT k, y FROM points WHERE {{filters:points}} ORDER BY k"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x, y]}}
+      mark: point
+      encoding:
+        x: {field: k, type: ordinal, sort: {field: y, order: ascending}}
+        y: {field: y, type: quantitative}
+        opacity: {condition: {param: span, value: 1}, value: 0.25}
+`;
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), ordinalConfig);
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    await page.goto(pathToFileURL(html).href);
+    await page.reload(); // load the new document before its different range names enter the fragment
+    await page.evaluate(() => { location.hash = "k=2..3&y=40..60"; });
+    const ordinal = page.getByRole("group", { name: "Sorted ordinal", exact: true });
+    const ordinalMarks = ordinal.locator("g.mark-symbol.role-mark path");
+    await expect(selected.getByText("2", { exact: true })).toBeVisible();
+    await expect(ordinalMarks).toHaveCount(11);
+    const ordinalOpacities = async () => {
+      const count = await ordinalMarks.count();
+      return Promise.all(Array.from({ length: count }, (_, i) => ordinalMarks.nth(i).evaluate(node => getComputedStyle(node).opacity)));
+    };
+    const expected = Array.from({ length: 11 }, (_, i) => i === 2 || i === 3 ? "1" : "0.25");
+    const x = async i => (await ordinalMarks.nth(i).boundingBox()).x;
+    expect(await x(2)).toBeLessThan(await x(4));
+    expect(await x(4)).toBeLessThan(await x(3));
+    await expect.poll(ordinalOpacities).toEqual(expected);
+    await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+    const zoomButton = name => ordinal.getByRole("group", { name: "Zoom", exact: true }).getByRole("button", { name, exact: true });
+    const ordinalZoom = () => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("zoom");
+    await zoomButton("Zoom in").click();
+    await expect.poll(ordinalZoom).toMatch(/^p:/);
+    await expect.poll(ordinalOpacities).toEqual(expected);
+    await zoomButton("Zoom out").click();
+    await expect.poll(ordinalZoom).toBeNull();
+    await expect.poll(ordinalOpacities).toEqual(expected);
+
+    // Editing filters under zoom must not turn the inactive y viewport into selection bounds.
+    await page.evaluate(() => { location.hash = "k=2..3"; });
+    await expect.poll(ordinalOpacities).toEqual(expected);
+    if (!await zoomButton("Zoom in").isVisible()) await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+    await zoomButton("Zoom in").click();
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).fill("9");
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).press("Tab");
+    const throughNine = Array.from({ length: 11 }, (_, i) => i >= 2 && i <= 9 ? "1" : "0.25");
+    await expect(selected.getByText("8", { exact: true })).toBeVisible();
+    await expect.poll(ordinalOpacities).toEqual(throughNine);
+    expect(await pageHash(page)).toBe("#k=2..9&zoom=p:25..75");
+    await zoomButton("Undo zoom").click();
+    await expect.poll(ordinalOpacities).toEqual(throughNine);
+    await expect(selected.getByText("8", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#k=2..9");
+
+    await zoomButton("Zoom in").click();
+    await page.getByRole("spinbutton", { name: "k minimum", exact: true }).fill("0");
+    await page.getByRole("spinbutton", { name: "k minimum", exact: true }).press("Tab");
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).fill("10");
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).press("Tab");
+    await expect(selected.getByText("11", { exact: true })).toBeVisible();
+    await expect.poll(ordinalOpacities).toEqual(Array(11).fill("1"));
+    expect(await pageHash(page)).toBe("#k=0..10&zoom=p:25..75");
+    await zoomButton("Undo zoom").click();
+    await expect.poll(ordinalOpacities).toEqual(Array(11).fill("1"));
+    await expect(selected.getByText("11", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#k=0..10");
+
+    // An open companion bound likewise comes from its filter, not the visible y window.
+    await page.evaluate(() => { location.hash = "k=2..3&y=40.."; });
+    await expect.poll(ordinalOpacities).toEqual(expected);
+    if (!await zoomButton("Zoom in").isVisible()) await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+    await zoomButton("Zoom in").click();
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).fill("9");
+    await page.getByRole("spinbutton", { name: "k maximum", exact: true }).press("Tab");
+    await page.getByRole("spinbutton", { name: "y minimum", exact: true }).fill("80");
+    await page.getByRole("spinbutton", { name: "y minimum", exact: true }).press("Tab");
+    await expect(selected.getByText("2", { exact: true })).toBeVisible();
+    await expect.poll(ordinalOpacities).toEqual(Array.from({ length: 11 }, (_, i) => i === 8 || i === 9 ? "1" : "0.25"));
+    expect(await pageHash(page)).toBe("#k=2..9&y=80..&zoom=p:25..75");
+
+    // On restricted rows, an open bound beyond the available extent is empty, never a reversed interval with a false match.
+    for (const [region, members, bound, value, filter] of [
+      ["A", 9, "maximum", "20", "..20"],
+      ["B", 2, "minimum", "20", "20.."],
+    ]) {
+      const keys = region === "A" ? "2..9" : "0..1";
+      await page.goto(`${pathToFileURL(html).href}#region=${region}&k=${keys}`);
+      await page.reload();
+      if (!await zoomButton("Zoom in").isVisible()) await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+      await zoomButton("Zoom in").click();
+      await expect.poll(ordinalZoom).toMatch(/^p:/);
+      const zoomed = await ordinalZoom();
+      const input = page.getByRole("spinbutton", { name: `y ${bound}`, exact: true });
+      await input.fill(value);
+      await input.press("Tab");
+      await expect(selected.getByText("0", { exact: true })).toBeVisible();
+      await expect(ordinalMarks).toHaveCount(members);
+      await expect.soft.poll(ordinalOpacities, { timeout: 5000 }).toEqual(Array(members).fill("0.25"));
+      expect(await pageHash(page)).toBe(`#region=${region}&k=${keys}&y=${filter}&zoom=${zoomed}`);
+      if (!await zoomButton("Undo zoom").isVisible()) await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+      await zoomButton("Undo zoom").click();
+      await expect.poll(ordinalZoom).toBeNull();
+      await expect(selected.getByText("0", { exact: true })).toBeVisible();
+      await expect.soft.poll(ordinalOpacities, { timeout: 5000 }).toEqual(Array(members).fill("0.25"));
+      expect(await pageHash(page)).toBe(`#region=${region}&k=${keys}&y=${filter}`);
+    }
+
+    // Inclusive available edges and nonempty open ranges keep their real matches on the same restricted rows.
+    for (const [region, filter, count, lit] of [
+      ["A", "..45", 1, [2]],
+      ["A", "90..", 1, [9]],
+      ["A", "..60", 4, [2, 3, 4, 5]],
+      ["B", "10..", 1, [1]],
+      ["B", "0..", 2, [0, 1]],
+    ]) {
+      const first = region === "A" ? 2 : 0;
+      const keys = region === "A" ? "2..9" : "0..1";
+      const members = region === "A" ? 9 : 2;
+      await page.goto(`${pathToFileURL(html).href}#region=${region}&k=${keys}&y=${filter}`);
+      await page.reload();
+      await expect(selected.getByText(String(count), { exact: true })).toBeVisible();
+      await expect(ordinalMarks).toHaveCount(members);
+      await expect.poll(ordinalOpacities).toEqual(Array.from({ length: members }, (_, i) => lit.includes(first + i) ? "1" : "0.25"));
+      expect(await pageHash(page)).toBe(`#region=${region}&k=${keys}&y=${filter}`);
+    }
+
+    // An open or absent companion range must not replace the exact ordinal members with pixel neighbours.
+    for (const hash of ["k=2..3&y=40..", "k=2..3"]) {
+      await page.goto(`${pathToFileURL(html).href}#${hash}`);
+      await page.reload();
+      expect(await pageHash(page)).toBe(`#${hash}`);
+      await expect(selected.getByText("2", { exact: true })).toBeVisible();
+      await expect.poll(ordinalOpacities).toEqual(expected);
+      await ordinal.getByRole("button", { name: "Zoom", exact: true }).click();
+      await zoomButton("Zoom in").click();
+      await expect.poll(ordinalZoom).toMatch(/^p:/);
+      await expect.poll(ordinalOpacities).toEqual(expected);
+      await zoomButton("Undo zoom").click();
+      await expect.poll(ordinalZoom).toBeNull();
+      await expect.poll(ordinalOpacities).toEqual(expected);
+    }
+
+    // Clearing an x-only exact tuple removes its shading, even for one or zero members, without resetting zoom.
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), ordinalConfig
+      .replace("select: {x: k, y: y}", "select: {x: k}")
+      .replace("encodings: [x, y]", "encodings: [x]")
+      .replace("mark: point", "mark: bar")
+      .replace("sort: {field: y, order: ascending}", "sort: [10,0,1,3,7,9,4,2,6,8,5]"));
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const ordinalBars = ordinal.locator('g.mark-rect.role-mark path[aria-label^="k:"]');
+    const barOpacities = () => Promise.all(Array.from({ length: 11 }, (_, i) => ordinalBars.nth(i).evaluate(node => getComputedStyle(node).opacity)));
+    for (const [range, count] of [["3..3", "1"], ["2.2..2.9", "0"]]) {
+      await page.goto(`${pathToFileURL(html).href}#k=${range}&zoom=p:25..75`);
+      await page.reload();
+      await expect(selected.getByText(count, { exact: true })).toBeVisible();
+      await expect(ordinalBars).toHaveCount(11);
+      await ordinal.getByRole("button", { name: "Clear selection", exact: true }).press("Enter");
+      await expect(selected.getByText("11", { exact: true })).toBeVisible();
+      await expect.poll(ordinalZoom).toBe("p:25..75");
+      await expect.poll(barOpacities).toEqual(Array(11).fill("1"));
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -200,11 +200,14 @@ test("theme chart option per scheme styles line charts, follows the toggle, and 
       '  - { type: echarts, preset: line, title: Trend, sql: "SELECT region AS x, SUM(revenue) AS y FROM sales GROUP BY 1 ORDER BY 1" }\n',
       '  - { type: echarts, preset: line, title: Own, option: { tooltip: { backgroundColor: "#ff0000" } }, sql: "SELECT region AS x, SUM(revenue) AS y FROM sales GROUP BY 1 ORDER BY 1" }\n',
       '  - { type: echarts, preset: scatter, title: Points, sql: "SELECT SUM(revenue) AS x, COUNT(*) AS y FROM sales GROUP BY region" }\n',
+      '  - { type: echarts, preset: scatter, title: German days, size: wide, sql: "SELECT DATE \'2026-12-01\' + CAST(i AS INTEGER) AS x, i AS y FROM range(0, 10) t(i)" }\n',
+      "locale: de-DE\n",
     ].join("");
-    const option = 'charts: { option: { light: { tooltip: { backgroundColor: "#ffffff" } }, dark: { tooltip: { backgroundColor: "#2d2d45" }, line: { symbol: emptyCircle, symbolSize: 4, lineStyle: { width: 2 } } } } }\n';
+    const option = 'charts: { option: { light: { tooltip: { backgroundColor: "#ffffff" }, timeAxis: { axisLabel: { color: "#673399" } } }, dark: { tooltip: { backgroundColor: "#2d2d45" }, timeAxis: { axisLabel: { color: "#673399" } }, line: { symbol: emptyCircle, symbolSize: 4, lineStyle: { width: 2 } } } } }\n';
     const url = build(dir, `${THEME}${option}`);
     fs.appendFileSync(path.join(dir, "dashboard.yaml"), lines);
-    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--out", path.join(dir, "page.html")]), { cwd: dir, stdio: "pipe" });
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", path.join(dir, "page.html")]), { cwd: dir, stdio: "pipe" });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(url);
     // The style a series is drawn with: its own option, else the chart's theme for its type (echarts' resolved model).
@@ -218,11 +221,29 @@ test("theme chart option per scheme styles line charts, follows the toggle, and 
       });
     await expect.poll(() => chart("Trend")).toEqual({ tooltip: "#2d2d45", symbol: "emptyCircle", size: 4, width: 2 });
     await expect.poll(() => chart("Own")).toMatchObject({ tooltip: "#ff0000" });
-    await page.getByRole("checkbox", { name: "Dark theme" }).uncheck();
+    await page.getByRole("checkbox", { name: /dark theme|dunkles design/i }).uncheck();
     await expect.poll(() => chart("Trend")).toMatchObject({ tooltip: "#ffffff", size: 7 });
     await expect.poll(() => chart("Own")).toMatchObject({ tooltip: "#ff0000" });
     // Acceptance 8: the derived sizes stand without charts.option for line (7) and scatter (10).
     await expect.poll(() => chart("Points")).toMatchObject({ size: 10 });
+    // The wide inferred time axis keeps its last localized glyph inside the canvas under the theme's tick-colour override.
+    const lastDay = () => page.getByRole("group", { name: "German days", exact: true }).getByRole("img").evaluate(async node => {
+      const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+      const instance = (await import(charts.url)).getInstanceByDom(node);
+      const candidates = new Set(instance.getModel().getComponent("xAxis").axis.getViewLabels().map(label => label.formattedLabel));
+      const grid = instance.getModel().getComponent("grid").coordinateSystem.getRect();
+      const label = instance.getZr().storage.getDisplayList().filter(text => !text.invisible && text.style?.text === "10.12.2026" && candidates.has(text.style.text)).map(text => {
+        const rect = text.getBoundingRect().clone();
+        rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
+        return { text: text.style.text, color: text.style.fill, x: rect.x, right: rect.x + rect.width, y: rect.y, width: node.clientWidth };
+      }).find(label => label.y >= grid.y + grid.height && label.y < node.clientHeight - 36);
+      return label ?? null;
+    });
+    await expect.poll(async () => (await lastDay())?.text).toBe("10.12.2026");
+    const label = await lastDay();
+    expect(label.color).toBe("#673399");
+    expect(label.x).toBeGreaterThanOrEqual(0);
+    expect(label.right).toBeLessThanOrEqual(label.width);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

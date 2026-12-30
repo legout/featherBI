@@ -52,13 +52,23 @@ const paintedXAxis = (page, title) => tile(page, title).getByRole("img").evaluat
   return chart.getZr().storage.getDisplayList().filter(text => !text.invisible && candidates.has(text.style?.text)).map(text => {
     const rect = text.getBoundingRect().clone();
     rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
-    return { text: text.style.text, y: rect.y };
-  }).filter(label => label.y >= grid.y + grid.height && label.y < node.clientHeight - 36).map(label => label.text);
+    return { text: text.style.text, x: rect.x, right: rect.x + rect.width, y: rect.y };
+  }).filter(label => label.y >= grid.y + grid.height && label.y < node.clientHeight - 36).sort((a, b) => a.x - b.x);
 });
-async function expectPaintedXAxis(page, title, pattern, minimum = 1) {
+async function expectPaintedXAxis(page, title, pattern, minimum = 1, edges = false) {
+  // Let the real chart finish its resize before reading its painted text and glyph bounds.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect.poll(async () => (await paintedXAxis(page, title)).length).toBeGreaterThanOrEqual(minimum);
   const labels = await paintedXAxis(page, title);
-  expect({ distinct: new Set(labels).size === labels.length, formatted: labels.every(text => pattern.test(text)) }, labels.join(" | ")).toEqual({ distinct: true, formatted: true });
+  expect({ distinct: new Set(labels.map(label => label.text)).size === labels.length, formatted: labels.every(label => pattern.test(label.text)) }, labels.map(label => label.text).join(" | ")).toEqual({ distinct: true, formatted: true });
+  if (edges) {
+    const width = await tile(page, title).getByRole("img").evaluate(node => node.clientWidth);
+    for (const [index, label] of labels.entries()) {
+      expect(label.x, `${label.text} left edge`).toBeGreaterThanOrEqual(0);
+      expect(label.right, `${label.text} right edge`).toBeLessThanOrEqual(width);
+      if (index) expect(label.x, `${label.text} separation`).toBeGreaterThanOrEqual(labels[index - 1].right);
+    }
+  }
 }
 const BINS = "SELECT floor(revenue / 50) * 50 AS lo, floor(revenue / 50) * 50 + 50 AS hi, COUNT(*) AS count FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1";
 const PARETO = "SELECT region || ' ' || channel AS x, SUM(revenue) AS y FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1";
@@ -113,11 +123,13 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     await page.setViewportSize({ width: 1440, height: 900 });
     await drawn(page, "Epoch days");
     await drawn(page, "Authored time");
-    await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 2);
+    await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 2, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/, 2);
     await page.setViewportSize({ width: 320, height: 700 });
+    await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
+    await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/);
     await page.addStyleTag({ content: "html { font-size: 200% !important }" });
-    await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/);
+    await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/);
   }, true);
 });

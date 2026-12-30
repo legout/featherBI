@@ -595,6 +595,10 @@ function vegaTheme() {
     axis: { labelColor: muted, titleColor: muted, domainColor: line, tickColor: line, gridColor: line },
     legend: { labelColor: text, titleColor: muted },
     view: { stroke: null },
+    // Vega-Lite's own 0.7 leaves a default point under 3:1 against the surface (WCAG 1.4.11); a mark's or an encoding's opacity outweighs this.
+    point: { opacity: 1 },
+    circle: { opacity: 1 },
+    square: { opacity: 1 },
   };
 }
 

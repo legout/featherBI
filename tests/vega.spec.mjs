@@ -29,10 +29,10 @@ async function pngPixels(page, download) {
   }, bytes.toString("base64"));
 }
 
-test("an authored Vega legend selection preserves the chart's interval", async ({ page }) => {
+for (const renderer of ["svg", "canvas"]) test(`an authored Vega ${renderer} legend selection preserves the chart's interval`, async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-legend-interval-"));
   try {
-    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Legend interval
+    const dashboard = `title: Legend interval
 name: legend-interval
 sources:
   t: {read: "(SELECT i AS amount, IF(i % 2 = 0, 'A', 'B') AS region FROM range(0, 7) t(i))"}
@@ -56,16 +56,38 @@ tiles:
         y: {field: amount, type: quantitative}
         color: {field: region, type: nominal}
         opacity: {condition: {param: pick, value: 1}, value: 0.35}
-`);
+`;
     const html = path.join(dir, "page.html");
-    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    const build = (spec, output) => {
+      fs.writeFileSync(path.join(dir, "dashboard.yaml"), spec);
+      execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", output]), { cwd: dir, stdio: "pipe" });
+    };
+    let symbolOffset;
+    if (renderer === "canvas") {
+      // The SVG and canvas use the same Vega layout; locate the legend symbol in the SVG reference.
+      const referenceHtml = path.join(dir, "reference.html");
+      build(dashboard, referenceHtml);
+      await page.goto(pathToFileURL(referenceHtml).href + "#qty=2..4");
+      const reference = page.getByRole("group", { name: "Chart", exact: true });
+      const symbol = reference.locator("g.role-legend g.mark-symbol path").first();
+      await expect(symbol).toBeVisible();
+      const [svgBox, symbolBox] = await Promise.all([reference.locator("svg.marks").boundingBox(), symbol.boundingBox()]);
+      symbolOffset = { x: symbolBox.x + symbolBox.width / 2 - svgBox.x, y: symbolBox.y + symbolBox.height / 2 - svgBox.y };
+    }
+    build(renderer === "canvas" ? dashboard.replace("    spec:\n      params:", "    spec:\n      usermeta: {embedOptions: {renderer: canvas}}\n      params:") : dashboard, html);
     await countHashWrites(page);
     await page.goto(pathToFileURL(html).href + "#qty=2..4");
     const total = page.getByRole("group", { name: "Total", exact: true });
     await expect(total.getByText("9", { exact: true })).toBeVisible(); // 2 + 3 + 4
     const chart = page.getByRole("group", { name: "Chart", exact: true });
     const legendA = chart.locator("g.role-legend").getByText("A", { exact: true });
-    await legendA.click();
+    const clickLegendA = async shift => {
+      if (renderer === "svg") return legendA.click(shift ? { modifiers: ["Shift"] } : {});
+      const canvas = chart.locator("canvas");
+      await expect(canvas).toBeVisible();
+      await canvas.click({ position: symbolOffset, modifiers: shift ? ["Shift"] : [] });
+    };
+    await clickLegendA(false);
     await expect.soft(page.getByRole("status")).toHaveText("Filters applied: region A; qty 2 – 4.", { timeout: 5000 });
     await expect.soft(total.getByText("6", { exact: true })).toBeVisible({ timeout: 5000 }); // A: 2 + 4
     expect.soft(await pageHash(page)).toBe("#region=A&qty=2..4");
@@ -74,7 +96,7 @@ tiles:
     // Start the clear from the intended combined state even when the first assertion is red.
     await page.goto(pathToFileURL(html).href + "#region=A&qty=2..4");
     await expect(total.getByText("6", { exact: true })).toBeVisible();
-    await legendA.click({ modifiers: ["Shift"] });
+    await clickLegendA(true);
     await expect.soft(page.getByRole("status")).toHaveText("Filters applied: qty 2 – 4.", { timeout: 5000 });
     await expect.soft(total.getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
     expect.soft(await pageHash(page)).toBe("#qty=2..4");

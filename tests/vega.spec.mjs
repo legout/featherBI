@@ -29,6 +29,82 @@ async function pngPixels(page, download) {
   }, bytes.toString("base64"));
 }
 
+for (const renderer of ["svg", "canvas"]) test(`an authored Vega ${renderer} legend selection preserves the chart's interval`, async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-legend-interval-"));
+  try {
+    const dashboard = `title: Legend interval
+name: legend-interval
+sources:
+  t: {read: "(SELECT i AS amount, IF(i % 2 = 0, 'A', 'B') AS region FROM range(0, 7) t(i))"}
+dims:
+  region: {col: region}
+ranges:
+  qty: {col: amount}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+  - type: vega
+    title: Chart
+    select: {x: qty, color: region}
+    sql: "SELECT amount, region FROM t WHERE {{filters:t}} ORDER BY amount"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x]}}
+        - {name: pick, select: {type: point, fields: [region]}, bind: legend}
+      mark: {type: point, filled: true}
+      encoding:
+        x: {field: amount, type: quantitative}
+        y: {field: amount, type: quantitative}
+        color: {field: region, type: nominal}
+        opacity: {condition: {param: pick, value: 1}, value: 0.35}
+`;
+    const html = path.join(dir, "page.html");
+    const build = (spec, output) => {
+      fs.writeFileSync(path.join(dir, "dashboard.yaml"), spec);
+      execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", output]), { cwd: dir, stdio: "pipe" });
+    };
+    let symbolOffset;
+    if (renderer === "canvas") {
+      // The SVG and canvas use the same Vega layout; locate the legend symbol in the SVG reference.
+      const referenceHtml = path.join(dir, "reference.html");
+      build(dashboard, referenceHtml);
+      await page.goto(pathToFileURL(referenceHtml).href + "#qty=2..4");
+      const reference = page.getByRole("group", { name: "Chart", exact: true });
+      const symbol = reference.locator("g.role-legend g.mark-symbol path").first();
+      await expect(symbol).toBeVisible();
+      const [svgBox, symbolBox] = await Promise.all([reference.locator("svg.marks").boundingBox(), symbol.boundingBox()]);
+      symbolOffset = { x: symbolBox.x + symbolBox.width / 2 - svgBox.x, y: symbolBox.y + symbolBox.height / 2 - svgBox.y };
+    }
+    build(renderer === "canvas" ? dashboard.replace("    spec:\n      params:", "    spec:\n      usermeta: {embedOptions: {renderer: canvas}}\n      params:") : dashboard, html);
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(html).href + "#qty=2..4");
+    const total = page.getByRole("group", { name: "Total", exact: true });
+    await expect(total.getByText("9", { exact: true })).toBeVisible(); // 2 + 3 + 4
+    const chart = page.getByRole("group", { name: "Chart", exact: true });
+    const legendA = chart.locator("g.role-legend").getByText("A", { exact: true });
+    const clickLegendA = async shift => {
+      if (renderer === "svg") return legendA.click(shift ? { modifiers: ["Shift"] } : {});
+      const canvas = chart.locator("canvas");
+      await expect(canvas).toBeVisible();
+      await canvas.click({ position: symbolOffset, modifiers: shift ? ["Shift"] : [] });
+    };
+    await clickLegendA(false);
+    await expect.soft(page.getByRole("status")).toHaveText("Filters applied: region A; qty 2 – 4.", { timeout: 5000 });
+    await expect.soft(total.getByText("6", { exact: true })).toBeVisible({ timeout: 5000 }); // A: 2 + 4
+    expect.soft(await pageHash(page)).toBe("#region=A&qty=2..4");
+    expect.soft(await hashWrites(page)).toBe(1);
+
+    // Start the clear from the intended combined state even when the first assertion is red.
+    await page.goto(pathToFileURL(html).href + "#region=A&qty=2..4");
+    await expect(total.getByText("6", { exact: true })).toBeVisible();
+    await clickLegendA(true);
+    await expect.soft(page.getByRole("status")).toHaveText("Filters applied: qty 2 – 4.", { timeout: 5000 });
+    await expect.soft(total.getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await pageHash(page)).toBe("#qty=2..4");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a Vega view exports its authored zoom, selection and legend offline and recovers from PNG failure", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-png-"));
   try {

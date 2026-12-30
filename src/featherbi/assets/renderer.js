@@ -2851,7 +2851,10 @@ function mountVega(tile, handle) {
         zoomRecord(before);
       });
     }
-    if (event.button === 0) [native, began] = [event.pointerId, heldKey()];
+    const legend = event.target.closest(".role-legend");
+    let hit = legend ? null : view?._handler?.pickEvent?.(event); // canvas: Vega's hit item carries its legend group, not DOM ancestry
+    while (hit && hit.mark?.role !== "legend") hit = hit.mark?.group;
+    if (event.button === 0 && !legend && !hit) [native, began] = [event.pointerId, heldKey()];
   }, true);
   handle.host.addEventListener("click", event => panned && event.stopPropagation(), true);
   // A newer change of the filters wins over Vega's drag in progress: it ends there and its release applies nothing.

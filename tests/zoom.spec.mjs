@@ -4183,7 +4183,7 @@ const paintedXLabels = (page, title) => tile(page, title).getByRole("img").evalu
   return chart.getZr().storage.getDisplayList().filter(text => !text.invisible && candidates.has(text.style?.text)).map(text => {
     const rect = text.getBoundingRect().clone();
     rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
-    return { text: text.style.text, x: rect.x, y: rect.y, right: rect.x + rect.width, bottom: rect.y + rect.height };
+    return { text: text.style.text, color: text.style.fill, x: rect.x, y: rect.y, right: rect.x + rect.width, bottom: rect.y + rect.height };
   }).filter(label => label.y >= grid.y + grid.height && label.y < node.clientHeight - 36).sort((a, b) => a.x - b.x);
 });
 async function expectGermanScatterDates(page) {
@@ -4193,6 +4193,25 @@ async function expectGermanScatterDates(page) {
   const labels = await paintedXLabels(page, "Scatter days");
   expect(labels.length).toBeGreaterThan(1);
   expect(new Set(labels.map(label => label.text)).size).toBe(labels.length);
+  // WCAG 1.4.3 on the colours of the labels actually painted over the theme surface.
+  const ratios = await page.evaluate(colors => {
+    const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+    const pixel = color => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const luminance = rgb => rgb.map(c => c / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const background = luminance(pixel(getComputedStyle(document.documentElement).getPropertyValue("--color-base-100")));
+    return colors.map(color => {
+      const text = luminance(pixel(color));
+      return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+    });
+  }, labels.map(label => label.color));
+  expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
   const canvas = await tile(page, "Scatter days").getByRole("img").evaluate(node => ({ width: node.clientWidth, height: node.clientHeight }));
   for (const [index, label] of labels.entries()) {
     const day = Date.parse(`2026-12-${label.text.slice(0, 2)}T00:00:00Z`);
@@ -4211,8 +4230,17 @@ for (const origin of ["Scatter days", "Vega days"]) {
     await page.setViewportSize({ width: 1440, height: 900 });
     const errors = await guides(page, "guides-de");
     if (origin === "Scatter days") await expectGermanScatterDates(page);
+    const dark = page.getByRole("checkbox", { name: /dark theme|dunkles design/i });
+    await dark.focus();
+    await page.keyboard.press("Space");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+    if (origin === "Scatter days") await expectGermanScatterDates(page);
     await page.setViewportSize({ width: 320, height: 700 });
     await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+    if (origin === "Scatter days") await expectGermanScatterDates(page);
+    await dark.focus();
+    await page.keyboard.press("Space");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "winter");
     if (origin === "Scatter days") await expectGermanScatterDates(page);
     const guide = guideOf(page, origin);
     await expect(guide).toHaveAccessibleName(`${origin}: Hilfslinie`);

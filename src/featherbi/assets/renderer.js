@@ -557,6 +557,7 @@ function derivedChartTheme() {
     grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
     categoryAxis: axis,
     valueAxis: axis,
+    timeAxis: axis,
     // A theme's `charts.legend` (spec 0003 r5): its side and marker, under every tile's own `option.legend`.
     legend: { textStyle: { color: text }, top: 0, ...(config.legend?.position && { left: config.legend.position }), ...(config.legend?.icon && { icon: config.legend.icon }) },
     // Spec 0022 §3: the slider's outline of the whole series in the theme's own tones, so it shows in every design, light and dark. The
@@ -785,6 +786,12 @@ function chartOption(tile, preset, rows) {
     bound.useUTC = true;
     bound.xAxis = { ...bound.xAxis, type: "time", ...(config.locale ? { axisLabel: { ...bound.xAxis.axisLabel, hideOverlap: true, formatter: v => DAY.format(new Date(v)) } } : {}) };
   }
+  // A value template keeps its original ECharts expansion when this branch infers a time axis; explicit time formats stay untouched.
+  let over = tile.option;
+  if (dateX && onX !== "date" && bound.xAxis.type === "time" && tile.option?.xAxis?.type !== "time") {
+    const valueTemplate = tile.option?.xAxis?.axisLabel?.formatter;
+    if (typeof valueTemplate === "string" && valueTemplate.includes("{value}")) over = { ...tile.option, xAxis: { ...tile.option.xAxis, axisLabel: { ...tile.option.xAxis.axisLabel, formatter: v => valueTemplate.replaceAll("{value}", Number(v).toLocaleString("en-US", { maximumFractionDigits: 20 })) } } };
+  }
   // With a `locale`, the preset's value-axis labels take its form (the chart library writes en-US separators, the Pareto
   // preset a fixed "{value} %" over 0–100). Before the tile's `option`, so an author's own label format replaces it.
   if (config.locale) {
@@ -795,7 +802,7 @@ function chartOption(tile, preset, rows) {
     }
   }
   // Immediate by default; explicit durations opt back into ECharts motion.
-  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, tile.option);
+  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, over);
   // Local view only: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
   if (zoomable(tile)) {
     option.grid = { ...option.grid, bottom: 36 };

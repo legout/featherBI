@@ -63,7 +63,7 @@ const paintedTop = (page, title, text) => tile(page, title).getByRole("img").eva
   rect.applyTransform(painted.transform ?? [1, 0, 0, 1, 0, 0]);
   return rect.y;
 }, text);
-// The plot's painted width and the painted centres of the first and last marks: a time axis must still run left to right.
+// The plot's painted width and the painted centres of the first and last marks: an axis must still run left to right.
 const paintedPlot = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
   const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
   const chart = (await import(charts.url)).getInstanceByDom(node);
@@ -87,7 +87,7 @@ async function expectPaintedXAxis(page, title, pattern, minimum = 1, edges = fal
     const floor = above === null ? height : await paintedTop(page, title, above);
     const plot = await paintedPlot(page, title);
     expect(plot.width, "plot width").toBeGreaterThan(0);
-    expect(plot.first, "the first day paints left of the last").toBeLessThan(plot.last);
+    expect(plot.first, "the first mark paints left of the last").toBeLessThan(plot.last);
     for (const [index, label] of labels.entries()) {
       expect(label.x, `${label.text} left edge`).toBeGreaterThanOrEqual(0);
       expect(label.right, `${label.text} right edge`).toBeLessThanOrEqual(width);
@@ -120,6 +120,8 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     { type: "echarts", preset: "scatter", title: "German totals", size: "wide", sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, 10000000 + 100000 * i AS y FROM range(0, 10) t(i)" },
     // The same totals with an author's larger labels on both axes: the y labels count toward the date margin, not on top of it.
     { type: "echarts", preset: "scatter", title: "Large totals", size: "wide", option: { xAxis: { axisLabel: { fontSize: 18 } }, yAxis: { axisLabel: { fontSize: 18 } } }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, 10000000 + 100000 * i AS y FROM range(0, 10) t(i)" },
+    // Sevenths beside the same totals and larger labels: the margin for the last number is a drawn tick's, not a long unrounded x's (#484).
+    { type: "echarts", preset: "scatter", title: "Large sevenths", size: "wide", option: { xAxis: { axisLabel: { fontSize: 18 } }, yAxis: { axisLabel: { fontSize: 18 } } }, sql: "SELECT i / 7 AS x, 10000000 + 100000 * i AS y FROM range(1, 11) t(i)" },
     { type: "echarts", preset: "scatter", title: "Authored time", size: "wide", option: { xAxis: { type: "time", axisLabel: { formatter: "{dd}.{MM}." } } }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, i AS y FROM range(0, 10) t(i)" },
     { type: "table", title: "Days", sql: "SELECT order_date, SUM(revenue) AS revenue, COUNT(*) * 1000 AS n, AVG(revenue)::DOUBLE / 3 AS third FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
   ];
@@ -179,6 +181,7 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     await expectPaintedXAxis(page, "Epoch legend", /^\d{1,3}(,\d{3})+ ms$/, 1, true, "Tageswerte");
     await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 1, true);
     await expectPaintedXAxis(page, "Large totals", /^\d\d\.12\.2026$/, 1, true);
+    await expectPaintedXAxis(page, "Large sevenths", /^\d(,\d+)?$/, 1, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/);
   }, true);
 });

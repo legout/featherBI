@@ -492,6 +492,7 @@ function withKeys(tile, rows) {
 }
 
 const NO_DATA = say("noData");
+const TOO_NARROW = say("chartTooNarrow");
 
 // Fills a KPI tile; the shell paints its card from the patch.
 function mountKpi(tile, handle) {
@@ -2860,6 +2861,7 @@ function mountVega(tile, handle) {
   let rows = []; // the last rows, re-embedded when the theme switches
   let view = null; // the live Vega view; a filter change updates it in place
   let drawn = ""; // the rows that view was embedded with
+  let narrow = false; // the fitted plot has no width or height left: the tile says so instead of an empty frame (#473)
   let syncing = false; // the page's own writes into the view never come back as a gesture
   const pending = new Set(); // interval links the drag has moved and the release has not yet applied
   const links = vegaLinks(tile);
@@ -3122,16 +3124,29 @@ function mountVega(tile, handle) {
     view = embedded;
     place(result.vgSpec);
     pending.clear();
-    if (guide) {
-      handle.host.append(guide.layer); // the embed emptied the host
-      // After every run of the view (a zoom, a resize), the guide is put where the scale now has its coordinate.
-      const ran = () => {
-        if (view !== embedded) return;
-        guide.place();
-        embedded.runAfter(ran, true);
-      };
+    if (guide) handle.host.append(guide.layer); // the embed emptied the host
+    // After every run of the view (a zoom, a resize), the guide is put where the scale now has its coordinate. A plot
+    // fitted into its host may have no room left beside its axes (an authored pixel range wider than the tile): the
+    // spec stays as written, the tile explains and points to its rows, and the chart is back once it has room.
+    // Only a fitted dimension can run out of room: a size the author wrote (a strip of height 0) is drawn as written.
+    const fit = result.vgSpec?.autosize?.type ?? result.vgSpec?.autosize;
+    const [fitX, fitY] = [fit === "fit" || fit === "fit-x", fit === "fit" || fit === "fit-y"];
+    const fits = () => {
+      const now = (fitX && !(embedded.width() > 0)) || (fitY && !(embedded.height() > 0));
+      if (now === narrow) return;
+      narrow = now;
+      handle.host.style.visibility = narrow ? "hidden" : ""; // hidden, not removed: the view still follows its host's size
+      handle.update({ empty: narrow ? TOO_NARROW : null });
+      download?.png(!narrow);
+    };
+    const ran = () => {
+      if (view !== embedded) return;
+      fits();
+      guide?.place();
       embedded.runAfter(ran, true);
-    }
+    };
+    fits();
+    embedded.runAfter(ran, true);
     drawn = rowsKey(rows);
     embedded.addEventListener("click", (event, item) => {
       const dims = [].concat(tile.click ?? []);
@@ -3184,10 +3199,12 @@ function mountVega(tile, handle) {
       if (!engine || !vegaEmbed) return; // their own alerts are already shown
       rows = await run(engine, tile, tile.sql);
       if (!current()) return; // an older state's result is never painted
-      handle.update({ empty: rows.length ? null : NO_DATA });
+      handle.update({ empty: rows.length ? (narrow ? TOO_NARROW : null) : NO_DATA });
       if (!rows.length) {
         view = null;
         full = {};
+        narrow = false;
+        handle.host.style.visibility = "";
         handle.host.replaceChildren(); // an empty chart is the shell's "No data" message
       } else if (view) {
         const key = rowsKey(rows);
@@ -3196,7 +3213,7 @@ function mountVega(tile, handle) {
       } else await embed();
       group.ranged();
       guide?.painted();
-      download?.png(Boolean(rows.length));
+      download?.png(Boolean(rows.length) && !narrow);
     } catch (error) {
       if (current()) guide?.failed();
       throw error;

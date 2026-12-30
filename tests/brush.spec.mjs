@@ -214,6 +214,54 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "overlap-edit.yaml"), `title: Overlapping refreshes
+sources:
+  sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(name, region, amount)"}
+dims:
+  name: {col: name}
+  region: {col: region}
+params:
+  delta: {type: number, default: 0, min: 0, max: 1, step: 1}
+tiles:
+  - {type: echarts, preset: bar, title: ECharts bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} /* form_echarts */ ORDER BY name"}
+  - type: vega
+    title: Vega bars
+    select: {x: name}
+    sql: "SELECT name, amount FROM sales WHERE {{filters:sales}} /* form_vega */ ORDER BY name"
+    spec:
+      mark: bar
+      encoding:
+        x: {field: name, type: nominal}
+        y: {field: amount, type: quantitative}
+  - {type: kpi, title: Slow total, sql: "SELECT SUM(amount) + {{param:delta}} AS value FROM sales WHERE {{filters:sales}} /* form_slow */"}
+`);
+  fs.writeFileSync(path.join(tmp, "editable-animated.yaml"), `title: Animated selection
+sources:
+  sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(name, region, amount)"}
+dims:
+  name: {col: name}
+  region: {col: region}
+tiles:
+  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+  - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY name", option: {animationDurationUpdate: 1800}}
+`);
+  fs.writeFileSync(path.join(tmp, "editable-bars-vega.yaml"), `title: Editable Vega bars
+sources:
+  points: {read: "(VALUES ('A', 1), ('B', 10), ('C', 100), ('D', 1000)) t(name, id)"}
+dims:
+  name: {col: name}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
+  - type: vega
+    title: Bars
+    select: {x: name}
+    sql: "SELECT name, id FROM points WHERE {{filters:points}} ORDER BY name"
+    spec:
+      mark: bar
+      encoding:
+        x: {field: name, type: nominal}
+        y: {field: id, type: quantitative}
+`);
   // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
   fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
 name: cal
@@ -1182,6 +1230,292 @@ test("rectangle: two ranges, two sets and a set x a range apply both targets on 
 });
 
 // Review 2026-12 fixes: the painted heatmap marks its cells; a bar with both targets, a transposed chart and a dimension on y read their own axes.
+test("overlapping full and parameter refreshes revoke both chart editors", async ({ page }) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage, held = [];
+    window.formHold = "";
+    Worker.prototype.postMessage = function (...args) {
+      const message = args[0];
+      const sql = Array.isArray(message?.data) ? message.data.filter(part => typeof part === "string").join(" ") : "";
+      if ((window.formHold === "slow" && sql.includes("form_slow")) ||
+          (window.formHold === "charts" && /form_(echarts|vega)/.test(sql))) {
+        held.push([this, args, window.formHold]);
+        return;
+      }
+      return post.apply(this, args);
+    };
+    window.formHeld = kind => held.filter(item => item[2] === kind).length;
+    window.formRelease = kind => {
+      for (let i = 0; i < held.length;) {
+        if (held[i][2] !== kind) { i++; continue; }
+        const [worker, args] = held.splice(i, 1)[0];
+        post.apply(worker, args);
+      }
+    };
+  });
+  await open(page, "overlap-edit", "#name=B");
+  const echarts = tile(page, "ECharts bars"), vega = tile(page, "Vega bars");
+  const edit = chart => chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(tile(page, "Slow total").getByText("2", { exact: true })).toBeVisible();
+  await expect(edit(echarts)).toBeEnabled({ timeout: 5000 });
+  await expect(edit(vega)).toBeEnabled({ timeout: 5000 });
+  try {
+    await page.evaluate(() => { window.formHold = "slow"; location.hash = "#name=B&region=NL"; });
+    await expect.poll(() => page.evaluate(() => window.formHeld("slow")), { timeout: 5000 }).toBeGreaterThan(0);
+    await expect(vega.locator("g.role-axis-label text").getByText("D", { exact: true })).toHaveCount(0);
+    await expect(edit(echarts)).toBeEnabled();
+    await expect(edit(vega)).toBeEnabled();
+    await edit(echarts).click();
+    await edit(vega).click();
+    await page.evaluate(() => { window.formHold = "charts"; location.hash = "#name=B&region=NL&p.delta=1"; window.formRelease("slow"); });
+    await expect.poll(() => page.evaluate(() => window.formHeld("charts")), { timeout: 5000 }).toBeGreaterThan(0);
+    for (const chart of [echarts, vega]) {
+      await expect(chart.getByRole("group", { name: "Edit selection", exact: true })).toBeHidden();
+      await expect(edit(chart)).toBeDisabled();
+    }
+  } finally {
+    await page.evaluate(() => { window.formHold = ""; window.formRelease("slow"); window.formRelease("charts"); });
+  }
+});
+
+test("selection editor stays disabled throughout a visible chart repaint", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(built("editable-animated") + "#name=B&region=DE");
+  const chart = tile(page, "Bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(edit).toBeDisabled({ timeout: 5000 });
+  await page.evaluate(() => { location.hash = "#name=B&region=NL"; });
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+  const canvas = chart.locator("canvas").first();
+  await expect(canvas).toBeVisible();
+  await expect(edit).toBeDisabled();
+  const early = await canvas.screenshot();
+  await page.waitForTimeout(500); // the authored update animation lasts 1800 ms
+  const later = await canvas.screenshot();
+  expect(later.equals(early)).toBe(false); // confirm this fixture really is painting
+  await expect(edit).toBeDisabled();
+  await expect(edit).toBeEnabled({ timeout: 5000 });
+});
+
+for (const engine of ["echarts", "vega"]) test(`${engine} keyboard Apply keeps focus while CSV export is pending`, async ({ page }) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage, held = [];
+    window.holdFormTestQueries = false;
+    Worker.prototype.postMessage = function (...args) {
+      if (window.holdFormTestQueries) return void held.push([this, args]);
+      return post.apply(this, args);
+    };
+    window.pendingFormTestQueries = () => held.length;
+    window.releaseFormTestQueries = () => {
+      window.holdFormTestQueries = false;
+      for (const [worker, args] of held.splice(0)) post.apply(worker, args);
+    };
+  });
+  await open(page, engine === "echarts" ? "editable-bars" : "editable-bars-vega", "#name=B");
+  const chart = tile(page, "Bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible();
+  await expect(edit).toBeEnabled({ timeout: 5000 });
+  await page.evaluate(() => { window.holdFormTestQueries = true; });
+  try {
+    await chart.getByRole("combobox", { name: "Download Bars" }).selectOption("csv");
+    await expect.poll(() => page.evaluate(() => window.pendingFormTestQueries()), { timeout: 5000 }).toBeGreaterThan(0);
+    await edit.focus();
+    await page.keyboard.press("Enter");
+    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+    await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "C" });
+    await form.getByRole("button", { name: "Apply", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => page.evaluate(() => document.activeElement !== document.body && !document.activeElement.matches(":disabled")), { timeout: 5000 }).toBe(true);
+    await expect(page.locator(":focus")).toBeVisible();
+    await page.evaluate(() => window.releaseFormTestQueries());
+    await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.activeElement !== document.body && !document.activeElement.matches(":disabled")), { timeout: 5000 }).toBe(true);
+    await expect(page.locator(":focus")).toBeVisible();
+  } finally {
+    await page.evaluate(() => window.releaseFormTestQueries());
+  }
+});
+
+test("selection form applies days 5–8 once while preserving the source chart", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-05..2025-01-07", true);
+  const chart = tile(page, "Daily sales"), total = tile(page, "Sales");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(total.getByText("18", { exact: true })).toBeVisible();
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeEnabled({ timeout: 5000 });
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await form.getByLabel("date maximum", { exact: true }).fill("2025-01-08");
+  await expect(total.getByText("18", { exact: true })).toBeVisible();
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(total.getByText("26", { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-05..2025-01-08");
+  await expect.poll(() => hashWrites(page)).toBe(1);
+  await marked(page, "Daily sales", ["2025-01-01", 1]).toBe(true);
+  await marked(page, "Daily sales", ["2025-01-10", 10]).toBe(true);
+});
+
+test("selection form rejects reversed and empty bounds without changing filters", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const line = tile(page, "Daily sales");
+  const sales = tile(page, "Sales");
+  await expect(line.getByRole("img")).toBeVisible();
+  await expect(sales.getByText("12", { exact: true })).toBeVisible();
+  const initial = decodeURIComponent(await pageHash(page));
+  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  await edit.click();
+  const form = line.getByRole("group", { name: "Edit selection", exact: true });
+  const min = form.getByLabel("date minimum", { exact: true });
+  const max = form.getByLabel("date maximum", { exact: true });
+  for (const [low, high] of [["2025-01-06", "2025-01-05"], ["", "2025-01-05"]]) {
+    await min.fill(low);
+    await max.fill(high);
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    const invalid = form.locator('[aria-invalid="true"]');
+    await expect(invalid.first()).toBeVisible({ timeout: 5000 });
+    const ids = await invalid.first().evaluate(node => node.getAttribute("aria-errormessage") || node.getAttribute("aria-describedby"));
+    expect(ids).toBeTruthy();
+    const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
+    await expect(message).toBeVisible();
+    await expect(message).toContainText(/\S/);
+    await expect.soft(sales.getByText("12", { exact: true })).toBeVisible();
+    expect.soft(decodeURIComponent(await pageHash(page))).toBe(initial);
+    expect.soft(await hashWrites(page)).toBe(0);
+  }
+  await min.fill("2025-01-05");
+  await max.fill("2025-01-08");
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.soft(sales.getByText("26", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("selection form closes on cancel or Escape and restores focus", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const line = tile(page, "Daily sales");
+  await expect(line.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  const initial = decodeURIComponent(await pageHash(page));
+  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  const form = line.getByRole("group", { name: "Edit selection", exact: true });
+  for (const close of ["Cancel", "Escape"]) {
+    await edit.click();
+    await form.getByLabel("date minimum", { exact: true }).fill("2025-01-04");
+    if (close === "Escape") await page.keyboard.press("Escape");
+    else await form.getByRole("button", { name: close, exact: true }).click();
+    await expect.soft(form).toBeHidden();
+    await expect.soft(edit).toBeFocused();
+    await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+    expect.soft(decodeURIComponent(await pageHash(page))).toBe(initial);
+    expect.soft(await hashWrites(page)).toBe(0);
+  }
+  await edit.click();
+  await form.getByLabel("date minimum", { exact: true }).fill("2025-01-04");
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.soft(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+});
+
+test("selection form can be applied using only the keyboard", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  const line = tile(page, "Daily sales");
+  await expect(line.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  const edit = line.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  const reach = async target => {
+    for (let i = 0; i < 80 && !(await target.evaluate(node => document.activeElement === node)); i++) await page.keyboard.press("Tab");
+    await expect(target).toBeFocused();
+  };
+  await reach(edit);
+  await page.keyboard.press("Enter");
+  const form = line.getByRole("group", { name: "Edit selection", exact: true });
+  const min = form.getByLabel("date minimum", { exact: true });
+  const max = form.getByLabel("date maximum", { exact: true });
+  await reach(min);
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type((await min.getAttribute("type")) === "date" ? "01052025" : "2025-01-05");
+  await reach(max);
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type((await max.getAttribute("type")) === "date" ? "01082025" : "2025-01-08");
+  await reach(form.getByRole("button", { name: "Apply", exact: true }));
+  await page.keyboard.press("Enter");
+  await expect.soft(tile(page, "Sales").getByText("26", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-05..2025-01-08");
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("selection form applies both rectangle axes in one change", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-scatter", "#x=1..2&y=1..2");
+  const chart = tile(page, "Points");
+  const total = tile(page, "Total");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(total.getByText("11", { exact: true })).toBeVisible();
+  await total.evaluate(node => {
+    window.formTotals = [];
+    new MutationObserver(() => window.formTotals.push(node.innerText)).observe(node, { childList: true, subtree: true, characterData: true });
+  });
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  for (const axis of ["x", "y"]) {
+    await form.getByLabel(`${axis} minimum`, { exact: true }).fill("2");
+    await form.getByLabel(`${axis} maximum`, { exact: true }).fill("3");
+  }
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.soft(total.getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#x=2..3&y=2..3");
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  const values = await page.evaluate(() => window.formTotals);
+  expect.soft(values.every(value => (value.match(/[\d,]+/g) || []).every(number => ["11", "110"].includes(number)))).toBe(true);
+});
+
+test("selection form uses ordered category endpoints", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-bars", "#name=B&name=C");
+  const chart = tile(page, "Bars");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeVisible({ timeout: 5000 });
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  const min = form.getByLabel("name minimum", { exact: true });
+  const max = form.getByLabel("name maximum", { exact: true });
+  const label = control => control.evaluate(node => node.tagName === "SELECT" ? node.selectedOptions[0]?.label : node.value);
+  expect(await label(min)).toBe("B");
+  expect(await label(max)).toBe("C");
+  if (await max.evaluate(node => node.tagName === "SELECT")) await max.selectOption({ label: "D" });
+  else await max.fill("D");
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.soft(tile(page, "Total").getByText("1,110", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("selection editor is unavailable without a contiguous selection", async ({ page }) => {
+  await open(page, "editable-bars");
+  const chart = tile(page, "Bars");
+  const total = tile(page, "Total");
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(total.getByText("1,111", { exact: true })).toBeVisible();
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  const unavailable = async () => {
+    if (await edit.count()) await expect(edit).toBeDisabled();
+    else await expect(edit).toHaveCount(0);
+  };
+  await unavailable();
+  await page.evaluate(() => { location.hash = "name=A&name=C"; });
+  await expect(total.getByText("101", { exact: true })).toBeVisible();
+  await unavailable();
+});
+
 test("rectangle: heatmap paints the selection; bar, transposed and y-dimension charts select by their own axes", async ({ page }) => {
   const errors = await open(page, "selection");
   const heat = "Readings by station and weekday";

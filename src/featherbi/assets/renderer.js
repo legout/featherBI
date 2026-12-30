@@ -836,6 +836,14 @@ function chartOption(tile, preset, rows) {
       if (!axis.axisLabel?.formatter) axis.axisLabel = { ...axis.axisLabel, formatter: v => AXIS.format(v) };
       else if (axis.axisLabel.formatter === "{value} %") axis.axisLabel.formatter = v => PERCENT.format(v / 100);
     }
+    // A scatter's last number is centred on the plot's right edge: the right margin holds half of it (#484).
+    if (tile.preset === "scatter" && bound.xAxis.type === "value") {
+      const style = { ...bound.xAxis.axisLabel, ...tile.option?.xAxis?.axisLabel };
+      pixel.font = `${style.fontStyle ?? "normal"} ${style.fontWeight ?? "normal"} ${style.fontSize ?? 12}px ${style.fontFamily ?? getComputedStyle(document.body).fontFamily}`;
+      // shortcut: measures the largest x, not the last nice tick above it; measure the tick if one ever has more digits.
+      bound.grid = { ...bound.grid, right: Math.max(16, Math.ceil(pixel.measureText(AXIS.format(BIND.max(rows, "x"))).width / 2) + 2) };
+      bound.xAxis.axisLabel = { ...bound.xAxis.axisLabel, hideOverlap: true };
+    }
   }
   // Immediate by default; explicit durations opt back into ECharts motion.
   const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, over);

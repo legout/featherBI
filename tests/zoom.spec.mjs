@@ -523,6 +523,15 @@ ${point("Failing view", "small", "SELECT q AS x, CASE WHEN {{param:growth}} = 50
     sql: "SELECT chr(CAST(64 + q AS INTEGER)) AS x, q AS y FROM n ORDER BY q"
     bind: {x: x, y: y}
     option: {xAxis: {type: category}, tooltip: {trigger: axis, triggerOn: click}, series: [{type: line}]}
+  - type: vega
+    title: Dot strip
+    zoom: false
+    sql: "SELECT q AS x FROM n ORDER BY q"
+    spec:
+      height: 0
+      mark: {type: point, filled: true, size: 100}
+      encoding:
+        x: {field: x, type: quantitative, scale: {domain: [0, 10], range: [0, 400]}, axis: {offset: 10, title: Tag}}
 `);
   fs.writeFileSync(path.join(tmp, "guide-edges-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guide-edges.yaml"), "utf8")}`);
 });
@@ -4363,10 +4372,21 @@ test("a peer whose scale is clamped shows no guide for a number outside what it 
   expect(errors).toEqual([]);
 });
 
+// A strip of dots whose author gave it no height keeps its ten dots, its axis and its PNG: only its width is fitted (#473).
+async function expectStrip(page, download) {
+  const strip = tile(page, "Dot strip");
+  const dots = strip.locator("g.mark-symbol path");
+  await expect(dots).toHaveCount(10);
+  for (let i = 0; i < 10; i++) await expect(dots.nth(i)).toBeVisible();
+  await expect(strip.locator("g.role-axis-title text")).toBeVisible();
+  await expect(strip.getByRole("combobox", { name: download }).locator('option[value="png"]')).toBeEnabled();
+}
+
 test("a scale of a fixed pixel range has no guide where its narrowed plot clips the number", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors = await edgeGuides(page);
   await expect(tile(page, "Fixed range").locator("g.mark-symbol path")).toHaveCount(10);
+  await expectStrip(page, "Download Dot strip");
   // 1…10 on a scale of 0–10 over 400 pixels, in a plot that clips: wide, all ten are drawn inside it.
   await stepTo(page, "Fixed range", ["End"], "10");
   await expectGuide(page, "Fixed range", (await markXs(page, "Fixed range"))[9], "10");
@@ -4416,6 +4436,7 @@ test("a scale of a fixed pixel range has no guide where its narrowed plot clips 
   await expect(notice).toBeHidden();
   await stepTo(page, "Fixed range", ["End"], "10");
   await expectGuide(page, "Fixed range", (await markXs(page, "Fixed range"))[9], "10");
+  await expectStrip(page, "Dot strip herunterladen");
   expect(germanErrors).toEqual([]);
 });
 

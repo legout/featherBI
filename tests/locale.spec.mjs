@@ -52,9 +52,17 @@ const paintedXAxis = (page, title) => tile(page, title).getByRole("img").evaluat
   return chart.getZr().storage.getDisplayList().filter(text => !text.invisible && candidates.has(text.style?.text)).map(text => {
     const rect = text.getBoundingRect().clone();
     rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
-    return { text: text.style.text, x: rect.x, right: rect.x + rect.width, y: rect.y };
-  }).filter(label => label.y >= grid.y + grid.height && label.y < node.clientHeight - 36).sort((a, b) => a.x - b.x);
+    return { text: text.style.text, x: rect.x, right: rect.x + rect.width, y: rect.y, bottom: rect.y + rect.height };
+  }).filter(label => label.y >= grid.y + grid.height && label.y < node.clientHeight - (chart.getModel().getComponent("dataZoom") ? 36 : 0)).sort((a, b) => a.x - b.x); // above a slider, where there is one
 });
+// The top of a painted text such as a legend's series name, in the canvas's CSS pixels.
+const paintedTop = (page, title, text) => tile(page, title).getByRole("img").evaluate(async (node, text) => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const painted = (await import(charts.url)).getInstanceByDom(node).getZr().storage.getDisplayList().find(item => !item.invisible && item.style?.text === text);
+  const rect = painted.getBoundingRect().clone();
+  rect.applyTransform(painted.transform ?? [1, 0, 0, 1, 0, 0]);
+  return rect.y;
+}, text);
 // The plot's painted width and the painted centres of the first and last marks: a time axis must still run left to right.
 const paintedPlot = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
   const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
@@ -68,20 +76,22 @@ const paintedPlot = (page, title) => tile(page, title).getByRole("img").evaluate
   };
   return { width: chart.getModel().getComponent("grid").coordinateSystem.getRect().width, first: centre(0), last: centre(data.count() - 1) };
 });
-async function expectPaintedXAxis(page, title, pattern, minimum = 1, edges = false) {
+async function expectPaintedXAxis(page, title, pattern, minimum = 1, edges = false, above = null) {
   // Let the real chart finish its resize before reading its painted text and glyph bounds.
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect.poll(async () => (await paintedXAxis(page, title)).length).toBeGreaterThanOrEqual(minimum);
   const labels = await paintedXAxis(page, title);
   expect({ distinct: new Set(labels.map(label => label.text)).size === labels.length, formatted: labels.every(label => pattern.test(label.text)) }, labels.map(label => label.text).join(" | ")).toEqual({ distinct: true, formatted: true });
   if (edges) {
-    const width = await tile(page, title).getByRole("img").evaluate(node => node.clientWidth);
+    const { width, height } = await tile(page, title).getByRole("img").evaluate(node => ({ width: node.clientWidth, height: node.clientHeight }));
+    const floor = above === null ? height : await paintedTop(page, title, above);
     const plot = await paintedPlot(page, title);
     expect(plot.width, "plot width").toBeGreaterThan(0);
     expect(plot.first, "the first day paints left of the last").toBeLessThan(plot.last);
     for (const [index, label] of labels.entries()) {
       expect(label.x, `${label.text} left edge`).toBeGreaterThanOrEqual(0);
       expect(label.right, `${label.text} right edge`).toBeLessThanOrEqual(width);
+      expect(label.bottom, `${label.text} bottom edge${above === null ? "" : `, above ${above}`}`).toBeLessThanOrEqual(floor);
       if (index) expect(label.x, `${label.text} separation`).toBeGreaterThanOrEqual(labels[index - 1].right);
     }
   }
@@ -105,6 +115,9 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     { type: "echarts", preset: "pareto", title: "Own-axis Pareto", option: { yAxis: [{}, { axisLabel: { formatter: "{value} pct" } }] }, sql: PARETO },
     { type: "echarts", preset: "scatter", title: "Epoch days", size: "wide", option: { xAxis: { axisLabel: { formatter: "{value} ms" } } }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, i AS y FROM range(0, 10) t(i)" },
     { type: "echarts", preset: "scatter", title: "Epoch totals", size: "wide", option: { xAxis: { axisLabel: { formatter: "{value} ms" } } }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, 10000000 + 100000 * i AS y FROM range(0, 10) t(i)" },
+    // An author's own clearance for a bottom legend, without the slider; and ordinary days beside the same eight-digit totals.
+    { type: "echarts", preset: "scatter", title: "Epoch legend", size: "wide", zoom: false, option: { xAxis: { axisLabel: { formatter: "{value} ms" } }, grid: { bottom: 28 }, legend: { bottom: 0 }, series: [{ name: "Tageswerte" }] }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, i AS y FROM range(0, 10) t(i)" },
+    { type: "echarts", preset: "scatter", title: "German totals", size: "wide", sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, 10000000 + 100000 * i AS y FROM range(0, 10) t(i)" },
     { type: "echarts", preset: "scatter", title: "Authored time", size: "wide", option: { xAxis: { type: "time", axisLabel: { formatter: "{dd}.{MM}." } } }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, i AS y FROM range(0, 10) t(i)" },
     { type: "table", title: "Days", sql: "SELECT order_date, SUM(revenue) AS revenue, COUNT(*) * 1000 AS n, AVG(revenue)::DOUBLE / 3 AS third FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
   ];
@@ -136,22 +149,30 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     expect(await chartOf(page, "Pareto", 1)).toBe("100\u00a0%");
     expect(await chartOf(page, "Own-axis Pareto", 1)).toBe("{value} pct");
     await expect.poll(() => chart.textContent()).toContain("850,00\u00a0€");
-    // An inferred time axis still expands an author's value template, whole and left to right beside eight-digit totals too; an
-    // explicit time format stays as authored.
+    // An inferred time axis still expands an author's value template, whole and left to right beside eight-digit totals too and clear of an
+    // author's bottom legend; ordinary days stay whole beside such totals; an explicit time format stays as authored.
     await page.setViewportSize({ width: 1440, height: 900 });
     await drawn(page, "Epoch days");
     await drawn(page, "Epoch totals");
     await drawn(page, "Authored time");
+    await drawn(page, "Epoch legend");
+    await drawn(page, "German totals");
     await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 2, true);
     await expectPaintedXAxis(page, "Epoch totals", /^\d{1,3}(,\d{3})+ ms$/, 2, true);
+    await expectPaintedXAxis(page, "Epoch legend", /^\d{1,3}(,\d{3})+ ms$/, 2, true, "Tageswerte");
+    await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 2, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/, 2);
     await page.setViewportSize({ width: 320, height: 700 });
     await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Epoch totals", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
+    await expectPaintedXAxis(page, "Epoch legend", /^\d{1,3}(,\d{3})+ ms$/, 1, true, "Tageswerte");
+    await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 1, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/);
     await page.addStyleTag({ content: "html { font-size: 200% !important }" });
     await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Epoch totals", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
+    await expectPaintedXAxis(page, "Epoch legend", /^\d{1,3}(,\d{3})+ ms$/, 1, true, "Tageswerte");
+    await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 1, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/);
   }, true);
 });

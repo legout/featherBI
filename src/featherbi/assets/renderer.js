@@ -796,7 +796,14 @@ function chartOption(tile, preset, rows) {
       pixel.font = `${style.fontStyle ?? "normal"} ${style.fontWeight ?? "normal"} ${style.fontSize ?? 12}px ${style.fontFamily ?? getComputedStyle(document.body).fontFamily}`;
       const margin = Math.ceil(Math.max(pixel.measureText(expanded(minX)).width, pixel.measureText(expanded(maxX)).width) / 2) + 4;
       // The margins bound the plot itself; the y labels beside it count toward the left one and narrow the plot only past the theme's edge.
-      bound.grid = { ...bound.grid, left: Math.max(8, margin), right: Math.max(16, margin), containLabel: false, outerBounds: { left: 8, right: 16, top: 36, bottom: zoomable(tile) ? 36 : 8 } };
+      bound.grid = { ...bound.grid, left: Math.max(8, margin), right: Math.max(16, margin), containLabel: false, outerBounds: { left: 8, right: 16, top: 36, bottom: zoomable(tile) ? 36 : tile.option?.grid?.bottom ?? chartTheme().grid.bottom ?? 8 } };
+    }
+    // The locale's days are wider than the library's own: reserve the endpoint labels' overhang on both sides.
+    else if (inferred && config.locale) {
+      const style = { ...bound.xAxis.axisLabel, ...tile.option?.xAxis?.axisLabel };
+      pixel.font = `${style.fontStyle ?? "normal"} ${style.fontWeight ?? "normal"} ${style.fontSize ?? 12}px ${style.fontFamily ?? getComputedStyle(document.body).fontFamily}`;
+      const margin = Math.ceil(Math.max(pixel.measureText(DAY.format(new Date(BIND.min(rows, "x")))).width, pixel.measureText(DAY.format(new Date(BIND.max(rows, "x")))).width) / 2) + 4;
+      bound.grid = { ...bound.grid, left: Math.max(8, margin), right: Math.max(16, margin) };
     }
     bound.useUTC = true;
     bound.xAxis = {

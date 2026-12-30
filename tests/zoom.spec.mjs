@@ -4388,6 +4388,35 @@ test("a scale of a fixed pixel range has no guide where its narrowed plot clips 
   await stepTo(page, "Small points", ["Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "5");
   await expectGuide(page, "Fixed range", five, "5");
   expect(errors).toEqual([]);
+
+  // At doubled German text the fixed-range plot collapses; explain the loss rather than presenting a partial plot.
+  await page.setViewportSize({ width: 320, height: 700 });
+  const germanErrors = await edgeGuides(page, "guide-edges-de");
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const chart = tile(page, "Fixed range");
+  const notice = chart.getByText(/^(?=[\s\S]*(?:breit|platz|raum|schmal|eng))(?=[\s\S]*(?:nicht|kein|wenig|unzureich|knapp|schmal|eng|reicht))(?=[\s\S]*(?:herunter|download|laden))[\s\S]+$/i);
+  await expect(notice).toBeVisible();
+  expect(await notice.evaluate(node => {
+    const r = node.getBoundingClientRect();
+    const tile = node.closest('[role="group"]').getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.left >= tile.left && r.right <= tile.right &&
+      node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+  })).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  const download = chart.getByRole("combobox", { name: "Fixed range herunterladen" });
+  await expect(download).toBeVisible();
+  await expect(download).toBeEnabled();
+  const saved = page.waitForEvent("download");
+  await download.selectOption("csv");
+  const csv = fs.readFileSync(await (await saved).path(), "utf8");
+  expect(csv).toMatch(/1,1/);
+  expect(csv).toMatch(/10,10/);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(notice).toBeHidden();
+  await stepTo(page, "Fixed range", ["End"], "10");
+  await expectGuide(page, "Fixed range", (await markXs(page, "Fixed range"))[9], "10");
+  expect(germanErrors).toEqual([]);
 });
 
 test("a line of numbers over names keeps its library's line under the pointer, and the page's for peers and keys", async ({ page }) => {

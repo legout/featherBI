@@ -29,6 +29,60 @@ async function pngPixels(page, download) {
   }, bytes.toString("base64"));
 }
 
+test("an authored Vega legend selection preserves the chart's interval", async ({ page }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-legend-interval-"));
+  try {
+    fs.writeFileSync(path.join(dir, "dashboard.yaml"), `title: Legend interval
+name: legend-interval
+sources:
+  t: {read: "(SELECT i AS amount, IF(i % 2 = 0, 'A', 'B') AS region FROM range(0, 7) t(i))"}
+dims:
+  region: {col: region}
+ranges:
+  qty: {col: amount}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM t WHERE {{filters:t}}"}
+  - type: vega
+    title: Chart
+    select: {x: qty, color: region}
+    sql: "SELECT amount, region FROM t WHERE {{filters:t}} ORDER BY amount"
+    spec:
+      params:
+        - {name: span, select: {type: interval, encodings: [x]}}
+        - {name: pick, select: {type: point, fields: [region]}, bind: legend}
+      mark: {type: point, filled: true}
+      encoding:
+        x: {field: amount, type: quantitative}
+        y: {field: amount, type: quantitative}
+        color: {field: region, type: nominal}
+        opacity: {condition: {param: pick, value: 1}, value: 0.35}
+`);
+    const html = path.join(dir, "page.html");
+    execFileSync(cliCommand, cliArgs(["build", "dashboard.yaml", "--offline", "--out", html]), { cwd: dir, stdio: "pipe" });
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(html).href + "#qty=2..4");
+    const total = page.getByRole("group", { name: "Total", exact: true });
+    await expect(total.getByText("9", { exact: true })).toBeVisible(); // 2 + 3 + 4
+    const chart = page.getByRole("group", { name: "Chart", exact: true });
+    const legendA = chart.locator("g.role-legend").getByText("A", { exact: true });
+    await legendA.click();
+    await expect.soft(page.getByRole("status")).toHaveText("Filters applied: region A; qty 2 – 4.", { timeout: 5000 });
+    await expect.soft(total.getByText("6", { exact: true })).toBeVisible({ timeout: 5000 }); // A: 2 + 4
+    expect.soft(await pageHash(page)).toBe("#region=A&qty=2..4");
+    expect.soft(await hashWrites(page)).toBe(1);
+
+    // Start the clear from the intended combined state even when the first assertion is red.
+    await page.goto(pathToFileURL(html).href + "#region=A&qty=2..4");
+    await expect(total.getByText("6", { exact: true })).toBeVisible();
+    await legendA.click({ modifiers: ["Shift"] });
+    await expect.soft(page.getByRole("status")).toHaveText("Filters applied: qty 2 – 4.", { timeout: 5000 });
+    await expect.soft(total.getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await pageHash(page)).toBe("#qty=2..4");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a Vega view exports its authored zoom, selection and legend offline and recovers from PNG failure", async ({ page }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vega-png-"));
   try {

@@ -557,6 +557,7 @@ function derivedChartTheme() {
     grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
     categoryAxis: axis,
     valueAxis: axis,
+    timeAxis: axis,
     // A theme's `charts.legend` (spec 0003 r5): its side and marker, under every tile's own `option.legend`.
     legend: { textStyle: { color: text }, top: 0, ...(config.legend?.position && { left: config.legend.position }), ...(config.legend?.icon && { icon: config.legend.icon }) },
     // Spec 0022 §3: the slider's outline of the whole series in the theme's own tones, so it shows in every design, light and dark. The
@@ -758,6 +759,7 @@ function freeOption(tile, rows, sources = []) {
 
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
 function chartOption(tile, preset, rows) {
+  const dateX = rows.dates.includes("x");
   // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
   // would read as an index, so it becomes text: `2025-01-05`, or the exact instant as `stampTexts` writes it.
   const spans = spanAxes(tile);
@@ -794,9 +796,37 @@ function chartOption(tile, preset, rows) {
   if (along?.type === "category" && !along.data) along.data = BIND.uniq([].concat(bound.dataset)[0].source, spans[0].column);
   // A scatter over days has a time axis in UTC, as its values are; with a `locale` its labels are that locale's dates.
   // Before the value axes get their number labels below.
-  if (onX === "date" && tile.preset === "scatter" && bound.xAxis.type === "value") {
+  let over = tile.option;
+  if ((dateX || onX === "date") && tile.preset === "scatter" && bound.xAxis.type === "value") {
+    const inferred = dateX && onX !== "date" && tile.option?.xAxis?.type !== "time";
+    const valueTemplate = inferred ? tile.option?.xAxis?.axisLabel?.formatter : null;
+    const expandsValue = typeof valueTemplate === "string" && valueTemplate.includes("{value}");
+    const expanded = expandsValue ? v => valueTemplate.replaceAll("{value}", Number(v).toLocaleString("en-US", { maximumFractionDigits: 20 })) : null;
+    const alignWideEnd = inferred && tile.size === "wide";
+    // The widest endpoint label: an expanded value template, or the locale's days, which are wider than the library's own.
+    const endpoint = expandsValue ? expanded : inferred && config.locale ? v => DAY.format(new Date(v)) : null;
+    if (endpoint) {
+      // Time axes can retain an interior tick at narrow widths: reserve room for the longest endpoint label at any tick.
+      const style = { ...bound.xAxis.axisLabel, ...tile.option?.xAxis?.axisLabel };
+      pixel.font = `${style.fontStyle ?? "normal"} ${style.fontWeight ?? "normal"} ${style.fontSize ?? 12}px ${style.fontFamily ?? getComputedStyle(document.body).fontFamily}`;
+      const margin = Math.ceil(Math.max(pixel.measureText(endpoint(BIND.min(rows, "x"))).width, pixel.measureText(endpoint(BIND.max(rows, "x"))).width) / 2) + 4;
+      // The margins bound the plot itself; the y labels beside it count toward the left one and narrow the plot only past the theme's edge.
+      // An author's own left edge beside localized days keeps the y labels inside it, as on every other chart.
+      const counted = expandsValue || tile.option?.grid?.left === undefined;
+      bound.grid = { ...bound.grid, left: Math.max(8, margin), right: Math.max(16, margin), ...(counted ? { containLabel: false, outerBounds: { left: 8, right: 16, top: 36, bottom: zoomable(tile) ? 36 : tile.option?.grid?.bottom ?? chartTheme().grid.bottom ?? 8 } } : {}) };
+    }
     bound.useUTC = true;
-    bound.xAxis = { ...bound.xAxis, type: "time", ...(config.locale ? { axisLabel: { ...bound.xAxis.axisLabel, hideOverlap: true, formatter: v => DAY.format(new Date(v)) } } : {}) };
+    bound.xAxis = {
+      ...bound.xAxis,
+      type: "time",
+      ...(config.locale || alignWideEnd ? { axisLabel: {
+        ...bound.xAxis.axisLabel,
+        ...(alignWideEnd ? { alignMaxLabel: "right" } : {}),
+        ...(config.locale ? { hideOverlap: true, formatter: v => DAY.format(new Date(v)) } : {}),
+      } } : {}),
+    };
+    // A value template keeps its original ECharts expansion; explicit time formats stay untouched.
+    if (expandsValue) over = { ...tile.option, xAxis: { ...tile.option.xAxis, axisLabel: { ...tile.option.xAxis.axisLabel, formatter: expanded } } };
   }
   // With a `locale`, the preset's value-axis labels take its form (the chart library writes en-US separators, the Pareto
   // preset a fixed "{value} %" over 0–100). Before the tile's `option`, so an author's own label format replaces it.
@@ -808,7 +838,7 @@ function chartOption(tile, preset, rows) {
     }
   }
   // Immediate by default; explicit durations opt back into ECharts motion.
-  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, tile.option);
+  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, over);
   // Local view only: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
   if (zoomable(tile)) {
     option.grid = { ...option.grid, bottom: 36 };

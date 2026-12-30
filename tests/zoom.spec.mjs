@@ -539,7 +539,9 @@ ${point("Failing view", "small", "SELECT q AS x, CASE WHEN {{param:growth}} = 50
   const horizontal = `  - type: vega\n    title: Dot strip\n${strip}`;
   const vertical = horizontal.replace("title: Dot strip", "title: Vertical strip").replace("height: 0", "width: 0").replace("SELECT q AS x", "SELECT q AS y").replace("        x: {field: x, type: quantitative, scale: {domain: [0, 10], range: [0, 400]}", "        y: {field: y, type: quantitative, scale: {domain: [0, 10], range: [240, 0]}");
   const styled = vertical.replace("title: Vertical strip", "title: Styled strip").replace("filled: true, size: 100", "filled: true, size: 100, color: '#a02020', opacity: 0.4");
-  fs.writeFileSync(path.join(tmp, "strip-contrast.yaml"), `title: Strips\nname: strips\nsources:\n  n: {read: "(SELECT i AS q FROM range(1, 11) t(i))"}\ntiles:\n${horizontal}${vertical}${styled}`);
+  // The same paint through Vega-Embed's own config, which a default of the theme must not outrank (#490).
+  const embedStyled = vertical.replace("title: Vertical strip", "title: Embed-styled strip").replace("    spec:\n", "    spec:\n      usermeta: {embedOptions: {config: {mark: {color: '#a02020', opacity: 0.4}}}}\n");
+  fs.writeFileSync(path.join(tmp, "strip-contrast.yaml"), `title: Strips\nname: strips\nsources:\n  n: {read: "(SELECT i AS q FROM range(1, 11) t(i))"}\ntiles:\n${horizontal}${vertical}${styled}${embedStyled}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -4399,7 +4401,7 @@ test("filled strip points contrast with their background without overriding auth
     for (const scheme of ["light", "dark"]) {
       await page.getByRole("checkbox", { name: "Dark theme", exact: true }).setChecked(scheme === "dark");
       await expect(page.locator("html")).toHaveAttribute("data-theme", scheme === "dark" ? "night" : "winter");
-      for (const title of ["Dot strip", "Vertical strip", "Styled strip"]) {
+      for (const title of ["Dot strip", "Vertical strip", "Styled strip", "Embed-styled strip"]) {
         const chart = tile(page, title);
         const marks = chart.locator("g.mark-symbol.role-mark path");
         if (width === 320 && title === "Dot strip") {
@@ -4428,7 +4430,7 @@ test("filled strip points contrast with their background without overriding auth
         }, { shot, points, horizontal: title === "Dot strip" });
         const luminance = rgb => rgb.map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
         const label = `${title} ${scheme} ${width}px samples=${JSON.stringify(samples)}`;
-        if (title === "Styled strip") {
+        if (title.endsWith("tyled strip")) {
           const errors = samples.flatMap(({ mark, background }) => mark.map((channel, i) => Math.abs(channel - (0.4 * [160, 32, 32][i] + 0.6 * background[i]))));
           expect.soft(Math.max(...errors), label).toBeLessThanOrEqual(2);
         } else {

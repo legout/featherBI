@@ -63,7 +63,7 @@ const paintedTop = (page, title, text) => tile(page, title).getByRole("img").eva
   rect.applyTransform(painted.transform ?? [1, 0, 0, 1, 0, 0]);
   return rect.y;
 }, text);
-// The plot's painted width and the painted centres of the first and last marks: a time axis must still run left to right.
+// The plot's painted width and the painted centres of the first and last marks: an axis must still run left to right.
 const paintedPlot = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
   const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
   const chart = (await import(charts.url)).getInstanceByDom(node);
@@ -76,7 +76,7 @@ const paintedPlot = (page, title) => tile(page, title).getByRole("img").evaluate
   };
   return { width: chart.getModel().getComponent("grid").coordinateSystem.getRect().width, first: centre(0), last: centre(data.count() - 1) };
 });
-async function expectPaintedXAxis(page, title, pattern, minimum = 1, edges = false, above = null) {
+async function expectPaintedXAxis(page, title, pattern, minimum = 1, edges = false, above = null, reversed = false) {
   // Let the real chart finish its resize before reading its painted text and glyph bounds.
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect.poll(async () => (await paintedXAxis(page, title)).length).toBeGreaterThanOrEqual(minimum);
@@ -87,7 +87,7 @@ async function expectPaintedXAxis(page, title, pattern, minimum = 1, edges = fal
     const floor = above === null ? height : await paintedTop(page, title, above);
     const plot = await paintedPlot(page, title);
     expect(plot.width, "plot width").toBeGreaterThan(0);
-    expect(plot.first, "the first day paints left of the last").toBeLessThan(plot.last);
+    expect(reversed ? plot.last : plot.first, `the first mark paints ${reversed ? "right" : "left"} of the last`).toBeLessThan(reversed ? plot.first : plot.last);
     for (const [index, label] of labels.entries()) {
       expect(label.x, `${label.text} left edge`).toBeGreaterThanOrEqual(0);
       expect(label.right, `${label.text} right edge`).toBeLessThanOrEqual(width);
@@ -120,6 +120,12 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     { type: "echarts", preset: "scatter", title: "German totals", size: "wide", sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, 10000000 + 100000 * i AS y FROM range(0, 10) t(i)" },
     // The same totals with an author's larger labels on both axes: the y labels count toward the date margin, not on top of it.
     { type: "echarts", preset: "scatter", title: "Large totals", size: "wide", option: { xAxis: { axisLabel: { fontSize: 18 } }, yAxis: { axisLabel: { fontSize: 18 } } }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, 10000000 + 100000 * i AS y FROM range(0, 10) t(i)" },
+    // Sevenths beside the same totals and larger labels: the margin for the last number is a drawn tick's, not a long unrounded x's (#484).
+    { type: "echarts", preset: "scatter", title: "Large sevenths", size: "wide", option: { xAxis: { axisLabel: { fontSize: 18 } }, yAxis: { axisLabel: { fontSize: 18 } } }, sql: "SELECT i / 7 AS x, 10000000 + 100000 * i AS y FROM range(1, 11) t(i)" },
+    // An axis the author ends at the largest x paints that x itself: all of it, inside the chart, and a long unrounded one never cut off (#484).
+    ...[["Ended sevenths", "round(i / 7, 3)"], ["Ended unrounded", "i / 7"]].map(([title, x]) => ({ type: "echarts", preset: "scatter", title, size: "wide", option: { xAxis: { max: "dataMax", axisLabel: { fontSize: 18 } }, yAxis: { axisLabel: { fontSize: 18 } } }, sql: `SELECT ${x} AS x, 10000000 + 100000 * i AS y FROM range(1, 11) t(i)` })),
+    // The author's reversed axis puts that x on the left, marks right to left: it is painted whole there or left out, as without `max` (#484).
+    ...[["Reversed unrounded", { showMaxLabel: true }], ["Reversed automatic", {}]].map(([title, label]) => ({ type: "echarts", preset: "scatter", title, size: "wide", option: { xAxis: { max: "dataMax", inverse: true, axisLabel: { fontSize: 18, ...label } }, yAxis: { axisLabel: { fontSize: 18 } } }, sql: "SELECT i / 7 AS x, 10000000 + 100000 * i AS y FROM range(1, 11) t(i)" })),
     { type: "echarts", preset: "scatter", title: "Authored time", size: "wide", option: { xAxis: { type: "time", axisLabel: { formatter: "{dd}.{MM}." } } }, sql: "SELECT DATE '2026-12-01' + CAST(i AS INTEGER) AS x, i AS y FROM range(0, 10) t(i)" },
     { type: "table", title: "Days", sql: "SELECT order_date, SUM(revenue) AS revenue, COUNT(*) * 1000 AS n, AVG(revenue)::DOUBLE / 3 AS third FROM sales WHERE {{filters:sales}} GROUP BY 1 ORDER BY 1" },
   ];
@@ -166,6 +172,13 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 2, true);
     await expectPaintedXAxis(page, "Large totals", /^\d\d\.12\.2026$/, 2, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/, 2);
+    const endsAt = async (title, text) => {
+      await expectPaintedXAxis(page, title, /^\d(,\d+)?$/, 2, true);
+      expect((await paintedXAxis(page, title)).at(-1).text, `${title}: last painted label`).toBe(text);
+    };
+    const reversed = title => expectPaintedXAxis(page, title, /^\d(,\d+)?$/, 1, true, null, true);
+    await endsAt("Ended sevenths", "1,429"); // round(10 / 7, 3)
+    await expectPaintedXAxis(page, "Ended unrounded", /^\d(,\d+)?$/, 2, true); // 10 / 7 is eighteen characters: painted whole or left out
     await page.setViewportSize({ width: 320, height: 700 });
     await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Epoch totals", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
@@ -173,13 +186,23 @@ test("locale de-DE: currency, decimals with a unit, percent, pivot cells, a char
     await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 1, true);
     await expectPaintedXAxis(page, "Large totals", /^\d\d\.12\.2026$/, 1, true);
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/);
+    await reversed("Reversed unrounded");
+    await reversed("Reversed automatic");
     await page.addStyleTag({ content: "html { font-size: 200% !important }" });
     await expectPaintedXAxis(page, "Epoch days", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Epoch totals", /^\d{1,3}(,\d{3})+ ms$/, 1, true);
     await expectPaintedXAxis(page, "Epoch legend", /^\d{1,3}(,\d{3})+ ms$/, 1, true, "Tageswerte");
     await expectPaintedXAxis(page, "German totals", /^\d\d\.12\.2026$/, 1, true);
     await expectPaintedXAxis(page, "Large totals", /^\d\d\.12\.2026$/, 1, true);
+    await expectPaintedXAxis(page, "Large sevenths", /^\d(,\d+)?$/, 1, true);
+    await expectPaintedXAxis(page, "Ended sevenths", /^\d(,\d+)?$/, 1, true);
+    await reversed("Reversed unrounded");
+    await reversed("Reversed automatic");
     await expectPaintedXAxis(page, "Authored time", /^\d\d\.\d\d\.$/);
+    await page.setViewportSize({ width: 1440, height: 900 }); // doubled text on the desktop
+    await endsAt("Ended sevenths", "1,429");
+    await reversed("Reversed unrounded");
+    expect((await paintedXAxis(page, "Reversed unrounded"))[0].text, "Reversed unrounded: leftmost painted label").toBe("1,4285714285714286"); // 10 / 7, asked for by `showMaxLabel`
   }, true);
 });
 

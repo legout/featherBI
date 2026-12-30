@@ -474,7 +474,7 @@ tiles:
   - {type: echarts, preset: bar, id: bars, title: Bars, sql: "SELECT CAST(y AS VARCHAR) AS x, y FROM t ORDER BY y"}
   - {type: echarts, preset: line, id: off, title: "Off", zoom: false, sql: "SELECT day AS x, y FROM t ORDER BY day"}
 `);
-  fs.writeFileSync(path.join(tmp, "guides-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guides.yaml"), "utf8")}`);
+  fs.writeFileSync(path.join(tmp, "guides-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guides.yaml"), "utf8")}  - {type: echarts, preset: scatter, title: Numeric scatter, size: wide, sql: "SELECT y*1000 AS x, y FROM t ORDER BY day"}\n`);
   // The guide where a chart is less plain (#425): sevenths and instants five seconds apart (the last a quarter second later), whose labels are long; 10 001 points on
   // an axis, several to a pixel; the numbers 0–10 beside a clamped Vega scale that shows 3–7 only, a row without a y, marks that
   // Vega draws at a mean and at the month of a day, a number axis against names, a tooltip without a line, a failing query, a
@@ -4186,6 +4186,28 @@ const paintedXLabels = (page, title) => tile(page, title).getByRole("img").evalu
     return { text: text.style.text, color: text.style.fill, x: rect.x, y: rect.y, right: rect.x + rect.width, bottom: rect.y + rect.height };
   }).filter(label => label.y >= grid.y + grid.height && label.y < node.clientHeight - 36).sort((a, b) => a.x - b.x);
 });
+for (const width of [1440, 320]) {
+  test(`German numeric scatter ticks stay visible at ${width}px`, async ({ page }) => {
+    await page.context().setOffline(true);
+    await page.setViewportSize({ width, height: 900 });
+    const errors = await open(page, "guides-de");
+    const image = tile(page, "Numeric scatter").getByRole("img");
+    await expect(image).toBeVisible();
+    await expect.poll(async () => (await paintedXLabels(page, "Numeric scatter")).map(label => label.text)).toContain("10.000");
+    const labels = await paintedXLabels(page, "Numeric scatter");
+    const canvas = await image.evaluate(node => ({ width: node.clientWidth, height: node.clientHeight }));
+    expect(labels.at(-1).text).toBe("10.000");
+    for (const label of labels) {
+      expect(label.x).toBeGreaterThanOrEqual(0);
+      expect(label.right).toBeLessThanOrEqual(canvas.width);
+      expect(label.y).toBeGreaterThanOrEqual(0);
+      expect(label.bottom).toBeLessThanOrEqual(canvas.height);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
 async function expectGermanScatterDates(page) {
   // Let the real chart finish its resize before reading its painted text.
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

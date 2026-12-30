@@ -836,6 +836,24 @@ function chartOption(tile, preset, rows) {
       if (!axis.axisLabel?.formatter) axis.axisLabel = { ...axis.axisLabel, formatter: v => AXIS.format(v) };
       else if (axis.axisLabel.formatter === "{value} %") axis.axisLabel.formatter = v => PERCENT.format(v / 100);
     }
+    // A scatter's last number is centred on the plot's right edge: the right margin holds half of it (#484).
+    if (tile.preset === "scatter" && bound.xAxis.type === "value") {
+      const style = { ...bound.xAxis.axisLabel, ...tile.option?.xAxis?.axisLabel };
+      pixel.font = `${style.fontStyle ?? "normal"} ${style.fontWeight ?? "normal"} ${style.fontSize ?? 12}px ${style.fontFamily ?? getComputedStyle(document.body).fontFamily}`;
+      // That number is the library's last tick: the largest x rounded up to a 1, 2, 3 or 5 step, a fifth of the range. An unrounded x such as 10/7 is far wider.
+      // shortcut: the unzoomed axis's tick, since a zoom window's labels have had about as many digits; measure the drawn ticks if one is clipped.
+      const [low, top] = [BIND.min(rows, "x"), BIND.max(rows, "x")].map(Number); // a BIGINT x too
+      const unit = 10 ** Math.floor(Math.log10((top - low) / 5));
+      const ratio = (top - low) / 5 / unit;
+      const step = unit * (ratio < 1.5 ? 1 : ratio < 2.5 ? 2 : ratio < 4 ? 3 : ratio < 7 ? 5 : 10);
+      const last = step > 0 ? Number((Math.ceil(top / step) * step).toPrecision(12)) : top; // one x has no range
+      bound.grid = { ...bound.grid, right: Math.max(16, Math.ceil(pixel.measureText(AXIS.format(last)).width / 2) + 2) };
+      // An axis the author ends at the largest x paints that x instead, as long as it is written: it ends at the edge, unless the author aligns it
+      // or reverses the axis, which puts that x on the left.
+      const own = tile.option?.xAxis?.axisLabel;
+      const ends = tile.option?.xAxis?.max === "dataMax" && !tile.option.xAxis.inverse && own?.align === undefined && own?.alignMaxLabel === undefined;
+      bound.xAxis.axisLabel = { ...bound.xAxis.axisLabel, hideOverlap: true, ...(ends ? { alignMaxLabel: "right" } : {}) };
+    }
   }
   // Immediate by default; explicit durations opt back into ECharts motion.
   const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, over);

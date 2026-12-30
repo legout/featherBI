@@ -3128,9 +3128,11 @@ function mountVega(tile, handle) {
     // After every run of the view (a zoom, a resize), the guide is put where the scale now has its coordinate. A plot
     // fitted into its host may have no room left beside its axes (an authored pixel range wider than the tile): the
     // spec stays as written, the tile explains and points to its rows, and the chart is back once it has room.
-    const fitted = /^fit/.test(result.vgSpec?.autosize?.type ?? result.vgSpec?.autosize ?? "");
+    // Only a fitted dimension can run out of room: a size the author wrote (a strip of height 0) is drawn as written.
+    const fit = result.vgSpec?.autosize?.type ?? result.vgSpec?.autosize;
+    const [fitX, fitY] = [fit === "fit" || fit === "fit-x", fit === "fit" || fit === "fit-y"];
     const fits = () => {
-      const now = fitted && !(embedded.width() > 0 && embedded.height() > 0);
+      const now = (fitX && !(embedded.width() > 0)) || (fitY && !(embedded.height() > 0));
       if (now === narrow) return;
       narrow = now;
       handle.host.style.visibility = narrow ? "hidden" : ""; // hidden, not removed: the view still follows its host's size

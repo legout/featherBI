@@ -596,6 +596,20 @@ function vegaTheme() {
   };
 }
 
+// Vega-Lite dims a bound legend's labels with its marks; labels stay readable while the symbols still show the selection.
+function vegaReadableLegend(spec) {
+  const visit = node => {
+    if (!node || typeof node !== "object") return;
+    for (const legend of node.legends ?? []) {
+      const labels = legend.encode?.labels;
+      if (labels?.interactive && Array.isArray(labels.update?.opacity)) labels.update.opacity = { value: legend.labelOpacity ?? 1 };
+    }
+    for (const child of Object.values(node)) if (child && typeof child === "object") visit(child);
+  };
+  visit(spec);
+  return spec;
+}
+
 // Data bindings of a preset: "@name" or "@name:column" strings in its option are replaced by values from the tile's rows.
 const BIND = {
   rows: rows => rows,
@@ -3047,7 +3061,7 @@ function mountVega(tile, handle) {
   }
   const embed = async () => {
     const { spec, bound } = vegaSpec(tile, links, rows);
-    const result = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme() }) });
+    const result = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme(), ...(tile.spec.usermeta?.embedOptions?.patch ? {} : { patch: vegaReadableLegend }) }) });
     const embedded = result.view;
     // An interval's pixel span is the signal `<param>_<channel>`; Vega-Lite numbers it when a field of that name took the name
     // first (`x: {field: x}`). The compiled spec says which: the one the data signal inverts. The rows are left out:

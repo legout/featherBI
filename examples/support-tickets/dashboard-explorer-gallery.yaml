@@ -54,7 +54,7 @@ sections:
           - summary
           - csat
         fields:
-          ticket_id: {label: Ticket}
+          ticket_id: {label: Ticket, align: left}
           first_response_min: {label: First response (min), bar: true}
           sla_target_min: {label: Target (min)}
           sla_breached: {label: Target missed}

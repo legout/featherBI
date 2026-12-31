@@ -418,6 +418,25 @@ async function focusRingContrast(page, control, elsewhere) {
     return Math.round((ratios.sort((p, q) => q - p)[ring - 1] ?? 1) * 100) / 100;
   }, [focused, unfocused, { x: box.x - clip.x + 3, y: box.y - clip.y + 3, width: box.width - 6, height: box.height - 6 }, Math.ceil(2 * (box.width + box.height))]);
 }
+// Compare the painted upper field edge with the immediately adjacent surface while the field is unfocused.
+async function fieldBoundaryContrast(page, control) {
+  const box = await control.boundingBox();
+  const clip = { x: Math.floor(box.x) - 4, y: Math.floor(box.y) - 4, width: Math.ceil(box.width) + 8, height: 12 };
+  const png = (await page.screenshot({ clip, animations: "disabled" })).toString("base64");
+  return page.evaluate(async ({ png, top, left, width }) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: "image/png" }));
+    const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, image.width, image.height).data;
+    const lum = (x, y) => [0.2126, 0.7152, 0.0722].reduce((sum, weight, c) => sum + weight * (v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)(pixels[(y * image.width + x) * 4 + c] / 255), 0);
+    const ratios = [];
+    for (let x = Math.ceil(left + width * 0.2); x < left + width * 0.8; x++) {
+      const surface = lum(x, top - 2);
+      ratios.push(Math.max(...Array.from({ length: 5 }, (_, y) => { const edge = lum(x, top + y); return (Math.max(surface, edge) + 0.05) / (Math.min(surface, edge) + 0.05); })));
+    }
+    return ratios.sort((a, b) => a - b)[Math.floor(ratios.length / 2)];
+  }, { png, top: Math.round(box.y - clip.y), left: box.x - clip.x, width: box.width });
+}
 const shows = (page, title, text) => expect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
 const chips = page => page.getByLabel("Active filters").locator(":scope > *");
 const hash = page => decodeURIComponent(new URL(page.url()).hash);
@@ -1529,9 +1548,16 @@ test("selection form rejects reversed and empty bounds without changing filters"
       await expect(edit).toBeEnabled();
       await edit.click();
       await min.fill("");
+      await max.focus();
+      expect.soft(await fieldBoundaryContrast(page, min), `${design} ${dark ? "dark" : "light"} date field before Apply`).toBeGreaterThanOrEqual(3);
       await form.getByRole("button", { name: "Apply", exact: true }).click();
       await expect(min).toHaveAttribute("aria-invalid", "true");
+      const ids = await min.getAttribute("aria-errormessage") || await min.getAttribute("aria-describedby");
+      expect(ids).toBeTruthy();
+      const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
       const ratio = await focusRingContrast(page, min, max);
+      expect.soft(await fieldBoundaryContrast(page, min), `${design} ${dark ? "dark" : "light"} refused date field`).toBeGreaterThanOrEqual(3);
+      await expect.soft(message).toBeVisible();
       test.info().annotations.push({ type: "focus contrast", description: `${design} ${dark ? "dark" : "light"} date input ${ratio}` });
       expect.soft(ratio, `${design} ${dark ? "dark" : "light"} refused date field focus contrast`).toBeGreaterThanOrEqual(3);
       await form.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -1862,9 +1888,16 @@ test("selection form uses ordered category endpoints", async ({ page }) => {
       await expect(edit).toBeEnabled();
       await edit.click();
       await min.selectOption({ label: "D" });
+      await max.focus();
+      expect.soft(await fieldBoundaryContrast(page, min), `${design} ${dark ? "dark" : "light"} select before Apply`).toBeGreaterThanOrEqual(3);
       await form.getByRole("button", { name: "Apply", exact: true }).click();
       await expect(min).toHaveAttribute("aria-invalid", "true");
+      const ids = await min.getAttribute("aria-errormessage") || await min.getAttribute("aria-describedby");
+      expect(ids).toBeTruthy();
+      const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
       const ratio = await focusRingContrast(page, min, max);
+      expect.soft(await fieldBoundaryContrast(page, min), `${design} ${dark ? "dark" : "light"} refused select`).toBeGreaterThanOrEqual(3);
+      await expect.soft(message).toBeVisible();
       test.info().annotations.push({ type: "focus contrast", description: `${design} ${dark ? "dark" : "light"} category select ${ratio}` });
       expect.soft(ratio, `${design} ${dark ? "dark" : "light"} refused category select focus contrast`).toBeGreaterThanOrEqual(3);
       await form.getByRole("button", { name: "Cancel", exact: true }).click();

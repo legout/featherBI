@@ -1490,6 +1490,8 @@ tiles:
             x: {field: category, type: nominal, scale: {domain: [A, B, C, D, 'null']}}
             y: {field: amount, type: quantitative}`);
     fs.writeFileSync(path.join(dir, "layered.yaml"), layered);
+    fs.writeFileSync(path.join(dir, "layered-fixed-rule.yaml"), layered.replace("encoding: {y: {field: amount, type: quantitative}}", "encoding: {x: {datum: A, type: nominal}, x2: {datum: D}, y: {field: amount, type: quantitative}}"));
+    execFileSync(cliCommand, cliArgs(["build", "layered-fixed-rule.yaml", "--offline", "--out", path.join(dir, "layered-fixed-rule.html")]), { cwd: dir, stdio: "pipe" });
     layeredFile = path.join(dir, "layered.html");
     execFileSync(cliCommand, cliArgs(["build", "layered.yaml", "--offline", "--out", layeredFile]), { cwd: dir, stdio: "pipe" });
     const replacement = dashboard.replace("('D', 'DE', 4), (NULL, 'DE', 5), ('null', 'DE', 6)", "('D', 'NL', 4), ('A', 'DE', 10), ('B', 'DE', 30), ('C', 'DE', 40), ('D', 'DE', 50)").replace("SELECT category, region, amount FROM sales WHERE {{filters:sales}} ORDER BY amount", "SELECT category, region, SUM(amount) AS amount FROM sales WHERE {{filters:sales}} GROUP BY category, region ORDER BY category");
@@ -1571,8 +1573,10 @@ tiles:
     await expect(form.getByLabel("category maximum", { exact: true }).locator("option:not(:disabled)")).toHaveText(["A", "B", "C"]);
   });
 
-  for (const layered of [false, true]) test(`fixed Vega domain discards vanished typed slots after local control${layered ? " with y-only reference line" : ""}`, async ({ page }) => {
-    await page.goto(`${pathToFileURL(layered ? layeredFile : fixedFile).href}#category=B`);
+  for (const variant of ["single", "y-only", "fixed-rule"]) test(`fixed Vega domain discards vanished typed slots after local control (${variant})`, async ({ page }) => {
+    const layered = variant !== "single";
+    const source = variant === "fixed-rule" ? path.join(dir, "layered-fixed-rule.html") : layered ? layeredFile : fixedFile;
+    await page.goto(`${pathToFileURL(source).href}#category=B`);
     const chart = page.getByRole("group", { name: "Bars", exact: true });
     const total = page.getByRole("group", { name: "Total", exact: true });
     await expect(total.getByText("2", { exact: true })).toBeVisible();
@@ -1591,7 +1595,7 @@ tiles:
       }
       await expect.soft(total.getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
       expect.soft(await pageHash(page)).toBe("#category=B");
-      await page.goto(`${pathToFileURL(layeredFile).href}#category=B`);
+      await page.goto(`${pathToFileURL(source).href}#category=B`);
       await expect(edit).toBeEnabled();
       await chart.locator("select").filter({ has: page.locator('option[value="NL"]') }).selectOption("NL");
       await expect(chart.locator('g.mark-rect.role-mark path[aria-label^="category:"]')).toHaveCount(5);

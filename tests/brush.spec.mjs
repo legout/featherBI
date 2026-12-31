@@ -2396,18 +2396,26 @@ test("moving a decimal range retains inclusive endpoints", async ({ page }) => {
 });
 
 test("escape cancels a resize; a new resize stays locked at its starting edge", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
   await countHashWrites(page);
-  await open(page, "editable-days", "#date=2025-01-03..2025-01-05", true);
-  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
-  await drag(page, "Daily sales", ["2025-01-05", 6], ["2025-01-07", 6], { release: false });
+  await open(page, "editable-days", "#date=2025-01-05..2025-01-07", true);
+  const chart = tile(page, "Daily sales");
+  await expect(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-07", 6], ["2025-01-09", 6], { release: false });
+  await expect(chart.locator("span").getByText("2025-01-09", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
+  const width = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+  expect.soft(width.scroll, "no horizontal page overflow immediately after Escape").toBeLessThanOrEqual(width.client);
   await page.mouse.up();
-  expect(await pageHash(page)).toBe("#date=2025-01-03..2025-01-05");
-  expect(await hashWrites(page)).toBe(0);
-  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
-  await drag(page, "Daily sales", ["2025-01-05", 6], ["2025-01-07", 6]);
-  expect.soft(await pageHash(page)).toBe("#date=2025-01-03..2025-01-07");
-  await expect.soft(tile(page, "Sales").getByText("25", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(await pageHash(page)).toBe("#date=2025-01-05..2025-01-07");
+  expect.soft(await hashWrites(page)).toBe(0);
+  await expect.soft(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
+  const hover = await chartPoint(page, "Daily sales", ["2025-01-08", 8]);
+  await page.mouse.move(hover.x, hover.y);
+  await expect.soft(chart.getByText("2025-01-08", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, "Daily sales", ["2025-01-07", 6], ["2025-01-09", 6]);
+  expect.soft(await pageHash(page)).toBe("#date=2025-01-05..2025-01-09");
+  await expect.soft(tile(page, "Sales").getByText("35", { exact: true })).toBeVisible({ timeout: 5000 });
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 

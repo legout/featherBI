@@ -2425,7 +2425,7 @@ function selectionDrag({ plot, read, on = () => true, tips = () => [] }) {
     if (stop && (heldKey() !== held || gone())) stop();
     place();
   });
-  return { place, press, dragged: () => dragged, busy: () => Boolean(stop) };
+  return { place, press, inPlot: (event, area) => Boolean(pointOf(event, area)), dragged: () => dragged, busy: () => Boolean(stop) };
 }
 // `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
 function mountTools(tile, handle, getChart, rowOf = () => undefined) {
@@ -3560,6 +3560,10 @@ function mountVega(tile, handle) {
     let hit = legend ? null : view?._handler?.pickEvent?.(event); // canvas: Vega's hit item carries its legend group, not DOM ancestry
     while (hit && hit.mark?.role !== "legend") hit = hit.mark?.group;
     if (event.button !== 0 || legend || hit) return;
+    // A touch is aimed at a mark its contact area reaches (Vega's brush, 1 px away) while the press itself lies outside the
+    // plot: by its own coordinates such a press begins nothing, neither the page's edit nor Vega's brush.
+    const area = mover && plotRect();
+    if (area && !mover.inPlot(event, area)) return event.stopPropagation();
     // On the selection: the page's edit (spec 0022 §2), so neither Vega's brush nor an author's scale binding sees the press.
     // Any other press is Vega's own drag.
     if (mover?.press(event)) event.stopPropagation();

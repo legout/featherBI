@@ -181,6 +181,7 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: scatter, title: Points, brush: [x, y], sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-scatter-report.yaml"), `design: report\n${fs.readFileSync(path.join(tmp, "editable-scatter.yaml"), "utf8")}`);
   for (const limit of [100]) fs.writeFileSync(path.join(tmp, `ticks-${limit}.yaml`), `title: Precise ticks
 sources:
   ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
@@ -1326,6 +1327,27 @@ test("overlapping full and parameter refreshes revoke both chart editors", async
   }
 });
 
+for (const engine of ["echarts", "vega"]) for (const selected of [false, true]) test(`${engine} selection editor waits for initial load ${selected ? "with" : "without"} selection`, async ({ page }) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage, held = [];
+    Worker.prototype.postMessage = function (...args) { held.push([this, args]); };
+    window.pendingFormQueries = () => held.length;
+    window.releaseFormQueries = () => {
+      Worker.prototype.postMessage = post;
+      for (const [worker, args] of held.splice(0)) post.apply(worker, args);
+    };
+  });
+  await page.goto(built(engine === "echarts" ? "editable-bars" : "editable-bars-vega") + (selected ? "#name=B" : ""));
+  const chart = tile(page, "Bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(chart).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.pendingFormQueries()), { timeout: 5000 }).toBeGreaterThan(0);
+  await expect(edit).toBeDisabled({ timeout: 5000 });
+  await page.evaluate(() => window.releaseFormQueries());
+  await expect(tile(page, "Total").getByText(selected ? "10" : "1,111", { exact: true })).toBeVisible();
+  if (selected) await expect(edit).toBeEnabled();
+  else await expect(edit).toBeDisabled();
+});
+
 test("selection editor stays disabled throughout a visible chart repaint", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(built("editable-animated") + "#name=B&region=DE");
@@ -1441,6 +1463,27 @@ test("selection form rejects reversed and empty bounds without changing filters"
     expect.soft(decodeURIComponent(await pageHash(page))).toBe(initial);
     expect.soft(await hashWrites(page)).toBe(0);
   }
+  await page.emulateMedia({ media: "print" });
+  await expect(form).toBeHidden();
+  await expect(line.getByRole("img")).toBeVisible();
+  await page.emulateMedia({ media: "screen" });
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  for (const dark of [false, true]) {
+    await page.getByRole("checkbox", { name: "Dark theme" }).setChecked(dark);
+    await expect(edit).toBeEnabled();
+    await edit.click();
+    await min.fill("");
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(min).toHaveAttribute("aria-invalid", "true");
+    await expect(min).toBeFocused();
+    const field = min.locator("..");
+    const focused = await field.screenshot();
+    await max.focus();
+    const unfocused = await field.screenshot();
+    expect(focused.equals(unfocused), `${dark ? "dark" : "light"} refused field focus`).toBe(false);
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+  await edit.click();
   await min.fill("2025-01-05");
   await max.fill("2025-01-08");
   await form.getByRole("button", { name: "Apply", exact: true }).click();
@@ -1471,6 +1514,24 @@ test("German narrow editor keeps validation and keyboard actions visible", async
       return r.top >= Math.max(0, panel.top) && r.bottom <= Math.min(innerHeight, panel.bottom) && r.left >= 0 && r.right <= innerWidth;
     });
     expect(visible, name).toBe(true);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await open(page, "hand-de", "#date=2025-02-01..2025-02-28&amount=0..1000");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  const rectangle = tile(page, "Orders by day and amount");
+  await expect(tile(page, "Orders").getByText("4", { exact: true })).toBeVisible();
+  await rectangle.getByRole("button", { name: "Auswahl bearbeiten", exact: true }).click();
+  const rectangleForm = rectangle.getByRole("group", { name: "Auswahl bearbeiten", exact: true });
+  for (const control of [
+    ...["date", "amount"].flatMap(axis => ["Minimum", "Maximum"].map(bound => rectangleForm.getByLabel(`${axis} ${bound}`, { exact: true }))),
+    rectangleForm.getByRole("button", { name: "Anwenden", exact: true }),
+    rectangleForm.getByRole("button", { name: "Abbrechen", exact: true }),
+  ]) {
+    await control.focus();
+    await expect(control).toBeFocused();
+    const box = await control.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   // The review's own case: days 5–7, the minimum raised to 9 from the keyboard, the button 398 px down. The refusal makes
@@ -1642,6 +1703,24 @@ test("selection form applies both rectangle axes in one change", async ({ page }
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
   const values = await page.evaluate(() => window.formTotals);
   expect.soft(values.every(value => (value.match(/[\d,]+/g) || []).every(number => ["11", "110"].includes(number)))).toBe(true);
+
+  await open(page, "editable-scatter-report", "#x=1..2&y=1..2");
+  await expect(total.getByText("11", { exact: true })).toBeVisible();
+  await expect(edit).toBeEnabled();
+  await edit.click();
+  await form.getByLabel("x minimum", { exact: true }).fill("1.5");
+  await form.getByLabel("x maximum", { exact: true }).fill("0");
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  const invalid = form.locator('[aria-invalid="true"]').first();
+  await expect(invalid).toBeVisible();
+  const ids = await invalid.getAttribute("aria-errormessage") || await invalid.getAttribute("aria-describedby");
+  expect(ids).toBeTruthy();
+  const message = page.locator(`[id="${ids.trim().split(/\s+/)[0]}"]`);
+  await expect(message).toBeVisible();
+  await page.emulateMedia({ media: "print" });
+  await expect(form).toBeHidden();
+  await expect(message).toBeHidden();
+  await expect(chart.getByRole("img")).toBeVisible();
 });
 
 for (const engine of ["echarts", "vega"]) test(`${engine} pending row selection is settled before applying the form`, async ({ page }) => {
@@ -1706,6 +1785,22 @@ test("selection form uses ordered category endpoints", async ({ page }) => {
   const label = control => control.evaluate(node => node.tagName === "SELECT" ? node.selectedOptions[0]?.label : node.value);
   expect(await label(min)).toBe("B");
   expect(await label(max)).toBe("C");
+  for (const dark of [false, true]) {
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("checkbox", { name: "Dark theme" }).setChecked(dark);
+    await expect(edit).toBeEnabled();
+    await edit.click();
+    await min.selectOption({ label: "D" });
+    await form.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(min).toHaveAttribute("aria-invalid", "true");
+    await expect(min).toBeFocused();
+    const field = min.locator("..");
+    const focused = await field.screenshot();
+    await max.focus();
+    expect(focused.equals(await field.screenshot()), `${dark ? "dark" : "light"} refused select focus`).toBe(false);
+  }
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await edit.click();
   if (await max.evaluate(node => node.tagName === "SELECT")) await max.selectOption({ label: "D" });
   else await max.fill("D");
   await form.getByRole("button", { name: "Apply", exact: true }).click();
@@ -1981,6 +2076,8 @@ for (const fixture of [
   await open(page, fixture.config, fixture.initial);
   await expect(tile(page, fixture.total).getByText("12", { exact: true })).toBeVisible();
   expect(decodeURIComponent(await pageHash(page))).toBe(fixture.initial);
+  const edit = tile(page, fixture.title).getByRole("button", { name: "Edit selection", exact: true });
+  if (await edit.count()) await expect(edit).toBeDisabled({ timeout: 5000 });
   const point = await chartPoint(page, fixture.title, [fixture.start, 5]);
   await page.mouse.move(point.x, point.y);
   const cursor = await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, point);
@@ -2001,6 +2098,8 @@ for (const [order, initial] of [["mixed", "130"], ["ascending", "90"]]) for (con
   await expect(chart.getByRole("img")).toBeVisible();
   await expect(total.getByText(initial, { exact: true })).toBeVisible();
   expect(decodeURIComponent(await pageHash(page))).toBe("#tick=1..2");
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  if (await edit.count()) await expect(edit).toBeDisabled({ timeout: 5000 });
   const one = await chartPoint(page, "Numbers", [1, 30]);
   const two = await chartPoint(page, "Numbers", [2, 30]);
   const pitch = two.x - one.x;
@@ -2025,6 +2124,8 @@ test("a date category selection with a missing value: a drag gives a valid range
   await expect(chart.getByRole("img")).toBeVisible();
   await expect(tile(page, "Total").getByText("90", { exact: true })).toBeVisible();
   expect(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-01..2025-01-02");
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  if (await edit.count()) await expect(edit).toBeDisabled({ timeout: 5000 });
   const point = await chartPoint(page, "Dates", ["2025-01-02", 30]);
   await page.mouse.move(point.x, point.y);
   expect.soft(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, point)).not.toMatch(/move|resize/);

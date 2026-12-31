@@ -474,7 +474,7 @@ tiles:
   - {type: echarts, preset: bar, id: bars, title: Bars, sql: "SELECT CAST(y AS VARCHAR) AS x, y FROM t ORDER BY y"}
   - {type: echarts, preset: line, id: off, title: "Off", zoom: false, sql: "SELECT day AS x, y FROM t ORDER BY day"}
 `);
-  fs.writeFileSync(path.join(tmp, "guides-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guides.yaml"), "utf8")}`);
+  fs.writeFileSync(path.join(tmp, "guides-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guides.yaml"), "utf8")}  - {type: echarts, preset: scatter, title: Numeric scatter, size: wide, sql: "SELECT y*1000 AS x, y FROM t ORDER BY day"}\n`);
   // The guide where a chart is less plain (#425): sevenths and instants five seconds apart (the last a quarter second later), whose labels are long; 10 001 points on
   // an axis, several to a pixel; the numbers 0–10 beside a clamped Vega scale that shows 3–7 only, a row without a y, marks that
   // Vega draws at a mean and at the month of a day, a number axis against names, a tooltip without a line, a failing query, a
@@ -523,14 +523,31 @@ ${point("Failing view", "small", "SELECT q AS x, CASE WHEN {{param:growth}} = 50
     sql: "SELECT chr(CAST(64 + q AS INTEGER)) AS x, q AS y FROM n ORDER BY q"
     bind: {x: x, y: y}
     option: {xAxis: {type: category}, tooltip: {trigger: axis, triggerOn: click}, series: [{type: line}]}
+  - type: vega
+    title: Dot strip
+    zoom: false
+    sql: "SELECT q AS x FROM n ORDER BY q"
+    spec:
+      height: 0
+      mark: {type: point, filled: true, size: 100}
+      encoding:
+        x: {field: x, type: quantitative, scale: {domain: [0, 10], range: [0, 400]}, axis: {offset: 10, title: Tag}}
 `);
   fs.writeFileSync(path.join(tmp, "guide-edges-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guide-edges.yaml"), "utf8")}`);
+  // Reuse the zero-height strip from the guide fixture, without its 10,001-point neighbour.
+  const strip = fs.readFileSync(path.join(tmp, "guide-edges.yaml"), "utf8").split("  - type: vega\n    title: Dot strip\n")[1];
+  const horizontal = `  - type: vega\n    title: Dot strip\n${strip}`;
+  const vertical = horizontal.replace("title: Dot strip", "title: Vertical strip").replace("height: 0", "width: 0").replace("SELECT q AS x", "SELECT q AS y").replace("        x: {field: x, type: quantitative, scale: {domain: [0, 10], range: [0, 400]}", "        y: {field: y, type: quantitative, scale: {domain: [0, 10], range: [240, 0]}");
+  const styled = vertical.replace("title: Vertical strip", "title: Styled strip").replace("filled: true, size: 100", "filled: true, size: 100, color: '#a02020', opacity: 0.4");
+  // The same paint through Vega-Embed's own config, which a default of the theme must not outrank (#490).
+  const embedStyled = vertical.replace("title: Vertical strip", "title: Embed-styled strip").replace("    spec:\n", "    spec:\n      usermeta: {embedOptions: {config: {mark: {color: '#a02020', opacity: 0.4}}}}\n");
+  fs.writeFileSync(path.join(tmp, "strip-contrast.yaml"), `title: Strips\nname: strips\nsources:\n  n: {read: "(SELECT i AS q FROM range(1, 11) t(i))"}\ntiles:\n${horizontal}${vertical}${styled}${embedStyled}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-brush", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges", "guides", "guides-de", "guide-edges", "guide-edges-de"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-brush", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges", "guides", "guides-de", "guide-edges", "guide-edges-de", "strip-contrast"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -4174,11 +4191,96 @@ test.describe("guide touch", () => {
   });
 });
 
+// The actually painted x-axis labels, between the grid and its slider, as transformed CSS-pixel boxes on the canvas.
+const paintedXLabels = (page, title) => tile(page, title).getByRole("img").evaluate(async node => {
+  const { charts } = JSON.parse(document.getElementById("dashboard").textContent);
+  const chart = (await import(charts.url)).getInstanceByDom(node);
+  const candidates = new Set(chart.getModel().getComponent("xAxis").axis.getViewLabels().map(label => label.formattedLabel));
+  const grid = chart.getModel().getComponent("grid").coordinateSystem.getRect();
+  return chart.getZr().storage.getDisplayList().filter(text => !text.invisible && candidates.has(text.style?.text)).map(text => {
+    const rect = text.getBoundingRect().clone();
+    rect.applyTransform(text.transform ?? [1, 0, 0, 1, 0, 0]);
+    return { text: text.style.text, color: text.style.fill, x: rect.x, y: rect.y, right: rect.x + rect.width, bottom: rect.y + rect.height };
+  }).filter(label => label.y >= grid.y + grid.height && label.y < node.clientHeight - 36).sort((a, b) => a.x - b.x);
+});
+for (const width of [1440, 320]) {
+  test(`German numeric scatter ticks stay visible at ${width}px`, async ({ page }) => {
+    await page.context().setOffline(true);
+    await page.setViewportSize({ width, height: 900 });
+    const errors = await open(page, "guides-de");
+    const image = tile(page, "Numeric scatter").getByRole("img");
+    await expect(image).toBeVisible();
+    await expect.poll(async () => (await paintedXLabels(page, "Numeric scatter")).map(label => label.text)).toContain("10.000");
+    const labels = await paintedXLabels(page, "Numeric scatter");
+    const canvas = await image.evaluate(node => ({ width: node.clientWidth, height: node.clientHeight }));
+    expect(labels.at(-1).text).toBe("10.000");
+    for (const label of labels) {
+      expect(label.x).toBeGreaterThanOrEqual(0);
+      expect(label.right).toBeLessThanOrEqual(canvas.width);
+      expect(label.y).toBeGreaterThanOrEqual(0);
+      expect(label.bottom).toBeLessThanOrEqual(canvas.height);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+async function expectGermanScatterDates(page) {
+  // Let the real chart finish its resize before reading its painted text.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect.poll(async () => (await paintedXLabels(page, "Scatter days")).every(label => /^\d\d\.12\.2026$/.test(label.text))).toBe(true);
+  const labels = await paintedXLabels(page, "Scatter days");
+  expect(labels.length).toBeGreaterThan(1);
+  expect(new Set(labels.map(label => label.text)).size).toBe(labels.length);
+  // WCAG 1.4.3 on the colours of the labels actually painted over the theme surface.
+  const ratios = await page.evaluate(colors => {
+    const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+    const pixel = color => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const luminance = rgb => rgb.map(c => c / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const background = luminance(pixel(getComputedStyle(document.documentElement).getPropertyValue("--color-base-100")));
+    return colors.map(color => {
+      const text = luminance(pixel(color));
+      return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+    });
+  }, labels.map(label => label.color));
+  expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
+  const canvas = await tile(page, "Scatter days").getByRole("img").evaluate(node => ({ width: node.clientWidth, height: node.clientHeight }));
+  for (const [index, label] of labels.entries()) {
+    const day = Date.parse(`2026-12-${label.text.slice(0, 2)}T00:00:00Z`);
+    expect(day).toBeGreaterThanOrEqual(Date.parse("2026-12-01T00:00:00Z"));
+    expect(day).toBeLessThanOrEqual(Date.parse("2026-12-10T00:00:00Z"));
+    expect(label.x).toBeGreaterThanOrEqual(0);
+    expect(label.y).toBeGreaterThanOrEqual(0);
+    expect(label.right).toBeLessThanOrEqual(canvas.width);
+    expect(label.bottom).toBeLessThanOrEqual(canvas.height);
+    if (index) expect(label.x).toBeGreaterThanOrEqual(labels[index - 1].right);
+  }
+}
+
 for (const origin of ["Scatter days", "Vega days"]) {
   test(`German ${origin} guide works by keyboard at 320px and doubled text`, async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 700 });
+    await page.setViewportSize({ width: 1440, height: 900 });
     const errors = await guides(page, "guides-de");
+    if (origin === "Scatter days") await expectGermanScatterDates(page);
+    const dark = page.getByRole("checkbox", { name: /dark theme|dunkles design/i });
+    await dark.focus();
+    await page.keyboard.press("Space");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+    if (origin === "Scatter days") await expectGermanScatterDates(page);
+    await page.setViewportSize({ width: 320, height: 700 });
     await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+    if (origin === "Scatter days") await expectGermanScatterDates(page);
+    await dark.focus();
+    await page.keyboard.press("Space");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "winter");
+    if (origin === "Scatter days") await expectGermanScatterDates(page);
     const guide = guideOf(page, origin);
     await expect(guide).toHaveAccessibleName(`${origin}: Hilfslinie`);
     await expect(guide).toHaveAttribute("aria-valuetext", "Keine Hilfslinie");
@@ -4278,10 +4380,79 @@ test("a peer whose scale is clamped shows no guide for a number outside what it 
   expect(errors).toEqual([]);
 });
 
+// A strip of dots whose author gave it no height keeps its ten dots, its axis and its PNG: only its width is fitted (#473).
+async function expectStrip(page, download) {
+  const strip = tile(page, "Dot strip");
+  const dots = strip.locator("g.mark-symbol path");
+  await expect(dots).toHaveCount(10);
+  for (let i = 0; i < 10; i++) await expect(dots.nth(i)).toBeVisible();
+  await expect(strip.locator("g.role-axis-title text")).toBeVisible();
+  await expect(strip.getByRole("combobox", { name: download }).locator('option[value="png"]')).toBeEnabled();
+}
+
+test("filled strip points contrast with their background without overriding author paint", async ({ page }) => {
+  const requests = [];
+  page.on("request", request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors = await open(page, "strip-contrast");
+  for (const [width, height] of [[1440, 900], [320, 700]]) {
+    await page.setViewportSize({ width, height });
+    if (width === 320) await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+    for (const scheme of ["light", "dark"]) {
+      await page.getByRole("checkbox", { name: "Dark theme", exact: true }).setChecked(scheme === "dark");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", scheme === "dark" ? "night" : "winter");
+      for (const title of ["Dot strip", "Vertical strip", "Styled strip", "Embed-styled strip"]) {
+        const chart = tile(page, title);
+        const marks = chart.locator("g.mark-symbol.role-mark path");
+        if (width === 320 && title === "Dot strip") {
+          await expect(chart.getByText("Not enough width for this chart. Use Download to get its data.")).toBeVisible();
+          continue;
+        }
+        await expect(marks).toHaveCount(10);
+        await chart.scrollIntoViewIfNeeded();
+        const shot = (await chart.screenshot({ scale: "css", animations: "disabled" })).toString("base64");
+        const box = await chart.boundingBox();
+        const points = [];
+        for (let i = 0; i < 10; i++) {
+          await expect(marks.nth(i)).toBeVisible();
+          const point = await marks.nth(i).boundingBox();
+          points.push({ x: Math.floor(point.x + point.width / 2 - box.x), y: Math.floor(point.y + point.height / 2 - box.y) });
+        }
+        const samples = await page.evaluate(async ({ shot, points, horizontal }) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${shot}`;
+          await image.decode();
+          const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          context.drawImage(image, 0, 0);
+          const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3);
+          return points.map(({ x, y }) => ({ mark: pixel(x, y), background: pixel(x + (horizontal ? 0 : 9), y + (horizontal ? -9 : 0)) }));
+        }, { shot, points, horizontal: title === "Dot strip" });
+        const luminance = rgb => rgb.map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const label = `${title} ${scheme} ${width}px samples=${JSON.stringify(samples)}`;
+        if (title.endsWith("tyled strip")) {
+          const errors = samples.flatMap(({ mark, background }) => mark.map((channel, i) => Math.abs(channel - (0.4 * [160, 32, 32][i] + 0.6 * background[i]))));
+          expect.soft(Math.max(...errors), label).toBeLessThanOrEqual(2);
+        } else {
+          const ratios = samples.map(({ mark, background }) => {
+            const [a, b] = [luminance(mark), luminance(background)];
+            return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          });
+          expect.soft(Math.min(...ratios), label).toBeGreaterThanOrEqual(3);
+        }
+      }
+      expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+  }
+  expect.soft(requests).toEqual([]);
+  expect.soft(errors).toEqual([]);
+});
+
 test("a scale of a fixed pixel range has no guide where its narrowed plot clips the number", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors = await edgeGuides(page);
   await expect(tile(page, "Fixed range").locator("g.mark-symbol path")).toHaveCount(10);
+  await expectStrip(page, "Download Dot strip");
   // 1…10 on a scale of 0–10 over 400 pixels, in a plot that clips: wide, all ten are drawn inside it.
   await stepTo(page, "Fixed range", ["End"], "10");
   await expectGuide(page, "Fixed range", (await markXs(page, "Fixed range"))[9], "10");
@@ -4303,6 +4474,36 @@ test("a scale of a fixed pixel range has no guide where its narrowed plot clips 
   await stepTo(page, "Small points", ["Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "5");
   await expectGuide(page, "Fixed range", five, "5");
   expect(errors).toEqual([]);
+
+  // At doubled German text the fixed-range plot collapses; explain the loss rather than presenting a partial plot.
+  await page.setViewportSize({ width: 320, height: 700 });
+  const germanErrors = await edgeGuides(page, "guide-edges-de");
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const chart = tile(page, "Fixed range");
+  const notice = chart.getByText(/^(?=[\s\S]*(?:breit|platz|raum|schmal|eng))(?=[\s\S]*(?:nicht|kein|wenig|unzureich|knapp|schmal|eng|reicht))(?=[\s\S]*(?:herunter|download|laden))[\s\S]+$/i);
+  await expect(notice).toBeVisible();
+  expect(await notice.evaluate(node => {
+    const r = node.getBoundingClientRect();
+    const tile = node.closest('[role="group"]').getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.left >= tile.left && r.right <= tile.right &&
+      node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+  })).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  const download = chart.getByRole("combobox", { name: "Fixed range herunterladen" });
+  await expect(download).toBeVisible();
+  await expect(download).toBeEnabled();
+  const saved = page.waitForEvent("download");
+  await download.selectOption("csv");
+  const csv = fs.readFileSync(await (await saved).path(), "utf8");
+  expect(csv).toMatch(/1,1/);
+  expect(csv).toMatch(/10,10/);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(notice).toBeHidden();
+  await stepTo(page, "Fixed range", ["End"], "10");
+  await expectGuide(page, "Fixed range", (await markXs(page, "Fixed range"))[9], "10");
+  await expectStrip(page, "Dot strip herunterladen");
+  expect(germanErrors).toEqual([]);
 });
 
 test("a line of numbers over names keeps its library's line under the pointer, and the page's for peers and keys", async ({ page }) => {

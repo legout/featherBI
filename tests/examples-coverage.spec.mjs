@@ -20,14 +20,14 @@ const seriesData = chart => chart.getByRole("img").evaluate(async node => {
 });
 const painted = chart => chart.evaluate(node => [...node.querySelectorAll("canvas")].some(c => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v)));
 
-async function open(page, example, config) {
+async function open(page, example, config, offline = false) {
   const dir = path.join(root, "examples", example);
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "coverage-"));
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "coverage-data-"));
   for (const f of ["make.sql", config]) fs.copyFileSync(path.join(dir, f), path.join(data, f));
   execFileSync("duckdb", ["-no-agent"], { cwd: data, input: fs.readFileSync(path.join(data, "make.sql"), "utf8"), stdio: "pipe" });
   const file = path.join(out, "page.html");
-  execFileSync(cliCommand, cliArgs(["build", config, "--out", file]), { cwd: data, stdio: "pipe" });
+  execFileSync(cliCommand, cliArgs(["build", config, "--out", file, ...(offline ? ["--offline"] : [])]), { cwd: data, stdio: "pipe" });
   const errors = [];
   page.on("console", m => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", e => errors.push(String(e)));
@@ -96,7 +96,7 @@ test("support explorer with high-contrast: Tickets 800, Open tickets 80, lookup 
 });
 
 test("weather timetable-board with minimal: area, calendar, 13.2 °C average, 210 mm", async ({ page: p }) => {
-  const errors = await open(p, "weather", "dashboard-timetable-minimal.yaml");
+  const errors = await open(p, "weather", "dashboard-timetable-minimal.yaml", true);
   expect(await design(p)).toBe("timetable-board");
   expect(await primary(p)).toBe(PRIMARY.minimal);
   await p.setViewportSize({ width: 320, height: 700 });
@@ -108,6 +108,9 @@ test("weather timetable-board with minimal: area, calendar, 13.2 °C average, 21
   await expect.poll(() => p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await expect(tile(p, "Rainfall")).toContainText(/210\smm/); // 15 wet days x (4 + 2 + 8)
   await chart(p, "Precipitation by day (mm)");
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await chart(p, "Precipitation by day (mm)");
+  await expect.poll(() => p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
   expect(errors).toEqual([]);
 });
 

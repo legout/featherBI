@@ -492,6 +492,7 @@ function withKeys(tile, rows) {
 }
 
 const NO_DATA = say("noData");
+const TOO_NARROW = say("chartTooNarrow");
 
 // Fills a KPI tile; the shell paints its card from the patch.
 function mountKpi(tile, handle) {
@@ -557,6 +558,7 @@ function derivedChartTheme() {
     grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
     categoryAxis: axis,
     valueAxis: axis,
+    timeAxis: axis,
     // A theme's `charts.legend` (spec 0003 r5): its side and marker, under every tile's own `option.legend`.
     legend: { textStyle: { color: text }, top: 0, ...(config.legend?.position && { left: config.legend.position }), ...(config.legend?.icon && { icon: config.legend.icon }) },
     // Spec 0022 §3: the slider's outline of the whole series in the theme's own tones, so it shows in every design, light and dark. The
@@ -582,7 +584,7 @@ function derivedChartTheme() {
 }
 
 // The Vega-Lite tile's theme (spec 0012 §4): the page's tokens, background transparent, as the spec's `config`.
-function vegaTheme() {
+function vegaTheme(spec) {
   const css = getComputedStyle(document.documentElement);
   const token = name => css.getPropertyValue(`--color-${name}`);
   const mix = (a, percent, b) => resolve(`color-mix(in oklab, ${token(a)} ${percent}%, ${token(b)})`, token(a));
@@ -593,6 +595,9 @@ function vegaTheme() {
     axis: { labelColor: muted, titleColor: muted, domainColor: line, tickColor: line, gridColor: line },
     legend: { labelColor: text, titleColor: muted },
     view: { stroke: null },
+    // Vega-Lite's own 0.7 leaves a default point under 3:1 against the surface (WCAG 1.4.11); a mark's or an encoding's opacity outweighs this.
+    // A type's config outranks `mark` once Vega-Embed has merged the author's embed config in: an opacity given there, zero too, stays the author's.
+    ...(spec?.usermeta?.embedOptions?.config?.mark?.opacity == null ? { point: { opacity: 1 }, circle: { opacity: 1 }, square: { opacity: 1 } } : {}),
   };
 }
 
@@ -758,6 +763,7 @@ function freeOption(tile, rows, sources = []) {
 
 // The ECharts option of a chart tile: the preset with its data bound, restyled by the tile's `option`.
 function chartOption(tile, preset, rows) {
+  const dateX = rows.dates.includes("x");
   // The click key columns are the categories. A DATE or TIMESTAMP there arrives as epoch milliseconds, which a category axis
   // would read as an index, so it becomes text: `2025-01-05`, or the exact instant as `stampTexts` writes it.
   const spans = spanAxes(tile);
@@ -794,9 +800,37 @@ function chartOption(tile, preset, rows) {
   if (along?.type === "category" && !along.data) along.data = BIND.uniq([].concat(bound.dataset)[0].source, spans[0].column);
   // A scatter over days has a time axis in UTC, as its values are; with a `locale` its labels are that locale's dates.
   // Before the value axes get their number labels below.
-  if (onX === "date" && tile.preset === "scatter" && bound.xAxis.type === "value") {
+  let over = tile.option;
+  if ((dateX || onX === "date") && tile.preset === "scatter" && bound.xAxis.type === "value") {
+    const inferred = dateX && onX !== "date" && tile.option?.xAxis?.type !== "time";
+    const valueTemplate = inferred ? tile.option?.xAxis?.axisLabel?.formatter : null;
+    const expandsValue = typeof valueTemplate === "string" && valueTemplate.includes("{value}");
+    const expanded = expandsValue ? v => valueTemplate.replaceAll("{value}", Number(v).toLocaleString("en-US", { maximumFractionDigits: 20 })) : null;
+    const alignWideEnd = inferred && tile.size === "wide";
+    // The widest endpoint label: an expanded value template, or the locale's days, which are wider than the library's own.
+    const endpoint = expandsValue ? expanded : inferred && config.locale ? v => DAY.format(new Date(v)) : null;
+    if (endpoint) {
+      // Time axes can retain an interior tick at narrow widths: reserve room for the longest endpoint label at any tick.
+      const style = { ...bound.xAxis.axisLabel, ...tile.option?.xAxis?.axisLabel };
+      pixel.font = `${style.fontStyle ?? "normal"} ${style.fontWeight ?? "normal"} ${style.fontSize ?? 12}px ${style.fontFamily ?? getComputedStyle(document.body).fontFamily}`;
+      const margin = Math.ceil(Math.max(pixel.measureText(endpoint(BIND.min(rows, "x"))).width, pixel.measureText(endpoint(BIND.max(rows, "x"))).width) / 2) + 4;
+      // The margins bound the plot itself; the y labels beside it count toward the left one and narrow the plot only past the theme's edge.
+      // An author's own left edge beside localized days keeps the y labels inside it, as on every other chart.
+      const counted = expandsValue || tile.option?.grid?.left === undefined;
+      bound.grid = { ...bound.grid, left: Math.max(8, margin), right: Math.max(16, margin), ...(counted ? { containLabel: false, outerBounds: { left: 8, right: 16, top: 36, bottom: zoomable(tile) ? 36 : tile.option?.grid?.bottom ?? chartTheme().grid.bottom ?? 8 } } : {}) };
+    }
     bound.useUTC = true;
-    bound.xAxis = { ...bound.xAxis, type: "time", ...(config.locale ? { axisLabel: { ...bound.xAxis.axisLabel, hideOverlap: true, formatter: v => DAY.format(new Date(v)) } } : {}) };
+    bound.xAxis = {
+      ...bound.xAxis,
+      type: "time",
+      ...(config.locale || alignWideEnd ? { axisLabel: {
+        ...bound.xAxis.axisLabel,
+        ...(alignWideEnd ? { alignMaxLabel: "right" } : {}),
+        ...(config.locale ? { hideOverlap: true, formatter: v => DAY.format(new Date(v)) } : {}),
+      } } : {}),
+    };
+    // A value template keeps its original ECharts expansion; explicit time formats stay untouched.
+    if (expandsValue) over = { ...tile.option, xAxis: { ...tile.option.xAxis, axisLabel: { ...tile.option.xAxis.axisLabel, formatter: expanded } } };
   }
   // With a `locale`, the preset's value-axis labels take its form (the chart library writes en-US separators, the Pareto
   // preset a fixed "{value} %" over 0–100). Before the tile's `option`, so an author's own label format replaces it.
@@ -806,9 +840,27 @@ function chartOption(tile, preset, rows) {
       if (!axis.axisLabel?.formatter) axis.axisLabel = { ...axis.axisLabel, formatter: v => AXIS.format(v) };
       else if (axis.axisLabel.formatter === "{value} %") axis.axisLabel.formatter = v => PERCENT.format(v / 100);
     }
+    // A scatter's last number is centred on the plot's right edge: the right margin holds half of it (#484).
+    if (tile.preset === "scatter" && bound.xAxis.type === "value") {
+      const style = { ...bound.xAxis.axisLabel, ...tile.option?.xAxis?.axisLabel };
+      pixel.font = `${style.fontStyle ?? "normal"} ${style.fontWeight ?? "normal"} ${style.fontSize ?? 12}px ${style.fontFamily ?? getComputedStyle(document.body).fontFamily}`;
+      // That number is the library's last tick: the largest x rounded up to a 1, 2, 3 or 5 step, a fifth of the range. An unrounded x such as 10/7 is far wider.
+      // shortcut: the unzoomed axis's tick, since a zoom window's labels have had about as many digits; measure the drawn ticks if one is clipped.
+      const [low, top] = [BIND.min(rows, "x"), BIND.max(rows, "x")].map(Number); // a BIGINT x too
+      const unit = 10 ** Math.floor(Math.log10((top - low) / 5));
+      const ratio = (top - low) / 5 / unit;
+      const step = unit * (ratio < 1.5 ? 1 : ratio < 2.5 ? 2 : ratio < 4 ? 3 : ratio < 7 ? 5 : 10);
+      const last = step > 0 ? Number((Math.ceil(top / step) * step).toPrecision(12)) : top; // one x has no range
+      bound.grid = { ...bound.grid, right: Math.max(16, Math.ceil(pixel.measureText(AXIS.format(last)).width / 2) + 2) };
+      // An axis the author ends at the largest x paints that x instead, as long as it is written: it ends at the edge, unless the author aligns it
+      // or reverses the axis, which puts that x on the left.
+      const own = tile.option?.xAxis?.axisLabel;
+      const ends = tile.option?.xAxis?.max === "dataMax" && !tile.option.xAxis.inverse && own?.align === undefined && own?.alignMaxLabel === undefined;
+      bound.xAxis.axisLabel = { ...bound.xAxis.axisLabel, hideOverlap: true, ...(ends ? { alignMaxLabel: "right" } : {}) };
+    }
   }
   // Immediate by default; explicit durations opt back into ECharts motion.
-  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, tile.option);
+  const option = restyle({ aria: { enabled: true }, animation: !matchMedia("(prefers-reduced-motion: reduce)").matches && (tile.option?.animationDuration !== undefined || tile.option?.animationDurationUpdate !== undefined), animationDuration: 0, animationDurationUpdate: 250, ...bound }, over);
   // Local view only: inside handles pinch, the slider pans/zooms x, and the third component is box-zoom's y axis.
   if (zoomable(tile)) {
     option.grid = { ...option.grid, bottom: 36 };
@@ -2812,6 +2864,7 @@ function mountVega(tile, handle) {
   let rows = []; // the last rows, re-embedded when the theme switches
   let view = null; // the live Vega view; a filter change updates it in place
   let drawn = ""; // the rows that view was embedded with
+  let narrow = false; // the fitted plot has no width or height left: the tile says so instead of an empty frame (#473)
   let syncing = false; // the page's own writes into the view never come back as a gesture
   const pending = new Set(); // interval links the drag has moved and the release has not yet applied
   const links = vegaLinks(tile);
@@ -3061,7 +3114,7 @@ function mountVega(tile, handle) {
   }
   const embed = async () => {
     const { spec, bound } = vegaSpec(tile, links, rows);
-    const result = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme(), ...(tile.spec.usermeta?.embedOptions?.patch ? {} : { patch: vegaReadableLegend }) }) });
+    const result = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme(tile.spec), ...(tile.spec.usermeta?.embedOptions?.patch ? {} : { patch: vegaReadableLegend }) }) });
     const embedded = result.view;
     // An interval's pixel span is the signal `<param>_<channel>`; Vega-Lite numbers it when a field of that name took the name
     // first (`x: {field: x}`). The compiled spec says which: the one the data signal inverts. The rows are left out:
@@ -3074,16 +3127,29 @@ function mountVega(tile, handle) {
     view = embedded;
     place(result.vgSpec);
     pending.clear();
-    if (guide) {
-      handle.host.append(guide.layer); // the embed emptied the host
-      // After every run of the view (a zoom, a resize), the guide is put where the scale now has its coordinate.
-      const ran = () => {
-        if (view !== embedded) return;
-        guide.place();
-        embedded.runAfter(ran, true);
-      };
+    if (guide) handle.host.append(guide.layer); // the embed emptied the host
+    // After every run of the view (a zoom, a resize), the guide is put where the scale now has its coordinate. A plot
+    // fitted into its host may have no room left beside its axes (an authored pixel range wider than the tile): the
+    // spec stays as written, the tile explains and points to its rows, and the chart is back once it has room.
+    // Only a fitted dimension can run out of room: a size the author wrote (a strip of height 0) is drawn as written.
+    const fit = result.vgSpec?.autosize?.type ?? result.vgSpec?.autosize;
+    const [fitX, fitY] = [fit === "fit" || fit === "fit-x", fit === "fit" || fit === "fit-y"];
+    const fits = () => {
+      const now = (fitX && !(embedded.width() > 0)) || (fitY && !(embedded.height() > 0));
+      if (now === narrow) return;
+      narrow = now;
+      handle.host.style.visibility = narrow ? "hidden" : ""; // hidden, not removed: the view still follows its host's size
+      handle.update({ empty: narrow ? TOO_NARROW : null });
+      download?.png(!narrow);
+    };
+    const ran = () => {
+      if (view !== embedded) return;
+      fits();
+      guide?.place();
       embedded.runAfter(ran, true);
-    }
+    };
+    fits();
+    embedded.runAfter(ran, true);
     drawn = rowsKey(rows);
     embedded.addEventListener("click", (event, item) => {
       const dims = [].concat(tile.click ?? []);
@@ -3136,10 +3202,12 @@ function mountVega(tile, handle) {
       if (!engine || !vegaEmbed) return; // their own alerts are already shown
       rows = await run(engine, tile, tile.sql);
       if (!current()) return; // an older state's result is never painted
-      handle.update({ empty: rows.length ? null : NO_DATA });
+      handle.update({ empty: rows.length ? (narrow ? TOO_NARROW : null) : NO_DATA });
       if (!rows.length) {
         view = null;
         full = {};
+        narrow = false;
+        handle.host.style.visibility = "";
         handle.host.replaceChildren(); // an empty chart is the shell's "No data" message
       } else if (view) {
         const key = rowsKey(rows);
@@ -3148,7 +3216,7 @@ function mountVega(tile, handle) {
       } else await embed();
       group.ranged();
       guide?.painted();
-      download?.png(Boolean(rows.length));
+      download?.png(Boolean(rows.length) && !narrow);
     } catch (error) {
       if (current()) guide?.failed();
       throw error;

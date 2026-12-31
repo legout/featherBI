@@ -1001,6 +1001,30 @@ const snapped = (value, perPixel) => {
   const unit = (lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10) * 10 ** power;
   return Number((Math.round(value / unit) * unit).toFixed(Math.min(100, Math.max(0, -power))));
 };
+// A moved selection's own delta (spec 0022 §2, #458), snapped as `snapped` does but written in decimal: exact at every
+// exponent, from 1e-102 to a step of 1 at 10^15. Used by `dragAxis` alone; a newly drawn selection keeps `snapped`.
+const editDelta = (value, perPixel) => {
+  if (!(perPixel > 0)) return value;
+  const power = Math.floor(Math.log10(2 * perPixel));
+  const lead = (2 * perPixel) / 10 ** power;
+  const digit = lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10;
+  const count = Math.round(value / (digit * 10 ** power)) * digit;
+  return Number.isSafeInteger(count) ? Number(`${count}e${power}`) : value;
+};
+// The sum of two numbers as they are written, in exact decimal arithmetic: 0.4 + 0.2 is 0.6 and 1e12 + 0.001 keeps its
+// thousandth, at any exponent. NaN when a term is no number, or when a sum that is not zero has no double but 0.
+const plus = (a, b) => {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+  const terms = [a, b].map(v => {
+    const [digits, power = 0] = String(v).split("e");
+    const [whole, part = ""] = digits.split(".");
+    return [BigInt(whole + part), Number(power) - part.length];
+  });
+  const scale = Math.min(terms[0][1], terms[1][1]);
+  const sum = terms.reduce((total, [n, e]) => total + n * 10n ** BigInt(e - scale), 0n);
+  const out = Number(`${sum}e${scale}`);
+  return out === 0 && sum !== 0n ? NaN : out;
+};
 // What a drag over a brushing chart selects, per span: [target, value] pairs, or null when any target gets nothing.
 // `box` is the dragged rectangle in the chart's pixels, [[x0, x1], [y0, y1]]; each span reads the pair of its own axis.
 function brushSelection(chart, spans, box, dragEnds = []) {
@@ -1911,7 +1935,7 @@ function editAxis(target, axis, names, labels) {
     const less = (i, j) => (kind === "date" ? day(names[i]) < day(names[j]) : exact(numeral(String(names[i]))) < exact(numeral(String(names[j]))));
     if (!names.every((_, i) => !i || !less(i, i - 1)) && !names.every((_, i) => !i || !less(i - 1, i))) return null;
   }
-  return { target, axis, kind, low: at[0], high: at.at(-1), labels: (labels ?? names).map(String), values };
+  return { target, axis, kind, low: at[0], high: at.at(-1), labels: (labels ?? names).map(String), values, names };
 }
 // The open Edit selection form, placed like the Zoom panel: one at a time, at its button, closed with its chart out of sight.
 let editOpen = null; // {panel, toggle, host, close}
@@ -2116,6 +2140,293 @@ function selectionEditor({ bar, after, handle, read }) {
 // The dashboard's filter state by meaning, without the zoom windows: a drag that began on another one is stale, also when
 // the newer filter is not its own target (it changes the rows it was read from).
 const heldKey = () => canon(filterSnapshot());
+// Spec 0022 §2, #458: one axis of a selection a drag can move or resize: the form's edit model of it (`editAxis`) with its
+// place on the plot, in whole units (a category slot, a UTC day, a number). `cell(i)` gives a category's two pixel edges;
+// `px(value)`, `perPixel` (signed, values per pixel, the mean over the plot: two neighbouring pixels of a short window over
+// large numbers are one double) and `extent` (the plotted data's ends, where a move stops) describe a value or time axis.
+// shortcut: one `perPixel` for the axis, so a log axis moves by its mean scale; upgrade when a preset draws one.
+function dragAxis({ target, axis, kind, names, values, labels, low: first, high: last }, { cell, px, perPixel, extent }) {
+  const { min, max } = rangeOf(state.ranges, target);
+  if (names) {
+    const pitch = names.length > 1 ? Math.abs(cell(1)[0] - cell(0)[0]) : Math.abs(cell(0)[1] - cell(0)[0]);
+    const sign = names.length > 1 && cell(1)[0] < cell(0)[0] ? -1 : 1;
+    const day = x => String(x).slice(0, 10);
+    // A range's categories are ordered, ascending or descending (`editAxis`): the ends of a span are its least and its greatest value.
+    const up = values || names.length < 2 || (kind === "date" ? day(names[0]) <= day(names.at(-1)) : exact(numeral(String(names[0]))) <= exact(numeral(String(names.at(-1)))));
+    const [least, most] = kind === "date" ? [state.from, state.to] : [min, max];
+    // The pair a span stands for, [least, greatest]. A bound that did not move keeps the state's own value: its exact
+    // digits, a day the axis has no category for.
+    const pair = (a, b) => {
+      const [lo, hi] = up ? [a, b] : [b, a];
+      const [from, to] = up ? [first, last] : [last, first];
+      return [lo === from ? least : names[lo], hi === to ? most : names[hi]].map(x => (kind === "date" ? day(x) : x));
+    };
+    return {
+      target, axis, low: first, high: last, sign, min: 0, max: names.length - 1,
+      at: (a, b) => (sign > 0 ? [Math.min(...cell(a)), Math.max(...cell(b))] : [Math.max(...cell(a)), Math.min(...cell(b))]),
+      mark: i => (cell(i)[0] + cell(i)[1]) / 2,
+      step: d => (pitch ? Math.round(d / pitch) : 0),
+      // A set is its slots' own options; a slot without one (SQL NULL) is skipped, as the form does.
+      value: (a, b) => (values ? values.slice(a, b + 1).filter(v => v !== undefined) : (([from, to]) => (kind === "date" ? { from, to } : { min: from, max: to }))(pair(a, b))),
+      texts: (a, b) => (values ? [labels[a], labels[b]] : pair(a, b).map(x => String(kind === "range" ? numeral(String(x)) : x))), // as `applyBrush` writes them
+    };
+  }
+  const day = kind === "date";
+  const [low, high] = day ? [state.from, state.to].map(d => Date.parse(d) / DAY_MS) : [Number(min), Number(max)];
+  const per = Math.abs(perPixel);
+  if (!(per > 0) || !Number.isFinite(per)) return null;
+  const [least, most] = extent.every(Number.isFinite) ? extent : [NaN, NaN];
+  // A delta is never finer than the decimal step a double of the bounds' size still tells apart: 1 at 10^15, 0.001 at
+  // 10^12, none near 0.
+  const finest = 10 ** Math.ceil(Math.log10(2 ** (Math.floor(Math.log2(Math.max(Math.abs(low), Math.abs(high)))) - 52)));
+  const pair = (a, b) => (day ? [a, b].map(v => dayOf(v * DAY_MS)) : [a === low ? min : a, b === high ? max : b]); // an unmoved bound keeps its own digits
+  return {
+    target, axis, low, high, sign: perPixel < 0 ? -1 : 1,
+    min: day ? Math.floor(least / DAY_MS) : least, max: day ? Math.floor(most / DAY_MS) : most,
+    // A day span is drawn to the end of its last day (`brushSpan`); the day itself is plotted at its start.
+    at: (a, b) => (day ? [px(a * DAY_MS), px((b + 1) * DAY_MS - 1)] : [px(a), px(b)]),
+    mark: v => px(day ? v * DAY_MS : v),
+    // One snapped delta for the gesture: whole days, or the drag's own number precision (`editDelta`).
+    step: d => (day ? Math.round((d * per) / DAY_MS) : editDelta(d * per, Math.max(per, finest / 2))),
+    value: (a, b) => (([from, to]) => (day ? { from, to } : { min: from, max: to }))(pair(a, b)),
+    texts: (a, b) => pair(a, b).map(x => String(day ? x : numeral(String(x)))), // as `applyBrush` writes them
+  };
+}
+const GRIP = [6, 24]; // a painted grip in CSS pixels, along its axis and across it (ADR 0007: a 24 px target with the pointer's own reach)
+// Spec 0022 §2, #458: the page's own drag on a committed interval selection, one gesture and one preview for both engines.
+// `read()` gives {area: the plot's rectangle, axes: [dragAxis]} in `plot`'s pixels, or null with nothing to edit; `on()` says
+// whether the drag tool is active; `tips()` are the chart's own tooltip nodes, wherever they are mounted. One hit map
+// (`mapOf`) paints the frame and its grips, gives the cursor and decides the press, whose action is locked until it ends:
+// two resize strips that meet resize both bounds, one strip or a painted grip one bound, the rest of the frame moves the
+// selection and the rest of the plot draws a new one (the caller's own brush). The preview filters nothing; the release
+// applies every axis in one change (`applyBrush`), or none.
+function selectionDrag({ plot, read, on = () => true, tips = () => [] }) {
+  const frame = el("div", "pointer-events-none absolute border-2 border-primary");
+  const grips = Array.from({ length: 4 }, () => el("i", "pointer-events-none absolute border-2 border-base-content bg-base-100")); // told by shape, on the design's text colour
+  const band = el("div", "pointer-events-none absolute border-2 border-dashed border-primary bg-primary/15");
+  const chip = el("div", "pointer-events-none absolute z-10 max-w-full rounded-field bg-neutral px-1.5 py-0.5 text-xs text-neutral-content tabular-nums");
+  for (const node of [frame, ...grips, band, chip]) node.hidden = true;
+  const limits = (area, axis) => (axis === "y" ? [area.y, area.y + area.height] : [area.x, area.x + area.width]);
+  const other = axis => (axis === "y" ? "x" : "y");
+  // An interval along its axis in screen order, clipped to the plot; a point or a sliver gets 4 px, fitted inward. Null: out of the window.
+  const spanOf = (a, area, values) => {
+    const [a0, a1] = limits(area, a.axis);
+    const [e0, e1] = a.at(...values).sort((p, q) => p - q);
+    if (!(e1 >= a0 && e0 <= a1)) return null;
+    const [s0, s1] = [Math.max(e0, a0), Math.min(e1, a1)];
+    if (s1 - s0 >= 4) return [s0, s1];
+    const centre = Math.min(Math.max((s0 + s1) / 2, a0 + 2), a1 - 2);
+    return [centre - 2, centre + 2];
+  };
+  // The rectangle the intervals draw; an axis without an interval spans the plot.
+  const boxOf = (now, values) => {
+    const box = { x: limits(now.area, "x"), y: limits(now.area, "y") };
+    for (const [i, a] of now.axes.entries()) {
+      const span = spanOf(a, now.area, values[i]);
+      if (!span) return null;
+      box[a.axis] = span;
+    }
+    return box;
+  };
+  const lay = (node, { x, y }) => {
+    node.hidden = false;
+    Object.assign(node.style, { left: `${x[0]}px`, top: `${y[0]}px`, width: `${x[1] - x[0]}px`, height: `${y[1] - y[0]}px` });
+  };
+  // The one hit map: the frame (`box`) and its resize targets, each {axis, part: the bound, rect, grip: painted}.
+  // Per axis, a bound whose plotted value the window cuts off is no end: nothing resizes there. A strip reaches inward from
+  // a real end, 12 px or through the end's own day or category plus 2 px. Strips that would touch the frame's central
+  // 24 px make the axis compact: it has no strips, the frame moves, and a bound resizes on its painted grip alone. A grip
+  // stands on its edge's middle, moved into the plot; it is left out where its side is shorter than it, where it comes
+  // within 1 px of the frame's middle or of a single value's own place, and where it would overlap another bound's target.
+  const mapOf = now => {
+    const box = boxOf(now, now.axes.map(a => [a.low, a.high]));
+    if (!box) return null;
+    const targets = [];
+    for (const a of now.axes) {
+      const [a0, a1] = limits(now.area, a.axis);
+      const [s0, s1] = box[a.axis];
+      const middle = (s0 + s1) / 2;
+      const ends = [0, 1].flatMap(far => {
+        const part = Boolean(far) === a.sign > 0 ? "high" : "low";
+        const mark = a.mark(a[part]);
+        return mark >= a0 - 0.5 && mark <= a1 + 0.5 ? [{ part, mark: Math.min(Math.max(mark, a0), a1), edge: far ? s1 : s0, far }] : [];
+      });
+      const strips = ends.map(end => {
+        const depth = Math.max(12, Math.abs(end.mark - end.edge) + 2);
+        return { ...end, reach: end.far ? [end.edge - depth, end.edge] : [end.edge, end.edge + depth] };
+      });
+      const side = box[other(a.axis)];
+      const compact = a.low === a.high || strips.some(strip => strip.reach[1] >= middle - 12 && strip.reach[0] <= middle + 12);
+      if (!compact) for (const strip of strips) targets.push({ axis: a.axis, part: strip.part, rect: { [a.axis]: strip.reach, [other(a.axis)]: side } });
+      if (side[1] - side[0] < GRIP[1] || a1 - a0 < GRIP[0]) continue;
+      const across = (side[0] + side[1]) / 2;
+      for (const end of ends) {
+        const centre = Math.min(Math.max(end.edge, a0 + GRIP[0] / 2), a1 - GRIP[0] / 2);
+        const reach = [centre - GRIP[0] / 2, centre + GRIP[0] / 2];
+        const clear = at => reach[1] < at - 1 || reach[0] > at + 1;
+        if (clear(middle) && (a.low !== a.high || clear(end.mark))) targets.push({ axis: a.axis, part: end.part, grip: true, rect: { [a.axis]: reach, [other(a.axis)]: [across - GRIP[1] / 2, across + GRIP[1] / 2] } });
+      }
+    }
+    const meet = (p, q) => p.x[0] < q.x[1] && p.x[1] > q.x[0] && p.y[0] < q.y[1] && p.y[1] > q.y[0];
+    return { box, targets: targets.filter(t => !t.grip || !targets.some(o => (o.axis !== t.axis || o.part !== t.part) && meet(t.rect, o.rect))) };
+  };
+  // The pointer in `plot`'s pixels, or null outside the plot's rectangle. A pointer reported in whole pixels is in the plot
+  // on the pixel that encloses a fractional limit, and counts as on the limit there; nothing else is widened.
+  const pointOf = (event, area) => {
+    const box = plot.getBoundingClientRect();
+    const point = [];
+    for (const [client, origin, from, size] of [[event.clientX, box.left, area.x, area.width], [event.clientY, box.top, area.y, area.height]]) {
+      const [near, far] = [origin + from, origin + from + size];
+      const whole = Number.isInteger(client);
+      if (client < (whole ? Math.floor(near) : near) || client > (whole ? Math.ceil(far) : far)) return null;
+      point.push(Math.min(Math.max(client, near), far) - origin);
+    }
+    return point;
+  };
+  // What a press at a point does, per axis: "low" or "high" (that bound is resized) or "move"; null where the selection has no part.
+  const partsAt = (now, map, [x, y]) => {
+    const inside = rect => x >= rect.x[0] && x <= rect.x[1] && y >= rect.y[0] && y <= rect.y[1];
+    const strips = map.targets.filter(t => !t.grip && inside(t.rect));
+    const hits = strips.length ? strips : map.targets.filter(t => t.grip && inside(t.rect)).slice(0, 1);
+    if (!hits.length && !inside(map.box)) return null;
+    return now.axes.map(a => hits.find(t => t.axis === a.axis)?.part ?? "move");
+  };
+  const cursorOf = (now, parts) => {
+    const ends = parts.flatMap((part, i) => (part === "move" ? [] : [now.axes[i]]));
+    // A corner's diagonal: whether both ends lie on the near (left, top) or both on the far side of the screen.
+    const far = parts.map((part, i) => (part === "high") === now.axes[i].sign > 0);
+    return ends.length > 1 ? (far[0] === far[1] ? "nwse" : "nesw") : ends.length ? ends[0].axis : "move";
+  };
+  let shown = null; // {now, map} the frame was last placed for: the hover reads it, a press reads the chart again
+  let stop = null; // ends the gesture in progress
+  let held = ""; // the filter state the gesture began on
+  let dragged = false;
+  const gone = () => !plot.getClientRects().length;
+  const place = () => {
+    const now = on() ? read() : null;
+    const map = now && mapOf(now);
+    shown = map ? { now, map } : null;
+    if (map && !frame.isConnected) plot.append(frame, ...grips, band, chip); // the chart library empties its node when it starts
+    frame.hidden = true;
+    if (map) lay(frame, map.box);
+    const painted = map ? map.targets.filter(t => t.grip) : [];
+    grips.forEach((grip, i) => {
+      grip.hidden = true;
+      if (painted[i]) lay(grip, painted[i].rect);
+    });
+  };
+  // The pointer over the selection shows what a drag there would do.
+  plot.addEventListener("pointermove", event => {
+    if (stop) return;
+    const point = shown && pointOf(event, shown.now.area);
+    const parts = point && partsAt(shown.now, shown.map, point);
+    if (parts) plot.dataset.drag = cursorOf(shown.now, parts);
+    else delete plot.dataset.drag;
+  });
+  plot.addEventListener("pointerleave", () => !stop && delete plot.dataset.drag);
+  // A drag is never also a click.
+  plot.addEventListener("pointerdown", event => {
+    if (event.isPrimary) dragged = false;
+  }, true);
+  document.addEventListener("keydown", event => event.key === "Escape" && stop?.());
+  // A primary press on the selection begins its edit: true, and the gesture is the page's.
+  const press = event => {
+    if (!event.isPrimary || event.button !== 0 || !on()) return false;
+    const now = read();
+    const map = now && mapOf(now);
+    const start = map && pointOf(event, now.area);
+    const parts = start && partsAt(now, map, start);
+    if (!parts) return false;
+    stop?.();
+    held = heldKey();
+    plot.dataset.drag = cursorOf(now, parts); // the locked action, wherever the pointer goes
+    const moving = parts.every(part => part === "move");
+    const local = e => {
+      const box = plot.getBoundingClientRect();
+      return [e.clientX - box.left, e.clientY - box.top];
+    };
+    // Each axis by one snapped delta: a move keeps the width and stops at the data's edge, an end never passes the other.
+    const valuesAt = point => now.axes.map((a, i) => {
+      const d = a.step((point[a.axis === "y" ? 1 : 0] - start[a.axis === "y" ? 1 : 0]) * a.sign);
+      const [least, most] = [Math.min(a.low, a.min), Math.max(a.high, a.max)].map((v, k) => (Number.isFinite(v) ? v : [a.low, a.high][k]));
+      // Sums in decimal (`plus`): the same delta on both bounds keeps the width, and the data's ends count only where they
+      // limit the move. A bound without a double (it would be 0, or infinite) leaves the selection as it is.
+      const by = moving ? Math.min(Math.max(d, plus(least, -a.low)), plus(most, -a.high)) : d;
+      const to = moving ? [plus(a.low, by), plus(a.high, by)] : parts[i] === "low" ? [Math.min(Math.max(plus(a.low, d), least), a.high), a.high] : parts[i] === "high" ? [a.low, Math.max(Math.min(plus(a.high, d), most), a.low)] : [a.low, a.high];
+      return to.every(Number.isFinite) ? to : [a.low, a.high];
+    });
+    const hidden = new Set(); // the chart's own tooltips, out of the preview's way while it is held
+    const noSelect = e => e.preventDefault();
+    // A second contact anywhere on the page drops the preview; the release that follows applies nothing and is no click.
+    const second = e => {
+      if (e.isPrimary) return;
+      dragged = true;
+      stop();
+    };
+    const move = e => {
+      if (e.pointerId !== event.pointerId) return;
+      if (!(e.buttons & 1) || gone()) return void stop(); // the release was lost, or a tab change hid the tile: nothing is written
+      const point = local(e);
+      dragged ||= Math.hypot(point[0] - start[0], point[1] - start[1]) > MIN_DRAG; // up to it the gesture is a click
+      if (!dragged) return;
+      for (const tip of tips()) {
+        tip.setAttribute("data-drag-held", ""); // app.css
+        hidden.add(tip);
+      }
+      const values = valuesAt(point);
+      const box = boxOf(now, values);
+      band.hidden = chip.hidden = true;
+      if (!box) return;
+      lay(band, box);
+      // The endpoints as text; two axes are told apart by their targets' names.
+      chip.replaceChildren(...now.axes.map((a, i) => {
+        const line = el("div", "flex flex-wrap gap-x-1");
+        const [low, high] = a.texts(...values[i]);
+        line.append(...(now.axes.length > 1 ? [el("span", "", `${a.target}:`)] : []), el("span", "whitespace-nowrap", low), "–", el("span", "whitespace-nowrap", high));
+        return line;
+      }));
+      chip.hidden = false;
+      const above = box.y[0] - chip.offsetHeight - 4;
+      Object.assign(chip.style, { left: `${Math.max(0, Math.min(box.x[0], plot.clientWidth - chip.offsetWidth))}px`, top: `${above >= 0 ? above : box.y[0] + 4}px` });
+    };
+    const end = e => {
+      if (e.pointerId !== event.pointerId) return; // another contact neither applies nor ends this drag
+      const fresh = heldKey() === held;
+      stop();
+      if (e.type !== "pointerup" || !dragged || !fresh || gone()) return; // a newer change of the filters wins
+      const values = valuesAt(local(e));
+      const selection = now.axes.flatMap((a, i) => {
+        if (values[i][0] === a.low && values[i][1] === a.high) return [];
+        const value = a.value(...values[i]);
+        return Array.isArray(value) && !value.length ? [] : [[a.target, value]]; // an empty set would clear the filter: never applied
+      });
+      if (selection.length) applyBrush(selection); // every axis in one change
+    };
+    stop = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", end);
+      removeEventListener("pointercancel", end);
+      document.removeEventListener("selectstart", noSelect);
+      document.removeEventListener("pointerdown", second, true);
+      for (const tip of hidden) tip.removeAttribute("data-drag-held"); // hover is the chart's again
+      delete plot.dataset.drag;
+      band.hidden = chip.hidden = true;
+      stop = null;
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", end);
+    addEventListener("pointercancel", end);
+    document.addEventListener("selectstart", noSelect);
+    document.addEventListener("pointerdown", second, true);
+    return true;
+  };
+  // Every change of the filter state: a gesture that began on another state is dropped, and the frame follows.
+  brushTools.push(() => {
+    if (stop && (heldKey() !== held || gone())) stop();
+    place();
+  });
+  return { place, press, dragged: () => dragged, busy: () => Boolean(stop) };
+}
 // `rowOf(series, rawIndex)`: the mark's bound source row (rawIndex is not renumbered by a local zoom), as the chart painted it.
 function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const host = handle.host;
@@ -2223,6 +2534,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     flip() {
       [active, replaced] = active === "pan" ? [replaced, "none"] : ["pan", active];
       sync();
+      mover?.place();
     },
   }) : null;
   let active = targets.length ? "select" : regions ? "none" : lasso ? "lasso" : "box"; // a map clicks and roams until a tool is chosen // Select range wins by default; without brush, Lasso, then Zoom box.
@@ -2247,6 +2559,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   const choose = tool => {
     active = active === tool ? "none" : tool;
     sync();
+    mover?.place();
   };
   if (select) select.onclick = () => choose("select");
   if (rectButton) rectButton.onclick = () => choose("rect");
@@ -2390,6 +2703,47 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   }
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
+  // Spec 0022 §2, #458: the selection as intervals a drag can move and resize, read from the painted chart, while Select
+  // range or Rectangle is on. The axes are the form's (`editAxis`): what it cannot edit, a drag only draws anew.
+  const mover = targets.length && !days ? selectionDrag({
+    plot,
+    on: () => active === "select",
+    // shortcut: the tooltip's node is read from the chart library's view, which its public API does not expose; upgrade when it does.
+    tips: () => (chart => [chart?.getModel().getComponent("tooltip")].flatMap(model => (model && chart.getViewOfComponentModel(model)?._tooltipContent?.el) || []))(getChart()),
+    read() {
+      const chart = getChart();
+      const model = chart?.getModel();
+      const rect = area();
+      if (!model || !rect) return null;
+      // The ends of the plotted data on a value or time axis, where a move stops.
+      // shortcut: read from the chart library's series models, as `area` reads its grid; upgrade when its public API gives them.
+      const extent = axis => {
+        let [low, high] = [Infinity, -Infinity];
+        model.eachSeries(series => {
+          const data = series.coordinateSystem?.type === "cartesian2d" ? series.getRawData() : null;
+          const [a, b] = data?.mapDimension(axis) ? data.getDataExtent(data.mapDimension(axis)) : [];
+          if (a <= b) [low, high] = [Math.min(low, a), Math.max(high, b)];
+        });
+        return [low, high];
+      };
+      const axes = [];
+      for (const { target, axis } of spans) {
+        const on = model.getComponent(`${axis}Axis`, 0);
+        const names = on?.get("type") === "category" ? [].concat(on.get("data") ?? []) : null;
+        const base = on ? editAxis(target, axis, names) : null;
+        if (!base) return null;
+        const where = { [`${axis}AxisIndex`]: 0 };
+        const px = v => chart.convertToPixel(where, v);
+        const [p0, p1] = axis === "y" ? [rect.y, rect.y + rect.height] : [rect.x, rect.x + rect.width];
+        // A line's categories are points, a bar's are bands: as the marked span is drawn.
+        const half = !names || on.get("boundaryGap") === false ? 0 : (names.length > 1 ? px(1) - px(0) : p1 - p0) / 2;
+        const made = dragAxis(base, names ? { cell: i => [px(i) - half, px(i) + half] } : { px, perPixel: (chart.convertFromPixel(where, p1) - chart.convertFromPixel(where, p0)) / (p1 - p0), extent: extent(axis) });
+        if (!made) return null;
+        axes.push(made);
+      }
+      return { area: rect, axes };
+    },
+  }) : null;
   // A press that has moved further is a drag wherever it ends: back at its start it selects nothing, and it is no click
   // that clears the selection either.
   let dragged = false;
@@ -2411,9 +2765,14 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     const rect = area();
     const start = local(event);
     const tool = active;
-    if (!["select", "box", "pan"].includes(tool) || !rect || !event.isPrimary || event.button !== 0 || !within(rect, ...start)) return;
+    if (!["select", "box", "pan"].includes(tool) || !rect || !event.isPrimary || event.button !== 0) return;
+    // On the selection: its edit (spec 0022 §2), locked for the gesture and never a replacement. Anywhere else in the plot
+    // the press draws a new selection, as before.
+    const edits = tool === "select" && mover?.press(event);
+    if (!edits && !within(rect, ...start)) return;
     multiTouch = false;
     stop?.(); // a press whose release never arrived
+    if (edits) return;
     // Pan draws the windows; the held pointer above records them as one step when it is released, as for every drag on the plot.
     panPress = tool === "pan";
     if (panPress) return zoomPan(link, event, rect, moved => (dragged = moved));
@@ -2556,7 +2915,8 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     managed,
     editor,
     refit: sync,
-    dragged: () => dragged, // a completed drag is never also a click on what lies under it
+    place: () => mover?.place(), // after every paint: the frame follows the plot
+    dragged: () => dragged || Boolean(mover?.dragged()), // a completed drag is never also a click on what lies under it
     deferClick,
     onDoubleClick() {
       for (const event of [firstClick, lastClick]) {
@@ -2567,7 +2927,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     },
     // ZRender can synthesize a click from touchend without a DOM click.
     onClick(event) {
-      if (!marked.length || dragged || stop || event.target || !marked.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
+      if (!marked.length || dragged || mover?.dragged() || stop || mover?.busy() || event.target || !marked.some(isBrushed) || !getChart().containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) return;
       deferClick(event.event, clearSelection);
     },
   };
@@ -2967,6 +3327,7 @@ function mountFreeChart(tile, handle) {
     new ResizeObserver(() => chart.resize()).observe(node);
     if (tools) chart.getZr().on("click", tools.onClick);
     if (editor) chart.on("finished", editor.finished);
+    if (tools) chart.on("finished", tools.place);
     if (inspection) {
       chart.getZr().on("mousedown", inspection.press);
       chart.getZr().on("dblclick", event => inspection.doubleClick(event) || (zoomable(tile) && tools?.onDoubleClick(event)));
@@ -3085,6 +3446,7 @@ function mountChart(tile, handle) {
     }));
     if (tools) chart.getZr().on("click", tools.onClick);
     if (editor) chart.on("finished", editor.finished);
+    if (tools) chart.on("finished", tools.place);
     legend?.attach(chart, node);
     if (inspection) {
       chart.getZr().on("mousedown", inspection.press);
@@ -3197,9 +3559,13 @@ function mountVega(tile, handle) {
     const legend = event.target.closest(".role-legend");
     let hit = legend ? null : view?._handler?.pickEvent?.(event); // canvas: Vega's hit item carries its legend group, not DOM ancestry
     while (hit && hit.mark?.role !== "legend") hit = hit.mark?.group;
-    if (event.button === 0 && !legend && !hit) [native, began] = [event.pointerId, heldKey()];
+    if (event.button !== 0 || legend || hit) return;
+    // On the selection: the page's edit (spec 0022 §2), so neither Vega's brush nor an author's scale binding sees the press.
+    // Any other press is Vega's own drag.
+    if (mover?.press(event)) event.stopPropagation();
+    else [native, began] = [event.pointerId, heldKey()];
   }, true);
-  handle.host.addEventListener("click", event => panned && event.stopPropagation(), true);
+  handle.host.addEventListener("click", event => (panned || mover?.dragged()) && event.stopPropagation(), true); // a completed drag is no click on a mark
   // A newer change of the filters wins over Vega's drag in progress: it ends there and its release applies nothing.
   brushTools.push(() => native !== null && heldKey() !== began && abandon());
   // The primary axis' window lives in the scale-bound parameter's signal `<param>_<field>`: undefined while unzoomed, else the domain.
@@ -3366,8 +3732,9 @@ function mountVega(tile, handle) {
       on: () => panning,
       flip() {
         panning = !panning;
-        handle.host.style.touchAction = panning ? "none" : ""; // one finger pans the plot, not the page
+        touch(); // one finger pans the plot, not the page
         showPan();
+        mover?.place();
       },
     });
     showPan();
@@ -3384,9 +3751,15 @@ function mountVega(tile, handle) {
   // Spec 0022 §2: Edit selection only with an x or y role the spec binds to an interval selection. The edit model's axes come
   // from the live view's scales.
   const ranged = Object.entries(prepared?.bound ?? {}).some(([role, param]) => (role === "x" || role === "y") && param.kind === "interval");
-  const editor = ranged && actions?.clear ? selectionEditor({
-    bar: actions.bar, after: actions.clear, handle,
-    read() {
+  // The plot in the host's pixels: it lies in the drawing at the view's origin, inside its padding.
+  const plotRect = () => {
+    const marks = view?.container().querySelector(".marks");
+    if (!marks) return null;
+    const [at, box, [left, top], pad] = [marks.getBoundingClientRect(), handle.host.getBoundingClientRect(), view.origin(), view.padding()];
+    return { x: at.left - box.left + left + pad.left, y: at.top - box.top + top + pad.top, width: view.width(), height: view.height() };
+  };
+  // The edit model's axes; with `area` (the plot's rectangle) each also has its place on the plot, for a drag (`dragAxis`).
+  const editAxes = area => {
       if (!view?.featherbi || narrow) return null;
       const axes = [];
       for (const { role, target, field } of links) {
@@ -3410,13 +3783,42 @@ function mountVega(tile, handle) {
         } catch {
           return null; // a view without a scale of the role's name
         }
-        const made = editAxis(target, role, names, slots);
+        let made = editAxis(target, role, names, slots);
+        if (made && area) {
+          try {
+            const scale = view.scale(role);
+            const px = v => area[role] + scale(v);
+            if (names) {
+              const domain = scale.domain();
+              made = dragAxis(made, { cell: i => (at => [at, at + (scale.bandwidth?.() ?? 0)])(px(domain[i])) });
+            } else {
+              // Where a move stops: the ends of the plotted rows (a missing coordinate is no 0), else of the scale.
+              const ends = plotted(view.scenegraph().root, field, role).reduce(([low, high], v) => (v == null || !Number.isFinite(Number(v)) ? [low, high] : [Math.min(low, Number(v)), Math.max(high, Number(v))]), [Infinity, -Infinity]);
+              const [p0, p1] = scale.range();
+              made = dragAxis(made, { px, perPixel: (Number(scale.invert(p1)) - Number(scale.invert(p0))) / (p1 - p0), extent: ends[0] <= ends[1] ? ends : scale.domain().map(Number) });
+            }
+          } catch {
+            return null;
+          }
+        }
         if (!made) return null;
         axes.push(made);
       }
-      return axes.length ? { axes } : null;
-    },
+      return axes.length ? { axes, area } : null;
+  };
+  const editor = ranged && actions?.clear ? selectionEditor({ bar: actions.bar, after: actions.clear, handle, read: () => editAxes() }) : null;
+  // Spec 0022 §2, #458: a drag on the selection moves and resizes it, outside Pan; the frame lies over the embedded view.
+  const mover = ranged ? selectionDrag({
+    plot: handle.host,
+    on: () => !panning,
+    tips: () => [document.getElementById("vg-tooltip-element")].filter(Boolean), // the page's Vega tooltip: while a view is held, only that view's
+    read: () => (area => (area ? editAxes(area) : null))(plotRect()),
   }) : null;
+  if (mover) handle.host.classList.add("relative");
+  // One finger edits or draws the interval, as a chart's active tool does; the other direction still scrolls the page.
+  const drags = Object.entries(prepared?.bound ?? {}).filter(([role, param]) => (role === "x" || role === "y") && param.kind === "interval").map(([role]) => role);
+  const touch = () => (handle.host.style.touchAction = panning || drags.length > 1 ? "none" : drags[0] === "x" ? "pan-y" : drags[0] === "y" ? "pan-x" : "");
+  touch();
   if (editor) keepTitleWrap(handle, actions.bar, true); // as on a chart tile: Edit selection moves no title line (#459)
   const download = downloadButton(handle, tile, generated, async () => {
     if (!view) throw new Error("Chart is not ready");
@@ -3474,6 +3876,7 @@ function mountVega(tile, handle) {
       fits();
       guide?.place();
       if (!syncing) editor?.place(); // a run of the view's own (a control of the spec) may plot other categories; never read mid-write
+      if (!syncing) mover?.place(); // the frame follows a zoom and a new size
       embedded.runAfter(ran, true);
     };
     fits();
@@ -3524,6 +3927,7 @@ function mountVega(tile, handle) {
       syncing = false;
       quiet = false;
       editor?.place();
+      mover?.place();
     }
   }));
   const fill = async (engine, current) => {
@@ -3538,6 +3942,7 @@ function mountVega(tile, handle) {
         narrow = false;
         handle.host.style.visibility = "";
         handle.host.replaceChildren(); // an empty chart is the shell's "No data" message
+        mover?.place();
       } else if (view) {
         const key = rowsKey(rows);
         await vegaSync(key !== drawn);
@@ -3631,7 +4036,7 @@ function vegaSpec(tile, links, data) {
       const name = `featherbi_${link.role}`;
       const at = units.length - 1;
       const unit = units[at];
-      (unit.params ??= []).push({ name, select: kind === "point" ? { type: "point", fields: [link.field] } : { type: "interval", encodings: [link.role] } });
+      (unit.params ??= []).push({ name, select: kind === "point" ? { type: "point", fields: [link.field] } : { type: "interval", encodings: [link.role], translate: false } }); // the page moves a selection itself (spec 0022 §2): a press on it never starts Vega's own move
       if ((kind === "point" || link.kinds.includes("point")) && !unit.encoding?.opacity && !spec.encoding?.opacity) (unit.encoding ??= {}).opacity = { condition: { param: name, value: 1 }, value: 0.35 };
       found = { name, unit: unitName(at), kind };
     }
@@ -4294,6 +4699,7 @@ const actions = Object.freeze({
     state.tab = n;
     hideOtherTabs(n);
     view.tab(n, true);
+    for (const fit of brushTools) fit(); // a held edit of a tile the change hid ends (spec 0022 §2)
     refresh();
   },
   theme(value) {

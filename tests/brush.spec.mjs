@@ -1789,8 +1789,9 @@ test("selection form closes on cancel or Escape and restores focus", async ({ pa
 });
 
 test("selection form can be applied using only the keyboard", async ({ page }) => {
+  await page.context().setOffline(true);
   await countHashWrites(page);
-  await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05", true);
   const line = tile(page, "Daily sales");
   await expect(line.getByRole("img")).toBeVisible();
   await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
@@ -1806,11 +1807,22 @@ test("selection form can be applied using only the keyboard", async ({ page }) =
   const min = form.getByLabel("date minimum", { exact: true });
   const max = form.getByLabel("date maximum", { exact: true });
   await reach(min);
+  // Native date inputs select one segment, not the entire date; start at the first segment.
+  if ((await min.getAttribute("type")) === "date") {
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+  }
   await page.keyboard.press("Control+A");
   await page.keyboard.type((await min.getAttribute("type")) === "date" ? "01052025" : "2025-01-05");
+  await expect(min).toHaveValue("2025-01-05");
   await reach(max);
+  if ((await max.getAttribute("type")) === "date") {
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+  }
   await page.keyboard.press("Control+A");
   await page.keyboard.type((await max.getAttribute("type")) === "date" ? "01082025" : "2025-01-08");
+  await expect(max).toHaveValue("2025-01-08");
   await reach(form.getByRole("button", { name: "Apply", exact: true }));
   await page.keyboard.press("Enter");
   await expect.soft(tile(page, "Sales").getByText("26", { exact: true })).toBeVisible({ timeout: 5000 });

@@ -298,6 +298,17 @@ tiles:
   - { type: echarts, preset: calendar, title: Orders by day, select: {x: date}, sql: "SELECT order_date AS x, SUM(amount) AS y FROM o WHERE {{filters:o}} GROUP BY 1 ORDER BY 1" }
 `);
   // The hand data in German: a line with one series per region and a scatter over days.
+  // Review of #459: the same days in German on both engines, for the form's refusal at 320 px and doubled text.
+  fs.writeFileSync(path.join(tmp, "editable-days-de.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("name: editable-days\n", "name: editable-days-de\nlocale: de-DE\n") + `  - type: vega
+    title: Vega days
+    select: {x: date}
+    sql: "SELECT day, amount FROM sales WHERE {{filters:sales}} ORDER BY day"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: day, type: temporal, scale: {type: utc}}
+        y: {field: amount, type: quantitative}
+`);
   fs.writeFileSync(path.join(tmp, "hand-de.yaml"), `title: Hand brush, German
 name: hand-de
 locale: de-DE
@@ -1460,6 +1471,41 @@ test("German narrow editor keeps validation and keyboard actions visible", async
       return r.top >= Math.max(0, panel.top) && r.bottom <= Math.min(innerHeight, panel.bottom) && r.left >= 0 && r.right <= innerWidth;
     });
     expect(visible, name).toBe(true);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  // The review's own case: days 5–7, the minimum raised to 9 from the keyboard, the button 398 px down. The refusal makes
+  // the form taller than the room under its button.
+  await open(page, "editable-days-de", "#date=2025-01-05..2025-01-07", true);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  for (const title of ["Daily sales", "Vega days"]) {
+    const chart = tile(page, title);
+    const edit = chart.getByRole("button", { name: "Auswahl bearbeiten", exact: true });
+    await expect(edit).toBeEnabled();
+    await edit.scrollIntoViewIfNeeded();
+    await edit.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 398));
+    expect(Math.abs((await edit.boundingBox()).y - 398), title).toBeLessThan(2);
+    await edit.press("Enter");
+    const form = chart.getByRole("group", { name: "Auswahl bearbeiten", exact: true });
+    const minimum = form.getByLabel("date Minimum", { exact: true });
+    await expect(minimum).toBeFocused();
+    await minimum.fill("2025-01-09");
+    await page.keyboard.press("Enter");
+    await expect(minimum).toHaveAttribute("aria-invalid", "true");
+    await expect(minimum).toBeFocused();
+    const problem = form.getByRole("alert").filter({ hasText: "Minimum" });
+    await expect(problem).toBeVisible();
+    const inWindow = node => { const r = node.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth; };
+    await expect.poll(() => problem.evaluate(inWindow), `${title} problem`).toBe(true);
+    for (const name of ["Anwenden", "Abbrechen"]) {
+      const button = form.getByRole("button", { name, exact: true });
+      for (let i = 0; i < 10 && !(await button.evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab"); // a date field has several stops
+      await expect(button).toBeFocused();
+      await expect.poll(() => button.evaluate(inWindow), `${title} ${name}`).toBe(true);
+    }
+    await page.keyboard.press("Enter"); // Cancel
+    await expect(form).toBeHidden();
+    await expect(edit).toBeFocused();
+    expect(await pageHash(page)).toBe("#date=2025-01-05..2025-01-07");
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });

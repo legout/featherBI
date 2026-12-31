@@ -161,6 +161,8 @@ sections:
   fs.writeFileSync(path.join(tmp, "editable-days-desc.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("ORDER BY 1\"", "ORDER BY 1 DESC\""));
   fs.writeFileSync(path.join(tmp, "editable-days-30.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)"));
   fs.writeFileSync(path.join(tmp, "editable-days-body-tip.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("preset: line, title: Daily sales, brush: date, sql:", "title: Daily sales, select: {x: date}, option: {tooltip: {className: custom-tip, appendToBody: true}, xAxis: {type: category}, series: {type: line}}, bind: {x: x, y: y}, sql:"));
+  fs.writeFileSync(path.join(tmp, "editable-days-free.yaml"), fs.readFileSync(path.join(tmp, "editable-days-body-tip.yaml"), "utf8").replace("appendToBody: true", "appendToBody: false"));
+  for (const [name, option] of [["rich", "tooltip: {trigger: axis, renderMode: richText, alwaysShowContent: true}"], ["legend", "legend: {top: '45%', left: center}"], ["inside", "dataZoom: [{type: inside, start: 10, end: 80}]"]]) fs.writeFileSync(path.join(tmp, `editable-days-${name}.yaml`), fs.readFileSync(path.join(tmp, "editable-days-body-tip.yaml"), "utf8").replace("tooltip: {className: custom-tip, appendToBody: true}", option).replace("series: {type: line}", "series: {type: line, name: Revenue}"));
   for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `editable-days-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8")}`);
   fs.writeFileSync(path.join(tmp, "editable-days-mixed.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 6)").replace("ORDER BY 1\"", "ORDER BY CASE amount WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE amount END\""));
   fs.writeFileSync(path.join(tmp, "mixed-numbers.yaml"), `title: Mixed numbers
@@ -316,6 +318,20 @@ tiles:
       encoding:
         x: {field: name, type: nominal}
         y: {field: id, type: quantitative}
+`);
+  for (const engine of ["echarts", "vega"]) {
+    const source = engine === "echarts" ? "editable-bars" : "editable-bars-vega";
+    fs.writeFileSync(path.join(tmp, `long-category-${engine}.yaml`), fs.readFileSync(path.join(tmp, `${source}.yaml`), "utf8").replace("'C'", "'Central European Distribution Centre'"));
+  }
+  fs.writeFileSync(path.join(tmp, "editable-regions.yaml"), `title: Editable regions
+sources:
+  sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(name, region, amount)"}
+dims:
+  name: {col: name}
+  region: {col: region}
+tiles:
+  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+  - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY name"}
 `);
   fs.writeFileSync(path.join(tmp, "sample-regions.csv"), "name,region,amount\nA,NL,1\nB,NL,2\nC,NL,3\nD,DE,4\n");
   fs.writeFileSync(path.join(tmp, "replacement-regions.csv"), "name,region,amount\nA,NL,1\nB,NL,2\nC,NL,3\nE,DE,4\n");
@@ -2462,12 +2478,14 @@ test.describe("rectangle edit cancellation", () => {
   });
 });
 
-test("a clipped rectangle edge moves without resizing the hidden bound", async ({ page }) => {
-  await open(page, "editable-scatter", "#x=1..3&y=1..3&zoom=tile-2:2..4", true);
+for (const cut of [2, 1.002]) test(`a clipped rectangle edge moves without resizing the hidden bound (zoom ${cut})`, async ({ page }) => {
+  await page.context().setOffline(true);
+  if (cut === 1.002) await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "editable-scatter", `#x=1..3&y=1..3&zoom=tile-2:${cut}..4`, true);
   await expect(tile(page, "Points").getByRole("img")).toBeVisible();
   await expect(tile(page, "Total").getByText("111", { exact: true })).toBeVisible();
-  const bottom = await chartPoint(page, "Points", [2, 2]);
-  const top = await chartPoint(page, "Points", [2, 3]);
+  const bottom = await chartPoint(page, "Points", [cut, 2]);
+  const top = await chartPoint(page, "Points", [cut, 3]);
   const start = { x: bottom.x + 2, y: (bottom.y + top.y) / 2 };
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
@@ -2489,6 +2507,170 @@ for (const { width, size, last } of [{ width: 1440, size: "100%", last: 10 }, { 
   await drag(page, "Daily sales", [date(last), 6], [date(last - 1), 6]);
   expect.soft(decodeURIComponent(await pageHash(page))).toBe(`#date=${date(last - 1)}..${date(last - 1)}`);
   await expect.soft(tile(page, "Sales").getByText(String(last - 1), { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+test("retained one-finger category move commits once", async ({ page }) => {
+  await page.context().setOffline(true);
+  await countHashWrites(page);
+  await open(page, "editable-bars", "#name=B&name=C", true);
+  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
+  const [b, c, d] = await Promise.all(["B", "C", "D"].map(name => chartPoint(page, "Bars", [name, 1])));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: (b.x + c.x) / 2, y: b.y }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: (c.x + d.x) / 2, y: b.y }] });
+  await expect(tile(page, "Total").getByText("110", { exact: true })).toBeVisible();
+  expect(await hashWrites(page)).toBe(0);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect(tile(page, "Total").getByText("1,100", { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe("#name=C&name=D");
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("retained newer external date filter wins over a held move", async ({ page }) => {
+  await page.context().setOffline(true);
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05", true);
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
+  await page.evaluate(() => { location.hash = "#date=2025-01-08..2025-01-09"; });
+  await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible();
+  await page.mouse.up();
+  await page.getByRole("heading", { name: "Editable days" }).click();
+  await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-08..2025-01-09");
+  expect(await hashWrites(page)).toBe(0);
+  await open(page, "editable-regions", "#name=B", true);
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+  await drag(page, "Bars", ["B", 1], ["D", 1], { release: false });
+  await page.evaluate(() => { location.hash = "#name=B&region=NL"; });
+  await expect.poll(async () => chartPoint(page, "Bars", ["D", 1]).then(p => Number.isFinite(p.x)), { timeout: 5000 }).toBe(false);
+  await page.mouse.up();
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#name=B&region=NL");
+  expect.soft(await hashWrites(page)).toBe(0);
+  await expect.soft(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+});
+
+for (const config of ["editable-days", "editable-days-free"]) test(`retained ${config} tooltip does not cover held endpoints`, async ({ page }) => {
+  await page.context().setOffline(true);
+  await page.setViewportSize({ width: 320, height: 900 });
+  await open(page, config, "#date=2025-01-03..2025-01-05", true);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-04", 9.5], ["2025-01-06", 9.5], { release: false });
+  const chart = tile(page, "Daily sales");
+  for (const date of ["2025-01-05", "2025-01-07"]) {
+    const endpoint = chart.getByText(date, { exact: true });
+    await expect(endpoint).toBeVisible({ timeout: 5000 });
+    const covered = await endpoint.evaluate(node => {
+      const a = node.getBoundingClientRect();
+      return [...node.closest('[role="group"]').querySelectorAll('.custom-tip')].some(tip => {
+        const b = tip.getBoundingClientRect(), s = getComputedStyle(tip);
+        return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0 && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      });
+    });
+    expect.soft(covered).toBe(false);
+    expect.soft(await endpoint.evaluate(node => {
+      const a = node.getBoundingClientRect();
+      return document.elementsFromPoint(a.x + a.width / 2, a.y + a.height / 2).some(element => element.textContent.trim() === "2025-01-06");
+    })).toBe(false);
+  }
+  if (config === "editable-days") await expect(chart.getByText("2025-01-06", { exact: true })).toBeHidden();
+  await page.mouse.up();
+  if (config === "editable-days-free") {
+    const point = await chartPoint(page, "Daily sales", ["2025-01-08", 8]);
+    await page.mouse.move(point.x, point.y);
+    await expect(chart.locator(".custom-tip").getByText("2025-01-08", { exact: true })).toBeVisible();
+  }
+});
+
+for (const engine of ["echarts", "vega"]) test(`${engine} long category preview reflows at 320px and doubled text`, async ({ page }) => {
+  await page.context().setOffline(true);
+  const long = "Central European Distribution Centre";
+  await page.setViewportSize({ width: 320, height: 844 });
+  await countHashWrites(page);
+  await open(page, `long-category-${engine}`, "#name=B", true);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  const chart = tile(page, "Bars");
+  await expect(chart).not.toHaveAttribute("aria-busy", "true");
+  await page.waitForTimeout(500); // allow the chart to settle after doubled-text reflow
+  await expect(tile(page, "Total").getByText("10", { exact: true })).toBeVisible();
+  let b, c;
+  if (engine === "echarts") {
+    b = await chartPoint(page, "Bars", ["B", 1]);
+    c = await chartPoint(page, "Bars", [long, 1]);
+  } else {
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator('g.mark-rect.role-mark path[aria-label^="name:"]');
+    await expect(marks).toHaveCount(4);
+    [b, c] = await Promise.all([1, 2].map(async i => { const r = await marks.nth(i).boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }));
+    const frame = await chart.locator("g.role-frame path").first().boundingBox();
+    b.y = frame.y + frame.height / 2;
+  }
+  await page.mouse.move(b.x, b.y); await page.mouse.down();
+  await page.mouse.move(c.x, b.y, { steps: 8 });
+  const endpoint = chart.locator("span").getByText(long, { exact: true }).first();
+  await expect(endpoint).toBeVisible({ timeout: 5000 });
+  const geometry = await endpoint.evaluate(node => {
+    const a = node.getBoundingClientRect(), parent = node.parentElement.getBoundingClientRect();
+    return { left: a.left, right: a.right, parentLeft: parent.left, parentRight: parent.right, scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth };
+  });
+  expect.soft(geometry.scroll).toBeLessThanOrEqual(geometry.client);
+  expect.soft(geometry.left).toBeGreaterThanOrEqual(0);
+  expect.soft(geometry.right).toBeLessThanOrEqual(geometry.client);
+  expect.soft(geometry.left).toBeGreaterThanOrEqual(geometry.parentLeft);
+  expect.soft(geometry.right).toBeLessThanOrEqual(geometry.parentRight);
+  expect.soft(await hashWrites(page)).toBe(0);
+  await page.mouse.up();
+});
+
+test("rich-text tooltip keeps the held edit preview and raises no errors", async ({ page }) => {
+  await page.context().setOffline(true);
+  await countHashWrites(page);
+  const errors = await open(page, "editable-days-rich", "#date=2025-01-03..2025-01-05", true);
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  const hover = await chartPoint(page, "Daily sales", ["2025-01-08", 8]);
+  await page.mouse.move(hover.x, hover.y);
+  await drag(page, "Daily sales", ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
+  await expect.soft(tile(page, "Daily sales").getByText("2025-01-07", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(errors).toEqual([]);
+  expect.soft(await hashWrites(page)).toBe(0);
+  await page.mouse.up();
+  await expect(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
+});
+
+test("an in-plot legend drag does not edit the selected range", async ({ page }) => {
+  await page.context().setOffline(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await countHashWrites(page);
+  await open(page, "editable-days-legend", "#date=2025-01-03..2025-01-07", true);
+  await expect(tile(page, "Sales").getByText("25", { exact: true })).toBeVisible();
+  const point = await legendPoint(page, "Daily sales", "Revenue");
+  expect(point).not.toBeNull();
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x - 17, point.y, { steps: 8 });
+  await page.mouse.up();
+  expect.soft(await pageHash(page)).toBe("#date=2025-01-03..2025-01-07");
+  expect.soft(await hashWrites(page)).toBe(0);
+  await expect.soft(tile(page, "Sales").getByText("25", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+test("authored inside zoom does not pan during an owned selection edit", async ({ page }) => {
+  await page.context().setOffline(true);
+  await countHashWrites(page);
+  await open(page, "editable-days-inside", "#date=2025-01-03..2025-01-05", true);
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  const before = await pageHash(page);
+  const point = await chartPoint(page, "Daily sales", ["2025-01-04", 6]);
+  await drag(page, "Daily sales", ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
+  await expect.soft(tile(page, "Daily sales").getByText("2025-01-07", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(await pageHash(page)).toBe(before);
+  expect.soft(await hashWrites(page)).toBe(0);
+  expect.soft((await chartPoint(page, "Daily sales", ["2025-01-04", 6])).x).toBeCloseTo(point.x, 3);
+  await page.keyboard.press("Escape"); await page.mouse.up();
+  expect.soft(await pageHash(page)).toBe(before);
+  expect.soft(await hashWrites(page)).toBe(0);
 });
 
 test("body-mounted custom tooltip does not cover held preview endpoints", async ({ page }) => {

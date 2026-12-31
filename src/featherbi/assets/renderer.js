@@ -3212,15 +3212,16 @@ function mountVega(tile, handle) {
   let times = []; // a date axis' plotted instants, in order: the day shortcuts end on the last of them, not on the scale's padded or fixed end
   // What the author's marks draw, after the spec's transforms (a filter, a calculated field): the field of each drawn item's row.
   // A window clips items and removes none, so a zoomed view reads the same.
-  // `on`: only the marks placed on that axis' scale. A reference line across the plot (a y-only rule) holds no slot of x.
-  const plotted = (node, name = field, on) => (node.marktype === "group" ? node.items.flatMap(item => item.items.flatMap(child => plotted(child, name, on))) : node.role === "mark" && (!on || scaled[on]?.has(node.name)) ? node.items.map(item => item.datum?.[name]) : []);
+  // `on`: only the marks that axis places by this field. A reference line (a y-only rule, one between fixed ends) holds no slot of x,
+  // whatever its row carries.
+  const plotted = (node, name = field, on) => (node.marktype === "group" ? node.items.flatMap(item => item.items.flatMap(child => plotted(child, name, on))) : node.role === "mark" && (!on || scaled[on]?.get(node.name)?.includes(name)) ? node.items.map(item => item.datum?.[name]) : []);
   // Where each mark is drawn on the linked axis: the compiled view's own field for it, by the mark's name (a mean, a time unit's
   // start), read from each drawn item's row.
   let placed = new Map();
-  let scaled = {}; // {x, y}: the names of the marks the compiled view places with that scale
+  let scaled = {}; // {x, y}: by mark name, the fields the compiled view places that mark by on that scale
   const marksOf = spec => (spec?.marks ?? []).flatMap(mark => [mark, ...marksOf(mark)]);
   const place = compiled => {
-    scaled = Object.fromEntries(["x", "y"].map(role => [role, new Set(marksOf(compiled).filter(mark => ["", "c", "2"].flatMap(end => mark.encode?.update?.[role + end] ?? []).some(rule => rule.scale === role)).map(mark => mark.name))]));
+    scaled = Object.fromEntries(["x", "y"].map(role => [role, new Map(marksOf(compiled).map(mark => [mark.name, ["", "c", "2"].flatMap(end => mark.encode?.update?.[role + end] ?? []).filter(rule => rule.scale === role && typeof rule.field === "string").flatMap(rule => vega.field(rule.field).fields)]))]));
     placed = new Map(marksOf(compiled).flatMap(mark => {
       const rule = ["", "c"].flatMap(end => mark.encode?.update?.[tile.zoomAxis + end] ?? []).find(rule => rule.scale === tile.zoomAxis && typeof rule.field === "string");
       return rule && mark.name ? [[mark.name, vega.field(rule.field)]] : [];

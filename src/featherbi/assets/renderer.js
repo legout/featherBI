@@ -2195,12 +2195,14 @@ function dragAxis({ target, axis, kind, names, values, labels, low: first, high:
 const GRIP = [6, 24]; // a painted grip in CSS pixels, along its axis and across it (ADR 0007: a 24 px target with the pointer's own reach)
 // Spec 0022 §2, #458: the page's own drag on a committed interval selection, one gesture and one preview for both engines.
 // `read()` gives {area: the plot's rectangle, axes: [dragAxis]} in `plot`'s pixels, or null with nothing to edit; `on()` says
-// whether the drag tool is active; `tips()` are the chart's own tooltip nodes, wherever they are mounted. One hit map
+// whether the drag tool is active; `tips()` are the chart's own tooltip nodes, wherever they are mounted; `control(event)`
+// is true on a legend or another control drawn in the plot, where the selection has no part; `own()` tells the chart that
+// a press is the page's edit and returns what gives the drag back once that pointer is released. One hit map
 // (`mapOf`) paints the frame and its grips, gives the cursor and decides the press, whose action is locked until it ends:
 // two resize strips that meet resize both bounds, one strip or a painted grip one bound, the rest of the frame moves the
 // selection and the rest of the plot draws a new one (the caller's own brush). The preview filters nothing; the release
 // applies every axis in one change (`applyBrush`), or none.
-function selectionDrag({ plot, read, on = () => true, tips = () => [] }) {
+function selectionDrag({ plot, read, on = () => true, tips = () => [], control = () => false, own = () => () => {} }) {
   const frame = el("div", "pointer-events-none absolute border-2 border-primary");
   const grips = Array.from({ length: 4 }, () => el("i", "pointer-events-none absolute border-2 border-base-content bg-base-100")); // told by shape, on the design's text colour
   const band = el("div", "pointer-events-none absolute border-2 border-dashed border-primary bg-primary/15");
@@ -2249,7 +2251,8 @@ function selectionDrag({ plot, read, on = () => true, tips = () => [] }) {
       const ends = [0, 1].flatMap(far => {
         const part = Boolean(far) === a.sign > 0 ? "high" : "low";
         const mark = a.mark(a[part]);
-        return mark >= a0 - 0.5 && mark <= a1 + 0.5 ? [{ part, mark: Math.min(Math.max(mark, a0), a1), edge: far ? s1 : s0, far }] : [];
+        // In the window or not, to the rounding of a double: an end the window cuts off by a fraction of a pixel is cut off.
+        return mark >= a0 - 1e-6 && mark <= a1 + 1e-6 ? [{ part, mark: Math.min(Math.max(mark, a0), a1), edge: far ? s1 : s0, far }] : [];
       });
       const strips = ends.map(end => {
         const depth = Math.max(12, Math.abs(end.mark - end.edge) + 2);
@@ -2320,7 +2323,7 @@ function selectionDrag({ plot, read, on = () => true, tips = () => [] }) {
     if (stop) return;
     const point = shown && pointOf(event, shown.now.area);
     const parts = point && partsAt(shown.now, shown.map, point);
-    if (parts) plot.dataset.drag = cursorOf(shown.now, parts);
+    if (parts && !control(event)) plot.dataset.drag = cursorOf(shown.now, parts);
     else delete plot.dataset.drag;
   });
   plot.addEventListener("pointerleave", () => !stop && delete plot.dataset.drag);
@@ -2339,6 +2342,14 @@ function selectionDrag({ plot, read, on = () => true, tips = () => [] }) {
     if (!parts) return false;
     stop?.();
     held = heldKey();
+    // The chart's own drag is off until this pointer is released (or its release is found lost), also after Escape.
+    const free = own();
+    const released = e => {
+      if (e.pointerId !== event.pointerId || (e.type === "pointermove" && e.buttons & 1)) return;
+      for (const type of ["pointerup", "pointercancel", "pointermove"]) removeEventListener(type, released, true);
+      setTimeout(free); // after the release's own mouse events
+    };
+    for (const type of ["pointerup", "pointercancel", "pointermove"]) addEventListener(type, released, true);
     plot.dataset.drag = cursorOf(now, parts); // the locked action, wherever the pointer goes
     const moving = parts.every(part => part === "move");
     const local = e => {
@@ -2378,13 +2389,14 @@ function selectionDrag({ plot, read, on = () => true, tips = () => [] }) {
       band.hidden = chip.hidden = true;
       if (!box) return;
       lay(band, box);
-      // The endpoints as text; two axes are told apart by their targets' names.
+      // The endpoints as text; two axes are told apart by their targets' names. A long name wraps inside the chip, also unbroken.
       chip.replaceChildren(...now.axes.map((a, i) => {
         const line = el("div", "flex flex-wrap gap-x-1");
         const [low, high] = a.texts(...values[i]);
-        line.append(...(now.axes.length > 1 ? [el("span", "", `${a.target}:`)] : []), el("span", "whitespace-nowrap", low), "–", el("span", "whitespace-nowrap", high));
+        line.append(...(now.axes.length > 1 ? [el("span", "min-w-0 wrap-anywhere", `${a.target}:`)] : []), el("span", "min-w-0 wrap-anywhere", low), "–", el("span", "min-w-0 wrap-anywhere", high));
         return line;
       }));
+      chip.style.left = "0"; // measured with the plot's whole width to wrap in
       chip.hidden = false;
       const above = box.y[0] - chip.offsetHeight - 4;
       Object.assign(chip.style, { left: `${Math.max(0, Math.min(box.x[0], plot.clientWidth - chip.offsetWidth))}px`, top: `${above >= 0 ? above : box.y[0] + 4}px` });
@@ -2703,13 +2715,30 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
   }
   const band = plot.appendChild(el("div", "pointer-events-none absolute border border-primary bg-primary/15"));
   band.hidden = true;
+  // A legend or another control the chart draws in the plot keeps its own press: no selection cursor, edit or new drag there.
+  // shortcut: the component under the pointer is read from ZRender's hit element, which the public API does not tell; upgrade when it does.
+  const onControl = event => {
+    for (let node = getChart()?.getZr().findHover(...local(event))?.target; node; node = node.parent) if (node.__ecComponentInfo) return ["legend", "dataZoom", "toolbox", "visualMap", "timeline"].includes(node.__ecComponentInfo.mainType);
+    return false;
+  };
   // Spec 0022 §2, #458: the selection as intervals a drag can move and resize, read from the painted chart, while Select
   // range or Rectangle is on. The axes are the form's (`editAxis`): what it cannot edit, a drag only draws anew.
   const mover = targets.length && !days ? selectionDrag({
     plot,
     on: () => active === "select",
     // shortcut: the tooltip's node is read from the chart library's view, which its public API does not expose; upgrade when it does.
-    tips: () => (chart => [chart?.getModel().getComponent("tooltip")].flatMap(model => (model && chart.getViewOfComponentModel(model)?._tooltipContent?.el) || []))(getChart()),
+    // A rich-text tooltip is no node: it is drawn on the canvas, which the preview lies over.
+    tips: () => (chart => [chart?.getModel().getComponent("tooltip")].flatMap(model => (model && chart.getViewOfComponentModel(model)?._tooltipContent?.el) || []).filter(node => node instanceof Element))(getChart()),
+    control: event => onControl(event),
+    // The page's edit is never also a pan (#421 C0): an inside zoom's own drag, as an author's `dataZoom` has it, is off for the press.
+    own() {
+      const chart = getChart();
+      const zooms = chart.getOption().dataZoom ?? [];
+      const set = on => chart.isDisposed() || chart.setOption({ dataZoom: zooms.map(z => (z.type === "inside" && z.moveOnMouseMove !== false ? { moveOnMouseMove: on && z.moveOnMouseMove } : {})) });
+      if (!zooms.some(z => z.type === "inside" && z.moveOnMouseMove !== false)) return () => {};
+      set(false);
+      return () => set(true);
+    },
     read() {
       const chart = getChart();
       const model = chart?.getModel();
@@ -2765,7 +2794,7 @@ function mountTools(tile, handle, getChart, rowOf = () => undefined) {
     const rect = area();
     const start = local(event);
     const tool = active;
-    if (!["select", "box", "pan"].includes(tool) || !rect || !event.isPrimary || event.button !== 0) return;
+    if (!["select", "box", "pan"].includes(tool) || !rect || !event.isPrimary || event.button !== 0 || (tool === "select" && onControl(event))) return;
     // On the selection: its edit (spec 0022 §2), locked for the gesture and never a replacement. Anywhere else in the plot
     // the press draws a new selection, as before.
     const edits = tool === "select" && mover?.press(event);

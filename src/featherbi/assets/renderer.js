@@ -2682,6 +2682,56 @@ addEventListener("keydown", event => {
   panel.hidePopover();
   toggle.focus();
 }, true);
+// Keep the title's wrap from before the added actions (Inspect, Edit selection #459): they take their width from the
+// toolbar's existing horizontal overflow. Only the default shell's labelled title row gets measured; a custom shell owns
+// its toolbar ancestry and styles. True when the row is the default shell's. `whenMoved` (a Vega tile): the row is left as
+// it is laid out while the added actions move nothing, so a toolbar with room shows all of its controls, and the keyboard's
+// focus brings a control the scrolled toolbar cuts into view.
+function keepTitleWrap(handle, bar, whenMoved) {
+  const row = handle.toolbar.parentElement;
+  const title = handle.toolbar.previousElementSibling;
+  const titleId = handle.host.closest("[aria-labelledby]")?.getAttribute("aria-labelledby");
+  if (!handle.toolbar.classList.contains("chart-toolbar") || !titleId || !title?.contains(document.getElementById(titleId))) return false;
+  let width;
+  // A focused control whole inside the toolbar's scrolled box, its focus ring too.
+  const reveal = node => {
+    const rect = node.getBoundingClientRect();
+    const clip = handle.toolbar.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const ring = Math.max(0, (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0));
+    let delta = 0;
+    if (rect.left - ring < clip.left) delta = rect.left - ring - clip.left;
+    else if (rect.right + ring > clip.right) delta = rect.right + ring - clip.right;
+    handle.toolbar.scrollLeft += delta;
+  };
+  const fit = () => {
+    width = row.clientWidth;
+    row.style.removeProperty("flex-wrap");
+    title.style.removeProperty("flex");
+    const scrollLeft = handle.toolbar.scrollLeft;
+    const added = [...bar.querySelectorAll("[data-added], [data-edit]")];
+    const active = added.find(node => node === document.activeElement);
+    const shown = [title.getBoundingClientRect().height, handle.toolbar.getBoundingClientRect().top];
+    for (const node of added) node.hidden = true;
+    const original = title.getBoundingClientRect();
+    const top = handle.toolbar.getBoundingClientRect().top;
+    const wrapped = top > original.top;
+    for (const node of added) node.hidden = false;
+    active?.focus({ preventScroll: true });
+    handle.toolbar.scrollLeft = scrollLeft;
+    const moved = Math.abs(shown[0] - original.height) > 0.5 || Math.abs(shown[1] - top) > 0.5;
+    if (!wrapped && (moved || !whenMoved)) {
+      row.style.flexWrap = "nowrap";
+      title.style.flex = `1 0 ${original.width}px`;
+    }
+    if (active) reveal(active);
+  };
+  // The keyboard's focus only: a press on a half-shown control must not move it from under the pointer. Not the panels' fields, which lie outside the toolbar's box.
+  if (whenMoved) handle.toolbar.addEventListener("focusin", event => event.target.matches(":focus-visible") && !event.target.closest("[popover]") && reveal(event.target));
+  queueMicrotask(fit); // after the tile's Download control has joined the toolbar
+  new ResizeObserver(() => row.clientWidth !== width && fit()).observe(row);
+  return true;
+}
 function chartInspection(tile, handle, getChart, legend) {
   const hasLegend = Boolean(tile.option?.legend || (tile.preset && config.presets[tile.preset].option.legend));
   const hasColour = Boolean(tile.preset && config.presets[tile.preset].option.visualMap && tile.option?.visualMap === undefined);
@@ -2802,46 +2852,8 @@ function chartInspection(tile, handle, getChart, legend) {
     const bar = handle.toolbar.querySelector(".chart-actions") ?? handle.toolbar.appendChild(el("div", "chart-actions flex shrink-0 flex-nowrap justify-end gap-1"));
     bar.appendChild(toggle);
     toggle.disabled = true;
-    // Only the default shell's labelled title row gets measured; a custom shell owns its toolbar ancestry and styles.
-    const row = handle.toolbar.parentElement;
-    const title = handle.toolbar.previousElementSibling;
-    const titleId = handle.host.closest("[aria-labelledby]")?.getAttribute("aria-labelledby");
-    if (handle.toolbar.classList.contains("chart-toolbar") && titleId && title?.contains(document.getElementById(titleId))) {
-      bar.classList.add("ms-auto");
-      // Keep the title's pre-Inspect wrap; the added actions (Edit selection too, #459) take their width from the toolbar's existing horizontal overflow.
-      let width;
-      const fit = () => {
-        width = row.clientWidth;
-        row.style.removeProperty("flex-wrap");
-        title.style.removeProperty("flex");
-        const focused = document.activeElement === toggle;
-        const scrollLeft = handle.toolbar.scrollLeft;
-        const added = [toggle, bar.querySelector("[data-edit]")].filter(Boolean);
-        const active = added.find(node => node === document.activeElement);
-        for (const node of added) node.hidden = true;
-        const original = title.getBoundingClientRect();
-        const wrapped = handle.toolbar.getBoundingClientRect().top > original.top;
-        for (const node of added) node.hidden = false;
-        active?.focus({ preventScroll: true });
-        handle.toolbar.scrollLeft = scrollLeft;
-        if (!wrapped) {
-          row.style.flexWrap = "nowrap";
-          title.style.flex = `1 0 ${original.width}px`;
-        }
-        if (focused) {
-          const rect = toggle.getBoundingClientRect();
-          const clip = handle.toolbar.getBoundingClientRect();
-          const style = getComputedStyle(toggle);
-          const ring = Math.max(0, (parseFloat(style.outlineWidth) || 0) + (parseFloat(style.outlineOffset) || 0));
-          let delta = 0;
-          if (rect.left - ring < clip.left) delta = rect.left - ring - clip.left;
-          else if (rect.right + ring > clip.right) delta = rect.right + ring - clip.right;
-          handle.toolbar.scrollLeft += delta;
-        }
-      };
-      queueMicrotask(fit); // after the tile's Download control has joined the toolbar
-      new ResizeObserver(() => row.clientWidth !== width && fit()).observe(row);
-    }
+    toggle.dataset.added = "";
+    if (keepTitleWrap(handle, bar)) bar.classList.add("ms-auto");
     panel = el("div", "m-0 w-72 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto flex-col gap-1 rounded-box border border-base-300 bg-base-100 p-2 text-base-content shadow-md open:flex print:hidden!");
     bar.after(panel);
     panel.popover = "auto";
@@ -3405,6 +3417,7 @@ function mountVega(tile, handle) {
       return axes.length ? { axes } : null;
     },
   }) : null;
+  if (editor) keepTitleWrap(handle, actions.bar, true); // as on a chart tile: Edit selection moves no title line (#459)
   const download = downloadButton(handle, tile, generated, async () => {
     if (!view) throw new Error("Chart is not ready");
     if (native !== null) {

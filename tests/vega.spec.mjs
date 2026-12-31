@@ -358,6 +358,7 @@ sources:
   sales: {read: "(SELECT (DATE '2025-01-01' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 10) t(i))"}
   calendar: {read: "(SELECT (DATE '2025-02-20' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 19) t(i))"}
   points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
+  many_points: {read: "(SELECT i AS x, i AS y FROM generate_series(0, 100) t(i))"}
   ranked: {read: "(VALUES (1,70,1),(2,60,2),(4,50,3),(NULL,40,4),(3,30,5),(5,20,6),(6,10,7)) t(tick, amount, ord)"}
   ascending: {read: "(VALUES (1,50,1),(2,40,2),(NULL,30,3),(3,20,4),(4,10,5)) t(tick, amount, ord)"}
   ordinal_dates: {read: "(VALUES (DATE '2025-01-01',50,1),(DATE '2025-01-02',40,2),(NULL,30,3),(DATE '2025-01-03',20,4),(DATE '2025-01-04',10,5)) t(day, amount, ord)"}
@@ -410,6 +411,16 @@ ${[["Ascending days", "ascending"], ["Descending days", "descending"], ["Mixed d
       encoding:
         x: {field: x, type: quantitative}
         y: {field: y, type: quantitative}
+  - {type: kpi, title: Many rows, sql: "SELECT COUNT(*) AS value FROM many_points WHERE {{filters:many_points}}"}
+  - type: vega
+    title: Many points
+    select: {x: x, y: y}
+    sql: "SELECT x, y FROM many_points WHERE {{filters:many_points}} ORDER BY x"
+    spec:
+      mark: point
+      encoding:
+        x: {field: x, type: quantitative, scale: {domain: [0, 100]}}
+        y: {field: y, type: quantitative, scale: {domain: [0, 100]}}
   - type: vega
     title: Authored interval
     select: {x: x, y: y}
@@ -500,6 +511,188 @@ ${[["Ascending days", "ascending"], ["Descending days", "descending"], ["Mixed d
     const box = await tile(page, "Daily sales").locator("g.mark-line path").first().boundingBox();
     return box.y + box.height / 2;
   };
+  test("Vega date selection previews a move and commits once", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+    const chart = tile(page, "Daily sales"), sales = tile(page, "Sales");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(sales.getByText("12", { exact: true })).toBeVisible();
+    const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 8 });
+    await expect(sales.getByText("12", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#date=2025-01-03..2025-01-05");
+    expect(await hashWrites(page)).toBe(0);
+    await page.mouse.up();
+    await expect.soft(sales.getByText("18", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await pageHash(page)).toBe("#date=2025-01-05..2025-01-07");
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+    await expect(chart.locator("g.mark-symbol path")).toHaveCount(10);
+  });
+  test("Vega rectangle moves both axes atomically", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
+    const chart = tile(page, "Points"), total = tile(page, "Total");
+    await expect(chart.getByLabel("Vega visualization").locator("svg")).toBeVisible();
+    await expect(total.getByText("11", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+    const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const [a, b, c] = boxes.map(point);
+    await total.evaluate(node => {
+      window.totalValues = [];
+      new MutationObserver(() => window.totalValues.push(node.innerText)).observe(node, { childList: true, subtree: true, characterData: true });
+    });
+    await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2);
+    await page.mouse.down();
+    await page.mouse.move((b.x + c.x) / 2, (b.y + c.y) / 2, { steps: 8 });
+    await expect(total.getByText("11", { exact: true })).toBeVisible();
+    expect(await hashWrites(page)).toBe(0);
+    await page.mouse.up();
+    await expect.soft(total.getByText("110", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await pageHash(page)).toBe("#x=2..3&y=2..3");
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+    expect.soft(await page.evaluate(() => window.totalValues.every(value => (value.match(/[\d,]+/g) || []).every(number => ["11", "110"].includes(number))))).toBe(true);
+  });
+  test.describe("Vega rectangle edit cancellation", () => {
+    test.use({ hasTouch: true });
+    test("a second finger cancels the tentative move without a selection or click", async ({ page }) => {
+      await countHashWrites(page);
+      await page.goto(pathToFileURL(file).href + "#x=1..2&y=1..2");
+      await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible();
+      const chart = tile(page, "Points");
+      await chart.scrollIntoViewIfNeeded();
+      const marks = chart.locator("g.mark-symbol path");
+      await expect(marks).toHaveCount(4);
+      const boxes = await Promise.all([0, 1, 2].map(i => marks.nth(i).boundingBox()));
+      const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+      const [a, b, c] = boxes.map(point);
+      const first = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, id: 1 };
+      const moved = { x: (b.x + c.x) / 2, y: (b.y + c.y) / 2, id: 1 };
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [moved] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [moved, { x: moved.x + 30, y: moved.y, id: 2 }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      expect.soft(await pageHash(page)).toBe("#x=1..2&y=1..2");
+      expect.soft(await hashWrites(page)).toBe(0);
+      await expect.soft(tile(page, "Total").getByText("11", { exact: true })).toBeVisible();
+    });
+  });
+  test("a single Vega day at the plot edge moves without growing", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-10..2025-01-10");
+    const chart = tile(page, "Daily sales");
+    await expect(tile(page, "Sales").getByText("10", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const from = await dayX(page, 10), to = await dayX(page, 9), y = await dayY(page);
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe("#date=2025-01-09..2025-01-09");
+    await expect.soft(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test.describe("Vega line plot boundary", () => {
+    test.use({ hasTouch: true });
+    for (const input of ["mouse", "touch"]) test(`${input}: one pixel below the Vega line plot cannot start an edit`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
+    await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+    const chart = tile(page, "Daily sales");
+    await chart.scrollIntoViewIfNeeded();
+    const from = await dayX(page, 4), to = await dayX(page, 6);
+    const frame = await chart.locator("g.role-frame path").first().boundingBox();
+    const y = Math.ceil(frame.y + frame.height) + 1;
+    if (input === "mouse") {
+      await page.mouse.move(Math.round(from), y);
+      await page.mouse.down();
+      await page.mouse.move(Math.round(to), y - 15, { steps: 8 });
+      await page.mouse.up();
+    } else {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: Math.round(from), y }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: Math.round(to), y: y - 15 }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    expect.soft(await pageHash(page)).toBe("#date=2025-01-03..2025-01-05");
+    expect.soft(await hashWrites(page)).toBe(0);
+    await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+    });
+  });
+  test("narrow Vega edge painted grip resizes only that bound", async ({ page }) => {
+    const yaml = fs.readFileSync(path.join(dir, "dashboard.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)");
+    fs.writeFileSync(path.join(dir, "thirty-grip.yaml"), yaml);
+    execFileSync(cliCommand, cliArgs(["build", "thirty-grip.yaml", "--offline", "--out", "thirty-grip.html"]), { cwd: dir, stdio: "pipe" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(pathToFileURL(path.join(dir, "thirty-grip.html")).href + "#date=2025-01-27..2025-01-30");
+    await expect(tile(page, "Sales").getByText("114", { exact: true })).toBeVisible();
+    const chart = tile(page, "Daily sales");
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(30);
+    const [before, last] = await Promise.all([28, 29].map(i => marks.nth(i).boundingBox()));
+    const end = last.x + last.width / 2;
+    const grips = await chart.locator("i").evaluateAll(nodes => nodes.map(node => {
+      const r = node.getBoundingClientRect(), style = getComputedStyle(node);
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, visible: style.visibility === "visible" && style.display !== "none" };
+    }).filter(r => r.visible && r.width > 0 && r.height > r.width));
+    const grip = grips.find(r => Math.abs(r.x - end) < 10);
+    expect(grip, "the right-hand compact grip is painted").toBeTruthy();
+    const pressX = grip.x + grip.width / 2 - 1;
+    await page.mouse.move(pressX, grip.y);
+    await page.mouse.down();
+    await page.mouse.move(pressX - 2 * (last.x - before.x), grip.y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe("#date=2025-01-27..2025-01-28");
+    await expect.soft(tile(page, "Sales").getByText("55", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test("narrow Vega edge interior moves the band instead of replacing it", async ({ page }) => {
+    const yaml = fs.readFileSync(path.join(dir, "dashboard.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)");
+    fs.writeFileSync(path.join(dir, "thirty.yaml"), yaml);
+    execFileSync(cliCommand, cliArgs(["build", "thirty.yaml", "--offline", "--out", "thirty.html"]), { cwd: dir, stdio: "pipe" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(pathToFileURL(path.join(dir, "thirty.html")).href + "#date=2025-01-27..2025-01-30");
+    await expect(tile(page, "Sales").getByText("114", { exact: true })).toBeVisible();
+    const chart = tile(page, "Daily sales");
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(30);
+    const [before, last] = await Promise.all([28, 29].map(i => marks.nth(i).boundingBox()));
+    const frame = await chart.locator("g.role-frame path").first().boundingBox();
+    const x = last.x + last.width / 2 - 5, y = frame.y + frame.height * 0.75;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 2 * (last.x - before.x), y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe("#date=2025-01-25..2025-01-28");
+    await expect.soft(tile(page, "Sales").getByText("106", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test("small Vega rectangle centre moves both widths rather than resizing a corner", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(pathToFileURL(file).href + "#x=4..8&y=4..8");
+    const chart = tile(page, "Many points");
+    await expect(tile(page, "Many rows").getByText("5", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(101);
+    const box = await marks.nth(6).boundingBox();
+    const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 30, start.y - 30, { steps: 8 });
+    await page.mouse.up();
+    const params = new URLSearchParams((await pageHash(page)).slice(1));
+    for (const axis of ["x", "y"]) {
+      const [low, high] = params.get(axis).split("..").map(Number);
+      expect.soft(low).toBeGreaterThan(4);
+      expect.soft(high - low).toBeCloseTo(4, 8);
+    }
+  });
   test("a newer external filter wins over a held Vega selection move", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");

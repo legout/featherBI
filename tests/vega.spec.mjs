@@ -556,7 +556,7 @@ ${[["Category", "categories"], ["Missing category", "missing_categories"]].map((
   test("a Vega replacement stays a replacement after entering the selected frame", async ({ page }) => {
     await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
     await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
-    const from = await dayX(page, 7), to = await dayX(page, 4), y = await dayY(page);
+    const from = Math.ceil(await dayX(page, 7)) + 1, to = Math.ceil(await dayX(page, 4)) + 1, y = await dayY(page);
     await page.mouse.move(from, y); await page.mouse.down();
     await page.mouse.move(to, y, { steps: 8 }); await page.mouse.up();
     expect.soft(await pageHash(page)).toBe("#date=2025-01-04..2025-01-07");
@@ -738,6 +738,7 @@ tiles:
     fs.writeFileSync(path.join(dir, "tooltip.yaml"), yaml);
     execFileSync(cliCommand, cliArgs(["build", "tooltip.yaml", "--offline", "--out", "tooltip.html"]), { cwd: dir, stdio: "pipe" });
     await page.setViewportSize({ width: 320, height: 844 });
+    await countHashWrites(page);
     await page.goto(pathToFileURL(path.join(dir, "tooltip.html")).href + "#date=2025-01-03..2025-01-05");
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     const chart = tile(page, "Daily sales");
@@ -768,13 +769,23 @@ tiles:
       expect.soft(overlap, date).toBe(false);
     }
     await page.mouse.up();
+    expect(await pageHash(page)).toBe("#date=2025-01-05..2025-01-07");
+    await expect(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
+    expect(await hashWrites(page)).toBe(1);
     await mark.hover();
     await expect(tip).toBeVisible({ timeout: 5000 });
     await expect(tip).toContainText("8");
-    await page.mouse.move(from, y); await page.mouse.down();
-    await page.mouse.move(to, y, { steps: 8 });
-    await expect(chart.getByText("2025-01-05", { exact: true })).toBeVisible();
+    const moveFrom = await dayX(page, 6), moveTo = await dayX(page, 8);
+    await page.mouse.move(moveFrom, y); await page.mouse.down();
+    await page.mouse.move(moveTo, y, { steps: 8 });
+    await expect(chart.getByText("2025-01-07", { exact: true })).toBeVisible();
+    await expect(chart.getByText("2025-01-09", { exact: true })).toBeVisible();
+    expect(await pageHash(page)).toBe("#date=2025-01-05..2025-01-07");
+    expect(await hashWrites(page)).toBe(1);
     await page.keyboard.press("Escape"); await page.mouse.up();
+    expect(await pageHash(page)).toBe("#date=2025-01-05..2025-01-07");
+    expect(await hashWrites(page)).toBe(1);
+    await expect(tile(page, "Sales").getByText("18", { exact: true })).toBeVisible();
     await mark.hover();
     await expect(tip).toBeVisible({ timeout: 5000 });
     await expect(tip).toContainText("8");
@@ -843,7 +854,12 @@ sections:
       }
       await expect.soft(chart.getByText("2025-01-07", { exact: true })).toBeHidden();
       expect.soft(await pageHash(page)).toBe("#date=2025-01-03..2025-01-05");
-      expect.soft(await hashWrites(page)).toBe(0);
+      if (exit === "tab switch") {
+        expect.soft(await page.evaluate(() => window.rangeChanges.map(hash => Object.fromEntries(new URLSearchParams(hash.slice(1)))))).toEqual([
+          { date: "2025-01-03..2025-01-05", tab: "2" },
+          { date: "2025-01-03..2025-01-05" },
+        ]);
+      } else expect.soft(await hashWrites(page)).toBe(0);
       await mark.hover();
       await expect.soft(tip).toBeVisible({ timeout: 5000 });
       await expect.soft(tip).toContainText("8");

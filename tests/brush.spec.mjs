@@ -2902,7 +2902,10 @@ test("switching tabs during an edit cancels it and restores hover", async ({ pag
   await page.mouse.up();
   await page.getByRole("tab", { name: "Overview" }).click();
   expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-03..2025-01-05");
-  expect.soft(await hashWrites(page)).toBe(0);
+  expect.soft(await page.evaluate(() => window.rangeChanges.map(hash => Object.fromEntries(new URLSearchParams(hash.slice(1)))))).toEqual([
+    { date: "2025-01-03..2025-01-05", tab: "2" },
+    { date: "2025-01-03..2025-01-05" },
+  ]);
   const point = await chartPoint(page, "Daily sales", ["2025-01-08", 8]);
   await page.mouse.move(point.x, point.y);
   await expect.soft(tile(page, "Daily sales").getByText("2025-01-08", { exact: true })).toBeVisible({ timeout: 5000 });

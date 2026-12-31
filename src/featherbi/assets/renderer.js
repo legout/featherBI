@@ -1885,8 +1885,8 @@ function mountClear(handle, owned, zoom) {
 }
 // Spec 0022 §2: one axis of a tile's edit model, or null when the form has nothing to change there: nothing selected, a
 // sparse set, an open end, a set on a value axis. `names` are a category axis' values in its own order, a missing one (SQL
-// NULL) as null; a value or time axis has none.
-function editAxis(target, axis, names) {
+// NULL) as null; a value or time axis has none. `labels` name the slots where a slot without a category still has a name.
+function editAxis(target, axis, names, labels) {
   const kind = brushKind(target);
   const { min, max } = rangeOf(state.ranges, target);
   if (!isBrushed(target) || (kind === "range" && (min == null || max == null))) return null;
@@ -1911,7 +1911,7 @@ function editAxis(target, axis, names) {
     const less = (i, j) => (kind === "date" ? day(names[i]) < day(names[j]) : exact(numeral(String(names[i]))) < exact(numeral(String(names[j]))));
     if (!names.every((_, i) => !i || !less(i, i - 1)) && !names.every((_, i) => !i || !less(i - 1, i))) return null;
   }
-  return { target, axis, kind, low: at[0], high: at.at(-1), labels: names.map(String), values };
+  return { target, axis, kind, low: at[0], high: at.at(-1), labels: (labels ?? names).map(String), values };
 }
 // The open Edit selection form, placed like the Zoom panel: one at a time, at its button, closed with its chart out of sight.
 let editOpen = null; // {panel, toggle, host, close}
@@ -1986,7 +1986,7 @@ function selectionEditor({ bar, after, handle, read }) {
       const inputs = [["rangeMinimum", a.values ? a.low : a.kind === "date" ? state.from : range.min], ["rangeMaximum", a.values ? a.high : a.kind === "date" ? state.to : range.max]].map(([key, value], end) => {
         // The label beside its field, not around it: a list's entries are no part of its name.
         const field = row.appendChild(el("div", "flex min-w-0 flex-1 basis-28 flex-col gap-1 text-xs"));
-        const label = field.appendChild(el("label", "", say(key, { name: a.target })));
+        const label = field.appendChild(el("label", "wrap-anywhere", say(key, { name: a.target }))); // a long target name breaks, never clips
         const input = field.appendChild(el(a.values ? "select" : "input", `${a.values ? "select select-xs" : "input input-xs"} w-full min-w-0 border-base-content/70`));
         label.htmlFor = input.id = `${id}-${i}-${end}`;
         if (a.values) a.labels.forEach((name, at) => (input.appendChild(new Option(name, at)).disabled = a.values[at] === undefined));
@@ -2029,7 +2029,7 @@ function selectionEditor({ bar, after, handle, read }) {
     });
   });
   const moved = new ResizeObserver(placeEdit);
-  for (const node of [edit, handle.host, document.documentElement]) moved.observe(node);
+  for (const node of [edit, handle.host, document.documentElement, panel]) moved.observe(node); // the panel too: a refusal makes it taller
   panel.onsubmit = event => {
     event.preventDefault();
     settleClick(true); // a table's row click that waits came first (#450): a change it makes ends this form
@@ -3128,6 +3128,8 @@ function mountVega(tile, handle) {
   let drawn = ""; // the rows that view was embedded with
   let narrow = false; // the fitted plot has no width or height left: the tile says so instead of an empty frame (#473)
   let syncing = false; // the page's own writes into the view never come back as a gesture
+  let asked = 0; // the fills asked for, and the one whose finished result the editor shows (`shown`)
+  let shown = -1;
   const pending = new Set(); // interval links the drag has moved and the release has not yet applied
   const links = vegaLinks(tile);
   // Vega's own brush drag, by its pointer: only that pointer's release applies the intervals it moved, all in one change.
@@ -3375,20 +3377,24 @@ function mountVega(tile, handle) {
         if (view.featherbi[role].kind !== "interval") continue;
         if (role !== "x" && role !== "y") return null;
         let names = null;
+        let slots; // a set's slots by the scale's own names: a gap keeps its name
         try {
           const scale = view.scale(role);
           if (scale.type === "band" || scale.type === "point") {
             // The axis' slots are the scale's, which holds SQL NULL and the text `null` in one: such a slot is the text where a
-            // drawn row has it (after the spec's own transforms), and NULL, no category, where none does.
+            // drawn row has it (after the spec's own transforms), and NULL, no category, where none does. A set's slot is a
+            // category only while a row is drawn there: a domain the author fixed keeps slots the rows have left, as gaps.
             const domain = scale.domain();
             const key = v => (v instanceof Date ? String(+v) : String(v));
             const drawn = new Map(plotted(view.scenegraph().root, field).filter(v => v != null).map(v => [key(v), v]));
-            names = domain.map(d => (d != null ? d : domain.some(o => o != null && key(o) === key(d)) ? null : drawn.get(key(d)) ?? null));
+            const set = brushKind(target) === "dim";
+            if (set) slots = domain;
+            names = domain.map(d => (d != null ? (set ? drawn.get(key(d)) ?? null : d) : domain.some(o => o != null && key(o) === key(d)) ? null : drawn.get(key(d)) ?? null));
           }
         } catch {
           return null; // a view without a scale of the role's name
         }
-        const made = editAxis(target, role, names);
+        const made = editAxis(target, role, names, slots);
         if (!made) return null;
         axes.push(made);
       }
@@ -3527,7 +3533,10 @@ function mountVega(tile, handle) {
       if (view && rows.length) {
         await writes;
         await view.runAsync();
-        if (current()) editor?.publish();
+        if (current()) {
+          shown = asked;
+          editor?.publish();
+        }
       }
     } catch (error) {
       if (current()) guide?.failed();
@@ -3537,10 +3546,25 @@ function mountVega(tile, handle) {
       if (current()) handle.update({ busy: false });
     }
   };
+  // The theme replaces the view: a form drawn from the old one is dropped at once, whatever the new one plots, and the edit
+  // model counts again once the replacement has run.
+  // shortcut: a theme switch while a query for this tile is under way leaves Edit off until the next refresh; upgrade if that is reported.
   fill.theme = () => {
-    if (vegaEmbed && rows.length) embed();
+    if (!vegaEmbed || !rows.length) return;
+    const at = asked;
+    editor?.stale();
+    embed().then(async () => {
+      const live = view;
+      editor?.stale(); // a fill that ended meanwhile published the replaced view
+      await writes;
+      await live.runAsync();
+      if (asked === at && shown === at && view === live) editor?.publish();
+    });
   };
-  fill.invalidate = () => editor?.stale();
+  fill.invalidate = () => {
+    asked++;
+    editor?.stale();
+  };
   return fill;
 }
 
@@ -4811,8 +4835,9 @@ refresh = which => {
   sync();
   for (const [s, tiles] of groups.entries()) {
     if (!isOpen(s)) continue;
-    passes[s].widen(which ?? null);
-    for (const [tile, , fill] of tiles) if (!which || which(tile)) fill.invalidate?.(); // again where a pass really runs a tile: it may run more than was asked (above)
+    // Every tile the next pass will run, not only those asked for now: it carries the unfinished pass' tiles along (#459).
+    const scope = passes[s].widen(which ?? null);
+    for (const [tile, , fill] of tiles) if (!scope || scope(tile)) fill.invalidate?.(); // again where a pass really runs a tile
   }
   return Promise.all(passes.filter((_, s) => isOpen(s)).map(pass => pass.change()));
 };

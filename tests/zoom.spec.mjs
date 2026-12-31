@@ -534,12 +534,20 @@ ${point("Failing view", "small", "SELECT q AS x, CASE WHEN {{param:growth}} = 50
         x: {field: x, type: quantitative, scale: {domain: [0, 10], range: [0, 400]}, axis: {offset: 10, title: Tag}}
 `);
   fs.writeFileSync(path.join(tmp, "guide-edges-de.yaml"), `locale: de-DE\n${fs.readFileSync(path.join(tmp, "guide-edges.yaml"), "utf8")}`);
+  // Reuse the zero-height strip from the guide fixture, without its 10,001-point neighbour.
+  const strip = fs.readFileSync(path.join(tmp, "guide-edges.yaml"), "utf8").split("  - type: vega\n    title: Dot strip\n")[1];
+  const horizontal = `  - type: vega\n    title: Dot strip\n${strip}`;
+  const vertical = horizontal.replace("title: Dot strip", "title: Vertical strip").replace("height: 0", "width: 0").replace("SELECT q AS x", "SELECT q AS y").replace("        x: {field: x, type: quantitative, scale: {domain: [0, 10], range: [0, 400]}", "        y: {field: y, type: quantitative, scale: {domain: [0, 10], range: [240, 0]}");
+  const styled = vertical.replace("title: Vertical strip", "title: Styled strip").replace("filled: true, size: 100", "filled: true, size: 100, color: '#a02020', opacity: 0.4");
+  // The same paint through Vega-Embed's own config, which a default of the theme must not outrank (#490).
+  const embedStyled = vertical.replace("title: Vertical strip", "title: Embed-styled strip").replace("    spec:\n", "    spec:\n      usermeta: {embedOptions: {config: {mark: {color: '#a02020', opacity: 0.4}}}}\n");
+  fs.writeFileSync(path.join(tmp, "strip-contrast.yaml"), `title: Strips\nname: strips\nsources:\n  n: {read: "(SELECT i AS q FROM range(1, 11) t(i))"}\ntiles:\n${horizontal}${vertical}${styled}${embedStyled}`);
 });
 test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-brush", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges", "guides", "guides-de", "guide-edges", "guide-edges-de"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-brush", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges", "guides", "guides-de", "guide-edges", "guide-edges-de", "strip-contrast"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -4381,6 +4389,64 @@ async function expectStrip(page, download) {
   await expect(strip.locator("g.role-axis-title text")).toBeVisible();
   await expect(strip.getByRole("combobox", { name: download }).locator('option[value="png"]')).toBeEnabled();
 }
+
+test("filled strip points contrast with their background without overriding author paint", async ({ page }) => {
+  const requests = [];
+  page.on("request", request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors = await open(page, "strip-contrast");
+  for (const [width, height] of [[1440, 900], [320, 700]]) {
+    await page.setViewportSize({ width, height });
+    if (width === 320) await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+    for (const scheme of ["light", "dark"]) {
+      await page.getByRole("checkbox", { name: "Dark theme", exact: true }).setChecked(scheme === "dark");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", scheme === "dark" ? "night" : "winter");
+      for (const title of ["Dot strip", "Vertical strip", "Styled strip", "Embed-styled strip"]) {
+        const chart = tile(page, title);
+        const marks = chart.locator("g.mark-symbol.role-mark path");
+        if (width === 320 && title === "Dot strip") {
+          await expect(chart.getByText("Not enough width for this chart. Use Download to get its data.")).toBeVisible();
+          continue;
+        }
+        await expect(marks).toHaveCount(10);
+        await chart.scrollIntoViewIfNeeded();
+        const shot = (await chart.screenshot({ scale: "css", animations: "disabled" })).toString("base64");
+        const box = await chart.boundingBox();
+        const points = [];
+        for (let i = 0; i < 10; i++) {
+          await expect(marks.nth(i)).toBeVisible();
+          const point = await marks.nth(i).boundingBox();
+          points.push({ x: Math.floor(point.x + point.width / 2 - box.x), y: Math.floor(point.y + point.height / 2 - box.y) });
+        }
+        const samples = await page.evaluate(async ({ shot, points, horizontal }) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${shot}`;
+          await image.decode();
+          const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          context.drawImage(image, 0, 0);
+          const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3);
+          return points.map(({ x, y }) => ({ mark: pixel(x, y), background: pixel(x + (horizontal ? 0 : 9), y + (horizontal ? -9 : 0)) }));
+        }, { shot, points, horizontal: title === "Dot strip" });
+        const luminance = rgb => rgb.map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const label = `${title} ${scheme} ${width}px samples=${JSON.stringify(samples)}`;
+        if (title.endsWith("tyled strip")) {
+          const errors = samples.flatMap(({ mark, background }) => mark.map((channel, i) => Math.abs(channel - (0.4 * [160, 32, 32][i] + 0.6 * background[i]))));
+          expect.soft(Math.max(...errors), label).toBeLessThanOrEqual(2);
+        } else {
+          const ratios = samples.map(({ mark, background }) => {
+            const [a, b] = [luminance(mark), luminance(background)];
+            return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          });
+          expect.soft(Math.min(...ratios), label).toBeGreaterThanOrEqual(3);
+        }
+      }
+      expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+  }
+  expect.soft(requests).toEqual([]);
+  expect.soft(errors).toEqual([]);
+});
 
 test("a scale of a fixed pixel range has no guide where its narrowed plot clips the number", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

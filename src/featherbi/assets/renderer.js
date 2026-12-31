@@ -584,7 +584,7 @@ function derivedChartTheme() {
 }
 
 // The Vega-Lite tile's theme (spec 0012 §4): the page's tokens, background transparent, as the spec's `config`.
-function vegaTheme() {
+function vegaTheme(spec) {
   const css = getComputedStyle(document.documentElement);
   const token = name => css.getPropertyValue(`--color-${name}`);
   const mix = (a, percent, b) => resolve(`color-mix(in oklab, ${token(a)} ${percent}%, ${token(b)})`, token(a));
@@ -595,6 +595,9 @@ function vegaTheme() {
     axis: { labelColor: muted, titleColor: muted, domainColor: line, tickColor: line, gridColor: line },
     legend: { labelColor: text, titleColor: muted },
     view: { stroke: null },
+    // Vega-Lite's own 0.7 leaves a default point under 3:1 against the surface (WCAG 1.4.11); a mark's or an encoding's opacity outweighs this.
+    // A type's config outranks `mark` once Vega-Embed has merged the author's embed config in: an opacity given there, zero too, stays the author's.
+    ...(spec?.usermeta?.embedOptions?.config?.mark?.opacity == null ? { point: { opacity: 1 }, circle: { opacity: 1 }, square: { opacity: 1 } } : {}),
   };
 }
 
@@ -3111,7 +3114,7 @@ function mountVega(tile, handle) {
   }
   const embed = async () => {
     const { spec, bound } = vegaSpec(tile, links, rows);
-    const result = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme(), ...(tile.spec.usermeta?.embedOptions?.patch ? {} : { patch: vegaReadableLegend }) }) });
+    const result = await vegaEmbed(handle.host, spec, { actions: false, ...(tile.spec.config ? {} : { config: vegaTheme(tile.spec), ...(tile.spec.usermeta?.embedOptions?.patch ? {} : { patch: vegaReadableLegend }) }) });
     const embedded = result.view;
     // An interval's pixel span is the signal `<param>_<channel>`; Vega-Lite numbers it when a field of that name took the name
     // first (`x: {field: x}`). The compiled spec says which: the one the data signal inverts. The rows are left out:

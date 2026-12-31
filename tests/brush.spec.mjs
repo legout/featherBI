@@ -2858,7 +2858,7 @@ test("corner resize locks both bounds and commits them atomically", async ({ pag
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
-for (const exit of ["escape", "pointercancel"]) test(`${exit} cancels a visible edit and restores the authored tooltip`, async ({ page }) => {
+for (const exit of ["escape", "pointercancel", "second contact"]) test(`${exit} cancels a visible edit and restores the authored tooltip`, async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days-body-tip", "#date=2025-01-03..2025-01-05", true);
   await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
@@ -2866,14 +2866,25 @@ for (const exit of ["escape", "pointercancel"]) test(`${exit} cancels a visible 
   const hover = await chartPoint(page, "Daily sales", ["2025-01-08", 8]);
   await page.mouse.move(hover.x, hover.y);
   await expect(page.locator(".custom-tip").getByText("2025-01-08", { exact: true })).toBeVisible({ timeout: 5000 });
-  await drag(page, "Daily sales", ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
+  const end = await chartPoint(page, "Daily sales", ["2025-01-06", 6]);
+  let cdp;
+  if (exit === "second contact") {
+    const start = await chartPoint(page, "Daily sales", ["2025-01-04", 6]);
+    cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...start, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...end, id: 1 }] });
+  } else await drag(page, "Daily sales", ["2025-01-04", 6], ["2025-01-06", 6], { release: false });
   await expect(tile(page, "Daily sales").getByText("2025-01-07", { exact: true })).toBeVisible({ timeout: 5000 });
   if (exit === "escape") await page.keyboard.press("Escape");
-  else {
-    const end = await chartPoint(page, "Daily sales", ["2025-01-06", 6]);
+  else if (exit === "pointercancel") {
     await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent("pointercancel", { pointerId: window.brushPointer, pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, bubbles: true })), end);
+  } else {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...end, id: 1 }, { x: end.x + 30, y: end.y, id: 2 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }
-  await page.mouse.up();
+  if (exit !== "second contact") await page.mouse.up();
   expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-01-03..2025-01-05");
   expect.soft(await hashWrites(page)).toBe(0);
   await page.mouse.move(hover.x, hover.y);

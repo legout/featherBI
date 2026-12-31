@@ -779,6 +779,76 @@ tiles:
     await expect(tip).toBeVisible({ timeout: 5000 });
     await expect(tip).toContainText("8");
   });
+  test.describe("Vega hover after cancelled edits", () => {
+    test.use({ hasTouch: true });
+    for (const exit of ["lost release", "tab switch", "pointercancel", "second contact"]) test(`Vega restores hover after ${exit}`, async ({ page }) => {
+      const yaml = `title: Editable Vega
+sources:
+  sales: {read: "(SELECT (DATE '2025-01-01' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 10) t(i))"}
+date: {col: day, default: all}
+layout: tabs
+sections:
+  - title: Overview
+    tiles:
+      - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+      - type: vega
+        title: Daily sales
+        select: {x: date}
+        sql: "SELECT day, amount FROM sales WHERE {{filters:sales}} ORDER BY day"
+        spec:
+          mark: {type: line, point: true}
+          encoding:
+            x: {field: day, type: temporal, scale: {type: utc}}
+            y: {field: amount, type: quantitative}
+            tooltip: [{field: amount, type: quantitative}]
+  - title: Detail
+    tiles:
+      - {type: kpi, title: Detail sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+`;
+      fs.writeFileSync(path.join(dir, "exit.yaml"), yaml);
+      execFileSync(cliCommand, cliArgs(["build", "exit.yaml", "--offline", "--out", "exit.html"]), { cwd: dir, stdio: "pipe" });
+      await countHashWrites(page);
+      await page.goto(pathToFileURL(path.join(dir, "exit.html")).href + "#date=2025-01-03..2025-01-05");
+      const chart = tile(page, "Daily sales"), tip = page.locator("#vg-tooltip-element");
+      await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+      await chart.scrollIntoViewIfNeeded();
+      const mark = chart.locator("g.mark-symbol path").nth(7);
+      await mark.hover();
+      await expect(tip).toBeVisible();
+      await expect(tip).toContainText("8");
+      const from = await dayX(page, 4), to = await dayX(page, 6), y = await dayY(page);
+      const cdp = await page.context().newCDPSession(page);
+      await page.evaluate(() => document.addEventListener("pointerdown", e => { window.brushPointer = e.pointerId; }, true));
+      if (exit === "second contact") {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y, id: 1 }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: to, y, id: 1 }] });
+      } else {
+        await page.mouse.move(from, y); await page.mouse.down();
+        await page.mouse.move(to, y, { steps: 8 });
+      }
+      await expect(chart.getByText("2025-01-07", { exact: true })).toBeVisible({ timeout: 5000 });
+      if (exit === "second contact") {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: to, y, id: 1 }, { x: to + 30, y, id: 2 }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      } else if (exit === "pointercancel") {
+        await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent("pointercancel", { pointerId: window.brushPointer, pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, bubbles: true })), { x: to, y });
+        await page.mouse.up();
+      } else if (exit === "tab switch") {
+        await page.getByRole("tab", { name: "Detail" }).focus();
+        await page.keyboard.press("Enter"); await page.mouse.up();
+        await page.getByRole("tab", { name: "Overview" }).click();
+      } else {
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: to + 1, y, button: "none", buttons: 0 });
+        await page.mouse.up();
+      }
+      await expect.soft(chart.getByText("2025-01-07", { exact: true })).toBeHidden();
+      expect.soft(await pageHash(page)).toBe("#date=2025-01-03..2025-01-05");
+      expect.soft(await hashWrites(page)).toBe(0);
+      await mark.hover();
+      await expect.soft(tip).toBeVisible({ timeout: 5000 });
+      await expect.soft(tip).toContainText("8");
+    });
+  });
   test("Vega Escape cancels a resize and the next resize stays locked at its starting edge", async ({ page }) => {
     await countHashWrites(page);
     await page.goto(pathToFileURL(file).href + "#date=2025-01-03..2025-01-05");
@@ -893,19 +963,29 @@ tiles:
       await expect.soft(tile(page, "Total").getByText("11", { exact: true })).toBeVisible();
     });
   });
-  test("a single Vega day at the plot edge moves without growing", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(pathToFileURL(file).href + "#date=2025-01-10..2025-01-10");
+  for (const { width, size, last } of [{ width: 390, size: "100%", last: 10 }, { width: 1440, size: "100%", last: 10 }, { width: 390, size: "100%", last: 30 }, { width: 320, size: "200%", last: 10 }]) test(`a single Vega day at the plot edge moves without growing at ${width}px with ${last} days`, async ({ page }) => {
+    const date = day => `2025-01-${String(day).padStart(2, "0")}`;
+    if (last === 30) {
+      const yaml = fs.readFileSync(path.join(dir, "dashboard.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)");
+      fs.writeFileSync(path.join(dir, "thirty.yaml"), yaml);
+      execFileSync(cliCommand, cliArgs(["build", "thirty.yaml", "--offline", "--out", "thirty.html"]), { cwd: dir, stdio: "pipe" });
+    }
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(pathToFileURL(last === 30 ? path.join(dir, "thirty.html") : file).href + `#date=${date(last)}..${date(last)}`);
+    await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
     const chart = tile(page, "Daily sales");
-    await expect(tile(page, "Sales").getByText("10", { exact: true })).toBeVisible();
+    await expect(tile(page, "Sales").getByText(String(last), { exact: true })).toBeVisible();
     await chart.scrollIntoViewIfNeeded();
-    const from = await dayX(page, 10), to = await dayX(page, 9), y = await dayY(page);
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(last);
+    const [a, b] = await Promise.all([last - 1, last - 2].map(i => marks.nth(i).boundingBox()));
+    const from = a.x + a.width / 2, to = b.x + b.width / 2, y = await dayY(page);
     await page.mouse.move(from, y);
     await page.mouse.down();
     await page.mouse.move(to, y, { steps: 8 });
     await page.mouse.up();
-    expect.soft(await pageHash(page)).toBe("#date=2025-01-09..2025-01-09");
-    await expect.soft(tile(page, "Sales").getByText("9", { exact: true })).toBeVisible({ timeout: 5000 });
+    expect.soft(await pageHash(page)).toBe(`#date=${date(last - 1)}..${date(last - 1)}`);
+    await expect.soft(tile(page, "Sales").getByText(String(last - 1), { exact: true })).toBeVisible({ timeout: 5000 });
   });
   test.describe("Vega line plot boundary", () => {
     test.use({ hasTouch: true });
@@ -934,6 +1014,38 @@ tiles:
     expect.soft(await hashWrites(page)).toBe(0);
     await expect.soft(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
     });
+  });
+  for (const fixture of [{ width: 320, size: "200%", first: 9, last: 10 }, { width: 390, size: "100%", first: 29, last: 30 }, { width: 1440, size: "100%", first: 29, last: 30 }]) test(`Vega visible left grip resizes an edge selection at ${fixture.width}px`, async ({ page }) => {
+    const date = day => `2025-01-${String(day).padStart(2, "0")}`;
+    if (fixture.last === 30) {
+      const yaml = fs.readFileSync(path.join(dir, "dashboard.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)");
+      fs.writeFileSync(path.join(dir, "thirty.yaml"), yaml);
+      execFileSync(cliCommand, cliArgs(["build", "thirty.yaml", "--offline", "--out", "thirty.html"]), { cwd: dir, stdio: "pipe" });
+    }
+    await page.setViewportSize({ width: fixture.width, height: 900 });
+    await page.goto(pathToFileURL(fixture.last === 30 ? path.join(dir, "thirty.html") : file).href + `#date=${date(fixture.first)}..${date(fixture.last)}`);
+    await page.evaluate(size => { document.documentElement.style.fontSize = size; }, fixture.size);
+    const chart = tile(page, "Daily sales");
+    await expect(tile(page, "Sales").getByText(String(fixture.first + fixture.last), { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(fixture.last);
+    const [a, b] = await Promise.all([fixture.first - 1, fixture.last - 1].map(i => marks.nth(i).boundingBox()));
+    const left = a.x + a.width / 2, right = b.x + b.width / 2;
+    const grips = await chart.locator("i").evaluateAll(nodes => nodes.map(node => {
+      const r = node.getBoundingClientRect(), s = getComputedStyle(node);
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, visible: s.visibility === "visible" && s.display !== "none" };
+    }).filter(r => r.visible && r.width > 0 && r.height > r.width));
+    const grip = grips.find(r => Math.abs(r.x - left) < Math.abs(r.x - right));
+    expect(grip, "the left compact grip is painted").toBeTruthy();
+    const press = { x: grip.x - grip.width / 2 + 1, y: grip.y };
+    await page.mouse.move(press.x, press.y);
+    expect(await page.evaluate(p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor, press)).toMatch(/resize/);
+    await page.mouse.down();
+    await page.mouse.move(press.x - (right - left), press.y, { steps: 8 });
+    await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe(`#date=${date(fixture.first - 1)}..${date(fixture.last)}`);
+    await expect.soft(tile(page, "Sales").getByText(String(fixture.first - 1 + fixture.first + fixture.last), { exact: true })).toBeVisible({ timeout: 5000 });
   });
   test("narrow Vega edge painted grip resizes only that bound", async ({ page }) => {
     const yaml = fs.readFileSync(path.join(dir, "dashboard.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)");

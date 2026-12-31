@@ -159,6 +159,18 @@ tiles:
       mark: point
       encoding: {x: {field: meter, type: quantitative}, y: {field: y, type: quantitative}}
 `);
+  // A derived v7 shell: the default one, with the tile heading's wrapping set inline instead of by the utility class.
+  const layout = fs.readFileSync(path.join(tmp, "layout-vega.yaml"), "utf8");
+  if (!layout.includes("title: Temperatur und Niederschlag\n")) throw new Error("the layout fixture no longer has the title this test shortens");
+  fs.writeFileSync(path.join(tmp, "layout-derived.yaml"), layout.replace("title: Temperatur und Niederschlag\n", "title: Niederschlag\n"));
+  const shell = fs.readFileSync(`${root}src/featherbi/assets/shell.js`, "utf8");
+  const id = "      title.id = `tile-${i}-title`;\n";
+  if (!shell.includes(id)) throw new Error("the default shell no longer has the heading line this test derives from");
+  fs.writeFileSync(path.join(tmp, "derived-shell.js"), shell.replace(id, id + `      if (!kpi) {
+        title.classList.remove(...[...title.classList].filter(name => name.startsWith("wrap-")));
+        title.style.overflowWrap = "anywhere";
+      }
+`));
   fs.writeFileSync(path.join(tmp, "tabbed-scatter.yaml"), `title: Tabbed scatter
 name: tabbed-scatter
 sources:
@@ -547,7 +559,7 @@ test.afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 function built(config) {
   const out = path.join(tmp, `${config}.html`);
-  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-brush", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges", "guides", "guides-de", "guide-edges", "guide-edges-de", "strip-contrast"].includes(config) ? ["--offline"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
+  if (!fs.existsSync(out)) execFileSync(cliCommand, cliArgs(["build", `${config}.yaml`, ...(["vega-days", "linked-controls", "linked-controls-de", "selection", "click", "author-zoom", "newest-days", "tabbed-scatter", "ordinal-selection", "selected-points", "log-axes", "category-filter", "category-survivors", "linked-filter", "wheel-groups", "outlier", "pan-filter", "pan-brush", "pan-default", "pan-peer", "calendar-days", "calendar-days-de", "calendar-edges", "guides", "guides-de", "guide-edges", "guide-edges-de", "strip-contrast", "layout-derived"].includes(config) ? ["--offline"] : []), ...(config === "layout-derived" ? ["--shell", "derived-shell.js"] : []), "--out", out]), { cwd: tmp, stdio: "pipe" });
   return pathToFileURL(out).href;
 }
 async function open(page, config, hash = "") {
@@ -1393,18 +1405,74 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
   return data.slice(start, end + 1);
 });
 
+// The title's letters a reader cannot see or reach beside Collapse: a heading's box may end before the button while its text runs under it.
+const lettersUnderCollapse = (heading, collapse) => heading.evaluate((heading, collapse) => {
+  const button = collapse.getBoundingClientRect();
+  const text = heading.firstChild, range = document.createRange();
+  let covered = "";
+  for (let i = 0; i < text.length; i++) {
+    range.setStart(text, i);
+    range.setEnd(text, i + 1);
+    for (const box of range.getClientRects()) {
+      if (!box.width) continue;
+      const under = box.left < button.right && box.right > button.left && box.top < button.bottom && box.bottom > button.top;
+      if (under || !heading.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))) covered += text.data[i];
+    }
+  }
+  return covered;
+}, collapse);
+
 // Measured from an origin/main a019f799 offline build of layout-vega.yaml in Chromium at 844px height.
-for (const [width, values] of [[320, [[424, 88], [444, 108]]], [390, [[404, 68], [404, 68]]]]) {
+for (const [width, values, scales] of [[320, [[424, 88], [444, 108]], [["160%", 3], ["200%", 4]]], [390, [[404, 68], [404, 68]], [["200%", 3]]]]) {
   test(`German Vega tile layout matches the original at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await open(page, "layout-vega");
-    for (const [i, title] of ["Temperatur und Niederschlag", "Tageshöchsttemperaturen im Zeitverlauf"].entries()) {
-      const chart = tile(page, title), image = chart.getByRole("img");
-      await expect(image).toBeVisible();
-      const card = await chart.boundingBox(), plot = await image.boundingBox();
-      expect.soft(card.height, title).toBeCloseTo(values[i][0], 0);
-      expect.soft(plot.y - card.y, title).toBeCloseTo(values[i][1], 0);
+    const original = async () => {
+      for (const [i, title] of ["Temperatur und Niederschlag", "Tageshöchsttemperaturen im Zeitverlauf"].entries()) {
+        const chart = tile(page, title), image = chart.getByRole("img");
+        await expect(image).toBeVisible();
+        const card = await chart.boundingBox(), plot = await image.boundingBox();
+        expect.soft(card.height, title).toBeCloseTo(values[i][0], 0);
+        expect.soft(plot.y - card.y, title).toBeCloseTo(values[i][1], 0);
+      }
+    };
+    await original();
+    // Enlarged text leaves no room beside the title: the toolbar goes under it, and the three words stay whole on at
+    // most three lines, clear of Collapse. At 320px doubled "Niederschlag" is wider than the tile and breaks once, as on
+    // the original. Back at the reader's own size the tile is as it was.
+    const chart = tile(page, "Temperatur und Niederschlag");
+    const edit = chart.getByRole("button", { name: "Auswahl bearbeiten", exact: true });
+    for (const [scale, lines] of scales) {
+      await page.evaluate(scale => { document.documentElement.style.fontSize = scale; }, scale);
+      const measure = async () => chart.getByRole("heading").evaluate((heading, collapse) => {
+        const box = heading.getBoundingClientRect();
+        return { lines: Math.round(box.height / parseFloat(getComputedStyle(heading).lineHeight)), bottom: box.bottom, right: box.right, collapse: collapse.getBoundingClientRect().left, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      }, await chart.getByRole("button", { name: "Temperatur und Niederschlag einklappen", exact: true }).elementHandle());
+      await expect.poll(async () => (await edit.boundingBox()).y - (await measure()).bottom, `toolbar under the title at ${scale}`).toBeGreaterThanOrEqual(0);
+      const shown = await measure();
+      expect.soft(shown.lines, `title lines at ${scale}`).toBeLessThanOrEqual(lines);
+      expect.soft(shown.right, `title clear of Collapse at ${scale}`).toBeLessThanOrEqual(shown.collapse + 0.5);
+      expect.soft(shown.overflow, `page overflow at ${scale}`).toBeLessThanOrEqual(0);
+      const collapse = chart.getByRole("button", { name: "Temperatur und Niederschlag einklappen", exact: true });
+      await collapse.focus();
+      expect.soft(await lettersUnderCollapse(chart.getByRole("heading"), await collapse.elementHandle()), `title letters under Collapse at ${scale}`).toBe("");
     }
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await expect.poll(async () => (await chart.boundingBox()).height).toBeCloseTo(values[0][0], 0);
+    await original();
+    if (width !== 320) return;
+    // A derived shell's heading is its own (shell.md, Roles): its inline wrapping stays, and at doubled text no letter of
+    // "Niederschlag" lies under the focused Collapse or takes its presses there.
+    await open(page, "layout-derived", "#meter=20..40");
+    const derived = tile(page, "Niederschlag"), heading = derived.getByRole("heading");
+    await expect(derived.getByRole("button", { name: "Auswahl bearbeiten", exact: true })).toBeVisible();
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    const collapse = derived.getByRole("button", { name: "Niederschlag einklappen", exact: true });
+    await collapse.focus();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); // the resized row has been measured
+    expect.soft(await lettersUnderCollapse(heading, await collapse.elementHandle()), "title letters under Collapse in a derived shell").toBe("");
+    expect.soft(await heading.evaluate(node => node.style.overflowWrap), "the derived shell's inline wrapping").toBe("anywhere");
+    expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), "page overflow in a derived shell").toBeLessThanOrEqual(0);
   });
 }
 

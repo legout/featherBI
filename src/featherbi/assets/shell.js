@@ -649,7 +649,8 @@ export function mount(root, page, actions) {
       // The tile's toolbar (shell contract v4): a place beside the title for the renderer's buttons, the download of spec 0012.
       // The title row wraps: on a narrow tile, or with large text, the toolbar goes under a long title instead of out of the tile (#340).
       const tools = kpi ? null : el("div", "flex min-w-0 flex-wrap items-start justify-between gap-2");
-      const titleRow = tools ? el("div", "flex min-w-0 flex-1 items-center gap-1") : null;
+      // A Vega tile with Edit selection keeps its title's words whole (`fb-title-words` in tools/app.css, #459).
+      const titleRow = tools ? el("div", `flex min-w-0 flex-1 items-center gap-1${tile.type === "vega" ? " fb-title-words" : ""}`) : null;
       if (titleRow) titleRow.append(title);
       // One row beside the title as before; the toolbar itself never wraps. On a narrow canvas it scrolls inside the tile.
       // A control tile (spec 0018 §2) has no toolbar: it runs no query, so it has nothing to download.

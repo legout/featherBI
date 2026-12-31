@@ -229,3 +229,8 @@
 .fb-row-viewer { position: fixed; inset: 0 0 0 auto; width: min(26rem, 100vw); height: 100dvh; max-width: none; max-height: none; }
 /* A selected row is also tinted; its checked box is what says so. */
 .fb-table tbody tr[data-selected], .fb-table tbody tr[data-selected] > .fb-pin { background-color: var(--color-base-200); }
+/* A Vega tile's title beside a toolbar with Edit selection (#459): the title row is at least as wide as its longest word,
+   so with enlarged text the toolbar goes under the title instead of squeezing it to nothing beside Collapse. A word wider
+   than the tile still breaks. The default shell's heading only: one with its own inline wrapping keeps it. */
+.fb-title-words:has(+ .chart-toolbar [data-edit]) { flex-basis: min-content; }
+.fb-title-words:has(+ .chart-toolbar [data-edit]) > :first-child { display: block; overflow-wrap: break-word; } /* a block: a flex heading cannot break a word that is too wide */

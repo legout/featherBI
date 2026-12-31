@@ -182,7 +182,7 @@ const paramFromText = (spec, text) => (spec.type === "number" ? (/^-?\d+(\.\d+)?
 // Spec 0018 §1: whether SQL names a parameter, matched as `expand` matches it (the keyword in any case, the name exactly).
 export const namesParam = (sql, name) => [...uncommented(sql).matchAll(new RegExp(PARAM.source, "gi"))].some(m => m[1] === name);
 
-// A group's passes with a scope (spec 0018 §1): `widen(which)` asks for the tiles `which` selects, `widen(null)` for all,
+// A group's passes with a scope (spec 0018 §1): `widen(which)` asks for the tiles `which` selects, `widen(null)` for all, and returns the scope so far,
 // before `change()`. Requests add up until a pass that saw them ends as the newest; only then is the scope cleared. So a
 // full refresh stays full however other groups' passes end and whatever narrow request follows it.
 export function scopedPass(run) {
@@ -195,6 +195,7 @@ export function scopedPass(run) {
   return {
     widen(which) {
       scope = scope === null || which === null ? null : scope === undefined ? which : (prev => tile => which(tile) || prev(tile))(scope);
+      return scope; // what the next pass runs: null for every tile
     },
     change: () => passes.change(),
   };

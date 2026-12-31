@@ -2808,7 +2808,7 @@ function chartInspection(tile, handle, getChart, legend) {
     const titleId = handle.host.closest("[aria-labelledby]")?.getAttribute("aria-labelledby");
     if (handle.toolbar.classList.contains("chart-toolbar") && titleId && title?.contains(document.getElementById(titleId))) {
       bar.classList.add("ms-auto");
-      // Keep the title's pre-Inspect wrap; the added action takes its width from the toolbar's existing horizontal overflow.
+      // Keep the title's pre-Inspect wrap; the added actions (Edit selection too, #459) take their width from the toolbar's existing horizontal overflow.
       let width;
       const fit = () => {
         width = row.clientWidth;
@@ -2816,11 +2816,13 @@ function chartInspection(tile, handle, getChart, legend) {
         title.style.removeProperty("flex");
         const focused = document.activeElement === toggle;
         const scrollLeft = handle.toolbar.scrollLeft;
-        toggle.hidden = true;
+        const added = [toggle, bar.querySelector("[data-edit]")].filter(Boolean);
+        const active = added.find(node => node === document.activeElement);
+        for (const node of added) node.hidden = true;
         const original = title.getBoundingClientRect();
         const wrapped = handle.toolbar.getBoundingClientRect().top > original.top;
-        toggle.hidden = false;
-        if (focused) toggle.focus({ preventScroll: true });
+        for (const node of added) node.hidden = false;
+        active?.focus({ preventScroll: true });
         handle.toolbar.scrollLeft = scrollLeft;
         if (!wrapped) {
           row.style.flexWrap = "nowrap";

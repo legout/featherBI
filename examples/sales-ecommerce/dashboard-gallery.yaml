@@ -92,10 +92,26 @@ sections:
         size: large
         select: product
         format: {style: currency, currency: GBP}
+        # Names sit above their bars and stop at 164 px, so eight bars stay
+        # readable on a 320 px screen at doubled text; the table below keeps
+        # every full name.
+        option:
+          xAxis: {axisLabel: {hideOverlap: true}}
+          yAxis:
+            axisTick: {show: false}
+            axisLabel:
+              inside: true
+              interval: 0
+              verticalAlign: bottom
+              margin: 0
+              padding: [0, 0, 9, 0]
+              width: 164
+              overflow: truncate
+          series: [{barWidth: 10}]
         sql: >
           SELECT product AS x, SUM(revenue) AS y FROM sales
           WHERE {{filters:sales}} AND product <> 'Other products'
-          GROUP BY product ORDER BY y DESC LIMIT 15
+          GROUP BY product ORDER BY y DESC LIMIT 8
       - type: echarts
         preset: treemap
         title: Product revenue mix
@@ -206,11 +222,27 @@ sections:
         size: large
         select: product
         format: {style: currency, currency: GBP}
+        # Names sit above their bars and stop at 164 px, so eight bars stay
+        # readable on a 320 px screen at doubled text; the table below keeps
+        # every full name.
+        option:
+          xAxis: {axisLabel: {hideOverlap: true}}
+          yAxis:
+            axisTick: {show: false}
+            axisLabel:
+              inside: true
+              interval: 0
+              verticalAlign: bottom
+              margin: 0
+              padding: [0, 0, 9, 0]
+              width: 164
+              overflow: truncate
+          series: [{barWidth: 10}]
         sql: >
           SELECT product AS x, SUM(return_value) AS y FROM sales
           WHERE {{filters:sales}} AND product <> 'Other products'
           GROUP BY product HAVING SUM(return_value) > 0
-          ORDER BY y DESC LIMIT 15
+          ORDER BY y DESC LIMIT 8
       - type: echarts
         preset: hbar
         title: Return rate by country (%)

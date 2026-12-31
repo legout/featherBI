@@ -58,6 +58,15 @@ lines set the date range by a drag, and the monthly lines share one zoom
 window (`zoom: {sync: months}`). The product charts name only the thirty named
 products; the treemap and the tables keep the **Other products** bucket.
 
+The two product rankings (*Top named products by net revenue* and *Return
+value by named product*) show the eight largest, each name above its bar.
+A long name is cut with `...` so the bars keep the full width on a narrow
+screen; pointing at a row shows the full name and value, and the table
+under each ranking (*Product detail*, *Returns by product*) lists every
+product in full. A click on a bar selects that product. The bars are thin,
+so a row of the table is the larger target: click it, or focus it and press
+Enter, for the same selection.
+
 ### A journey: German returns in the peak quarter
 
 1. Open the page. Business overview shows Net revenue £9,747,747.93 and
@@ -70,7 +79,8 @@ products; the treemap and the tables keep the **Other products** bucket.
    and To 2011-11-30 in the filter panel. Net revenue is £74,378.93, Units
    sold 42,350 and Return rate 4.34 %.
 4. Returns: Return value is £3,375.73. The first bar of *Return value by named
-   product* is REGENCY CAKESTAND 3 TIER with 198.90.
+   product* is REGENCY CAKESTAND 3 TIER (the label reads `REGENCY CAKESTAND
+   3 ...`) with 198.90; *Returns by product* shows the same name in full.
 5. Business overview: **Edit selection** on the monthly chart opens a form
    with `date minimum` and `date maximum`; change the minimum to 2011-06-01
    and Apply: £122,205.26. **Zoom**, then **Zoom in**, narrows both monthly

@@ -237,7 +237,7 @@ tiles:
 `);
   fs.writeFileSync(path.join(tmp, "editable-animated.yaml"), `title: Animated selection
 sources:
-  sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(name, region, amount)"}
+  sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('A', 'DE', 9), ('B', 'DE', 5), ('C', 'DE', 1)) t(name, region, amount)"}
 dims:
   name: {col: name}
   region: {col: region}
@@ -245,6 +245,8 @@ tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY name", option: {animationDurationUpdate: 1800}}
 `);
+  // The same three bars in both regions: a region change updates their heights, which the authored 1800 ms animates.
+  fs.writeFileSync(path.join(tmp, "editable-updating.yaml"), fs.readFileSync(path.join(tmp, "editable-animated.yaml"), "utf8").replace("('D', 'DE', 4)", "('A', 'DE', 9), ('B', 'DE', 5), ('C', 'DE', 1)"));
   fs.writeFileSync(path.join(tmp, "editable-bars-vega.yaml"), `title: Editable Vega bars
 sources:
   points: {read: "(VALUES ('A', 1), ('B', 10), ('C', 100), ('D', 1000)) t(name, id)"}
@@ -1295,6 +1297,29 @@ test("selection editor stays disabled throughout a visible chart repaint", async
   expect(later.equals(early)).toBe(false); // confirm this fixture really is painting
   await expect(edit).toBeDisabled();
   await expect(edit).toBeEnabled({ timeout: 5000 });
+});
+
+// #459, rule 4 of the approved design: the button waits for the end of a paint that really runs. Here the bars A, B and C
+// stay and change height (DE 9, 5, 1 to NL 1, 2, 3), so the tile's own 1800 ms update animation plays.
+test("selection editor is enabled only when an animated update has finished", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(built("editable-updating") + "#name=B&region=DE");
+  const chart = tile(page, "Bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(tile(page, "Sales").getByText("5", { exact: true })).toBeVisible();
+  await expect(edit).toBeEnabled({ timeout: 5000 });
+  const canvas = chart.locator("canvas").first();
+  const moving = async () => {
+    const first = await canvas.screenshot();
+    await page.waitForTimeout(150);
+    return !(await canvas.screenshot()).equals(first);
+  };
+  await page.evaluate(() => { location.hash = "#name=B&region=NL"; });
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await moving()).toBe(true); // the update is still being painted
+  await expect(edit).toBeDisabled({ timeout: 1 });
+  await expect(edit).toBeEnabled({ timeout: 5000 });
+  expect(await moving()).toBe(false);
 });
 
 for (const engine of ["echarts", "vega"]) test(`${engine} keyboard Apply keeps focus while CSV export is pending`, async ({ page }) => {

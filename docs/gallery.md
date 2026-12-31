@@ -23,7 +23,7 @@ The dashboards load their JavaScript libraries from jsDelivr and run in the brow
 <h3>Classic BI</h3>
 <p><span class="gallery-badge gallery-badge--public">Public data</span> <span class="gallery-badge">541,909 source lines</span></p>
 <a class="gallery-preview" href="gallery/demo/classic-bi/" aria-label="Preview dashboard: Classic BI"><img src="gallery/img/classic-bi.png" alt="Screenshot of the Classic BI example dashboard" width="1280" height="800"></a>
-<p>A real online retailer's revenue, returns, product mix and country groups over 13 months. The product and country tabs turn a KPI board into a compact retail investigation.</p>
+<p>A real online retailer's revenue, returns, product mix and country groups over 13 months. Click a country, drag across months and read the Returns tab: the monthly charts share one zoom window, and the README walks through German returns in the peak quarter with the figures to expect.</p>
 <p><a class="md-button" href="gallery/demo/classic-bi/">Open the dashboard: Classic BI</a></p>
 <p><a href="https://github.com/legout/featherBI/blob/@SHA@/examples/sales-ecommerce/dashboard-gallery.yaml">Classic BI config</a> · <a href="https://github.com/legout/featherBI/blob/@SHA@/examples/sales-ecommerce/README.md">Classic BI README</a> · <a href="https://github.com/legout/featherBI/blob/@SHA@/examples/sales-ecommerce/make-gallery.sql">Classic BI make-gallery.sql</a></p>
 </section>
@@ -65,7 +65,7 @@ The dashboards load their JavaScript libraries from jsDelivr and run in the brow
 <h3>Explorer</h3>
 <p><span class="gallery-badge gallery-badge--synthetic">Synthetic</span> <span class="gallery-badge">800 tickets</span> <span class="gallery-badge">SQL Query</span></p>
 <a class="gallery-preview" href="gallery/demo/explorer/" aria-label="Preview dashboard: Explorer"><img src="gallery/img/explorer.png" alt="Screenshot of the Explorer example dashboard" width="1280" height="800"></a>
-<p>A dense service queue with workload, quality and response-time views around a full lookup table. The data is generated, so no real customer text or identity enters the public example.</p>
+<p>A service queue to investigate from its table: column summaries, filter pills, a row viewer and SQL Query find the open tickets that missed an illustrative response target. The data is generated, so no real customer text or identity enters the public example.</p>
 <p><a class="md-button" href="gallery/demo/explorer/">Open the dashboard: Explorer</a></p>
 <p><a href="https://github.com/legout/featherBI/blob/@SHA@/examples/support-tickets/dashboard-explorer-gallery.yaml">Explorer config</a> · <a href="https://github.com/legout/featherBI/blob/@SHA@/examples/support-tickets/README.md">Explorer README</a> · <a href="https://github.com/legout/featherBI/blob/@SHA@/examples/support-tickets/make.sql">Explorer make.sql</a></p>
 </section>

@@ -26,6 +26,16 @@ Several carry more configs: `weather/dashboard-timetable.yaml` (another design, 
 
 `tests/examples-coverage.spec.mjs` builds each and checks its figures.
 
+## Investigations to follow
+
+Three READMEs walk through a question step by step, with the figure to expect after each step and how it was derived:
+
+- [`sales-ecommerce`](sales-ecommerce/README.md), `dashboard-gallery.yaml`: public UCI Online Retail data, frozen in `data/`. Products, countries and returns; a click selects a country, a drag sets the months, and the monthly charts share one zoom window.
+- [`support-tickets`](support-tickets/README.md), `dashboard-explorer-gallery.yaml`: synthetic. Open tickets that missed an illustrative response target, found with the table's summaries, filter pills, footer and row viewer, applied to the page, and checked in Query.
+- [`oee-downtime`](oee-downtime/README.md), `dashboard.yaml`: synthetic. Machine, stop cause and week; the page separates what the stop reason filters (stops) from what it does not (shift metrics and the illustrative 85 % target).
+
+Each README says which steps need a build from this checkout rather than the published package.
+
 ## Analysis
 
 - **`room-sensors`**: four room sensors over a week, 40,320 readings. Three tabs: the week, the comfort band with its excursions, and the daily rhythm. The excursion logic is SQL over the snapshot. The largest example that is not a domain.

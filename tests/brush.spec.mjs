@@ -144,6 +144,7 @@ tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - {type: echarts, preset: line, title: Daily sales, brush: date, sql: "SELECT day AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY 1"}
 `);
+  fs.writeFileSync(path.join(tmp, "editable-days-desc.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("ORDER BY 1\"", "ORDER BY 1 DESC\""));
   fs.writeFileSync(path.join(tmp, "editable-days-30.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 30)"));
   fs.writeFileSync(path.join(tmp, "editable-days-body-tip.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("preset: line, title: Daily sales, brush: date, sql:", "title: Daily sales, select: {x: date}, option: {tooltip: {className: custom-tip, appendToBody: true}, xAxis: {type: category}, series: {type: line}}, bind: {x: x, y: y}, sql:"));
   for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `editable-days-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8")}`);
@@ -201,6 +202,15 @@ tiles:
     sql: "SELECT x, y FROM points WHERE {{filters:points}} ORDER BY x"
     option: {xAxis: {min: 0, max: 100}, yAxis: {min: 0, max: 100}}
 `);
+  fs.writeFileSync(path.join(tmp, "descending-numbers.yaml"), `title: Descending numbers
+sources:
+  numbers: {read: "(SELECT i AS tick, i AS amount FROM generate_series(1, 10) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Total, sql: "SELECT SUM(amount) AS value FROM numbers WHERE {{filters:numbers}}"}
+  - {type: echarts, preset: line, title: Numbers, brush: tick, sql: "SELECT tick AS x, amount AS y FROM numbers WHERE {{filters:numbers}} ORDER BY tick DESC"}
+`);
   for (const limit of [100]) fs.writeFileSync(path.join(tmp, `ticks-${limit}.yaml`), `title: Precise ticks
 sources:
   ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
@@ -214,6 +224,15 @@ tiles:
     brush: tick
     sql: "SELECT tick AS x, value AS y FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
     option: {xAxis: {min: 1000000000000000, max: ${1000000000000000 + limit}}}
+`);
+  for (const [name, expression, min, max] of [["small", "i * 1e-16", "0", "1e-15"], ["large", "1000000000000 + i * 0.001", "1000000000000", "1000000000000.01"], ["tiny", "i * 1e-102", "0", "1e-101"]]) fs.writeFileSync(path.join(tmp, `step-${name}.yaml`), `title: Step ticks
+sources:
+  ticks: {read: "(SELECT ${expression} AS tick, i AS value FROM generate_series(0, 10) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - {type: echarts, preset: scatter, title: Ticks, brush: tick, sql: "SELECT tick AS x, value AS y FROM ticks WHERE {{filters:ticks}} ORDER BY tick", option: {xAxis: {min: ${min}, max: ${max}}}}
 `);
   fs.writeFileSync(path.join(tmp, "decimal-ticks.yaml"), `title: Decimal ticks
 sources:
@@ -2268,6 +2287,116 @@ test("editable range: moving a date span previews without filtering and commits 
   await marked(page, chart, ["2025-01-10", 10]).toBe(true);
 });
 
+test("a replacement stays a replacement after entering the selected frame", async ({ page }) => {
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05", true);
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-07", 6], ["2025-01-04", 6]);
+  expect.soft(await pageHash(page)).toBe("#date=2025-01-04..2025-01-07");
+  await expect.soft(tile(page, "Sales").getByText("22", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+test("descending dates move in chronological order", async ({ page }) => {
+  await open(page, "editable-days-desc", "#date=2025-01-03..2025-01-05", true);
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-04", 6], ["2025-01-05", 6]);
+  expect.soft(await pageHash(page)).toBe("#date=2025-01-04..2025-01-06");
+  await expect.soft(tile(page, "Sales").getByText("15", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+test("descending numeric categories move and resize in value order", async ({ page }) => {
+  await open(page, "descending-numbers", "#tick=3..5", true);
+  await expect(tile(page, "Numbers").getByRole("img")).toBeVisible();
+  await expect(tile(page, "Total").getByText("12", { exact: true })).toBeVisible();
+  await drag(page, "Numbers", ["4", 6], ["5", 6]);
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#tick=4..6");
+  await expect.soft(tile(page, "Total").getByText("15", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.evaluate(() => { location.hash = "#tick=3..5"; });
+  await expect(tile(page, "Total").getByText("12", { exact: true })).toBeVisible({ timeout: 5000 });
+  await drag(page, "Numbers", ["5", 6], ["6", 6]);
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#tick=3..6");
+  await expect.soft(tile(page, "Total").getByText("18", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+test("editable range: moving across a month preserves whole days", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "hand", "#date=2025-02-20..2025-02-28", true);
+  const line = "Daily revenue";
+  await expect(tile(page, line).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Revenue").getByText("$270.00", { exact: true })).toBeVisible();
+  await marked(page, line, ["2025-02-24", 137]).toBe(true);
+  await drag(page, line, ["2025-02-24", 137], ["2025-03-03", 137]);
+  await expect.soft(tile(page, "Revenue").getByText("$380.00", { exact: true })).toBeVisible({ timeout: 5000 });
+  expect.soft(decodeURIComponent(await pageHash(page))).toBe("#date=2025-02-27..2025-03-07");
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("editable range: ordered category spans move by whole categories", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "hand", "#day=2025-01-15&day=2025-01-25&day=2025-02-05", true);
+  const chart = "Revenue by sales day";
+  await expect(tile(page, chart).getByRole("img")).toBeVisible();
+  await expect(tile(page, "Revenue").getByText("$740.00", { exact: true })).toBeVisible();
+  await marked(page, chart, ["2025-01-25", 350]).toBe(true);
+  await drag(page, chart, ["2025-01-25", 350], ["2025-02-05", 350]);
+  await expect.soft(tile(page, "Revenue").getByText("$770.00", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect.soft(chips(page)).toHaveText(["day: 2025-01-25×", "day: 2025-02-05×", "day: 2025-02-15×"], { timeout: 5000 });
+  await expect.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
+test("moving at the data boundary preserves width", async ({ page }) => {
+  await open(page, "editable-days", "#date=2025-01-08..2025-01-09", true);
+  await expect(tile(page, "Sales").getByText("17", { exact: true })).toBeVisible();
+  const eight = await chartPoint(page, "Daily sales", ["2025-01-08", 6]);
+  const nine = await chartPoint(page, "Daily sales", ["2025-01-09", 6]);
+  const ten = await chartPoint(page, "Daily sales", ["2025-01-10", 6]);
+  await page.mouse.move((eight.x + nine.x) / 2, eight.y); await page.mouse.down();
+  await page.mouse.move(ten.x, ten.y, { steps: 8 }); await page.mouse.up();
+  expect.soft(await pageHash(page)).toBe("#date=2025-01-09..2025-01-10");
+  await expect.soft(tile(page, "Sales").getByText("19", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+for (const fixture of [
+  { name: "small", initial: "2e-16..4e-16", from: 3e-16, to: 4e-16, expected: "3e-16..5e-16" },
+  { name: "large", initial: "1000000000000.002..1000000000000.004", from: 1000000000000.003, to: 1000000000000.004, expected: "1000000000000.003..1000000000000.005" },
+  { name: "tiny", initial: "2e-102..4e-102", from: 3e-102, to: 4e-102, expected: "3e-102..5e-102" },
+]) test(`moving ${fixture.name} numeric steps preserves the range`, async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, `step-${fixture.name}`, `#tick=${fixture.initial}`, true);
+  await expect(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe(`#tick=${fixture.initial}`);
+  await drag(page, "Ticks", [fixture.from, 5], [fixture.to, 5]);
+  const result = decodeURIComponent((await pageHash(page))).slice(6);
+  if (fixture.name === "tiny") {
+    expect.soft([fixture.initial, fixture.expected]).toContain(result);
+    if (result === fixture.initial) expect.soft(await hashWrites(page)).toBe(0);
+  } else expect.soft(result).toBe(fixture.expected);
+  await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+test("moving a decimal range retains inclusive endpoints", async ({ page }) => {
+  await open(page, "decimal-ticks", "#tick=0.4..0.6", true);
+  await expect(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible();
+  await drag(page, "Ticks", [0.5, 5], [0.7, 5]);
+  expect.soft(await pageHash(page)).toBe("#tick=0.6..0.8");
+  await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+});
+
+test("escape cancels a resize; a new resize stays locked at its starting edge", async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, "editable-days", "#date=2025-01-03..2025-01-05", true);
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-05", 6], ["2025-01-07", 6], { release: false });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(await pageHash(page)).toBe("#date=2025-01-03..2025-01-05");
+  expect(await hashWrites(page)).toBe(0);
+  await expect(tile(page, "Sales").getByText("12", { exact: true })).toBeVisible();
+  await drag(page, "Daily sales", ["2025-01-05", 6], ["2025-01-07", 6]);
+  expect.soft(await pageHash(page)).toBe("#date=2025-01-03..2025-01-07");
+  await expect.soft(tile(page, "Sales").getByText("25", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+});
+
 test("editable rectangle: moving commits both ranges together", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-scatter", "#x=1..2&y=1..2", true);
@@ -2296,12 +2425,15 @@ test.describe("rectangle edit cancellation", () => {
     await expect(tile(page, "Total").getByText("11", { exact: true })).toBeVisible();
     const from = await chartPoint(page, "Points", [1.5, 1.5]);
     const to = await chartPoint(page, "Points", [2.5, 2.5]);
+    await tile(page, "Points").getByRole("img").evaluate(node => { window.gestureClicks = 0; node.addEventListener("click", () => window.gestureClicks++); });
     const cdp = await page.context().newCDPSession(page);
     const first = { x: from.x, y: from.y, id: 1 }, moved = { x: to.x, y: to.y, id: 1 };
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [moved] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [moved, { x: to.x + 30, y: to.y, id: 2 }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(500);
+    expect.soft(await page.evaluate(() => window.gestureClicks)).toBe(0);
     expect.soft(decodeURIComponent(await pageHash(page))).toBe("#x=1..2&y=1..2");
     expect.soft(await hashWrites(page)).toBe(0);
     await expect.soft(tile(page, "Total").getByText("11", { exact: true })).toBeVisible();

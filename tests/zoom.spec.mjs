@@ -1394,17 +1394,39 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
 });
 
 // Measured from an origin/main a019f799 offline build of layout-vega.yaml in Chromium at 844px height.
-for (const [width, values] of [[320, [[424, 88], [444, 108]]], [390, [[404, 68], [404, 68]]]]) {
+for (const [width, values, scales] of [[320, [[424, 88], [444, 108]], ["160%", "200%"]], [390, [[404, 68], [404, 68]], ["200%"]]]) {
   test(`German Vega tile layout matches the original at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await open(page, "layout-vega");
-    for (const [i, title] of ["Temperatur und Niederschlag", "Tageshöchsttemperaturen im Zeitverlauf"].entries()) {
-      const chart = tile(page, title), image = chart.getByRole("img");
-      await expect(image).toBeVisible();
-      const card = await chart.boundingBox(), plot = await image.boundingBox();
-      expect.soft(card.height, title).toBeCloseTo(values[i][0], 0);
-      expect.soft(plot.y - card.y, title).toBeCloseTo(values[i][1], 0);
+    const original = async () => {
+      for (const [i, title] of ["Temperatur und Niederschlag", "Tageshöchsttemperaturen im Zeitverlauf"].entries()) {
+        const chart = tile(page, title), image = chart.getByRole("img");
+        await expect(image).toBeVisible();
+        const card = await chart.boundingBox(), plot = await image.boundingBox();
+        expect.soft(card.height, title).toBeCloseTo(values[i][0], 0);
+        expect.soft(plot.y - card.y, title).toBeCloseTo(values[i][1], 0);
+      }
+    };
+    await original();
+    // Enlarged text leaves no room beside the title: the toolbar goes under it, and the three words stay whole on at
+    // most three lines, clear of Collapse. Back at the reader's own size the tile is as it was.
+    const chart = tile(page, "Temperatur und Niederschlag");
+    const edit = chart.getByRole("button", { name: "Auswahl bearbeiten", exact: true });
+    for (const scale of scales) {
+      await page.evaluate(scale => { document.documentElement.style.fontSize = scale; }, scale);
+      const measure = async () => chart.getByRole("heading").evaluate((heading, collapse) => {
+        const box = heading.getBoundingClientRect();
+        return { lines: Math.round(box.height / parseFloat(getComputedStyle(heading).lineHeight)), bottom: box.bottom, right: box.right, collapse: collapse.getBoundingClientRect().left, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      }, await chart.getByRole("button", { name: "Temperatur und Niederschlag einklappen", exact: true }).elementHandle());
+      await expect.poll(async () => (await edit.boundingBox()).y - (await measure()).bottom, `toolbar under the title at ${scale}`).toBeGreaterThanOrEqual(0);
+      const shown = await measure();
+      expect.soft(shown.lines, `title lines at ${scale}`).toBeLessThanOrEqual(3);
+      expect.soft(shown.right, `title clear of Collapse at ${scale}`).toBeLessThanOrEqual(shown.collapse + 0.5);
+      expect.soft(shown.overflow, `page overflow at ${scale}`).toBeLessThanOrEqual(0);
     }
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await expect.poll(async () => (await chart.boundingBox()).height).toBeCloseTo(values[0][0], 0);
+    await original();
   });
 }
 

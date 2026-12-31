@@ -123,6 +123,7 @@ tiles:
   - { type: kpi, title: Reading, sql: "SELECT SUM(reading) AS value FROM t WHERE {{filters:t}}" }
   - { type: echarts, preset: line, title: Upper counter, brush: counter, sql: "SELECT counter AS x, reading AS y FROM t WHERE {{filters:t}} AND counter > 9007199254740992" }
 `);
+  fs.writeFileSync(path.join(tmp, "long-counter.yaml"), fs.readFileSync(path.join(tmp, "counters.yaml"), "utf8").replaceAll("counter", "temperature_measurement_id"));
   fs.writeFileSync(path.join(tmp, "float-brush.yaml"), `title: Float brush
 name: float-brush
 sources:
@@ -262,6 +263,29 @@ tiles:
         x: {field: name, type: nominal}
         y: {field: id, type: quantitative}
 `);
+  fs.writeFileSync(path.join(tmp, "sample-regions.csv"), "name,region,amount\nA,NL,1\nB,NL,2\nC,NL,3\nD,DE,4\n");
+  fs.writeFileSync(path.join(tmp, "replacement-regions.csv"), "name,region,amount\nA,NL,1\nB,NL,2\nC,NL,3\nE,DE,4\n");
+  for (const engine of ["echarts", "vega"]) fs.writeFileSync(path.join(tmp, `replace-regions-${engine}.yaml`), `title: Replace regions
+sources:
+  sales:
+    open: {sample: sample-regions.csv, label: Sales}
+    read: (SELECT * FROM read_csv({{file}}))
+dims:
+  name: {col: name}
+  region: {col: region}
+tiles:
+  - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
+${engine === "echarts" ? `  - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY name"}` : `  - type: vega
+    title: Bars
+    select: {x: name}
+    sql: "SELECT name, amount FROM sales WHERE {{filters:sales}} ORDER BY name"
+    spec:
+      mark: bar
+      encoding:
+        x: {field: name, type: nominal}
+        y: {field: amount, type: quantitative}`}
+`);
+  for (const engine of ["echarts", "vega"]) fs.writeFileSync(path.join(tmp, `pending-row-${engine}.yaml`), fs.readFileSync(path.join(tmp, `replace-regions-${engine}.yaml`), "utf8") + `  - {type: table, title: Rows, click: region, sql: "SELECT name, region, '[1, 2]' AS doc FROM sales ORDER BY name"}\n`);
   // Calendar brush: orders on Feb 10 and 25 only, so Feb 11-13 are empty cells.
   fs.writeFileSync(path.join(tmp, "cal.yaml"), `title: Calendar brush
 name: cal
@@ -1259,6 +1283,13 @@ test("overlapping full and parameter refreshes revoke both chart editors", async
   await expect(tile(page, "Slow total").getByText("2", { exact: true })).toBeVisible();
   await expect(edit(echarts)).toBeEnabled({ timeout: 5000 });
   await expect(edit(vega)).toBeEnabled({ timeout: 5000 });
+  const slider = page.getByRole("slider", { name: /delta/i });
+  await slider.fill("1");
+  await expect(tile(page, "Slow total").getByText("3", { exact: true })).toBeVisible();
+  await expect(edit(echarts)).toBeEnabled();
+  await expect(edit(vega)).toBeEnabled();
+  await slider.fill("0");
+  await expect(tile(page, "Slow total").getByText("2", { exact: true })).toBeVisible();
   try {
     await page.evaluate(() => { window.formHold = "slow"; location.hash = "#name=B&region=NL"; });
     await expect.poll(() => page.evaluate(() => window.formHeld("slow")), { timeout: 5000 }).toBeGreaterThan(0);
@@ -1267,7 +1298,13 @@ test("overlapping full and parameter refreshes revoke both chart editors", async
     await expect(edit(vega)).toBeEnabled();
     await edit(echarts).click();
     await edit(vega).click();
-    await page.evaluate(() => { window.formHold = "charts"; location.hash = "#name=B&region=NL&p.delta=1"; window.formRelease("slow"); });
+    await page.evaluate(() => { window.formHold = "charts"; });
+    await slider.fill("1");
+    for (const chart of [echarts, vega]) {
+      await expect(chart.getByRole("group", { name: "Edit selection", exact: true })).toBeHidden();
+      await expect.soft(edit(chart)).toBeDisabled({ timeout: 5000 });
+    }
+    await page.evaluate(() => window.formRelease("slow"));
     await expect.poll(() => page.evaluate(() => window.formHeld("charts")), { timeout: 5000 }).toBeGreaterThan(0);
     for (const chart of [echarts, vega]) {
       await expect(chart.getByRole("group", { name: "Edit selection", exact: true })).toBeHidden();
@@ -1400,6 +1437,82 @@ test("selection form rejects reversed and empty bounds without changing filters"
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
 });
 
+test("German narrow editor keeps validation and keyboard actions visible", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(page, "hand-de", "#date=2025-02-01..2025-02-28");
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  const chart = tile(page, "Revenue by day and region");
+  const edit = chart.getByRole("button", { name: "Auswahl bearbeiten", exact: true });
+  await expect(edit).toBeEnabled();
+  await edit.scrollIntoViewIfNeeded();
+  await edit.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 398));
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Auswahl bearbeiten", exact: true });
+  await form.getByLabel("date Minimum", { exact: true }).fill("2025-03-01");
+  await form.getByRole("button", { name: "Anwenden", exact: true }).click();
+  await expect(form.locator('[aria-invalid="true"]').first()).toBeFocused();
+  for (const name of ["Anwenden", "Abbrechen"]) {
+    const button = form.getByRole("button", { name, exact: true });
+    for (let i = 0; i < 10 && !(await button.evaluate(node => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+    await expect(button).toBeFocused();
+    const visible = await button.evaluate(node => {
+      const r = node.getBoundingClientRect(), panel = node.closest('form').getBoundingClientRect();
+      return r.top >= Math.max(0, panel.top) && r.bottom <= Math.min(innerHeight, panel.bottom) && r.left >= 0 && r.right <= innerWidth;
+    });
+    expect(visible, name).toBe(true);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+test("long selection target labels fit the narrow form", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(page, "long-counter", "#temperature_measurement_id=9007199254740993..9007199254740993");
+  const chart = tile(page, "Upper temperature_measurement_id");
+  const edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeEnabled();
+  for (const size of ["100%", "200%"]) {
+    await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
+    await edit.click();
+    const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+    const labels = form.locator("label");
+    await expect(labels).toHaveCount(2);
+    const boxes = await labels.evaluateAll(nodes => nodes.map(node => {
+      const range = document.createRange(); range.selectNodeContents(node);
+      const text = range.getBoundingClientRect(), box = node.getBoundingClientRect();
+      return { text: { left: text.left, right: text.right, top: text.top, bottom: text.bottom }, box: { left: box.left, right: box.right } };
+    }));
+    for (const { text, box } of boxes) {
+      expect.soft(text.left, size).toBeGreaterThanOrEqual(box.left - 1);
+      expect.soft(text.right, size).toBeLessThanOrEqual(box.right + 1);
+    }
+    expect.soft(await form.evaluate(node => node.scrollWidth <= node.clientWidth), size).toBe(true);
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+});
+
+for (const fixture of [
+  { file: "counters", chart: "Upper counter", kpi: "Reading", filter: "counter", exact: "9007199254740993", lower: "9007199254740992", after: "18" },
+  { file: "float-brush", chart: "Tick", kpi: "Rows", filter: "tick", exact: "1000000000000000128", lower: "1000000000000000000", after: "1" },
+]) test(`selection form preserves exact ${fixture.filter} bounds`, async ({ page }) => {
+  await countHashWrites(page);
+  await open(page, fixture.file, `#${fixture.filter}=${fixture.exact}..${fixture.exact}`);
+  const chart = tile(page, fixture.chart), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(edit).toBeEnabled();
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await expect(form.getByLabel(`${fixture.filter} minimum`, { exact: true })).toHaveValue(fixture.exact);
+  await expect(form.getByLabel(`${fixture.filter} maximum`, { exact: true })).toHaveValue(fixture.exact);
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  expect(await hashWrites(page)).toBe(0);
+  expect(decodeURIComponent(await pageHash(page))).toBe(`#${fixture.filter}=${fixture.exact}..${fixture.exact}`);
+  await edit.click();
+  await form.getByLabel(`${fixture.filter} minimum`, { exact: true }).fill(fixture.lower);
+  await form.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(tile(page, fixture.kpi).getByText(fixture.after, { exact: true })).toBeVisible();
+  expect(decodeURIComponent(await pageHash(page))).toBe(`#${fixture.filter}=${fixture.lower}..${fixture.exact}`);
+  await expect.poll(() => hashWrites(page)).toBe(1);
+});
+
 test("selection form closes on cancel or Escape and restores focus", async ({ page }) => {
   await countHashWrites(page);
   await open(page, "editable-days", "#date=2025-01-03..2025-01-05");
@@ -1483,6 +1596,53 @@ test("selection form applies both rectangle axes in one change", async ({ page }
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
   const values = await page.evaluate(() => window.formTotals);
   expect.soft(values.every(value => (value.match(/[\d,]+/g) || []).every(number => ["11", "110"].includes(number)))).toBe(true);
+});
+
+for (const engine of ["echarts", "vega"]) test(`${engine} pending row selection is settled before applying the form`, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await open(page, `pending-row-${engine}`, "#name=B");
+  const chart = tile(page, "Bars"), rows = page.getByRole("group", { name: /^Rows(?: ·|$)/ });
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+  await expect(rows).not.toHaveAttribute("aria-busy", "true", { timeout: 5000 });
+  await expect(rows.locator("tbody tr")).toHaveCount(4, { timeout: 5000 });
+  await chart.getByRole("button", { name: "Edit selection", exact: true }).click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await form.getByLabel("name maximum", { exact: true }).selectOption({ label: "D" });
+  const cell = rows.locator("tbody tr").first().locator("td").nth(2);
+  await expect(cell).toHaveText("[1, 2]");
+  const [a, b] = await Promise.all([cell.boundingBox(), form.getByRole("button", { name: "Apply", exact: true }).boundingBox()]);
+  expect(a && b).toBeTruthy();
+  const start = Date.now();
+  await page.mouse.click(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  expect(Date.now() - start).toBeLessThan(350);
+  await expect.poll(async () => decodeURIComponent(await pageHash(page)), { timeout: 5000 }).toContain("region=NL");
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible({ timeout: 5000 });
+  const params = new URLSearchParams((await pageHash(page)).slice(1));
+  expect(params.getAll("name")).toEqual(["B"]);
+  expect(params.getAll("region")).toEqual(["NL"]);
+});
+
+for (const engine of ["echarts", "vega"]) test(`${engine} selection form follows a replaced source file`, async ({ page }) => {
+  await open(page, `replace-regions-${engine}`, "#name=B");
+  const chart = tile(page, "Bars"), edit = chart.getByRole("button", { name: "Edit selection", exact: true });
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
+  await expect(edit).toBeEnabled();
+  await edit.click();
+  const form = chart.getByRole("group", { name: "Edit selection", exact: true });
+  await expect(form.getByLabel("name maximum", { exact: true }).locator("option").filter({ hasText: /^D$/ })).toHaveCount(1);
+  await page.locator('input[type=file][aria-label="Open data: Sales"]').setInputFiles(path.join(tmp, "replacement-regions.csv"));
+  await expect(page.getByRole("list", { name: "Data status" }).or(page.locator('dl[aria-label="Data status"]'))).toContainText("replacement-regions.csv");
+  if (await form.isVisible()) {
+    const min = form.getByLabel("name minimum", { exact: true }), max = form.getByLabel("name maximum", { exact: true });
+    if (await min.locator("option:not(:disabled)").filter({ hasText: /^D$/ }).count()) {
+      await min.selectOption({ label: "D" });
+      await max.selectOption({ label: "D" });
+      await form.getByRole("button", { name: "Apply", exact: true }).click();
+    } else await expect(max.locator("option").filter({ hasText: /^E$/ })).toHaveCount(1);
+  }
+  expect(decodeURIComponent(await pageHash(page))).toBe("#name=B");
+  await expect(tile(page, "Sales").getByText("2", { exact: true })).toBeVisible();
 });
 
 test("selection form uses ordered category endpoints", async ({ page }) => {

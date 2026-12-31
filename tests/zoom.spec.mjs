@@ -1394,7 +1394,7 @@ const zoomCategories = (page, title) => tile(page, title).getByRole("img").evalu
 });
 
 // Measured from an origin/main a019f799 offline build of layout-vega.yaml in Chromium at 844px height.
-for (const [width, values, scales] of [[320, [[424, 88], [444, 108]], ["160%", "200%"]], [390, [[404, 68], [404, 68]], ["200%"]]]) {
+for (const [width, values, scales] of [[320, [[424, 88], [444, 108]], [["160%", 3], ["200%", 4]]], [390, [[404, 68], [404, 68]], [["200%", 3]]]]) {
   test(`German Vega tile layout matches the original at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await open(page, "layout-vega");
@@ -1409,10 +1409,11 @@ for (const [width, values, scales] of [[320, [[424, 88], [444, 108]], ["160%", "
     };
     await original();
     // Enlarged text leaves no room beside the title: the toolbar goes under it, and the three words stay whole on at
-    // most three lines, clear of Collapse. Back at the reader's own size the tile is as it was.
+    // most three lines, clear of Collapse. At 320px doubled "Niederschlag" is wider than the tile and breaks once, as on
+    // the original. Back at the reader's own size the tile is as it was.
     const chart = tile(page, "Temperatur und Niederschlag");
     const edit = chart.getByRole("button", { name: "Auswahl bearbeiten", exact: true });
-    for (const scale of scales) {
+    for (const [scale, lines] of scales) {
       await page.evaluate(scale => { document.documentElement.style.fontSize = scale; }, scale);
       const measure = async () => chart.getByRole("heading").evaluate((heading, collapse) => {
         const box = heading.getBoundingClientRect();
@@ -1420,7 +1421,7 @@ for (const [width, values, scales] of [[320, [[424, 88], [444, 108]], ["160%", "
       }, await chart.getByRole("button", { name: "Temperatur und Niederschlag einklappen", exact: true }).elementHandle());
       await expect.poll(async () => (await edit.boundingBox()).y - (await measure()).bottom, `toolbar under the title at ${scale}`).toBeGreaterThanOrEqual(0);
       const shown = await measure();
-      expect.soft(shown.lines, `title lines at ${scale}`).toBeLessThanOrEqual(3);
+      expect.soft(shown.lines, `title lines at ${scale}`).toBeLessThanOrEqual(lines);
       expect.soft(shown.right, `title clear of Collapse at ${scale}`).toBeLessThanOrEqual(shown.collapse + 0.5);
       expect.soft(shown.overflow, `page overflow at ${scale}`).toBeLessThanOrEqual(0);
     }

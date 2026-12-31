@@ -2716,11 +2716,17 @@ function keepTitleWrap(handle, bar, whenMoved) {
     const original = title.getBoundingClientRect();
     const top = handle.toolbar.getBoundingClientRect().top;
     const wrapped = top > original.top;
+    // A Vega tile whose title has no room for its words beside the toolbar: enlarged text squeezes the heading to nothing under Collapse.
+    const heading = document.getElementById(titleId);
+    heading.style.overflowWrap = "normal";
+    const cut = whenMoved && !wrapped && heading.scrollWidth > heading.clientWidth;
+    heading.style.removeProperty("overflow-wrap");
     for (const node of added) node.hidden = false;
     active?.focus({ preventScroll: true });
     handle.toolbar.scrollLeft = scrollLeft;
     const moved = Math.abs(shown[0] - original.height) > 0.5 || Math.abs(shown[1] - top) > 0.5;
-    if (!wrapped && (moved || !whenMoved)) {
+    if (cut) title.style.flex = "1 0 100%"; // the toolbar goes under the title, as the shell wraps it
+    else if (!wrapped && (moved || !whenMoved)) {
       row.style.flexWrap = "nowrap";
       title.style.flex = `1 0 ${original.width}px`;
     }

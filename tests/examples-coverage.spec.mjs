@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { cliArgs, cliCommand } from "./cli.mjs";
+import { setFilter } from "./filter-control.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const tile = (page, title) => page.getByRole("group", { name: title, exact: true });
@@ -119,6 +120,11 @@ test("oee-downtime gauge: OEE 46 960 / 57 600 against the illustrative 85 % targ
   await chart(p, "OEE as % of an illustrative 85 % target");
   expect((await seriesData(tile(p, "OEE as % of an illustrative 85 % target")))[0].value).toBeCloseTo(95.9, 1);
   await expect(tile(p, "OEE %").getByText("81.53", { exact: true })).toBeVisible(); // unchanged
+  // README journey: M3 makes 727 good parts of 960 per shift; a stop reason narrows the stops (10 Jam days x 90 min), never the shifts.
+  await setFilter(p, "machine", "M3");
+  await setFilter(p, "reason", "Jam");
+  await expect(tile(p, "Downtime minutes").getByText("900", { exact: true })).toBeVisible();
+  await expect(tile(p, "OEE %").getByText("75.73", { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

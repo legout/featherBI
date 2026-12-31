@@ -14,6 +14,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 
 
 let tmp;
+const DESIGNS = ["classic-bi", "market-desk", "timetable-board", "visible-grid", "report", "explorer"];
 test.beforeAll(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "brush-"));
   fs.copyFileSync(`${root}fixtures/hand/sales.parquet`, path.join(tmp, "sales.parquet"));
@@ -143,6 +144,7 @@ tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - {type: echarts, preset: line, title: Daily sales, brush: date, sql: "SELECT day AS x, amount AS y FROM sales WHERE {{filters:sales}} ORDER BY 1"}
 `);
+  for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `editable-days-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8")}`);
   fs.writeFileSync(path.join(tmp, "editable-days-mixed.yaml"), fs.readFileSync(path.join(tmp, "editable-days.yaml"), "utf8").replace("generate_series(1, 10)", "generate_series(1, 6)").replace("ORDER BY 1\"", "ORDER BY CASE amount WHEN 3 THEN 4 WHEN 4 THEN 3 ELSE amount END\""));
   fs.writeFileSync(path.join(tmp, "mixed-numbers.yaml"), `title: Mixed numbers
 sources:
@@ -216,6 +218,7 @@ tiles:
   - {type: kpi, title: Total, sql: "SELECT SUM(id) AS value FROM points WHERE {{filters:points}}"}
   - {type: echarts, preset: bar, title: Bars, select: name, sql: "SELECT name AS x, y FROM points WHERE {{filters:points}} ORDER BY 1"}
 `);
+  for (const design of DESIGNS) fs.writeFileSync(path.join(tmp, `editable-bars-${design}.yaml`), `design: ${design}\n${fs.readFileSync(path.join(tmp, "editable-bars.yaml"), "utf8")}`);
   fs.writeFileSync(path.join(tmp, "overlap-edit.yaml"), `title: Overlapping refreshes
 sources:
   sales: {read: "(VALUES ('A', 'NL', 1), ('B', 'NL', 2), ('C', 'NL', 3), ('D', 'DE', 4)) t(name, region, amount)"}
@@ -386,6 +389,35 @@ async function open(page, config, hash = "", offline = false) {
   return errors;
 }
 const tile = (page, title) => page.getByRole("group", { name: title, exact: true });
+// The focus indicator as the page paints it (WCAG 2.4.7, 1.4.11): the pixels on and around a focused control's edge, against the
+// same pixels once focus has moved to `elsewhere`. Its inside is left out: a date field's own segment highlight is no indicator.
+// -> the contrast between the two states that a ring one pixel wide around the control reaches, 1 where fewer pixels changed
+async function focusRingContrast(page, control, elsewhere) {
+  await expect(control).toBeFocused();
+  const box = await control.boundingBox();
+  const clip = { x: Math.floor(box.x) - 6, y: Math.floor(box.y) - 6, width: Math.ceil(box.width) + 12, height: Math.ceil(box.height) + 12 };
+  const shot = async () => (await page.screenshot({ clip, animations: "disabled" })).toString("base64");
+  const focused = await shot();
+  await elsewhere.focus();
+  const unfocused = await shot();
+  return page.evaluate(async ([focused, unfocused, inside, ring]) => {
+    const pixels = async png => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: "image/png" }));
+      const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, image.width, image.height);
+    };
+    const [a, b] = [await pixels(focused), await pixels(unfocused)];
+    const luminance = (data, i) => [0.2126, 0.7152, 0.0722].reduce((sum, weight, c) => sum + weight * (v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))(data[i + c] / 255), 0);
+    const ratios = [];
+    for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) {
+      if (x >= inside.x && x < inside.x + inside.width && y >= inside.y && y < inside.y + inside.height) continue;
+      const [one, other] = [luminance(a.data, (y * a.width + x) * 4), luminance(b.data, (y * a.width + x) * 4)];
+      ratios.push((Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05));
+    }
+    return Math.round((ratios.sort((p, q) => q - p)[ring - 1] ?? 1) * 100) / 100;
+  }, [focused, unfocused, { x: box.x - clip.x + 3, y: box.y - clip.y + 3, width: box.width - 6, height: box.height - 6 }, Math.ceil(2 * (box.width + box.height))]);
+}
 const shows = (page, title, text) => expect(tile(page, title).getByText(text, { exact: true }), title).toBeVisible();
 const chips = page => page.getByLabel("Active filters").locator(":scope > *");
 const hash = page => decodeURIComponent(new URL(page.url()).hash);
@@ -1489,6 +1521,22 @@ test("selection form rejects reversed and empty bounds without changing filters"
   await form.getByRole("button", { name: "Apply", exact: true }).click();
   await expect.soft(sales.getByText("26", { exact: true })).toBeVisible({ timeout: 5000 });
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  // The refused date field's focus ring as painted, in every built-in design and both themes.
+  for (const design of DESIGNS) {
+    await open(page, `editable-days-${design}`, "#date=2025-01-03..2025-01-05");
+    for (const dark of [false, true]) {
+      await page.getByRole("checkbox", { name: "Dark theme" }).setChecked(dark);
+      await expect(edit).toBeEnabled();
+      await edit.click();
+      await min.fill("");
+      await form.getByRole("button", { name: "Apply", exact: true }).click();
+      await expect(min).toHaveAttribute("aria-invalid", "true");
+      const ratio = await focusRingContrast(page, min, max);
+      test.info().annotations.push({ type: "focus contrast", description: `${design} ${dark ? "dark" : "light"} date input ${ratio}` });
+      expect.soft(ratio, `${design} ${dark ? "dark" : "light"} refused date field focus contrast`).toBeGreaterThanOrEqual(3);
+      await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    }
+  }
 });
 
 test("German narrow editor keeps validation and keyboard actions visible", async ({ page }) => {
@@ -1806,6 +1854,22 @@ test("selection form uses ordered category endpoints", async ({ page }) => {
   await form.getByRole("button", { name: "Apply", exact: true }).click();
   await expect.soft(tile(page, "Total").getByText("1,110", { exact: true })).toBeVisible({ timeout: 5000 });
   await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
+  // The refused category select's focus ring as painted, in every built-in design and both themes.
+  for (const design of DESIGNS) {
+    await open(page, `editable-bars-${design}`, "#name=B&name=C");
+    for (const dark of [false, true]) {
+      await page.getByRole("checkbox", { name: "Dark theme" }).setChecked(dark);
+      await expect(edit).toBeEnabled();
+      await edit.click();
+      await min.selectOption({ label: "D" });
+      await form.getByRole("button", { name: "Apply", exact: true }).click();
+      await expect(min).toHaveAttribute("aria-invalid", "true");
+      const ratio = await focusRingContrast(page, min, max);
+      test.info().annotations.push({ type: "focus contrast", description: `${design} ${dark ? "dark" : "light"} category select ${ratio}` });
+      expect.soft(ratio, `${design} ${dark ? "dark" : "light"} refused category select focus contrast`).toBeGreaterThanOrEqual(3);
+      await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    }
+  }
 });
 
 test("selection editor is unavailable without a contiguous selection", async ({ page }) => {

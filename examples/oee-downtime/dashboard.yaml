@@ -1,5 +1,6 @@
 title: OEE and downtime
 name: oee-downtime
+source_label: Synthetic and deterministic · 3 machines · 20 shifts each
 sources:
   shifts:
     read: "read_parquet('shifts.parquet')"
@@ -9,52 +10,93 @@ dims:
   machine: {col: machine}
   reason: {col: reason}
 date: {col: shift_date, cols: {downtime: start_at}, default: all}
-tiles:
-  - type: kpi
-    title: Availability %
-    sql: "SELECT 100.0 * SUM(run_min) / SUM(planned_min) AS value FROM shifts WHERE {{filters:shifts}}"
-  - type: kpi
-    title: Performance %
-    sql: "SELECT 100.0 * SUM(produced) / SUM(run_min * ideal_per_min) AS value FROM shifts WHERE {{filters:shifts}}"
-  - type: kpi
-    title: Quality %
-    sql: "SELECT 100.0 * SUM(produced - scrap) / SUM(produced) AS value FROM shifts WHERE {{filters:shifts}}"
-  - type: kpi
-    title: OEE %
-    sql: >
-      SELECT 100.0 * SUM(produced - scrap) / SUM(planned_min * ideal_per_min) AS value
-      FROM shifts WHERE {{filters:shifts}}
-  - type: kpi
-    title: Downtime minutes
-    sql: "SELECT SUM(date_diff('minute', start_at, end_at)) AS value FROM downtime WHERE {{filters:downtime}}"
-  - type: echarts
-    preset: pareto
-    title: Downtime minutes by reason
-    click: reason
-    exclude: [reason]
-    sql: >
-      SELECT reason AS x, SUM(date_diff('minute', start_at, end_at)) AS y
-      FROM downtime WHERE {{filters:downtime}} GROUP BY 1
-  - type: echarts
-    preset: timeline
-    title: Stops by machine
-    sql: >
-      SELECT machine AS name, start_at AS start, end_at AS "end", reason AS state
-      FROM downtime WHERE {{filters:downtime}} ORDER BY start_at, machine
-  - type: echarts
-    preset: bar
-    title: OEE % by machine
-    click: machine
-    exclude: [machine]
-    sql: >
-      SELECT machine AS x, ROUND(100.0 * SUM(produced - scrap) / SUM(planned_min * ideal_per_min), 2) AS y
-      FROM shifts WHERE {{filters:shifts}} GROUP BY 1 ORDER BY 1
-  - type: echarts
-    preset: gauge
-    title: OEE as % of an illustrative 85 % target
-    sql: >
-      SELECT ROUND(
-        10000.0 * SUM(produced - scrap)
-          / SUM(planned_min * ideal_per_min) / 85, 1
-      ) AS value
-      FROM shifts WHERE {{filters:shifts}}
+sections:
+  - title: Shift performance (machine and date filters)
+    tiles:
+      - type: kpi
+        title: Availability %
+        sql: "SELECT 100.0 * SUM(run_min) / SUM(planned_min) AS value FROM shifts WHERE {{filters:shifts}}"
+      - type: kpi
+        title: Performance %
+        sql: "SELECT 100.0 * SUM(produced) / SUM(run_min * ideal_per_min) AS value FROM shifts WHERE {{filters:shifts}}"
+      - type: kpi
+        title: Quality %
+        sql: "SELECT 100.0 * SUM(produced - scrap) / SUM(produced) AS value FROM shifts WHERE {{filters:shifts}}"
+      - type: kpi
+        title: OEE %
+        sql: >
+          SELECT 100.0 * SUM(produced - scrap) / SUM(planned_min * ideal_per_min) AS value
+          FROM shifts WHERE {{filters:shifts}}
+      - type: echarts
+        preset: bar
+        title: OEE % by machine
+        select: machine
+        zoom: false
+        sql: >
+          SELECT machine AS x, ROUND(100.0 * SUM(produced - scrap) / SUM(planned_min * ideal_per_min), 2) AS y
+          FROM shifts WHERE {{filters:shifts}} GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: gauge
+        title: OEE as % of an illustrative 85 % target
+        sql: >
+          SELECT ROUND(
+            10000.0 * SUM(produced - scrap)
+              / SUM(planned_min * ideal_per_min) / 85, 1
+          ) AS value
+          FROM shifts WHERE {{filters:shifts}}
+      - type: text
+        title: What the stop reason does not filter
+        size: large
+        markdown: >
+          A shift has no stop reason, so the figures in this section follow
+          the **machine** and **date** filters only. Choosing a reason narrows
+          the Stops section below and leaves OEE, its three factors and the
+          gauge as they are. The 85 % target is illustrative, chosen for this
+          example; it is not data.
+  - title: Stops (machine, reason and date filters)
+    tiles:
+      - type: kpi
+        title: Downtime minutes
+        sql: "SELECT SUM(date_diff('minute', start_at, end_at)) AS value FROM downtime WHERE {{filters:downtime}}"
+      - type: kpi
+        title: Stops
+        sql: "SELECT COUNT(*) AS value FROM downtime WHERE {{filters:downtime}}"
+      - type: echarts
+        preset: pareto
+        title: Downtime minutes by reason
+        select: reason
+        sql: >
+          SELECT reason AS x, SUM(date_diff('minute', start_at, end_at)) AS y
+          FROM downtime WHERE {{filters:downtime}} GROUP BY 1
+      - type: echarts
+        preset: line
+        title: Downtime minutes per day by machine
+        select: {x: date, color: machine}
+        sql: >
+          SELECT s.shift_date AS x, COALESCE(SUM(d.minutes), 0) AS y,
+            s.machine AS series
+          FROM (
+            SELECT DISTINCT shift_date, machine FROM shifts
+            WHERE {{filters:shifts}}
+          ) s
+          LEFT JOIN (
+            SELECT machine, CAST(start_at AS DATE) AS day,
+              date_diff('minute', start_at, end_at) AS minutes
+            FROM downtime WHERE {{filters:downtime}}
+          ) d ON d.day = s.shift_date AND d.machine = s.machine
+          GROUP BY 1, 3 ORDER BY 3, 1
+      - type: echarts
+        preset: timeline
+        title: Stops by machine
+        size: large
+        sql: >
+          SELECT machine AS name, start_at AS start, end_at AS "end", reason AS state
+          FROM downtime WHERE {{filters:downtime}} ORDER BY start_at, machine
+      - type: table
+        title: Stop log
+        size: large
+        sql: >
+          SELECT machine, start_at, end_at,
+            date_diff('minute', start_at, end_at) AS minutes, reason
+          FROM downtime WHERE {{filters:downtime}}
+          ORDER BY start_at, machine

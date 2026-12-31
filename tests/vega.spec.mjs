@@ -359,6 +359,9 @@ sources:
   calendar: {read: "(SELECT (DATE '2025-02-20' + (i - 1)::INTEGER) AS day, i AS amount FROM generate_series(1, 19) t(i))"}
   points: {read: "(VALUES (1, 1, 1), (2, 2, 10), (3, 3, 100), (4, 4, 1000)) t(x, y, id)"}
   many_points: {read: "(SELECT i AS x, i AS y FROM generate_series(0, 100) t(i))"}
+  quantities: {read: "(VALUES (10), (20), (30), (40), (NULL)) t(qty)"}
+  categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4)) t(category, amount)"}
+  missing_categories: {read: "(VALUES ('A', 1), ('B', 2), ('C', 3), ('D', 4), (NULL, 5)) t(category, amount)"}
   ranked: {read: "(VALUES (1,70,1),(2,60,2),(4,50,3),(NULL,40,4),(3,30,5),(5,20,6),(6,10,7)) t(tick, amount, ord)"}
   ascending: {read: "(VALUES (1,50,1),(2,40,2),(NULL,30,3),(3,20,4),(4,10,5)) t(tick, amount, ord)"}
   ordinal_dates: {read: "(VALUES (DATE '2025-01-01',50,1),(DATE '2025-01-02',40,2),(NULL,30,3),(DATE '2025-01-03',20,4),(DATE '2025-01-04',10,5)) t(day, amount, ord)"}
@@ -371,6 +374,7 @@ ranges:
   x: {col: x}
   y: {col: y}
   tick: {col: tick}
+  qty: {col: qty}
 tiles:
   - {type: kpi, title: Sales, sql: "SELECT SUM(amount) AS value FROM sales WHERE {{filters:sales}}"}
   - type: vega
@@ -476,7 +480,26 @@ ${[["Ascending days", "ascending"], ["Descending days", "descending"], ["Mixed d
       encoding:
         x: {field: day, type: ordinal, sort: {field: ord}}
         y: {field: amount, type: quantitative}
-  - {type: kpi, title: Region total, sql: "SELECT SUM(amount) AS value FROM region_sales WHERE {{filters:region_sales}}"}
+  - {type: kpi, title: Quantity rows, sql: "SELECT COUNT(*) AS value FROM quantities WHERE {{filters:quantities}}"}
+  - type: vega
+    title: Quantities
+    select: {x: qty}
+    sql: "SELECT qty FROM quantities WHERE {{filters:quantities}} ORDER BY qty"
+    spec:
+      mark: point
+      encoding:
+        x: {field: qty, type: quantitative}
+${[["Category", "categories"], ["Missing category", "missing_categories"]].map(([title, source]) => `  - {type: kpi, title: ${title} total, sql: "SELECT SUM(amount) AS value FROM ${source} WHERE {{filters:${source}}}"}
+  - type: vega
+    title: ${title} points
+    select: {x: category}
+    sql: "SELECT category, amount FROM ${source} WHERE {{filters:${source}}} ORDER BY category"
+    spec:
+      mark: {type: line, point: true}
+      encoding:
+        x: {field: category, type: nominal}
+        y: {field: amount, type: quantitative}
+`).join("")}  - {type: kpi, title: Region total, sql: "SELECT SUM(amount) AS value FROM region_sales WHERE {{filters:region_sales}}"}
   - type: vega
     title: Region bars
     select: {x: category}
@@ -642,6 +665,74 @@ tiles:
     expect.soft((await pageHash(page))).toBe("#tick=0.6..0.8");
     await expect.soft(tile(page, "Rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
   });
+  for (const { limit, low, high, from, to } of [
+    { limit: 1000, low: 111, high: 226, from: 168, to: 188 },
+    { limit: 50, low: 11, high: 22, from: 16, to: 18 },
+  ]) test(`Vega moves large integer bounds exactly over ${limit} ticks`, async ({ page }) => {
+    fs.writeFileSync(path.join(dir, "ticks.yaml"), `title: Precise Vega ticks
+sources:
+  ticks: {read: "(SELECT 1000000000000000::BIGINT + i AS tick, i AS value FROM generate_series(0, ${limit}) t(i))"}
+ranges:
+  tick: {col: tick}
+tiles:
+  - {type: kpi, title: Rows, sql: "SELECT COUNT(*) AS value FROM ticks WHERE {{filters:ticks}}"}
+  - type: vega
+    title: Ticks
+    select: {x: tick}
+    sql: "SELECT tick, value FROM ticks WHERE {{filters:ticks}} ORDER BY tick"
+    spec:
+      mark: point
+      encoding:
+        x: {field: tick, type: quantitative, scale: {domain: [1000000000000000, ${1000000000000000 + limit}]}}
+        y: {field: value, type: quantitative}
+`);
+    execFileSync(cliCommand, cliArgs(["build", "ticks.yaml", "--offline", "--out", "ticks.html"]), { cwd: dir, stdio: "pipe" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const base = 1000000000000000n;
+    await page.goto(pathToFileURL(path.join(dir, "ticks.html")).href + `#tick=${base + BigInt(low)}..${base + BigInt(high)}`);
+    const chart = tile(page, "Ticks");
+    await expect(tile(page, "Rows").getByText(String(high - low + 1), { exact: true })).toBeVisible();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(limit + 1);
+    const [a, b] = await Promise.all([from, to].map(i => marks.nth(i).boundingBox()));
+    const plot = await chart.getByLabel("Vega visualization").boundingBox();
+    const y = plot.y + plot.height / 2;
+    await page.mouse.move(a.x + a.width / 2, y); await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, y, { steps: 8 }); await page.mouse.up();
+    const bounds = new URLSearchParams((await pageHash(page)).slice(1)).get("tick").split("..").map(BigInt);
+    expect.soft(bounds[0]).toBeGreaterThan(base + BigInt(low));
+    expect.soft(bounds[1] - bounds[0]).toBe(BigInt(high - low));
+    if (limit === 50) expect.soft(bounds).toEqual([base + 13n, base + 24n]);
+  });
+  for (const { title, total, count } of [
+    { title: "Category points", total: "Category total", count: 4 },
+    { title: "Missing category points", total: "Missing category total", count: 5 },
+  ]) test(`a single category on ${title} moves to the next category`, async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#category=B");
+    const chart = tile(page, title);
+    await expect(tile(page, total).getByText("2", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(count);
+    const [b, c] = await Promise.all([1, 2].map(i => marks.nth(i).boundingBox()));
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
+    await page.mouse.move(c.x + c.width / 2, b.y + b.height / 2, { steps: 8 }); await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe("#category=C");
+    await expect.soft(tile(page, total).getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
+  test("Vega ignores null coordinates when clamping a moved range", async ({ page }) => {
+    await page.goto(pathToFileURL(file).href + "#qty=10..30");
+    const chart = tile(page, "Quantities");
+    await expect(tile(page, "Quantity rows").getByText("3", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const [ten, twenty] = await Promise.all([0, 1].map(i => marks.nth(i).boundingBox()));
+    await page.mouse.move(twenty.x + twenty.width / 2, twenty.y + twenty.height / 2); await page.mouse.down();
+    await page.mouse.move(ten.x + ten.width / 2, ten.y + ten.height / 2, { steps: 8 }); await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe("#qty=10..30");
+    await expect.soft(tile(page, "Quantity rows").getByText("3", { exact: true })).toBeVisible({ timeout: 5000 });
+  });
   test("Vega tooltip does not cover held preview endpoints and returns on hover", async ({ page }) => {
     const yaml = fs.readFileSync(path.join(dir, "dashboard.yaml"), "utf8").replace("        y: {field: amount, type: quantitative}\n", "        y: {field: amount, type: quantitative}\n        tooltip: [{field: amount, type: quantitative}]\n");
     fs.writeFileSync(path.join(dir, "tooltip.yaml"), yaml);
@@ -677,6 +768,13 @@ tiles:
       expect.soft(overlap, date).toBe(false);
     }
     await page.mouse.up();
+    await mark.hover();
+    await expect(tip).toBeVisible({ timeout: 5000 });
+    await expect(tip).toContainText("8");
+    await page.mouse.move(from, y); await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 8 });
+    await expect(chart.getByText("2025-01-05", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape"); await page.mouse.up();
     await mark.hover();
     await expect(tip).toBeVisible({ timeout: 5000 });
     await expect(tip).toContainText("8");
@@ -719,6 +817,26 @@ tiles:
     expect.soft(low).toBeGreaterThan(1);
     expect.soft(high - low).toBeCloseTo(2, 8);
     expect.soft(params.get("y")).toBe("1..3");
+  });
+  test("Vega rectangle corner stays a two-axis resize when dragged into its interior", async ({ page }) => {
+    await countHashWrites(page);
+    await page.goto(pathToFileURL(file).href + "#x=1..3&y=1..3");
+    const chart = tile(page, "Points"), total = tile(page, "Total");
+    await expect(total.getByText("111", { exact: true })).toBeVisible();
+    await chart.scrollIntoViewIfNeeded();
+    const marks = chart.locator("g.mark-symbol path");
+    await expect(marks).toHaveCount(4);
+    const [two, three] = await Promise.all([1, 2].map(i => marks.nth(i).boundingBox()));
+    const point = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const start = point(three), end = point(two);
+    await page.mouse.move(start.x, start.y); await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 8 });
+    await expect(total.getByText("111", { exact: true })).toBeVisible();
+    expect(await hashWrites(page)).toBe(0);
+    await page.mouse.up();
+    expect.soft(await pageHash(page)).toBe("#x=1..2&y=1..2");
+    await expect.soft(total.getByText("11", { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect.soft.poll(() => hashWrites(page), { timeout: 5000 }).toBe(1);
   });
   test("Vega rectangle moves both axes atomically", async ({ page }) => {
     await countHashWrites(page);

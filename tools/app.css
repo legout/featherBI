@@ -234,3 +234,15 @@
    than the tile still breaks. The default shell's heading only: one with its own inline wrapping keeps it. */
 .fb-title-words:has(+ .chart-toolbar [data-edit]) { flex-basis: min-content; }
 .fb-title-words:has(+ .chart-toolbar [data-edit]) > :first-child { display: block; overflow-wrap: break-word; } /* a block: a flex heading cannot break a word that is too wide */
+/* A selection drag (spec 0022 §2, #458): over the selection the pointer shows what a drag there does, above the chart library's own cursor. */
+[data-drag="move"], [data-drag="move"] * { cursor: move !important; }
+[data-drag="x"], [data-drag="x"] * { cursor: ew-resize !important; }
+[data-drag="y"], [data-drag="y"] * { cursor: ns-resize !important; }
+[data-drag="nwse"], [data-drag="nwse"] * { cursor: nwse-resize !important; }
+[data-drag="nesw"], [data-drag="nesw"] * { cursor: nesw-resize !important; }
+/* Under a held drag the held chart's own tooltip, wherever it is mounted, covers no endpoint of the preview; hover returns with the release.
+   Unseen at once (a library fades `visibility`), not removed: the library still measures it and keeps it inside the page, where a
+   cancelled drag shows it again. */
+[data-drag-held], [data-drag-held] * { visibility: hidden !important; transition: none !important; }
+/* The page's own Vega brush is a drawing, like a chart's marked span: the marks under it keep their hover, and a press on it is the page's edit or a new selection. */
+:is(.featherbi_x_brush, .featherbi_y_brush) { pointer-events: none; }

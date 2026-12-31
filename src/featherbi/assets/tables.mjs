@@ -847,7 +847,7 @@ export function mountTable(tile, handle) {
   const closeMenuOutside = event => {
     if (menuColumn != null && !columnMenu.contains(event.target) && !event.target.closest?.("[data-column-menu]")) closeMenu(false);
   };
-  document.addEventListener("pointerdown", closeMenuOutside);
+  document.addEventListener("pointerdown", closeMenuOutside, true); // in capture: a chart may keep a press to itself (#458)
   // A value as the engine holds it, as text: what a cell shows and a copy carries. NULL is empty, a list or struct is JSON.
   const exactText = (rows, index, id) => rows.text(index, id) ?? "";
 

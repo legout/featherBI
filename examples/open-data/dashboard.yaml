@@ -10,14 +10,44 @@ sources:
     read: "(SELECT datum::DATE AS datum, ofen, schicht, gas_m3::DOUBLE AS gas_m3 FROM read_csv({{file}}))"
 dims:
   ofen: {col: ofen}
+  schicht: {col: schicht}
 date: {col: datum, default: all}
 tiles:
   - type: kpi
     title: Gas gesamt
+    format: {unit: m³}
     sql: "SELECT SUM(gas_m3) AS value FROM wochen WHERE {{filters:wochen}}"
   - type: kpi
     title: Meldungen
     sql: "SELECT COUNT(*) AS value FROM wochen WHERE {{filters:wochen}}"
+  - type: kpi
+    title: Gas je Meldung
+    format: {decimals: 2, unit: m³}
+    sql: "SELECT AVG(gas_m3) AS value FROM wochen WHERE {{filters:wochen}}"
+  - type: text
+    title: Nächsten Bericht öffnen
+    markdown: >
+      **Open data** in der Kopfzeile wählen und die neuen Wochenberichte
+      (CSV, auch mehrere zugleich) auswählen. Die
+      Dateien werden nur in diesem Browser gelesen und nirgendwohin
+      hochgeladen. Sie **ersetzen** die angezeigten Daten, sie werden nicht
+      angehängt; eine Zeile, die mehrfach vorkommt, zählt einmal. Passt eine
+      Datei nicht (eine Spalte fehlt), bleibt der bisherige Stand stehen und
+      eine Meldung nennt Datei und Spalte. Neu laden zeigt wieder die
+      Beispieldaten.
+  - type: echarts
+    preset: bar
+    title: Gas je Ofen
+    select: ofen
+    sql: >
+      SELECT ofen AS x, SUM(gas_m3) AS y FROM wochen
+      WHERE {{filters:wochen}} GROUP BY 1 ORDER BY 1
+  - type: echarts
+    preset: bar
+    title: Gas je Tag
+    sql: >
+      SELECT datum AS x, SUM(gas_m3) AS y FROM wochen
+      WHERE {{filters:wochen}} GROUP BY 1 ORDER BY 1
   - type: table
     title: Wochenberichte
     source: wochen

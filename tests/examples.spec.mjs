@@ -149,6 +149,19 @@ test("the feature examples build, and the custom tiles filter the dashboard both
         await expect(page.getByRole("group", { name: "Gas gesamt", exact: true })).toContainText(config === "dashboard.yaml" ? "630" : "900");
         await expect(page.getByRole("group", { name: "Meldungen", exact: true })).toContainText("6");
         await expect(page.getByRole("button", { name: /Open data/ })).toBeVisible();
+        if (config === "dashboard.yaml") {
+          // README journey, steps 2 and 3 (#496): weeks 31 and 32 replace the sample (750 in 6 rows, the repeated row once);
+          // the report without gas_m3 changes nothing and the alert names the file and the column.
+          const gas = page.getByRole("group", { name: "Gas gesamt", exact: true });
+          const chooser = page.locator("input[type=file]");
+          await chooser.setInputFiles(["week_2026_31.csv", "week_2026_32.csv"].map(f => path.join(dir, f)));
+          await expect(gas).toContainText("750");
+          await expect(page.getByRole("group", { name: "Gas je Meldung", exact: true })).toContainText("125.00");
+          await chooser.setInputFiles(path.join(dir, "week_2026_33_ohne_gas.csv"));
+          await expect(page.getByRole("alert").filter({ hasText: "week_2026_33_ohne_gas.csv" })).toContainText("gas_m3");
+          await expect(gas).toContainText("750");
+          expect(errors.splice(0)).toEqual([expect.stringContaining("week_2026_33_ohne_gas.csv")]); // the refusal is also logged; nothing else is
+        }
       } else {
         await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sales and e-commerce"); // the example shell rendered the page
         await expect(page.getByText("Plain shell")).toBeVisible();

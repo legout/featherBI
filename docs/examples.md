@@ -8,6 +8,18 @@ duckdb < make.sql
 uvx featherbi@0.10.1 build dashboard-market-desk.yaml
 ```
 
+The command above pins the published release. The configs on `main` build with it, but a few page features they show are newer than 0.10.1: the interactive table tools (search, filter pills, column summaries, footer, row viewer), the Schema list in Query, **Edit selection** and the **Zoom** button. To see those, build from a checkout: `uv run --locked --project ../.. featherbi build <config>` in the example folder.
+
+## Investigations to follow
+
+Three examples document a question to follow step by step; each README gives the figure to expect after every step and how it was derived independently of the page.
+
+| Example config | Data | What the journey uses |
+|---|---|---|
+| [`sales-ecommerce/dashboard-gallery.yaml`](https://github.com/legout/featherBI/blob/main/examples/sales-ecommerce/dashboard-gallery.yaml) ([README](https://github.com/legout/featherBI/blob/main/examples/sales-ecommerce/README.md)) | public: UCI Online Retail, CC BY 4.0, a frozen monthly snapshot built by `make-gallery.sql` | products, countries and returns: a click selects a country, a drag (or the date inputs) sets the months, tables filter by a row, and the monthly charts share one zoom window. Editing the selection in a form and the zoom buttons need `main` |
+| [`support-tickets/dashboard-explorer-gallery.yaml`](https://github.com/legout/featherBI/blob/main/examples/support-tickets/dashboard-explorer-gallery.yaml) ([README](https://github.com/legout/featherBI/blob/main/examples/support-tickets/README.md)) | synthetic: 800 tickets from `make.sql`, no customer data | open tickets that missed an illustrative response target: column summaries, filter pills, the footer, the row viewer, **Apply to dashboard** and a Query statement under the page's filters. The table tools need `main` |
+| [`oee-downtime/dashboard.yaml`](https://github.com/legout/featherBI/blob/main/examples/oee-downtime/dashboard.yaml) ([README](https://github.com/legout/featherBI/blob/main/examples/oee-downtime/README.md)) | synthetic: 60 shifts and 60 stops from `make.sql` | machine, stop cause and week by click, drag or filter inputs; the stop reason filters the stops and not the shift metrics, and the 85 % target is illustrative. Builds and works with 0.10.1 |
+
 ## Designs
 
 | Design | Example config | Why it fits |

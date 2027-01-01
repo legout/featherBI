@@ -11,6 +11,7 @@ sources:
 dims:
   channel: {col: channel}
   priority: {col: priority}
+  status: {col: status}
 date: {col: opened, default: all}
 sections:
   - title: Queue
@@ -25,16 +26,16 @@ sections:
             (WHERE status NOT IN ('Resolved', 'Closed')) AS value
           FROM tickets WHERE {{filters:tickets}}
       - type: kpi
+        title: Response target missed
+        note: First response later than the priority's target
+        sql: >
+          SELECT COUNT(*) FILTER (WHERE sla_breached) AS value
+          FROM tickets WHERE {{filters:tickets}}
+      - type: kpi
         title: First response
         format: {decimals: 0, unit: min}
         sql: >
           SELECT AVG(first_response_min) AS value FROM tickets
-          WHERE {{filters:tickets}}
-      - type: kpi
-        title: CSAT
-        format: {decimals: 2}
-        sql: >
-          SELECT AVG(csat) AS value FROM tickets
           WHERE {{filters:tickets}}
       - type: table
         title: Ticket lookup
@@ -42,20 +43,36 @@ sections:
         columns:
           - ticket_id
           - opened
-          - channel
-          - priority
           - status
+          - priority
+          - channel
+          - category
           - first_response_min
+          - sla_target_min
+          - sla_breached
+          - assignee
+          - summary
           - csat
+        fields:
+          ticket_id: {label: Ticket, align: left}
+          first_response_min: {label: First response (min), bar: true}
+          sla_target_min: {label: Target (min)}
+          sla_breached: {label: Target missed}
+          csat: {label: CSAT}
+        footer:
+          ticket_id: count
+          first_response_min: avg
   - title: Workload
     tiles:
       - type: text
         title: Follow a queue, not a vanity chart
+        size: large
         markdown: >
           Use the priority and channel charts to narrow the queue. The table
-          follows the same filter, while Query can be used for a one-off SQL
-          question. This is a deliberately synthetic operational surface with
-          no copied customer text, identity or case history.
+          follows the same filter, and a filter set in the table can be
+          applied to the whole page with **Apply to dashboard**. Query answers
+          a one-off SQL question. This is a deliberately synthetic operational
+          surface with no copied customer text, identity or case history.
       - type: echarts
         preset: heatmap
         title: Tickets by priority and weekday
@@ -70,6 +87,7 @@ sections:
       - type: echarts
         preset: bar
         title: Tickets by priority
+        zoom: false
         click: priority
         exclude: [priority]
         sql: >
@@ -77,15 +95,33 @@ sections:
           WHERE {{filters:tickets}} GROUP BY 1 ORDER BY 1
       - type: echarts
         preset: bar
+        title: Response targets missed by priority
+        zoom: false
+        click: priority
+        exclude: [priority]
+        sql: >
+          SELECT priority AS x, COUNT(*) FILTER (WHERE sla_breached) AS y
+          FROM tickets WHERE {{filters:tickets}} GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: bar
         title: Tickets by channel
+        zoom: false
         click: channel
         exclude: [channel]
         sql: >
           SELECT channel AS x, COUNT(*) AS y FROM tickets
           WHERE {{filters:tickets}} GROUP BY 1 ORDER BY 1
       - type: echarts
+        preset: hbar
+        title: Tickets by assignee
+        zoom: false
+        sql: >
+          SELECT assignee AS x, COUNT(*) AS y FROM tickets
+          WHERE {{filters:tickets}} GROUP BY 1 ORDER BY 1
+      - type: echarts
         preset: line
         title: Daily intake
+        size: large
         select: date
         sql: >
           SELECT opened AS x, COUNT(*) AS y
@@ -93,6 +129,12 @@ sections:
           GROUP BY 1 ORDER BY 1
   - title: Service quality
     tiles:
+      - type: kpi
+        title: CSAT
+        format: {decimals: 2}
+        sql: >
+          SELECT AVG(csat) AS value FROM tickets
+          WHERE {{filters:tickets}}
       - type: echarts
         preset: boxplot
         title: Response-time distribution by priority
@@ -111,6 +153,7 @@ sections:
       - type: echarts
         preset: scatter
         title: Response time versus satisfaction
+        zoom: false
         sql: >
           SELECT first_response_min AS x, csat AS y, priority
           FROM tickets WHERE {{filters:tickets}}
@@ -118,6 +161,7 @@ sections:
       - type: echarts
         preset: bar
         title: Average satisfaction by channel
+        zoom: false
         click: channel
         exclude: [channel]
         sql: >
@@ -127,6 +171,7 @@ sections:
         title: Response and satisfaction detail
         sql: >
           SELECT priority, channel, COUNT(*) AS tickets,
+            COUNT(*) FILTER (WHERE sla_breached) AS targets_missed,
             ROUND(AVG(first_response_min), 1) AS avg_first_response_min,
             ROUND(AVG(csat), 2) AS avg_csat
           FROM tickets WHERE {{filters:tickets}}
@@ -138,6 +183,9 @@ sections:
         markdown: >
           No support dataset is downloaded or represented here. The 800 rows
           are generated from deterministic arithmetic so IDs, response times
-          and ratings can be rebuilt in CI. This protects the public example
-          from accidental customer data while still demonstrating a large
-          lookup table, filters, cross-filtering and the SQL Query panel.
+          and ratings can be rebuilt in CI. Ticket summaries are six invented
+          sentences, assignees are numbered labels and the response targets
+          are illustrative, not a real service-level agreement. This protects
+          the public example from accidental customer data while still
+          demonstrating a lookup table with its own filters, summaries and
+          row viewer, cross-filtering and the SQL Query panel.

@@ -24,10 +24,13 @@ sections:
         title: Units sold
         sql: "SELECT SUM(units) AS value FROM sales WHERE {{filters:sales}}"
       - type: kpi
-        title: Country groups
+        title: Return rate
+        format: {decimals: 2, unit: "%"}
+        note: Return value as a share of gross sales
         sql: >
-          SELECT COUNT(DISTINCT country) AS value FROM sales
-          WHERE {{filters:sales}}
+          SELECT 100.0 * SUM(return_value) / NULLIF(SUM(gross_revenue), 0)
+            AS value
+          FROM sales WHERE {{filters:sales}}
       - type: kpi
         title: Returned units
         sql: >
@@ -35,34 +38,37 @@ sections:
           WHERE {{filters:sales}}
       - type: text
         title: A year with a pronounced peak
+        size: large
         markdown: >
           Revenue is shown in GBP after cancellations and returns. The curve is
           intentionally not smoothed: the late-2011 peak, quieter summer and
           month-to-month country mix are part of the source story. Select a
-          country or product to keep the same analysis in focus.
+          country or product to keep the same analysis in focus, drag across
+          months to set the period, and zoom either monthly chart: the other
+          follows, and zooming never changes a figure.
       - type: echarts
         preset: line
         title: Monthly net revenue
         size: large
         select: date
+        zoom: {sync: months}
         format: {style: currency, currency: GBP}
         sql: >
           SELECT month AS x, SUM(revenue) AS y FROM sales
           WHERE {{filters:sales}} GROUP BY month ORDER BY month
       - type: echarts
-        preset: waterfall
-        title: Gross sales less returns
+        preset: line
+        title: Monthly return value
+        select: date
+        zoom: {sync: months}
+        format: {style: currency, currency: GBP}
         sql: >
-          SELECT 'Gross sales' AS x, SUM(gross_revenue) AS y FROM sales
-          WHERE {{filters:sales}}
-          UNION ALL
-          SELECT 'Returns', -SUM(return_value) FROM sales
-          WHERE {{filters:sales}}
+          SELECT month AS x, SUM(return_value) AS y FROM sales
+          WHERE {{filters:sales}} GROUP BY month ORDER BY month
       - type: echarts
         preset: donut
         title: Revenue by country group
-        click: country
-        exclude: [country]
+        select: country
         sql: >
           SELECT country AS name, SUM(revenue) AS value FROM sales
           WHERE {{filters:sales}} GROUP BY country ORDER BY value DESC
@@ -82,26 +88,54 @@ sections:
           WHERE {{filters:sales}}
       - type: echarts
         preset: hbar
-        title: Top products by net revenue
+        title: Top named products by net revenue
         size: large
-        click: product
-        exclude: [product]
+        select: product
         format: {style: currency, currency: GBP}
+        # Names sit above their bars and stop at 164 px, so eight bars stay
+        # readable on a 320 px screen at doubled text; Inspect row in the
+        # table below shows every full name. The last tick ends at the plot
+        # edge, or gives way to its neighbour, so no number is cut.
+        option:
+          xAxis: {axisLabel: {hideOverlap: true, alignMaxLabel: right}}
+          yAxis:
+            axisTick: {show: false}
+            axisLabel:
+              inside: true
+              interval: 0
+              verticalAlign: bottom
+              margin: 0
+              padding: [0, 0, 9, 0]
+              width: 164
+              overflow: truncate
+          series: [{barWidth: 10}]
         sql: >
           SELECT product AS x, SUM(revenue) AS y FROM sales
-          WHERE {{filters:sales}} GROUP BY product ORDER BY y DESC LIMIT 15
+          WHERE {{filters:sales}} AND product <> 'Other products'
+          GROUP BY product ORDER BY y DESC LIMIT 8
       - type: echarts
         preset: treemap
         title: Product revenue mix
-        click: product
-        exclude: [product]
+        select: product
         sql: >
           SELECT product AS name, SUM(revenue) AS value FROM sales
           WHERE {{filters:sales}} GROUP BY product ORDER BY value DESC
+      - type: echarts
+        preset: line
+        title: Monthly net revenue of the selection
+        select: date
+        zoom: {sync: months}
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT month AS x, SUM(revenue) AS y FROM sales
+          WHERE {{filters:sales}} GROUP BY month ORDER BY month
       - type: table
         title: Product detail
+        size: large
+        click: product
+        exclude: [product]
         sql: >
-          SELECT product, SUM(revenue) AS net_revenue,
+          SELECT product, SUM(revenue)::DECIMAL(16, 2) AS net_revenue,
             SUM(units) AS units,
             SUM(returned_units) AS returned_units
           FROM sales WHERE {{filters:sales}} GROUP BY product
@@ -110,6 +144,7 @@ sections:
     tiles:
       - type: text
         title: Compare markets without inventing channels
+        size: large
         markdown: >
           The source identifies countries, not Web/App/Store channels. Eight
           countries with the largest source volume remain named; the rest are
@@ -119,8 +154,7 @@ sections:
         preset: bar
         title: Net revenue by country
         size: large
-        click: country
-        exclude: [country]
+        select: country
         format: {style: currency, currency: GBP}
         sql: >
           SELECT country AS x, SUM(revenue) AS y FROM sales
@@ -128,19 +162,120 @@ sections:
       - type: echarts
         preset: line
         title: Monthly revenue by country
-        select: date
+        size: large
+        select: {x: date, color: country}
+        zoom: {sync: months}
         sql: >
           SELECT month AS x, SUM(revenue) AS y, country AS series
           FROM sales WHERE {{filters:sales}}
           GROUP BY month, country ORDER BY country, month
       - type: table
         title: Country summary
+        size: large
+        click: country
+        exclude: [country]
         sql: >
-          SELECT country, SUM(revenue) AS net_revenue,
+          SELECT country, SUM(revenue)::DECIMAL(16, 2) AS net_revenue,
             SUM(units) AS units,
             SUM(returned_units) AS returned_units
           FROM sales WHERE {{filters:sales}} GROUP BY country
           ORDER BY net_revenue DESC
+  - title: Returns
+    tiles:
+      - type: kpi
+        title: Return value
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT SUM(return_value) AS value FROM sales
+          WHERE {{filters:sales}}
+      - type: kpi
+        title: Return rate
+        format: {decimals: 2, unit: "%"}
+        note: Return value as a share of gross sales
+        sql: >
+          SELECT 100.0 * SUM(return_value) / NULLIF(SUM(gross_revenue), 0)
+            AS value
+          FROM sales WHERE {{filters:sales}}
+      - type: kpi
+        title: Returned units
+        sql: >
+          SELECT SUM(returned_units) AS value FROM sales
+          WHERE {{filters:sales}}
+      - type: kpi
+        title: Gross revenue
+        format: {style: currency, currency: GBP}
+        sql: >
+          SELECT SUM(gross_revenue) AS value FROM sales
+          WHERE {{filters:sales}}
+      - type: text
+        title: Where and when returns concentrate
+        size: large
+        markdown: >
+          Returns and cancellations are source lines with a negative quantity,
+          booked in the month they were recorded. Choose a country, then a
+          period, and read the named products below. Most return value sits in
+          **Other products**, the bucket for everything outside the thirty
+          named products, so the chart names it in its title and the table
+          keeps it.
+      - type: echarts
+        preset: hbar
+        title: Return value by named product
+        size: large
+        select: product
+        format: {style: currency, currency: GBP}
+        # Names sit above their bars and stop at 164 px, so eight bars stay
+        # readable on a 320 px screen at doubled text; Inspect row in the
+        # table below shows every full name. The last tick ends at the plot
+        # edge, or gives way to its neighbour, so no number is cut.
+        option:
+          xAxis: {axisLabel: {hideOverlap: true, alignMaxLabel: right}}
+          yAxis:
+            axisTick: {show: false}
+            axisLabel:
+              inside: true
+              interval: 0
+              verticalAlign: bottom
+              margin: 0
+              padding: [0, 0, 9, 0]
+              width: 164
+              overflow: truncate
+          series: [{barWidth: 10}]
+        sql: >
+          SELECT product AS x, SUM(return_value) AS y FROM sales
+          WHERE {{filters:sales}} AND product <> 'Other products'
+          GROUP BY product HAVING SUM(return_value) > 0
+          ORDER BY y DESC LIMIT 8
+      - type: echarts
+        preset: hbar
+        title: Return rate by country (%)
+        select: country
+        sql: >
+          SELECT country AS x,
+            ROUND(100.0 * SUM(return_value)
+              / NULLIF(SUM(gross_revenue), 0), 2) AS y
+          FROM sales WHERE {{filters:sales}} GROUP BY country ORDER BY y DESC
+      - type: echarts
+        preset: waterfall
+        title: Gross sales less returns
+        sql: >
+          SELECT 'Gross sales' AS x, SUM(gross_revenue) AS y FROM sales
+          WHERE {{filters:sales}}
+          UNION ALL
+          SELECT 'Returns', -SUM(return_value) FROM sales
+          WHERE {{filters:sales}}
+      - type: table
+        title: Returns by product
+        size: large
+        click: product
+        exclude: [product]
+        sql: >
+          SELECT product,
+            SUM(return_value)::DECIMAL(16, 2) AS return_value,
+            SUM(returned_units) AS returned_units,
+            ROUND(100.0 * SUM(return_value)
+              / NULLIF(SUM(gross_revenue), 0), 2) AS return_rate_pct
+          FROM sales WHERE {{filters:sales}} GROUP BY product
+          ORDER BY return_value DESC
   - title: Data & method
     tiles:
       - type: text

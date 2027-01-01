@@ -32,3 +32,6 @@ INSERT INTO m VALUES
   (DATE '2026-08-05', 'O1', 'früh', 125.0), (DATE '2026-08-05', 'O2', 'spät', 165.0),
   (DATE '2026-08-05', 'O2', 'spät', 165.0);
 COPY m TO '2026_08_Ofendaten.xlsx' (FORMAT xlsx, HEADER true, SHEET 'Daten');
+
+-- A report that breaks the source contract (no gas_m3 column), to try the page's error: it keeps its data and names file and column.
+COPY (SELECT DATE '2026-08-10' AS datum, 'O1' AS ofen, 'früh' AS schicht) TO 'week_2026_33_ohne_gas.csv' (FORMAT csv, HEADER true);

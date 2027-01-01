@@ -6,7 +6,15 @@ design: visible-grid
 layout: tabs
 sources:
   readings:
-    read: "read_parquet('gallery_energy.parquet')"
+    read: >-
+      (SELECT *, hour(read_at) AS hour,
+        CASE WHEN isodow(read_at) <= 5 THEN 'Weekday' ELSE 'Weekend' END
+          AS day_type
+      FROM read_parquet('gallery_energy.parquet'))
+dims:
+  day_type: {col: day_type}
+ranges:
+  hour: {col: hour}
 date: {col: read_at, default: all}
 sections:
   - title: Consumption
@@ -24,22 +32,33 @@ sections:
           SELECT MAX(peak_kw) AS value FROM readings
           WHERE {{filters:readings}}
       - type: kpi
-        title: Observed hours
+        title: Hours with measurements
         sql: >
-          SELECT COUNT(*) AS value FROM readings
+          SELECT COUNT(kwh) AS value FROM readings
           WHERE {{filters:readings}}
       - type: kpi
-        title: Observed days
+        title: Days with measurements
         sql: >
           SELECT COUNT(DISTINCT CAST(read_at AS DATE)) AS value FROM readings
-          WHERE {{filters:readings}}
+          WHERE kwh IS NOT NULL AND {{filters:readings}}
       - type: echarts
         preset: line
-        title: Daily household consumption
+        title: Daily household consumption (kWh)
         size: large
         select: date
+        zoom: {sync: days}
         sql: >
           SELECT CAST(read_at AS DATE) AS x, SUM(kwh) AS y
+          FROM readings WHERE {{filters:readings}}
+          GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: line
+        title: Daily peak demand (kW, highest minute of the day)
+        size: large
+        select: date
+        zoom: {sync: days}
+        sql: >
+          SELECT CAST(read_at AS DATE) AS x, MAX(peak_kw) AS y
           FROM readings WHERE {{filters:readings}}
           GROUP BY 1 ORDER BY 1
       - type: echarts
@@ -64,11 +83,17 @@ sections:
     tiles:
       - type: text
         title: When is the house using power?
+        size: large
         markdown: >
           Hour-of-day and weekday patterns reveal routines that disappear in a
           yearly total. The cells are average hourly kWh, not totals: months
           with more observations therefore do not receive visual weight merely
-          because they lasted longer.
+          because they lasted longer. To look at one part of the day, drag
+          across hours on *Average hourly consumption* with **Select range**
+          on, or type the hours into the `hour` filter; hour 19 means 19:00 to
+          19:59. Click **Weekend** or **Weekday** in the legend of *Working
+          days and weekends*, or tick it in the `day_type` filter. Every tile
+          on every tab follows, and the table lists the hours behind the peak.
       - type: echarts
         preset: heatmap
         title: Average demand by weekday and hour
@@ -82,24 +107,27 @@ sections:
       - type: echarts
         preset: line
         title: Average hourly consumption
+        select: hour
         sql: >
-          SELECT hour(read_at) AS x, AVG(kwh) AS y
+          SELECT hour AS x, AVG(kwh) AS y
           FROM readings WHERE {{filters:readings}} GROUP BY 1 ORDER BY 1
       - type: echarts
         preset: line
         title: Working days and weekends
+        select: {color: day_type}
         sql: >
-          SELECT hour(read_at) AS x, AVG(kwh) AS y,
-            CASE WHEN isodow(read_at) <= 5 THEN 'Weekday'
-              ELSE 'Weekend' END AS series
+          SELECT printf('%02d:00', hour) AS x, AVG(kwh) AS y,
+            day_type AS series
           FROM readings WHERE {{filters:readings}}
           GROUP BY 1, 3 ORDER BY 3, 1
       - type: table
         title: Highest-demand hours
         sql: >
-          SELECT read_at, kwh, peak_kw, readings
-          FROM readings WHERE {{filters:readings}}
-          ORDER BY peak_kw DESC LIMIT 100
+          SELECT strftime(read_at, '%Y-%m-%d %H:00') AS hour_start,
+            strftime(read_at, '%a') AS weekday,
+            peak_kw, kwh, readings AS minutes_measured
+          FROM readings WHERE peak_kw IS NOT NULL AND {{filters:readings}}
+          ORDER BY peak_kw DESC, read_at LIMIT 100
   - title: Sub-metering
     tiles:
       - type: kpi
@@ -139,7 +167,7 @@ sections:
           ORDER BY 1, 3
       - type: echarts
         preset: scatter
-        title: Hourly whole-home versus peak demand
+        title: Daily average hourly kWh versus daily peak kW
         sql: >
           SELECT AVG(kwh) AS x, MAX(peak_kw) AS y,
             CAST(read_at AS DATE) AS day
@@ -154,7 +182,13 @@ sections:
           Electric Power Consumption*, UCI Machine Learning Repository,
           [doi:10.24432/C58K54](https://doi.org/10.24432/C58K54), licensed
           CC BY 4.0. The original one-minute values were aggregated to one row
-          per hour. `kwh` is mean active power in kW over the observed hour;
-          `peak_kw` is the highest minute-level power. Sub-meter values remain
-          rounded to three decimals in kWh. This is one household, not a city or
-          a representative energy benchmark.
+          per hour. `kwh` is the mean active power in kW of the minutes measured
+          in that hour, taken as the energy of the whole hour: for the 83 hours
+          with fewer than 60 measured minutes it is an estimate. `peak_kw` is
+          the highest one-minute power of the hour, so a shorter spike is not
+          seen. 421 of the 34,589 hours, among them 9 whole days, have no valid
+          measurement; they count as nothing in every total and average, which
+          understates consumption for periods that contain them. Sub-meter
+          values remain rounded to three decimals in kWh. Times are the
+          source's local clock time. This is one household, not a city or a
+          representative energy benchmark.

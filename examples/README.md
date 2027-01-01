@@ -28,11 +28,14 @@ Several carry more configs: `weather/dashboard-timetable.yaml` (another design, 
 
 ## Investigations to follow
 
-Three READMEs walk through a question step by step, with the figure to expect after each step and how it was derived:
+Six READMEs walk through a question step by step, with the figure to expect after each step and how it was derived:
 
 - [`sales-ecommerce`](sales-ecommerce/README.md), `dashboard-gallery.yaml`: public UCI Online Retail data, frozen in `data/`. Products, countries and returns; a click selects a country, a drag sets the months, and the monthly charts share one zoom window.
 - [`support-tickets`](support-tickets/README.md), `dashboard-explorer-gallery.yaml`: synthetic. Open tickets that missed an illustrative response target, found with the table's summaries, filter pills, footer and row viewer, applied to the page, and checked in Query.
 - [`oee-downtime`](oee-downtime/README.md), `dashboard.yaml`: synthetic. Machine, stop cause and week; the page separates what the stop reason filters (stops) from what it does not (shift metrics and the illustrative 85 % target).
+- [`energy-smart-meter`](energy-smart-meter/README.md), `dashboard-visible-grid-gallery.yaml`: public UCI household power data, frozen in `data/`. Consumption peaks and the daily pattern: the days by a drag or the date inputs, the hours by a drag or two numbers, weekends by a legend click or the filter, and a table of the hours behind the peak. The README states the aggregation, the units and the missing hours.
+- [`open-data`](open-data/README.md), `dashboard.yaml` and `dashboard-excel.yaml`: synthetic. A recurring report the viewer refreshes with **Open data**: before and after figures, replacement instead of appending, a repeated row counted once, a broken file that leaves the page as it was, and a reload back to the sample.
+- [`saas-subscriptions`](saas-subscriptions/README.md), `dashboard.yaml`: synthetic. Active MRR by plan, and a hypothetical what-if from three `params` in a `control` tile. It is arithmetic on the snapshot, labelled as such; not a churn rate, not a forecast.
 
 Each README says which steps need a build from this checkout rather than the published package.
 
@@ -54,7 +57,7 @@ Each README says which steps need a build from this checkout rather than the pub
 
 ## Open data
 
-- **`open-data`**: a recurring export the viewer re-opens in the built page: weekly CSV reports (`dashboard.yaml`) and a monthly Excel export (`dashboard-excel.yaml`). The README names the files to open after **Open data** and the figures to expect, added up by hand.
+- **`open-data`**: a recurring operational report the viewer re-opens in the built page: weekly CSV reports (`dashboard.yaml`) and a monthly Excel export (`dashboard-excel.yaml`). The README names the files to open after **Open data**, including one that breaks the contract, and the figures to expect after each, added up by hand.
 
 ## Custom tiles
 

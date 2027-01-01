@@ -93,10 +93,11 @@ sections:
         select: product
         format: {style: currency, currency: GBP}
         # Names sit above their bars and stop at 164 px, so eight bars stay
-        # readable on a 320 px screen at doubled text; the table below keeps
-        # every full name.
+        # readable on a 320 px screen at doubled text; Inspect row in the
+        # table below shows every full name. The last tick ends at the plot
+        # edge, or gives way to its neighbour, so no number is cut.
         option:
-          xAxis: {axisLabel: {hideOverlap: true}}
+          xAxis: {axisLabel: {hideOverlap: true, alignMaxLabel: right}}
           yAxis:
             axisTick: {show: false}
             axisLabel:
@@ -223,10 +224,11 @@ sections:
         select: product
         format: {style: currency, currency: GBP}
         # Names sit above their bars and stop at 164 px, so eight bars stay
-        # readable on a 320 px screen at doubled text; the table below keeps
-        # every full name.
+        # readable on a 320 px screen at doubled text; Inspect row in the
+        # table below shows every full name. The last tick ends at the plot
+        # edge, or gives way to its neighbour, so no number is cut.
         option:
-          xAxis: {axisLabel: {hideOverlap: true}}
+          xAxis: {axisLabel: {hideOverlap: true, alignMaxLabel: right}}
           yAxis:
             axisTick: {show: false}
             axisLabel:

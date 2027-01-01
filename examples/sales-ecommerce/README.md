@@ -61,11 +61,19 @@ products; the treemap and the tables keep the **Other products** bucket.
 The two product rankings (*Top named products by net revenue* and *Return
 value by named product*) show the eight largest, each name above its bar.
 A long name is cut with `...` so the bars keep the full width on a narrow
-screen; pointing at a row shows the full name and value, and the table
-under each ranking (*Product detail*, *Returns by product*) lists every
-product in full. A click on a bar selects that product. The bars are thin,
-so a row of the table is the larger target: click it, or focus it and press
-Enter, for the same selection.
+screen. The table under each ranking (*Product detail*, *Returns by
+product*) lists every product, but on a narrow screen its cells cut a long
+name too, and the pointer tooltip of a bar can run past the edge. To read a
+full name with its amount at any width, use **Inspect row** at the start of
+the table row (Enter on the focused button): the row viewer shows every
+field unshortened, for example row 4 of *Product detail* reads `product`
+WHITE HANGING HEART T-LIGHT HOLDER, `net_revenue` 99668.47. Escape closes
+the viewer and returns the focus to the button.
+
+A click on a bar selects that product. The bars are thin, so a row of the
+table is the larger target: click it, or focus it and press Enter, for the
+same selection. From the **Inspect row** button, Shift+Tab moves to the row
+and Enter selects it.
 
 ### A journey: German returns in the peak quarter
 
@@ -80,16 +88,21 @@ Enter, for the same selection.
    sold 42,350 and Return rate 4.34 %.
 4. Returns: Return value is £3,375.73. The first bar of *Return value by named
    product* is REGENCY CAKESTAND 3 TIER (the label reads `REGENCY CAKESTAND
-   3 ...`) with 198.90; *Returns by product* shows the same name in full.
+   3 ...`) with 198.90. In *Returns by product* it is row 2, under Other
+   products: **Inspect row 2** shows `product` REGENCY CAKESTAND 3 TIER and
+   `return_value` 198.90. Escape, Shift+Tab, Enter selects the row: Return
+   value is now £198.90, with the chip `product: REGENCY CAKESTAND 3 TIER`
+   (a narrow screen counts it in the folded **Filters (3)** panel).
 5. Business overview: **Edit selection** on the monthly chart opens a form
    with `date minimum` and `date maximum`; change the minimum to 2011-06-01
    and Apply: £122,205.26. **Zoom**, then **Zoom in**, narrows both monthly
    charts to March–September 2011 and changes no figure: zoom is a view, not
    a filter.
 
-Steps 1 to 4 work with the published 0.10.1 package. **Edit selection**, the
-**Zoom** button and the table tools on this page are on `main` and not in a
-release yet; build from a checkout as above to use them.
+Steps 1 to 4 work with the published 0.10.1 package, except **Inspect row**.
+**Edit selection**, the **Zoom** button and the table tools on this page
+(**Inspect row** among them) are on `main` and not in a release yet; build
+from a checkout as above to use them.
 
 Every figure above was added up from `data/retail_monthly.csv.gz` with a
 separate script (Python `csv` and `Decimal`), not read from the page. The

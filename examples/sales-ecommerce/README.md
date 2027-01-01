@@ -92,7 +92,10 @@ and Enter selects it.
    products: **Inspect row 2** shows `product` REGENCY CAKESTAND 3 TIER and
    `return_value` 198.90. Escape, Shift+Tab, Enter selects the row: Return
    value is now £198.90, with the chip `product: REGENCY CAKESTAND 3 TIER`
-   (a narrow screen counts it in the folded **Filters (3)** panel).
+   (a narrow screen counts it in the folded **Filters (3)** panel). Before
+   step 5, remove only the **product** chip (on a narrow screen, open
+   **Filters (3)** first) and keep Germany and the date range: Return value
+   is £3,375.73 again.
 5. Business overview: **Edit selection** on the monthly chart opens a form
    with `date minimum` and `date maximum`; change the minimum to 2011-06-01
    and Apply: £122,205.26. **Zoom**, then **Zoom in**, narrows both monthly

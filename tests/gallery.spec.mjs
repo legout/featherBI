@@ -169,6 +169,19 @@ test("gallery analysis controls use valid keys and chronological axes @firefox",
     return echarts.getInstanceByDom(node).getOption().xAxis[0].data;
   });
   expect(dates).toEqual([...dates].sort());
+
+  // #496: an hour range must not empty the weekday/weekend lines (their x is the hour as text, not a bare number that a
+  // category axis reads as a position). 2009-02-22 17:00 holds the snapshot's highest minute, 11.122 kW (energy README).
+  await page.goto(`${origin}/gallery/demo/visible-grid/`);
+  await page.getByRole("tab", { name: "Daily rhythm", exact: true }).click();
+  await page.getByLabel("hour minimum").fill("17");
+  await page.getByLabel("hour maximum").fill("20");
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Active filters")).toContainText("hour: 17 – 20");
+  await expect(page.getByRole("group", { name: "Working days and weekends", exact: true }).getByRole("img"))
+    .toHaveAttribute("aria-label", /representing Weekend\..*for 17:00 is 0, .*for 20:00 is 3, /s);
+  await expect(page.getByRole("group", { name: /^Highest-demand hours/ }).locator("table tbody tr").first())
+    .toContainText("2009-02-22 17:00");
 });
 
 for (const { slug } of entries) test(`${slug}: every gallery tab settles without errors or narrow-screen overflow @firefox`, async ({ page }) => {

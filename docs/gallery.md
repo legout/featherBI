@@ -41,7 +41,7 @@ The dashboards load their JavaScript libraries from jsDelivr and run in the brow
 <h3>Visible grid</h3>
 <p><span class="gallery-badge gallery-badge--public">Public data</span> <span class="gallery-badge">2.07M readings</span></p>
 <a class="gallery-preview" href="gallery/demo/visible-grid/" aria-label="Preview dashboard: Visible grid"><img src="gallery/img/visible-grid.png" alt="Screenshot of the Visible grid example dashboard" width="1280" height="800"></a>
-<p>One household's electricity use from 2006–2010, compressed into hourly measurements. A calendar, weekday-by-hour heatmap, demand peaks and sub-metering reveal routines hidden by the annual total.</p>
+<p>One household's electricity use from 2006–2010, compressed into hourly measurements. Daily consumption and daily peak demand share one zoom window; select days, hours of the day or weekends, and a table lists the hours behind the peak. A calendar, a weekday-by-hour heatmap and sub-metering show routines hidden by the annual total. The README states what the hourly values mean and which hours are missing.</p>
 <p><a class="md-button" href="gallery/demo/visible-grid/">Open the dashboard: Visible grid</a></p>
 <p><a href="https://github.com/legout/featherBI/blob/@SHA@/examples/energy-smart-meter/dashboard-visible-grid-gallery.yaml">Visible grid config</a> · <a href="https://github.com/legout/featherBI/blob/@SHA@/examples/energy-smart-meter/README.md">Visible grid README</a> · <a href="https://github.com/legout/featherBI/blob/@SHA@/examples/energy-smart-meter/make-gallery.sql">Visible grid make-gallery.sql</a></p>
 </section>

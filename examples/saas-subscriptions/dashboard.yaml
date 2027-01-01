@@ -7,48 +7,139 @@ dims:
   plan: {col: plan}
   status: {col: status}
 date: {col: started, default: all}
-tiles:
-  - type: kpi
-    title: Subscriptions
-    sql: >
-      SELECT COUNT(*) AS value
-      FROM subscriptions WHERE {{filters:subscriptions}}
-  - type: kpi
-    title: Active subscriptions
-    sql: >
-      SELECT COUNT(*) AS value
-      FROM subscriptions WHERE status = 'active' AND {{filters:subscriptions}}
-  - type: kpi
-    title: MRR
-    sql: >
-      SELECT SUM(mrr) AS value
-      FROM subscriptions WHERE status = 'active' AND {{filters:subscriptions}}
-  - type: kpi
-    title: Churned share of all %
-    sql: >
-      SELECT 100.0 * COUNT(*) FILTER (WHERE status = 'churned')
-        / COUNT(*) AS value
-      FROM subscriptions WHERE {{filters:subscriptions}}
-  - type: echarts
-    preset: bar
-    title: MRR by plan
-    click: plan
-    exclude: [plan]
-    sql: >
-      SELECT plan AS x, SUM(mrr) AS y
-      FROM subscriptions WHERE status = 'active' AND {{filters:subscriptions}}
-      GROUP BY 1 ORDER BY 2
-  - type: echarts
-    preset: line
-    title: New subscriptions by start month
-    sql: >
-      SELECT strftime(started, '%Y-%m') AS x, COUNT(*) AS y
-      FROM subscriptions WHERE {{filters:subscriptions}} GROUP BY 1 ORDER BY 1
-  - type: echarts
-    preset: donut
-    title: Subscriptions by status
-    click: status
-    exclude: [status]
-    sql: >
-      SELECT status AS name, COUNT(*) AS value
-      FROM subscriptions WHERE {{filters:subscriptions}} GROUP BY 1
+# Inputs of the hypothetical what-if below. They are not filters: the
+# actual tiles never read them.
+params:
+  whatif_plan:
+    type: choice
+    label: Plan to reprice
+    options: [Basic, Pro, Team]
+    default: Team
+  price_change:
+    type: number
+    label: "Price change [%]"
+    default: 0
+    min: -50
+    max: 50
+    step: 5
+  cancel_share:
+    type: number
+    label: "Assumed cancellations in that plan [%]"
+    default: 0
+    min: 0
+    max: 50
+    step: 5
+sections:
+  - title: Actual snapshot
+    tiles:
+      - type: kpi
+        title: Subscriptions
+        sql: >
+          SELECT COUNT(*) AS value
+          FROM subscriptions WHERE {{filters:subscriptions}}
+      - type: kpi
+        title: Active subscriptions
+        sql: >
+          SELECT COUNT(*) AS value
+          FROM subscriptions
+          WHERE status = 'active' AND {{filters:subscriptions}}
+      - type: kpi
+        title: MRR
+        sql: >
+          SELECT SUM(mrr) AS value
+          FROM subscriptions
+          WHERE status = 'active' AND {{filters:subscriptions}}
+      - type: kpi
+        title: Churned share of all %
+        sql: >
+          SELECT 100.0 * COUNT(*) FILTER (WHERE status = 'churned')
+            / COUNT(*) AS value
+          FROM subscriptions WHERE {{filters:subscriptions}}
+      - type: echarts
+        preset: bar
+        title: MRR by plan
+        click: plan
+        exclude: [plan]
+        sql: >
+          SELECT plan AS x, SUM(mrr) AS y
+          FROM subscriptions
+          WHERE status = 'active' AND {{filters:subscriptions}}
+          GROUP BY 1 ORDER BY 2
+      - type: table
+        title: Active MRR by plan
+        click: plan
+        exclude: [plan]
+        sql: >
+          SELECT plan, COUNT(*) AS active, SUM(mrr) AS mrr,
+            ROUND(100.0 * SUM(mrr) / SUM(SUM(mrr)) OVER (), 2) AS mrr_pct
+          FROM subscriptions
+          WHERE status = 'active' AND {{filters:subscriptions}}
+          GROUP BY 1 ORDER BY 3 DESC
+      - type: echarts
+        preset: line
+        title: New subscriptions by start month
+        sql: >
+          SELECT strftime(started, '%Y-%m') AS x, COUNT(*) AS y
+          FROM subscriptions WHERE {{filters:subscriptions}}
+          GROUP BY 1 ORDER BY 1
+      - type: echarts
+        preset: donut
+        title: Subscriptions by status
+        click: status
+        exclude: [status]
+        sql: >
+          SELECT status AS name, COUNT(*) AS value
+          FROM subscriptions WHERE {{filters:subscriptions}} GROUP BY 1
+  - title: Hypothetical what-if
+    tiles:
+      - type: text
+        title: What this models
+        markdown: >
+          **Hypothetical.** Choose one plan, a price change and the share of
+          that plan's active subscriptions you *assume* would cancel because
+          of it. Modeled MRR = active MRR of the other plans + that plan's
+          active MRR × (1 + price change) × (1 − assumed cancellations).
+          Both percentages are your inputs. The data is one snapshot without
+          cancellation dates or price history, so nothing here is estimated
+          from it: this is arithmetic on today's active MRR, not a churn rate
+          and not a forecast. At 0 % and 0 % the modeled MRR equals the actual
+          MRR. The figures above this section never change with these inputs.
+      - type: control
+        title: Assumptions (hypothetical)
+        controls: [whatif_plan, price_change, cancel_share]
+      - type: kpi
+        title: Modeled MRR (hypothetical)
+        sql: >
+          SELECT SUM(mrr * CASE WHEN plan = {{param:whatif_plan}}
+            THEN (1 + {{param:price_change}} / 100.0)
+              * (1 - {{param:cancel_share}} / 100.0)
+            ELSE 1 END) AS value
+          FROM subscriptions
+          WHERE status = 'active' AND {{filters:subscriptions}}
+      - type: kpi
+        title: Modeled minus actual MRR
+        sql: >
+          SELECT SUM(mrr * CASE WHEN plan = {{param:whatif_plan}}
+            THEN (1 + {{param:price_change}} / 100.0)
+              * (1 - {{param:cancel_share}} / 100.0)
+            ELSE 1 END) - SUM(mrr) AS value
+          FROM subscriptions
+          WHERE status = 'active' AND {{filters:subscriptions}}
+      - type: echarts
+        preset: bar
+        title: Actual and modeled MRR by plan (modeled is hypothetical)
+        size: wide
+        sql: >
+          SELECT plan AS x, SUM(mrr) AS y, 'Actual' AS series
+          FROM subscriptions
+          WHERE status = 'active' AND {{filters:subscriptions}}
+          GROUP BY 1
+          UNION ALL
+          SELECT plan, SUM(mrr * CASE WHEN plan = {{param:whatif_plan}}
+            THEN (1 + {{param:price_change}} / 100.0)
+              * (1 - {{param:cancel_share}} / 100.0)
+            ELSE 1 END), 'Modeled (hypothetical)'
+          FROM subscriptions
+          WHERE status = 'active' AND {{filters:subscriptions}}
+          GROUP BY 1
+          ORDER BY 3, 1
